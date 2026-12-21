@@ -56,6 +56,30 @@ brain composition. Review-only callers use it without action metadata or executi
 The host still bounds model requests and checks authorization at provider egress.
 Membership checks do not cancel an external request that has already left the host.
 
+## Shared space sessions
+
+A space session binds the scope `create_space` returned and the space's own account.
+`Brain::open` checks both. The host records who sent each turn before prompting, and
+who sent each message it steers into the running turn:
+
+```rust
+let turns = SpaceTurns::open(organization_sql).await?;
+turns.admit(&directory.load().await?, &binding, request.clone(), sender, now_ms).await?;
+let turn = agent.prompt(PromptRequest::new(text).request_id(request.as_str())).await?;
+// A second contributor writes while the turn runs:
+turns.steer(&directory.load().await?, &binding, steer.clone(), other, now_ms).await?;
+turn.steer_with_id(steer.as_str().to_owned(), more).await?;
+let result = turn.result().await?;
+turns.finish(&binding, &request).await?;
+```
+
+`Brain::authorize` then requires an open turn whose sender and steer senders are
+still contributors of an open space, so `HarnessPolicy` blocks turn start, resume
+and tool calls otherwise. The turn context names the space, its goal and the sender.
+Finish a turn only once its outcome is known; resuming an interrupted turn rechecks
+the same senders. Member decisions on space work use `SpaceMember`. See
+[shared spaces](ORGANIZATION-MEMORY.md#shared-spaces).
+
 ## Task intake
 
 `prepare_task_inbox(session_sql, tasks, binding, result_bytes)` prepares nanocode's

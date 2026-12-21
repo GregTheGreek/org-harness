@@ -25,6 +25,18 @@ impl Scope {
         }
     }
 
+    /// A shared space's scope. The space ID fills the principal and project slots,
+    /// so scope-keyed drafts, tasks, documents and learning proposals belong to the
+    /// space, and its project memory holds the space's own notes. The organization
+    /// directory keeps space IDs apart from member and project IDs.
+    pub fn space(organization: OrganizationId, space: &crate::SpaceId) -> Self {
+        Self {
+            organization,
+            principal: space.principal(),
+            project: space.project(),
+        }
+    }
+
     pub fn organization(&self) -> &OrganizationId {
         &self.organization
     }

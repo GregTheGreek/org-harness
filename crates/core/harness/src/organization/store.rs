@@ -107,7 +107,15 @@ impl OrganizationStore {
             project_access: Access::Write,
             organization_access: Access::Write,
         };
-        if state.members.get(self.owner.principal()) != Some(&expected) {
+        if state.members.get(self.owner.principal()) != Some(&expected)
+            || state.spaces.iter().any(|(id, space)| {
+                state.members.iter().any(|(principal, membership)| {
+                    principal == &id.principal()
+                        || matches!(membership, Membership::Active { project, .. } if project == &id.project())
+                }) || (space.state != SpaceState::Deleted
+                    && space.members.get(&space.owner) != Some(&SpaceRole::Contributor))
+            })
+        {
             return Err(Error::InvalidRecord);
         }
         Ok(())

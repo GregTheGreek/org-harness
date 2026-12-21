@@ -144,6 +144,18 @@ impl ScopedTasks {
         change: TaskChange,
         now_ms: i64,
     ) -> Result<Task, Error> {
+        self.change_by(binding, expected, change, None, now_ms)
+            .await
+    }
+    /// Changes a task on behalf of `by`, which answers and acceptances record.
+    pub async fn change_by(
+        &self,
+        binding: &SessionBinding,
+        expected: u64,
+        change: TaskChange,
+        by: Option<PrincipalId>,
+        now_ms: i64,
+    ) -> Result<Task, Error> {
         binding.authorize(&self.scope)?;
         let task = self.read(binding.context().task()).await?;
         task.authorize(binding)?;
@@ -159,7 +171,7 @@ impl ScopedTasks {
                 | TaskChange::Answer { .. }
                 | TaskChange::Due {}
         );
-        let task = task.preview(expected, change, now_ms)?;
+        let task = task.preview_by(expected, change, by, now_ms)?;
         let event = match &task.state {
             TaskState::Running { cause } if resumes => Some(TaskEvent {
                 task: binding.context().task().clone(),

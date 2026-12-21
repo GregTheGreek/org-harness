@@ -89,18 +89,39 @@ struct MemberHistory {
 }
 
 impl MemberHistory {
+    /// The caller's own sessions in its scope and account, plus the sessions of
+    /// every space its member currently belongs to. A space session's scope is
+    /// the space, so it sees only that space's sessions.
     async fn query_index(&self) -> Result<GateLogIndex, Error> {
         let registry = SessionRegistry::open(self.sql.clone()).await?;
         let scope = self.binding.context().scope();
         if registry.load(scope, self.binding.session()).await? != self.binding {
             return Err(Error::BindingConflict);
         }
+        let organization = self.directory.load().await?;
+        organization.authorize_session(&self.binding)?;
+        let mut sources = vec![(scope.clone(), self.binding.context().read_account().clone())];
+        sources.extend(
+            organization
+                .member_spaces(scope.principal())
+                .into_iter()
+                .map(|(scope, space)| (scope, space.account.clone())),
+        );
         let mut visible = Vec::new();
-        for session in registry.sessions(scope, self.catalog_bytes).await? {
-            let registered = registry.load(scope, &session).await?;
-            if registered.context().read_account() == self.binding.context().read_account() {
-                visible.push(String::from(session));
+        for (scope, account) in sources {
+            for session in registry.sessions(&scope, self.catalog_bytes).await? {
+                let registered = registry.load(&scope, &session).await?;
+                if registered.context().read_account() == &account {
+                    visible.push(String::from(session));
+                }
             }
+        }
+        let required = serde_json::to_vec(&visible)?.len();
+        if required > self.catalog_bytes.get() {
+            return Err(Error::BudgetExceeded {
+                required,
+                allowed: self.catalog_bytes.get(),
+            });
         }
         Ok(GateLogIndex::new(self.gates.clone(), Arc::new(visible)))
     }

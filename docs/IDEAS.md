@@ -104,12 +104,27 @@ Shared organizational policy must not silently disappear when the backend change
 | --- | --- | --- | --- | --- |
 | H01 | Native resume is not a fabricated transcript in a new user message. | Nanocode session runtime and gate store | Checked | Long-running and automatic-compaction acceptance |
 | H02 | Retrieve prior human/assistant context before asking for repetition. | Local `Brain::history_tool`; cloud `history_sessions` / `history_query` | Checked | Real-model retrieval effectiveness, indexed cross-session search at scale |
-| H03 | History visibility is exact member/project/account, not shared-memory access. Shared organizational design | `history/remote.rs`, scoped registry, reader binding | Checked | Authenticated production gateway; explicit separate sharing policy if later requested |
+| H03 | History visibility is exact member/project/account, not shared-memory access. Shared organizational design | `history/remote.rs`, scoped registry, reader binding | Checked | Authenticated production gateway; hosted catalog listing of space sessions (S05) |
 | H04 | Keep transcripts in private session objects, not organization memory. | Cloud `History.ts`, Rust reader over native `SqlGates` | Checked | Production retention, deletion and encrypted storage operations |
 | H05 | Revalidate before read and release; stale membership cannot release new text. | Rust `RemoteHistory::validate`, private RPC transport | Checked | Instant cancellation of already-dispatched model requests is not guaranteed |
 | H06 | Bounded results identify truncation; empty is not complete historical coverage. | SDK query rows/bytes and explicit truncation; missing store errors | Partial | Complete export, scan-time/CPU bound and paginated large catalog |
 | H07 | Periodic history import uses committed event cursors, not file mtime. | `apps/local/src/history_import.rs` | Partial | Cloud import/review scheduling, assistant context, old reference archives and unsupported chunks |
 | H08 | Compaction loss and projection omissions remain visible. | Import gap reporting; query prompt limitations | Partial | End-to-end hosted compaction/export fidelity; no archive-completeness claim |
+
+## Shared spaces
+
+A space is shared research ground, like a chat channel: its own name, goal, members and notes, owned by the organization instead of one member or project.
+Nanocode stays unchanged. The harness owns membership, memory scope, review queues and recorded approvers; the host proves who sent each turn and owns connected-account grants.
+
+| ID | Capability | Owner / existing implementation | State | Remaining gate |
+| --- | --- | --- | --- | --- |
+| S01 | Any member creates a space with a goal, contributors and viewers; private sessions keep working alongside. | `organization::Space`, `Scope::space`, scope-keyed stores | Checked | Renaming; desk UI |
+| S02 | Each turn and each steered message records its sender; the guard rechecks all of them. | `spaces::SpaceTurns`, `Brain::authorize`, `HarnessPolicy` | Checked | No guard runs when nanocode reads a steer into the turn; concurrent queued turns need the guard to name the turn's request (nanocode change) |
+| S03 | Space proposals wait in a shared queue any contributor can accept, recording the reviewer. | `runtime::spaces::SpaceMember`, `DeskState::apply_as` | Checked | Desk and hosted review UI for the space queue |
+| S04 | Space-owned drafts, tasks and documents record the contributor who approved, answered or accepted. | `ScopedActions::approve_as`, `ScopedTasks::change_by` | Partial | Task worker execution of space tasks; desk UI |
+| S05 | Space sessions see organization memory and the space's notes only; members find space sessions in history. | `MemoryAccess::shared`, `member_history_tool` | Partial | Hosted history catalog and Cloudflare session admission |
+| S06 | A space never uses a member's private connected account. | Space account binding, space-scoped `AccountAuthority` | Partial | Host-side connected-account grants for spaces |
+| S07 | Archive keeps history readable; delete removes the space's stored work. | `archive_space`, `delete_space`, `spaces::purge` | Partial | Hosts must delete native transcripts of the returned sessions |
 
 ## Actions and review
 
@@ -198,6 +213,7 @@ Shared organizational policy must not silently disappear when the backend change
 
 | Contracts | Maintained checks |
 | --- | --- |
+| S01–S07 | `crates/org-harness/tests/spaces.rs` |
 | M01–M08, M15–M16, A01–A08 | `crates/org-harness/tests/{memory,memory_recall,organization,actions,desk,evidence}.rs`; local desk/team scripts |
 | P01–P09, T01–T11, C01–C03 | Prompt/workflow/task tests; `apps/local/src/operator*`, `task/checks.rs`, `task_worker/checks.rs`; Cloudflare inference checks |
 | H02–H05 | Portable `tests/support/history.rs`; local native history inference; `apps/cloudflare/checks/inference.ts` |

@@ -16,6 +16,7 @@ pub use context::{ContextSnapshot, MemorySelection, Scope, SessionBinding, assem
 pub use error::Error;
 pub use identity::{
     AccountId, ActionId, ArtifactId, CapabilityId, MemoryId, OrganizationId, PrincipalId,
-    ProcedureId, ProjectId, RequestId, Revision, SessionId, TaskId,
+    ProcedureId, ProjectId, RequestId, Revision, SessionId, SpaceId, TaskId,
 };
 pub use session::SessionRegistry;
+pub mod spaces;

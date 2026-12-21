@@ -74,12 +74,17 @@ impl MemoryTools {
             {"type":"object","properties":{"visibility":{"const":"organization"},"organization":{"type":"string"}},"required":["visibility","organization"],"additionalProperties":false}
         ]});
         let scope = this.binding.context().scope();
+        let personal = MemorySpace::personal(scope);
         let audiences = format!(
-            "Omit space for {}. Search other relevant authorized audiences explicitly: organization {}, project {}, personal {}. Pass the returned page.space to memory_read. Recheck current information before consequential use.",
+            "Omit space for {}. Search other relevant authorized audiences explicitly: organization {}, project {}{}. Pass the returned page.space to memory_read. Recheck current information before consequential use.",
             json!(this.default_space),
             json!(MemorySpace::organization(scope)),
             json!(MemorySpace::project(scope)),
-            json!(MemorySpace::personal(scope))
+            if this.memory.access().check(&personal, false).is_ok() {
+                format!(", personal {}", json!(personal))
+            } else {
+                String::new()
+            }
         );
         let recall_hint = if this.recall_context {
             "\n\nThe additive recall field supplies host recall time, separate note-modification age, source observation ages and preserved uncertainty. Unknown and future times are explicit. A recently edited/reviewed note is not a newly observed fact; references have not been fetched by this call. Its timestamps and elapsed milliseconds are decimal strings for lossless Code Mode transport."

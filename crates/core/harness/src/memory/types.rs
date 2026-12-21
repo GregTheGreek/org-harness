@@ -50,6 +50,7 @@ pub enum Access {
 #[derive(Clone)]
 pub struct MemoryAccess {
     scope: Scope,
+    personal: bool,
     project: Option<Access>,
     organization: Option<Access>,
 }
@@ -58,8 +59,17 @@ impl MemoryAccess {
     pub fn personal(scope: Scope) -> Self {
         Self {
             scope,
+            personal: true,
             project: None,
             organization: None,
+        }
+    }
+    /// Access for a shared space session: no personal memory, because every space
+    /// member can read the session. Add project and organization grants explicitly.
+    pub fn shared(scope: Scope) -> Self {
+        Self {
+            personal: false,
+            ..Self::personal(scope)
         }
     }
     pub fn with_project(mut self, access: Access) -> Self {
@@ -81,6 +91,7 @@ impl MemoryAccess {
         };
         Ok(Self {
             scope: self.scope.clone(),
+            personal: self.personal && current.personal,
             project: narrow(self.project, current.project),
             organization: narrow(self.organization, current.organization),
         })
@@ -90,7 +101,7 @@ impl MemoryAccess {
     }
     pub fn check(&self, space: &MemorySpace, write: bool) -> Result<(), Error> {
         let grant = if space == &MemorySpace::personal(&self.scope) {
-            Some(Access::Write)
+            self.personal.then_some(Access::Write)
         } else if space == &MemorySpace::project(&self.scope) {
             self.project
         } else if space == &MemorySpace::organization(&self.scope) {

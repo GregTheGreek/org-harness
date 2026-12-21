@@ -6,6 +6,7 @@ use crate::{
     memory::{MemoryLimits, MemorySpace, MemoryStore, MemoryTools, ScopedMemory},
     organization::OrganizationStore,
     prompt::{TurnAuthorization, TurnContext, TurnContextSource, WorkspaceContextSource},
+    spaces::{SpaceTurn, SpaceTurns},
     tasks::{ScopedTasks, TaskBindingFactory, TaskCatalog},
 };
 use nanocode_durability_core::Sql;
@@ -27,6 +28,7 @@ pub struct Brain {
     actions: ActionStore,
     artifacts: ScopedArtifacts,
     tasks: ScopedTasks,
+    turns: SpaceTurns,
     limits: BrainLimits,
 }
 
@@ -38,10 +40,7 @@ impl Brain {
         limits: BrainLimits,
     ) -> Result<Self, Error> {
         let directory = OrganizationStore::open(sql.clone(), owner, limits.state_bytes).await?;
-        let access = directory
-            .load()
-            .await?
-            .authorize_scope(binding.context().scope())?;
+        let access = directory.load().await?.authorize_session(&binding)?;
         let scope = access.scope().clone();
         let memory = MemoryStore::open(sql.clone()).await?.scoped(access);
         let desk = DeskStore::open(
@@ -60,6 +59,7 @@ impl Brain {
         )
         .await?;
         let tasks = ScopedTasks::open(sql.clone(), scope, limits.state_bytes).await?;
+        let turns = SpaceTurns::open(sql.clone()).await?;
         SessionRegistry::open(sql.clone())
             .await?
             .register(&binding)
@@ -73,6 +73,7 @@ impl Brain {
             actions,
             artifacts,
             tasks,
+            turns,
             limits,
         })
     }
@@ -93,12 +94,12 @@ impl Brain {
         self.limits
     }
 
-    pub async fn authorize(&self) -> Result<(), Error> {
-        self.directory
-            .load()
-            .await?
-            .authorize_scope(self.binding.context().scope())?;
-        Ok(())
+    /// Checks that the session still belongs to its member or space. For a space
+    /// session it also checks that the sender of the open turn is still a member,
+    /// and returns that turn.
+    pub async fn authorize(&self) -> Result<Option<SpaceTurn>, Error> {
+        let organization = self.directory.load().await?;
+        self.turns.authorize(&organization, &self.binding).await
     }
 
     pub fn history_tool(
@@ -174,8 +175,12 @@ impl TurnContextSource for Brain {
             if binding != &self.binding {
                 return Err(Error::BindingConflict);
             }
-            self.authorize().await?;
-            WorkspaceContextSource::new(
+            let organization = self.directory.load().await?;
+            let turn = self.turns.authorize(&organization, &self.binding).await?;
+            let space = organization
+                .space_of(binding.context().scope())
+                .map(|(_, space)| (space.name.clone(), space.goal.clone()));
+            let context = WorkspaceContextSource::new(
                 self.directory.clone(),
                 self.desk.clone(),
                 self.memory.clone(),
@@ -186,7 +191,14 @@ impl TurnContextSource for Brain {
                 self.limits.state_bytes,
             )
             .load(binding)
-            .await
+            .await?;
+            match (turn, space) {
+                (Some(turn), Some((name, goal))) => {
+                    context.with_space_turn(binding, name, goal, turn)
+                }
+                (None, None) => Ok(context),
+                _ => Err(Error::InvalidRecord),
+            }
         })
     }
 }
@@ -197,7 +209,7 @@ impl TurnAuthorization for Brain {
             if binding != &self.binding {
                 return Err(Error::BindingConflict);
             }
-            self.authorize().await
+            self.authorize().await.map(drop)
         })
     }
 }

@@ -43,6 +43,7 @@ macro_rules! identifier {
 identifier!(OrganizationId, "organization ID");
 identifier!(PrincipalId, "principal ID");
 identifier!(ProjectId, "project ID");
+identifier!(SpaceId, "space ID");
 identifier!(AccountId, "account ID");
 identifier!(TaskId, "task ID");
 identifier!(SessionId, "session ID");
@@ -53,6 +54,17 @@ identifier!(ProcedureId, "procedure ID");
 identifier!(CapabilityId, "capability ID");
 identifier!(ActionId, "action ID");
 identifier!(ArtifactId, "artifact ID");
+
+impl SpaceId {
+    /// The ID a space occupies in a scope's principal slot.
+    pub fn principal(&self) -> PrincipalId {
+        PrincipalId(self.0.clone())
+    }
+    /// The project ID that keys the space's own notes and work.
+    pub fn project(&self) -> ProjectId {
+        ProjectId(self.0.clone())
+    }
+}
 
 #[cfg(test)]
 mod tests {
