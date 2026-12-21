@@ -519,7 +519,7 @@ pub(crate) fn execute_open(
         } else {
             None
         };
-        if let Some(config) = crate::crm::Config::from_env()?
+        if let Some(config) = crate::crm::Config::load().await?
             && let Some(service) = config
                 .service(
                     sql.clone(),

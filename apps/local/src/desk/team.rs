@@ -43,7 +43,7 @@ impl Team {
             directory.save(&org).await?;
         }
         let mut this = Self {
-            crm: crate::crm::Config::from_env()?,
+            crm: crate::crm::Config::load().await?,
             automatic_tasks: None,
             hands: BTreeMap::new(),
             hand_hosts: BTreeMap::new(),

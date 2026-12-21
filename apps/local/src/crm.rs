@@ -46,7 +46,18 @@ struct Http {
     client: nanocode_http::Client,
 }
 impl Config {
-    pub fn from_env() -> Result<Option<Self>> {
+    pub async fn load() -> Result<Option<Self>> {
+        let (sender, receiver) = nanocode_sync::oneshot::channel();
+        std::thread::Builder::new()
+            .name("crm-configuration".into())
+            .spawn(move || {
+                let _ = sender.send(Self::from_env());
+            })?;
+        receiver
+            .await
+            .map_err(|_| "CRM configuration worker stopped before returning its result")?
+    }
+    fn from_env() -> Result<Option<Self>> {
         let Some(path) = std::env::var_os("CRM_CONFIG") else {
             return Ok(None);
         };
