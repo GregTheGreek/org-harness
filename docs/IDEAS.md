@@ -48,7 +48,7 @@ The organization object stores bindings and shared knowledge; private session ob
 | P01 | Preserve native model/tool loop and authentic upstream prompts. | Nanocode Rust backends; `integrations/nanocode` and compatible Claude adapter | Checked | Broader live model compatibility and matched work quality |
 | P02 | Layer operating policy separately from native prompts. | `ContextSnapshot`, `HarnessPolicy`, role packs | Checked | Additional credential routes and live provider acceptance |
 | P03 | Inject current scope/account/date and relevant indices on admitted input. | `UserPromptSubmit`, `TurnContextSource`, `Brain` | Checked | Real connector metadata and provider-egress admission on cloud |
-| P04 | Preferences are pinned; live memory is separately refreshed. | Immutable `SessionBinding`, live membership/memory tools | Partial | Preference drift notification and explicit new-session/rebinding UX |
+| P04 | Preferences are pinned; live memory is separately refreshed. | Immutable `SessionBinding`; Rust per-turn revision review of every selected memory, including off-page, changed, forgotten and missing pins | Partial | Plain preference/procedure drift and explicit new-session/rebinding desk UX; checks do not erase retained prompt text |
 | P05 | Writing voice belongs to the right user/platform. | Personal preference memories | Partial | Platform profiles and observable refresh; never share private voice implicitly |
 | P06 | Instructions must match the installed tool mode and schemas. | `core/harness/src/prompt/workflow.rs`, manifest selection | Checked | New connector direct/Code Mode contracts must receive boundary checks |
 | P07 | Pre-tool hooks enforce identity and current authorization. | `HarnessPolicy`, native Rust loop guards and compatible Claude hook bridge | Checked | Every future host capability must participate, including recovery paths |
@@ -203,6 +203,7 @@ Shared organizational policy must not silently disappear when the backend change
 | P01–P09, T01–T11, C01–C03 | Prompt/workflow/task tests; `apps/local/src/operator*`, `task/checks.rs`, `task_worker/checks.rs`; Cloudflare inference checks |
 | H02–H05 | Portable `tests/support/history.rs`; local native history inference; `apps/cloudflare/checks/inference.ts` |
 | Hosted history transport | `checks/session.ts`: cancellation, explicit authorization reply, failures and no automatic retries |
+| Selected memory drift | `tests/prompt.rs`: scoped off-page review, invalid revision/identity/budget rejection; native reuse/compaction check; `checks/pinned-memory.ts`: portable current/changed/forgotten/missing and revocation; four-provider native inference checks after process restart |
 | Hosted computation hand | `checks/hand-policy.ts`: Rust state/protocol decisions; `checks/hand.ts`: real native WebSocket hand, exact result, fresh scratch, bearer/lease/isolation/restart boundaries, post-poll revocation and authenticated desk controls (review CAS, policy drift, terminal-task revocation, lost responses, no redirect/persisted credential); Pi setup refusal |
 | Hosted storage/privacy | Native Rust WASM in workerd: actual gate-log recall, restarted objects, misrouting, revision races and organization-store inspection |
 

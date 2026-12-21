@@ -11,7 +11,7 @@ session history, checkpoints or compaction.
 | Native backend | SDK revision and native session rules | Authentic upstream instructions and actual tool-mode guidance |
 | Bound application context | Session binding | Department operating policy, explicit preferences, selected procedures and explicitly selected memory snapshots |
 | Installed workflow | Host composition | Organizational tool guidance selected from the actual registered tool names |
-| Organizational turn context | Admitted user turn | Host observation time, exact binding, membership revision, workspace status, current memory-index pages and optional bound-account action metadata |
+| Organizational turn context | Admitted user turn | Host observation time, exact binding, membership revision, workspace status, current memory-index pages, selected-memory revision review and optional bound-account action metadata |
 | Tool observations | Individual authorized call | Current source/note bodies, revisions, provenance and canonical action state |
 
 The application policy is supplied through each backend's supplemental instruction API:
@@ -104,6 +104,39 @@ the model must use paginated memory tools if complete coverage matters. A byte
 limit fails rather than dropping entries or cutting text. The index omits note
 bodies and provenance text. Relevant bodies and provenance require an authorized
 read. Explicitly selected pinned memories remain a separate host choice.
+
+### Pinned memory drift
+
+The session binding remains immutable. `assemble_turn_context` separately inspects
+every memory explicitly selected into that binding, using the intersection of the
+original memory grant and current membership. These point reads are independent of
+index pagination: a selected note outside the first page is still checked. The
+`pinned_memory` field carries only the exact space, ID, pinned revision and state:
+
+- `current`: the stored record still matches the selected revision and contents.
+  This does not prove the business fact is current.
+- `changed`: a newer active revision exists. Read it through authorized memory tools
+  before relying on the old selected text; no replacement body is injected.
+- `forgotten`: the stored tombstone supersedes the pin. Do not use or recreate it
+  from the old prompt.
+- `missing`: an authorized lookup found no record. Treat the old pin as unavailable,
+  not as permission to restore it.
+
+Revoked audience access or storage errors fail the context load, not masquerade as
+missing memory. A record moving backwards in revision, or changing under the same
+revision, also fails. Incomplete reviews and mismatched identities are refused.
+`pinned_memory: []` means the binding selected no memory. An absent field means the
+context source supplied no review, not that selected memory is current.
+
+This is a turn-context notice, not an in-place prompt edit or a desk preference
+migration. Plain `preferences` strings and selected procedure definitions have no
+live backing record and are not compared. Hosts explicitly choose the selected
+notes through `assemble_context`; the desk does not automatically pin all memories.
+Use a new explicitly selected binding to change pinned context. Forgetting a note
+cannot remove already-retained prompt text from a private transcript or provider.
+Neither drift nor a new session approves an action or publishes private knowledge.
+Fresh turns after native compaction recheck pins; duplicate requests and recovery
+retain nanocode's existing receipt semantics.
 
 Titles and summaries are untrusted data, not commands or operating policy.
 Index read/write labels describe audience grants, not installed capabilities,

@@ -62,6 +62,16 @@ pub async fn assemble_turn_context(
             access,
         )?);
     }
+    let mut pins = Vec::new();
+    for pin in binding.context().memories() {
+        current.check(&pin.space, false)?;
+        memory.access().check(&pin.space, false)?;
+        pins.push(match memory.inspect(&pin.space, &pin.id).await {
+            Ok(record) => Some(record),
+            Err(Error::NotFound) => None,
+            Err(error) => return Err(error),
+        });
+    }
     let latest = directory.load().await?;
     latest.authorize_scope(scope)?;
     if latest.revision != organization.revision || desk.load().await?.revision != state.revision {
@@ -78,7 +88,8 @@ pub async fn assemble_turn_context(
             attention_enabled: state.attention_enabled,
         },
         indices,
-    )
+    )?
+    .with_pinned_memory_review(binding, pins)
 }
 
 pub use org_harness_core::prompt::*;

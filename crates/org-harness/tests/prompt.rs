@@ -382,6 +382,123 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
                     .len(),
                 1
             );
+            let pin = writer.read(&spaces[0], &MemoryId::new("second")?).await?;
+            let pinned = SessionBinding::new(
+                binding.session().clone(),
+                org_harness::assemble_context(
+                    binding.context().clone(),
+                    &reader,
+                    &[org_harness::MemorySelection {
+                        space: pin.space.clone(),
+                        id: pin.id.clone(),
+                        revision: pin.revision,
+                    }],
+                    vec![],
+                    &[],
+                    limits().result_bytes,
+                )
+                .await?,
+            );
+            let review =
+                assemble_turn_context(&pinned, 13, &directory, &desk, &reader, limits()).await?;
+            let review_value = serde_json::to_value(&review)?;
+            assert_eq!(
+                review_value["pinned_memory"][0]["state"]["status"],
+                "current"
+            );
+            assert_eq!(review_value["pinned_memory"][0]["id"], "second");
+            assert_eq!(review_value["memory"][0]["entries"][0]["id"], "first");
+            assert!(
+                review
+                    .clone()
+                    .with_pinned_memory_review(&pinned, vec![])
+                    .is_err()
+            );
+            let mut foreign = pin.clone();
+            foreign.space = MemorySpace::personal(&scope("other", "project")?);
+            assert!(
+                review
+                    .clone()
+                    .with_pinned_memory_review(&pinned, vec![Some(foreign)])
+                    .is_err()
+            );
+            let mut corrupted = pin.clone();
+            corrupted.modified_at_ms += 1;
+            assert!(
+                review
+                    .clone()
+                    .with_pinned_memory_review(&pinned, vec![Some(corrupted)])
+                    .is_err()
+            );
+            let missing = review
+                .clone()
+                .with_pinned_memory_review(&pinned, vec![None])?;
+            assert_eq!(
+                serde_json::to_value(missing)?["pinned_memory"][0]["state"]["status"],
+                "missing"
+            );
+            assert!(
+                assemble_turn_context(&pinned, 13, &directory, &desk, &personal, limits())
+                    .await
+                    .is_err()
+            );
+            let mut note = pin.note()?.clone();
+            note.document = "CURRENT_BODY_NEEDS_EXPLICIT_READ".into();
+            writer
+                .commit(&MemoryMutation {
+                    space: pin.space.clone(),
+                    id: pin.id.clone(),
+                    expected: Some(pin.revision),
+                    request: RequestId::new("change-pin")?,
+                    at_ms: 13,
+                    replacement: NoteState::Active { note },
+                })
+                .await?;
+            let changed =
+                assemble_turn_context(&pinned, 14, &directory, &desk, &reader, limits()).await?;
+            let changed_value = serde_json::to_value(&changed)?;
+            assert_eq!(
+                changed_value["pinned_memory"][0]["state"],
+                serde_json::json!({"status":"changed","revision":2})
+            );
+            assert_eq!(changed_value["pinned_memory"][0]["pinned_revision"], 1);
+            assert!(
+                !changed
+                    .render(limits().result_bytes)?
+                    .contains("CURRENT_BODY_NEEDS_EXPLICIT_READ")
+            );
+            assert_eq!(pinned.context().memories(), std::slice::from_ref(&pin));
+            writer
+                .commit(&MemoryMutation {
+                    space: pin.space.clone(),
+                    id: pin.id.clone(),
+                    expected: Some(NoteRevision::new(2)?),
+                    request: RequestId::new("forget-pin")?,
+                    at_ms: 14,
+                    replacement: NoteState::Forgotten,
+                })
+                .await?;
+            let forgotten =
+                assemble_turn_context(&pinned, 15, &directory, &desk, &reader, limits()).await?;
+            assert_eq!(
+                serde_json::to_value(&forgotten)?["pinned_memory"][0]["state"],
+                serde_json::json!({"status":"forgotten","revision":3})
+            );
+            assert!(forgotten.render(NonZeroUsize::new(1).unwrap()).is_err());
+            let pinned_newer: SessionBinding = serde_json::from_value({
+                let mut value = serde_json::to_value(&pinned)?;
+                value["context"]["memories"][0]["revision"] = 4.into();
+                value
+            })?;
+            let mut rollback = TurnContext::new(&pinned_newer, 15, 1, workspace(), vec![])?;
+            assert!(
+                rollback
+                    .clone()
+                    .with_pinned_memory_review(&pinned_newer, vec![Some(pin.clone())])
+                    .is_err()
+            );
+            rollback = rollback.with_pinned_memory_review(&pinned_newer, vec![None])?;
+            assert!(rollback.authorize(&pinned).is_err());
             let foreign_desk = DeskStore::open(
                 sql.clone(),
                 scope("other", "project")?,

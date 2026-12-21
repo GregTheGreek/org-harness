@@ -84,7 +84,15 @@ mod checks {
                     ),
                     _ => return Err(model::invalid("unexpected dispatch or duplicate replay")),
                 };
-                if contexts.len() != expected_contexts
+                let expected_pin = match count {
+                    0 => json!({"status":"current","revision":1}),
+                    1 | 2 => json!({"status":"changed","revision":2}),
+                    _ => json!({"status":"forgotten","revision":3}),
+                };
+                if current["pinned_memory"][0]["state"] != expected_pin
+                    || current["pinned_memory"][0]["pinned_revision"] != 1
+                    || request.body.contains("CORRECTED_PIN_REQUIRES_READ")
+                    || contexts.len() != expected_contexts
                     || current["memory"][0]["entries"][0]["summary"] != summary
                     || current["memory"][0]["entries"][0]["revision"] != revision
                     || current["workspace"]["learning_enabled"] != learning
@@ -178,16 +186,44 @@ mod checks {
                     policy.workspace_bytes,
                 )
                 .await?;
+                let pin_mutation = MemoryMutation {
+                    space: MemorySpace::personal(&scope),
+                    id: MemoryId::new("preference")?,
+                    request: RequestId::new("pin-initial")?,
+                    replacement: NoteState::Active {
+                        note: Note {
+                            title: "preference".into(),
+                            summary: "Writing preference".into(),
+                            kind: MemoryKind::Preference,
+                            document: "Initially selected preference".into(),
+                            provenance: Provenance::Unknown,
+                        },
+                    },
+                    ..mutation.clone()
+                };
+                let pin_receipt = memory.commit(&pin_mutation).await?;
                 let binding = SessionBinding::new(
                     SessionId::new("session")?,
-                    ContextSnapshot::new(
-                        scope,
-                        TaskId::new("task")?,
-                        AccountId::new("local-imports")?,
-                        Revision::new("context-v1")?,
+                    org_harness::assemble_context(
+                        ContextSnapshot::new(
+                            scope,
+                            TaskId::new("task")?,
+                            AccountId::new("local-imports")?,
+                            Revision::new("context-v1")?,
+                            vec![],
+                            "Use authorized context and tools".into(),
+                        )?,
+                        &memory,
+                        &[org_harness::MemorySelection {
+                            space: pin_mutation.space.clone(),
+                            id: pin_mutation.id.clone(),
+                            revision: pin_receipt.revision,
+                        }],
                         vec![],
-                        "Use authorized context and tools".into(),
-                    )?,
+                        &[],
+                        policy.request_bytes,
+                    )
+                    .await?,
                 );
                 let source = Arc::new(Counted {
                     source: ContextSource::new(
@@ -250,6 +286,21 @@ mod checks {
                             ..mutation.clone()
                         })
                         .await?;
+                    let mut note = memory
+                        .read(&pin_mutation.space, &pin_mutation.id)
+                        .await?
+                        .note()?
+                        .clone();
+                    note.document = "CORRECTED_PIN_REQUIRES_READ".into();
+                    let corrected_pin = memory
+                        .commit(&MemoryMutation {
+                            expected: Some(pin_receipt.revision),
+                            request: RequestId::new("pin-update")?,
+                            at_ms: 2,
+                            replacement: NoteState::Active { note },
+                            ..pin_mutation.clone()
+                        })
+                        .await?;
                     let mut state = desk.load().await?;
                     state.apply(
                         Command::Settings {
@@ -284,6 +335,15 @@ mod checks {
                             at_ms: 3,
                             replacement: NoteState::Active { note: updated },
                             ..mutation
+                        })
+                        .await?;
+                    memory
+                        .commit(&MemoryMutation {
+                            expected: Some(corrected_pin.revision),
+                            request: RequestId::new("pin-forget")?,
+                            at_ms: 3,
+                            replacement: NoteState::Forgotten,
+                            ..pin_mutation
                         })
                         .await?;
                     agent.compact().await?;

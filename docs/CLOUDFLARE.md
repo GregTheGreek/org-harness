@@ -167,6 +167,9 @@ inference loop. Select `provider` and its native model in the configuration abov
 Instructions augment the native prompt. `TurnStart` loads current memory and task
 context. `BeforeTool` and `Resume` check current authority. `TurnStop` blocks incomplete
 attached tasks; ordinary sessions may finish without a task record.
+Each fresh turn also compares explicitly selected memory pins with current authorized
+records. Changed, forgotten and missing pins are marked without rewriting the binding
+or automatically injecting new bodies. See [pinned memory drift](PROMPTS.md#pinned-memory-drift).
 
 The generic nanocode-ts API is `RuntimeOptions.loopGuard`. The callback transports
 session, root, turn and tool identity to `session.guard`. The Rust WASM bridge installs

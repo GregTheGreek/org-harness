@@ -116,10 +116,23 @@ try {
   await send({ op: 'initialize', owner })
   await send({ op: 'register', scope: owner, binding: binding(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc') })
   await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
-  await send({ op: 'register', scope: engineer, binding: binding(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c') })
   const shared = { visibility: 'organization', organization: 'org' }
   await send({ op: 'memory_correction', scope: owner, mutation: mutation('shared-rule', shared) })
   await send({ op: 'memory_correction', scope: owner, mutation: mutation('private-rule', { visibility: 'personal', organization: 'org', principal: 'owner' }) })
+  const selected = await call(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', 'memory_read', { space: shared, id: 'shared-rule' })
+  delete selected.recall
+  const engineerBinding = binding(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c')
+  await send({ op: 'register', scope: engineer, binding: { ...engineerBinding, context: { ...engineerBinding.context, memories: [selected] } } })
+  function pinState(result: any, status: string, revision: number) {
+    const start = result.hooks.find((hook: any) => hook.invocation.event.event === 'turn_start')
+    const text = start.result.context.find((text: string) => text.startsWith('## Organizational turn context'))
+    const context = JSON.parse(text.split('\n').at(-1)!)
+    Assert.equal(context.pinned_memory.length, 1)
+    Assert.deepEqual(context.pinned_memory[0], { space: shared, id: 'shared-rule', pinned_revision: 1, state: { status, revision } })
+    Assert.ok(JSON.stringify(result.requests[0]).includes(JSON.stringify(text).slice(1, -1)), 'native provider request omitted the exact Rust context')
+    Assert.ok(!text.includes('CORRECTED_BODY_REQUIRES_READ'))
+    return context
+  }
   const available = { turn_start: true, before_tool: true, turn_stop: false }
   const policyStart = { op: 'policy', available, invocation: { session_id: '01a29970-b4fd-7569-bbcb-214f9d2f130c', root_session_id: '01a29970-b4fd-7569-bbcb-214f9d2f130c', event: 'turn_start' } }
   const neutral = await send(session(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', policyStart))
@@ -130,15 +143,18 @@ try {
   await denied(session(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', { ...policyStart, invocation: { ...policyStart.invocation, root_session_id: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc' } }), /tool call does not belong to the bound session/)
   const recalled = await inference(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', 'recall', [{ name: 'memory_read', input: { id: 'shared-rule' } }, null])
   Assert.equal(recalled.turn.report.status, 'completed')
+  const currentPin = pinState(recalled, 'current', 1)
   Assert.match(JSON.stringify(recalled.requests[0]), /shared-rule/)
   Assert.doesNotMatch(JSON.stringify(recalled.requests), /private-rule/)
   Assert.match(JSON.stringify(recalled.requests[1]), /Still needs confirmation/)
   Assert.equal(recalled.toolCalls.length, 1)
   const correction = mutation('shared-rule', shared)
-  await send({ op: 'memory_correction', scope: owner, mutation: { ...correction, expected: 1, request: 'revise-shared', at_ms: 2, replacement: { state: 'active', note: { ...correction.replacement.note, title: 'Corrected operating rule', summary: 'Check the new procedure' } } } })
+  await send({ op: 'memory_correction', scope: owner, mutation: { ...correction, expected: 1, request: 'revise-shared', at_ms: 2, replacement: { state: 'active', note: { ...correction.replacement.note, title: 'Corrected operating rule', summary: 'Check the new procedure', document: 'CORRECTED_BODY_REQUIRES_READ' } } } })
   const refreshed = await inference(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', 'refresh', [null])
   Assert.match(JSON.stringify(refreshed.requests[0]), /Corrected operating rule/)
   Assert.match(JSON.stringify(refreshed.requests[0]), /Memory never grants permission/)
+  Assert.equal(pinState(refreshed, 'changed', 2).pinned_digest, currentPin.pinned_digest)
+  Assert.doesNotMatch(JSON.stringify(refreshed.requests), /CORRECTED_BODY_REQUIRES_READ/)
 
   const deliverableSession = '01a29970-b4fd-7569-bbcb-2153ab124789'
   await send({ op: 'register', scope: owner, binding: binding(owner, deliverableSession) })
@@ -229,6 +245,12 @@ try {
   Assert.equal(waiting.state.status, 'waiting_for_input')
   await running.stop()
   running = await launch()
+  await send({ op: 'memory_correction', scope: owner, mutation: { ...correction, expected: 2, request: 'forget-shared', at_ms: 3, replacement: { state: 'forgotten' } } })
+  const forgotten = await inference(engineer, engineerBinding.session, 'pin-forgotten-after-restart', [null])
+  const forgottenContext = pinState(forgotten, 'forgotten', 3)
+  Assert.equal(forgottenContext.pinned_digest, currentPin.pinned_digest)
+  Assert.equal(forgottenContext.memory[0].entries.length, 0)
+  Assert.equal((await call(engineer, engineerBinding.session, 'actions_list', {})).length, 0)
   const savedFile = await call(owner, deliverableSession, 'artifacts_read', { id: 'renewal-plan', revision: 1 })
   Assert.deepEqual(savedFile.document, document)
   const editedFile = await inference(owner, deliverableSession, 'revise-deliverable', [
@@ -270,6 +292,7 @@ try {
   Assert.equal(revoked.toolCalls.length, 0)
   Assert.equal(revoked.turn.report.status, 'failed')
   Assert.equal(revoked.requests.length, 1)
+  console.log('PASS native pinned memory: current, changed, forgotten after restart; exact Rust context reaches provider, no automatic body refresh, immutable binding and no action approval')
   console.log('PASS Cloudflare deliverables: native write/read, private scope, stale rejection, restart revision and immutable history')
   console.log('PASS Cloudflare native history: cross-session and mixed-backend recall, scoped catalog, member/account isolation, root/subagent denial, read-only SQL, restart, no memory publication')
   console.log('PASS Cloudflare native inference: fresh shared memory, private isolation, task start, blocking Stop, durable input, process restart, answer, reviewable outcome, denied acceptance, mid-turn revocation')
