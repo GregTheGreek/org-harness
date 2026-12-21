@@ -75,6 +75,9 @@ pub enum Command {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
     Manifest {},
+    HandManage {
+        binding: Box<SessionBinding>,
+    },
     HandAuthorize {
         binding: Box<SessionBinding>,
     },
@@ -236,6 +239,12 @@ pub async fn execute(
             let remote =
                 RemoteHistory::new(binding.clone(), sql.clone(), directory, limits.result_bytes);
             match *command {
+                SessionCommand::HandManage { binding: attached } => {
+                    if *attached != binding {
+                        return Err(Error::BindingConflict);
+                    }
+                    Ok(json!({"authorized":true}))
+                }
                 SessionCommand::HandAuthorize { binding: attached } => {
                     if *attached != binding {
                         return Err(Error::BindingConflict);

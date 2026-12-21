@@ -484,10 +484,58 @@ function attachHand() {
   },'Hand connection requested. Check its status; the grant was not saved.');
   dialog.addEventListener('close',()=>{ proposed=null; dialog.replaceChildren(); },{once:true});
 }
+function connectHandHost() {
+  modal('Connect authenticated cloud controls',form=>{
+    form.append(node('p','Use the session control endpoint and bearer credential from your trusted host. The Rust desk sends the credential only to that HTTPS endpoint. It will not follow redirects or save the credential. A local member link is not a cloud identity.','form-note'));
+    const endpoint=required(field(form,'Cloud control endpoint','','url'));
+    const credential=required(field(form,'Host control credential','','password')); credential.autocomplete='off';
+    return {endpoint,credential};
+  },'Authenticate host',async f=>{
+    const credential=f.credential.value; f.credential.value='';
+    await api({op:'hand_host_connect',endpoint:f.endpoint.value,credential});
+  },'Host authenticated. Review its session and limits before issuing a grant.');
+  dialog.addEventListener('close',()=>dialog.replaceChildren(),{once:true});
+}
+async function handHostCommand(host, command) {
+  try { return await api({op:'hand_host_command',id:host.id,command}); }
+  finally { await refresh(); }
+}
+function issueHandGrant(host) {
+  const view=host.state.view;
+  modal('Issue and connect this hand?',form=>{
+    form.append(node('p','This issues one grant for the exact reviewed cloud session and immediately connects the Rust hand. It does not start a task, approve a message, share memory or expose local files.','form-note'),node('pre',JSON.stringify({endpoint:host.endpoint,binding:view.binding,policy:view.policy,revision:view.revision},null,2),'source-text'));
+    const expires=required(field(form,'Lease ends',localTime(Date.now()+view.policy.max_lease_ms),'datetime-local',`Maximum host lease: ${view.policy.max_lease_ms / 1000} seconds. Expiry does not authorize replay.`));
+    return {expires};
+  },'Issue & connect',f=>handHostCommand(host,{op:'issue',review:view.review,expires_at_ms:new Date(f.expires.value).getTime()}),'Grant issued. Check hand connection status; no bearer was returned to the browser.');
+}
+function handHostCard(main) {
+  const host=state.hand_host;
+  const card=node('article',undefined,'card');
+  append(card,node('h2','Cloud grant controls'),node('p','Authenticate to the cloud host to inspect, issue or revoke a session lease. These controls never approve business actions.'));
+  if(!host) card.append(button('Connect cloud controls',connectHandHost,'primary'));
+  else {
+    append(card,node('p',host.endpoint),badge(host.state.status.toUpperCase()));
+    if(host.state.status==='uncertain') card.append(node('p',host.state.reason,'banner error'));
+    else {
+      const view=host.state.view,scope=view.binding.context.scope;
+      append(card,node('p',`${scope.organization} / ${scope.project} · ${scope.principal}`),node('p',`Session ${view.binding.session} · account ${view.binding.context.read_account}`,'meta'),node('p',`Backend ${view.policy.provider} · lease ${view.lease.phase} · revision ${view.revision}`));
+      if(view.lease.expires_at_ms) card.append(node('p',`Cloud lease ends ${date(view.lease.expires_at_ms)}`,'meta'));
+      const details=node('details'); append(details,node('summary','Reviewed cloud binding and limits'),node('pre',JSON.stringify({binding:view.binding,next_grant_policy:view.policy,current_lease:view.lease},null,2),'source-text')); card.append(details);
+      if(!view.available) card.append(node('p','This backend cannot enable the cloud hand. Ask the host to configure native Code Mode hand support; there is no silent fallback. Revocation remains available.','banner error'));
+      if(view.available && ['closed','expired'].includes(view.lease.phase) && (!state.hand || state.hand.connection.status==='stopped')) card.append(button('Issue & connect',()=>issueHandGrant(host),'primary'));
+      if(view.lease.phase!=='closed') card.append(button('Revoke cloud grant',()=>modal('Revoke this cloud grant?',form=>form.append(node('p',`This invalidates the reviewed lease for session ${view.binding.session} and closes its connected hand. Already-dispatched work may have completed; inspect its outcome before issuing again. A newer lease cannot be revoked with this stale review.`,'form-note')),'Revoke grant',()=>handHostCommand(host,{op:'revoke',review:view.review}),'Cloud lease revoked. No work was replayed.')));
+    }
+    const controls=node('div',undefined,'actions');
+    append(controls,button('Refresh cloud state',()=>handHostCommand(host,{op:'inspect'})),button('Change host credential',connectHandHost,'quiet'),button('Forget cloud controls',()=>modal('Forget this host credential?',form=>form.append(node('p','This removes the credential from the desk process. It does not revoke the cloud lease or stop a connected hand. Use Revoke cloud grant first if the lease must end.','form-note')),'Forget credential',()=>api({op:'hand_host_forget',id:host.id}),'Cloud credential forgotten; no lease was revoked.'),'quiet'));
+    card.append(controls);
+  }
+  main.append(card);
+}
 function hands(main) {
   const hand=state.hand, active=hand && hand.connection.status!=='stopped';
   main.append(heading('Connected hands','Your Rust desk supplies bounded offline computation to one authorized cloud session.',active?button('Refresh status',refresh):button('Attach hand',attachHand,'primary')));
   main.append(node('p','Only this member can inspect or disconnect this attachment. Closing the browser tab does not stop it; stopping the desk does. Connections and bearer tokens are never restored after a restart.','section-note'));
+  handHostCard(main);
   if(!hand) main.append(empty('No hand attached in this desk process.','If the desk restarted, reconcile any previously dispatched work at the cloud host. Revoke its retained lease and request a fresh grant before reconnecting.'));
   else {
     const card=node('article',undefined,'card');

@@ -4,6 +4,7 @@ import organizationModule from './organization.wasm'
 import * as HostCells from '../../../output/cloudflare-sdk/HostCells.js'
 import * as LoaderCells from '../../../output/cloudflare-sdk/cloudflare/LoaderCells.js'
 import * as Hand from '../src/Hand.ts'
+import * as HandControl from '../src/HandControl.ts'
 import * as History from '../src/History.ts'
 import * as AgentRuntime from '../../../output/cloudflare-sdk/AgentRuntime.js'
 import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
@@ -37,6 +38,16 @@ export class AgentObject extends DurableObject<Env> {
     await this.hand().bind(input.binding)
     if (input.revoke) return this.hand().revoke()
     return this.hand().issue(input.expires, input.workbench)
+  }
+
+  async configureControl(input: { binding: unknown; policy: HandControl.Policy }) {
+    await this.hand().bind(input.binding)
+    await this.ctx.storage.put('fixtureControlPolicy', input.policy)
+  }
+  async authenticatedHandControl(identity: HandControl.Identity, command: HandControl.Command) {
+    const policy = await this.ctx.storage.get<HandControl.Policy>('fixtureControlPolicy')
+    if (!policy) throw new Error('no configured host control')
+    return this.hand().control(identity, policy, command)
   }
 
   private history() {
@@ -138,9 +149,42 @@ export class AgentObject extends DurableObject<Env> {
   }
 }
 
+const controls = HandControl.create<Env, HandControl.Identity>({
+  requestBytes: () => 32768,
+  authenticate(request) {
+    const credential = request.headers.get('authorization')
+    if (credential === 'Bearer fixture-owner-control') return { scope: { organization: 'org', principal: 'owner', project: 'executive' }, session: new URL(request.url).pathname.split('/').at(-1)! }
+    if (credential === 'Bearer fixture-engineer-control') return { scope: { organization: 'org', principal: 'engineer', project: 'engineering' }, session: new URL(request.url).pathname.split('/').at(-1)! }
+    return null
+  },
+  async target(identity, request, env) {
+    const target = env.AGENTS.get(env.AGENTS.idFromName(identity.session)) as unknown as { authenticatedHandControl(identity: HandControl.Identity, command: HandControl.Command): Promise<unknown> }
+    const url = new URL(request.url)
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    url.pathname = '/hand/' + identity.session
+    return { handUrl: url.toString(), control: command => target.authenticatedHandControl(identity, command) }
+  },
+})
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname
+    if (path.startsWith('/control-redirect/')) return new Response(null, { status: 307, headers: { location: 'http://127.0.0.1:1/do-not-forward-credential' } })
+    if (path.startsWith('/control-loss/')) {
+      const copy = request.clone()
+      const result = await controls.fetch(request, env)
+      if (result.ok && (await copy.json() as { op: string }).op === 'issue') return new Response('fixture-owner-control: lost response', { status: 503 })
+      return result
+    }
+    if (path.startsWith('/authenticated-hand-control/')) return controls.fetch(request, env)
+    if (path === '/configure-hand-control') {
+      try {
+        const input = await request.json() as { binding: { session: string }; policy: HandControl.Policy }
+        const target = env.AGENTS.get(env.AGENTS.idFromName(input.binding.session)) as unknown as { configureControl(input: unknown): Promise<void> }
+        await target.configureControl(input)
+        return Response.json({ value: { configured: true } })
+      } catch (error) { return Response.json({ error: String(error) }, { status: 400 }) }
+    }
     if (path === '/hand-ready') {
       try {
         const target = env.AGENTS.get(env.AGENTS.idFromName(new URL(request.url).searchParams.get('session')!)) as unknown as { readyHand(): Promise<boolean> }

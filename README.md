@@ -564,8 +564,11 @@ host responsibilities, remote-hand wiring and the current cloud boundary.
 
 ### Desk hand attachment
 
-Open **Hands → Attach hand**, paste a host-issued one-use grant and its WSS endpoint,
-review the exact scope and limits, then connect. The Rust desk owns the connection;
-use its status and disconnect controls without running a second CLI process. No
-cloud login or public grant issuer is included. See [hand attachment](docs/CLOUDFLARE.md#authenticated-computation-hand)
+Open **Hands → Connect cloud controls**, authenticate to your host's session endpoint,
+review its exact scope and limits, then **Issue & connect**. Inspect and revoke unused
+or connected leases from the desk. Credentials remain in the Rust process, not the
+browser or database; uncertain responses require refresh, not automatic retry.
+Manual **Attach hand** still accepts a host-issued one-use grant. Both paths use the
+same Rust client. The host supplies authentication and deployment; no production
+login is bundled. See [cloud controls](docs/CLOUDFLARE.md#authenticated-desk-grant-controls)
 and [why the SDK pins currently use forks](docs/SDK.md).

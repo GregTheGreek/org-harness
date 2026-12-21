@@ -54,7 +54,7 @@ The organization object stores bindings and shared knowledge; private session ob
 | P07 | Pre-tool hooks enforce identity and current authorization. | `HarnessPolicy`, native Rust loop guards and compatible Claude hook bridge | Checked | Every future host capability must participate, including recovery paths |
 | P08 | Conditional Stop policy enforces durable task handoff, not universal criticism. | `HarnessPolicy::task`, native blocking stop guard | Checked | Hosted task-event permit and crash-boundary coverage |
 | P09 | Hook failures fail closed; interrupted hooks are not silently repeated. | Nanocode native lifecycle receipts and simulator invariants | Checked | Production recovery of every interrupted hook phase |
-| P10 | Configuration changes need effective refresh, not new wrapper objects. | Exact binding conflict, coherent SDK/artifact pins | Partial | Live account/schema/model/effort changes and capability fingerprint invalidation |
+| P10 | Configuration changes need effective refresh, not new wrapper objects. | Exact binding conflict, coherent SDK/artifact pins; reviewed hand-control policy fingerprint and separate current-lease limits | Partial | Live account/schema/model/effort changes beyond hand policy |
 | P11 | Compaction restores selected procedure, identities and unresolved work. | Nanocode native compaction; local scripted compact/next-turn check | Partial | Hosted automatic compaction, legacy/chunked history and long real tasks |
 | P12 | Attachments, server instructions and task reminders are effective context. | Native SDK supports attachments; app primarily text tools | Partial | File attachment restoration and selected connector guidance after compaction |
 | P13 | Optional advisor calls are explicit, not a mandatory critic. | Native model/tools can compose bounded helpers | Intentional | Add an authorized helper only for an identified need; no hidden universal critic |
@@ -97,7 +97,7 @@ Shared organizational policy must not silently disappear when the backend change
 | G05 | TS transports data, never copies memory/approval policy | Checked: single callback bridge; Rust policy owns every decision | Keep future host additions thin |
 | G06 | History, memory and tools retain the same scope across backends | Checked: all four local workerd native-loop fixtures, mixed-backend private recall, restarts, task input/follow-up, denied acceptance and mid-turn revocation; native/WASM guard results match | Live providers, the full mixed-backend matrix and exhaustive crash/compaction acceptance |
 | G07 | No fallback to a different backend or missing guards | Checked: unavailable policy fails closed, rejected work stops, tool-boundary revocation prevents next model egress | Full recovery fault-injection sweep and deployment |
-| G08 | Authenticated hand attachment is a resource grant, not RBAC | Rust one-use lease and canonical tools-only catalog; native client, nanocode Remote/HandCore transport; dispatch/result authority rechecks | Cloud deployment and grant UI; hosted Pi attachment fails setup until its embedded execution path supports this contract |
+| G08 | Authenticated hand attachment is a resource grant, not RBAC | Rust one-use lease and canonical tools-only catalog; authenticated desk issue/inspect/revoke through host-selected scope and policy, review CAS and explicit uncertainty; nanocode Remote/HandCore and dispatch/result authority rechecks | Production authentication integration and cloud deployment; hosted Pi attachment fails setup until its embedded execution path supports this contract |
 
 ## Private history
 
@@ -203,7 +203,7 @@ Shared organizational policy must not silently disappear when the backend change
 | P01–P09, T01–T11, C01–C03 | Prompt/workflow/task tests; `apps/local/src/operator*`, `task/checks.rs`, `task_worker/checks.rs`; Cloudflare inference checks |
 | H02–H05 | Portable `tests/support/history.rs`; local native history inference; `apps/cloudflare/checks/inference.ts` |
 | Hosted history transport | `checks/session.ts`: cancellation, explicit authorization reply, failures and no automatic retries |
-| Hosted computation hand | `checks/hand-policy.ts`: Rust state/protocol decisions; `checks/hand.ts`: real native WebSocket hand, exact result, fresh scratch, bearer/lease/isolation/restart boundaries and post-poll revocation; Pi setup refusal |
+| Hosted computation hand | `checks/hand-policy.ts`: Rust state/protocol decisions; `checks/hand.ts`: real native WebSocket hand, exact result, fresh scratch, bearer/lease/isolation/restart boundaries, post-poll revocation and authenticated desk controls (review CAS, policy drift, terminal-task revocation, lost responses, no redirect/persisted credential); Pi setup refusal |
 | Hosted storage/privacy | Native Rust WASM in workerd: actual gate-log recall, restarted objects, misrouting, revision races and organization-store inspection |
 
 The portable history fixture also runs in the ignored native/WASM parity harness.

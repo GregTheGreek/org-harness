@@ -48,18 +48,7 @@ impl Attachment {
         sql: Arc<dyn Sql + Send + Sync>,
     ) -> Result<Self> {
         hand_attach::validate(&url, &grant)?;
-        org_harness_workbench::definition(grant.workbench)?;
-        let offered = serde_json::to_value(grant.workbench)?;
-        let ceiling = serde_json::to_value(policy.workbench_limits()?)?;
-        for (name, value) in offered.as_object().ok_or("invalid workbench limits")? {
-            if value.as_u64().ok_or("invalid workbench limit")?
-                > ceiling[name]
-                    .as_u64()
-                    .ok_or("invalid desk workbench limit")?
-            {
-                return Err(format!("hand grant exceeds desk workbench {name}; request a smaller grant or explicitly change the desk policy").into());
-            }
-        }
+        limits(policy, grant.workbench)?;
         let authority = Arc::new(Authority {
             directory: OrganizationStore::open(sql, policy.scope.clone(), policy.workspace_bytes)
                 .await?,
@@ -97,6 +86,10 @@ impl Attachment {
         Ok(this)
     }
 
+    pub fn bound_to(&self, binding: &SessionBinding) -> bool {
+        &self.binding == binding
+    }
+
     pub fn snapshot(&self) -> Value {
         json!({"id":self.id,"endpoint":self.endpoint,"binding":self.binding,"workbench":self.workbench,"expires_at_ms":self.expires_at_ms,"connection":&*self.control.phase.get()})
     }
@@ -122,4 +115,20 @@ impl Drop for Attachment {
     fn drop(&mut self) {
         self.control.stop.fire();
     }
+}
+
+pub fn limits(policy: &Policy, offered: org_harness_workbench::Limits) -> Result<()> {
+    org_harness_workbench::definition(offered)?;
+    let offered = serde_json::to_value(offered)?;
+    let ceiling = serde_json::to_value(policy.workbench_limits()?)?;
+    for (name, value) in offered.as_object().ok_or("invalid workbench limits")? {
+        if value.as_u64().ok_or("invalid workbench limit")?
+            > ceiling[name]
+                .as_u64()
+                .ok_or("invalid desk workbench limit")?
+        {
+            return Err(format!("hand grant exceeds desk workbench {name}; request a smaller grant or explicitly change the desk policy").into());
+        }
+    }
+    Ok(())
 }

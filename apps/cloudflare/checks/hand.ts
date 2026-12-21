@@ -312,6 +312,99 @@ async function deskAttachmentCheck(id: string) {
     Assert.deepEqual(reopened.actions, original.actions)
     Assert.deepEqual(reopened.tasks, original.tasks)
     Assert.equal((await fetch(running.base + '/hand-ready?session=' + id)).status, 400)
+    await revoke(owner, id)
+    const hostPolicy = { provider, workbench: limits, max_lease_ms: 300000 }
+    await send({ binding: binding(owner, id), policy: hostPolicy }, '/configure-hand-control')
+    let controlEndpoint = running.base + '/authenticated-hand-control/' + id
+    const credential = 'fixture-owner-control'
+    async function control(command: unknown, status = 200, auth = credential, extraHeaders = {}) {
+      const response = await fetch(controlEndpoint, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + auth, ...extraHeaders }, body: JSON.stringify(command) })
+      Assert.equal(response.status, status)
+      const body = await response.json() as any
+      Assert.ok(!JSON.stringify(body).includes(credential))
+      if (body.grant) tokens.push(body.grant.token)
+      return body
+    }
+    await control({ op: 'inspect' }, 401, 'invalid')
+    await control({ op: 'inspect' }, 409, 'fixture-engineer-control')
+    await control({ op: 'inspect' }, 403, credential, { origin: running.base })
+    await control({ op: 'inspect' }, 403, credential, { cookie: 'session=ignored' })
+    await control({ op: 'issue', review: 'guessed', expires_at_ms: Date.now() + 60000 }, 409)
+    await control({ op: 'inspect', scope: owner }, 409)
+    const initial = await control({ op: 'inspect' })
+    Assert.equal(initial.grant, null)
+    Assert.equal(initial.view.available, provider !== 'pi')
+    await control({ op: 'issue', review: initial.view.review, expires_at_ms: Date.now() + 600000 }, 409)
+    const hostConnected = await api({ op: 'hand_host_connect', endpoint: controlEndpoint, credential })
+    Assert.equal(hostConnected.state.status, 'ready')
+    Assert.ok(!JSON.stringify(hostConnected).includes(credential))
+    Assert.equal((await api({ op: 'snapshot' }, memberToken, 401)).hand_host, undefined)
+    memberToken = (await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })).token
+    Assert.equal((await api({ op: 'snapshot' }, memberToken)).hand_host, null)
+    await api({ op: 'hand_host_command', id: hostConnected.id, command: { op: 'revoke', review: initial.view.review } }, memberToken, 409)
+    async function hostCommand(host: any, command: unknown, status = 200) {
+      return api({ op: 'hand_host_command', id: host.id, command }, ownerToken, status)
+    }
+    if (provider === 'pi') {
+      await hostCommand(hostConnected, { op: 'issue', review: initial.view.review, expires_at_ms: Date.now() + 60000 }, 409)
+      Assert.equal((await control({ op: 'inspect' })).view.lease.phase, 'closed')
+    } else {
+      const issued = await hostCommand(hostConnected, { op: 'issue', review: initial.view.review, expires_at_ms: Date.now() + 60000 })
+      Assert.ok(!JSON.stringify(issued).includes('"token"'))
+      const liveHand = await phase('connected')
+      await control({ op: 'revoke', review: initial.view.review }, 409)
+      Assert.equal((await fetch(running.base + '/hand-ready?session=' + id)).status, 200)
+      const current = await hostCommand(hostConnected, { op: 'inspect' })
+      Assert.equal(current.state.view.lease.phase, 'ready')
+      await send({ binding: binding(owner, id), policy: { ...hostPolicy, workbench: { ...limits, memory_bytes: limits.memory_bytes * 2 } } }, '/configure-hand-control')
+      const changed = await hostCommand(hostConnected, { op: 'inspect' })
+      Assert.equal(changed.state.view.policy.workbench.memory_bytes, limits.memory_bytes * 2)
+      Assert.equal(changed.state.view.lease.workbench.memory_bytes, limits.memory_bytes)
+      await hostCommand(hostConnected, { op: 'revoke', review: changed.state.view.review })
+      await send({ binding: binding(owner, id), policy: hostPolicy }, '/configure-hand-control')
+      await phase('stopped')
+      Assert.equal((await control({ op: 'inspect' })).view.lease.phase, 'closed')
+      const stalePolicy = (await hostCommand(hostConnected, { op: 'inspect' })).state.view.review
+      await send({ binding: binding(owner, id), policy: { ...hostPolicy, max_lease_ms: 120000 } }, '/configure-hand-control')
+      await hostCommand(hostConnected, { op: 'issue', review: stalePolicy, expires_at_ms: Date.now() + 60000 }, 409)
+      Assert.equal((await api({ op: 'snapshot' })).hand_host.state.status, 'uncertain')
+      const fresh = await hostCommand(hostConnected, { op: 'inspect' })
+      Assert.notEqual(fresh.state.view.review, stalePolicy)
+      const unused = await control({ op: 'issue', review: fresh.state.view.review, expires_at_ms: Date.now() + 60000 })
+      const refresh = await hostCommand(hostConnected, { op: 'inspect' })
+      Assert.equal(refresh.state.view.lease.phase, 'issued')
+      await hostCommand(hostConnected, { op: 'revoke', review: refresh.state.view.review })
+      await rejected(unused.grant, id, /401/)
+      await api({ op: 'hand_disconnect', id: liveHand.id })
+      await api({ op: 'hand_host_connect', endpoint: running.base + '/control-redirect/' + id, credential }, ownerToken, 409)
+      const loss = await api({ op: 'hand_host_connect', endpoint: running.base + '/control-loss/' + id, credential })
+      await hostCommand(loss, { op: 'issue', review: loss.state.view.review, expires_at_ms: Date.now() + 60000 }, 409)
+      Assert.equal((await api({ op: 'snapshot' })).hand_host.state.status, 'uncertain')
+      await hostCommand(loss, { op: 'issue', review: loss.state.view.review, expires_at_ms: Date.now() + 60000 }, 409)
+      const reconciled = await hostCommand(loss, { op: 'inspect' })
+      Assert.equal(reconciled.state.view.lease.phase, 'issued')
+      Assert.equal(reconciled.state.view.revision, loss.state.view.revision + 1)
+      await hostCommand(loss, { op: 'revoke', review: reconciled.state.view.review })
+    }
+    const lastHost = (await api({ op: 'snapshot' })).hand_host
+    await api({ op: 'hand_host_forget', id: 'stale' }, ownerToken, 409)
+    await api({ op: 'hand_host_forget', id: lastHost.id })
+    Assert.equal((await api({ op: 'snapshot' })).hand_host, null)
+    await api({ op: 'hand_host_connect', endpoint: controlEndpoint, credential })
+    await stop()
+    await start()
+    Assert.equal((await api({ op: 'snapshot' })).hand_host, null)
+    await stop()
+    const deskDb = new DatabaseSync(Path.join(stateDir, 'desk.sqlite'), { readOnly: true })
+    try {
+      for (const row of deskDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]) {
+        const data = JSON.stringify(deskDb.prepare(`SELECT * FROM "${row.name.replaceAll('"','""')}"`).all())
+        Assert.ok(!data.includes(credential), 'host credential stored in desk')
+      }
+    } finally { deskDb.close() }
+    Assert.ok(!Buffer.concat(logs).toString().includes(credential), 'host credential logged')
+    console.log('PASS authenticated cloud grant controls: exact scope, review CAS, policy drift, issue/attach/revoke, unused bearer revocation, uncertain response reconciliation, no redirect, no persisted credential')
+
     console.log(`PASS desk hand (${provider === 'pi' ? 'transport only; Pi inference refused' : 'native computation'}): member isolation, origin checks, limits, cancel while connecting, stale disconnect, rejection, expiry, revoke/reissue, restart without reconnect`)
   } finally {
     await stop()
@@ -399,7 +492,24 @@ try {
     Assert.ok(completed.hooks.some((hook: any) => hook.result.decision === 'block'))
     Assert.equal((await call(owner, task.session, 'current_task_read', {})).state.status, 'reviewable')
     await attached.ended
-    console.log('PASS hand with attached task: human start, native Stop continuation, reviewable not accepted')
+    await send({ binding: manifest.binding, policy: { provider, workbench: limits, max_lease_ms: 300000 } }, '/configure-hand-control')
+    async function taskControl(command: unknown, status = 200) {
+      const response = await fetch(running.base + '/authenticated-hand-control/' + task.session, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer fixture-owner-control' }, body: JSON.stringify(command) })
+      Assert.equal(response.status, status)
+      const value = await response.json() as any
+      if (value.grant) tokens.push(value.grant.token)
+      return value
+    }
+    const reviewed = await taskControl({ op: 'inspect' })
+    const lease = await taskControl({ op: 'issue', review: reviewed.view.review, expires_at_ms: Date.now() + 60000 })
+    const outcome = await call(owner, task.session, 'current_task_read', {})
+    await send(session(owner, task.session, { op: 'task_change', revision: outcome.revision, change: { command: 'accept' } }))
+    await taskControl({ op: 'revoke', review: lease.view.review })
+    const terminal = await taskControl({ op: 'inspect' })
+    Assert.equal(terminal.view.lease.phase, 'closed')
+    await taskControl({ op: 'issue', review: terminal.view.review, expires_at_ms: Date.now() + 60000 }, 409)
+    await rejected(lease.grant, task.session, /401/)
+    console.log('PASS hand with attached task: human start, native Stop continuation, reviewable not accepted; terminal task permits revocation but not issuance')
   }
   const restartGrant = await issue(owner, id)
   const restarting = client(restartGrant, id)

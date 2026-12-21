@@ -2,7 +2,7 @@ use crate::Limits;
 use nanocode_code_mode::remote::{RemoteCatalog, RemoteContext, RemoteFrame, RemoteOperation};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use org_harness::{Error, SessionBinding};
-use org_harness_workbench::Limits as WorkbenchLimits;
+use org_harness_workbench::{Limits as WorkbenchLimits, control};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -10,6 +10,14 @@ use std::sync::Arc;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    ControlAuthorization {
+        identity: control::Identity,
+    },
+    Control {
+        identity: control::Identity,
+        policy: control::Policy,
+        command: control::Command,
+    },
     Bind {
         binding: Box<SessionBinding>,
     },
@@ -48,6 +56,8 @@ pub enum Command {
 
 #[derive(Serialize, Deserialize)]
 struct State {
+    #[serde(default)]
+    revision: u64,
     binding: SessionBinding,
     attachment: Attachment,
 }
@@ -112,6 +122,7 @@ pub async fn execute(
     if let Command::Bind { binding } = command {
         binding.authorize(binding.context().scope())?;
         let encoded = serde_json::to_string(&State {
+            revision: 0,
             binding: *binding.clone(),
             attachment: Attachment::Closed,
         })?;
@@ -125,10 +136,63 @@ pub async fn execute(
         return Ok(json!({"bound":true}));
     }
     let (mut state, previous) = load(&*sql).await?;
+    let (command, reviewed_policy) = match command {
+        Command::ControlAuthorization { identity } => {
+            control_identity(&state, &identity)?;
+            let mut request = authorization(&state.binding);
+            request["command"]["op"] = json!("hand_manage");
+            return Ok(request);
+        }
+        Command::Control {
+            identity,
+            policy,
+            command,
+        } => {
+            control_identity(&state, &identity)?;
+            org_harness_workbench::definition(policy.workbench)?;
+            let current = control_view(&state, policy.clone())?;
+            let command = match command {
+                control::Command::Inspect {} => return Ok(json!({"view":current,"grant":null})),
+                control::Command::Issue {
+                    review,
+                    expires_at_ms,
+                } => {
+                    if review != current.review {
+                        return Err(Error::RevisionConflict);
+                    }
+                    control::provider(&policy.provider)?;
+                    let last = nanocode_platform::unix_millis()
+                        .checked_add(policy.max_lease_ms.get())
+                        .ok_or_else(|| Error::InvalidInput("lease duration overflow".into()))?;
+                    if expires_at_ms > last {
+                        return Err(Error::InvalidInput(
+                            "lease exceeds host duration policy".into(),
+                        ));
+                    }
+                    Command::Issue {
+                        expires_at_ms,
+                        workbench: policy.workbench,
+                    }
+                }
+                control::Command::Revoke { review } => {
+                    if review != current.review {
+                        return Err(Error::RevisionConflict);
+                    }
+                    Command::Revoke {}
+                }
+            };
+            (command, Some(policy))
+        }
+        command => (command, None),
+    };
+    let issued = matches!(command, Command::Issue { .. });
     let result = match command {
-        Command::Bind { .. } => unreachable!(),
+        Command::Bind { .. } | Command::Control { .. } | Command::ControlAuthorization { .. } => {
+            unreachable!()
+        }
         Command::Authorization {} => return Ok(authorization(&state.binding)),
         Command::Revoke {} => {
+            advance(&mut state)?;
             state.attachment = Attachment::Closed;
             json!({"closed":true})
         }
@@ -149,6 +213,7 @@ pub async fn execute(
                 ));
             }
             org_harness_workbench::definition(workbench)?;
+            advance(&mut state)?;
             let token = format!(
                 "{}{}",
                 nanocode_platform::uuid_v4().simple(),
@@ -205,11 +270,7 @@ pub async fn execute(
             connection,
             provider,
         } => {
-            if !matches!(provider.as_str(), "claude" | "codex" | "antigravity") {
-                return Err(Error::InvalidInput(format!(
-                    "backend {provider} cannot enable the attached workbench: this adapter requires native Code Mode hand calls; choose claude, codex or antigravity"
-                )));
-            }
+            control::provider(&provider)?;
             if !matches!(state.attachment, Attachment::Ready { .. }) {
                 return Err(Error::AccessDenied);
             }
@@ -278,7 +339,66 @@ pub async fn execute(
     if load(&*sql).await?.1 != encoded {
         return Err(Error::RevisionConflict);
     }
+    if let Some(policy) = reviewed_policy {
+        return Ok(
+            json!({"view":control_view(&state, policy)?,"grant":if issued { result } else { Value::Null }}),
+        );
+    }
     Ok(result)
+}
+
+fn advance(state: &mut State) -> Result<(), Error> {
+    state.revision = state
+        .revision
+        .checked_add(1)
+        .ok_or_else(|| Error::InvalidInput("hand revision overflow".into()))?;
+    Ok(())
+}
+
+fn control_identity(state: &State, identity: &control::Identity) -> Result<(), Error> {
+    state.binding.authorize(&identity.scope)?;
+    state.binding.check_call(identity.session.as_str())
+}
+
+fn control_view(state: &State, policy: control::Policy) -> Result<control::View, Error> {
+    let review = digest(&serde_json::to_string(&(
+        &state.binding,
+        state.revision,
+        &policy,
+    ))?);
+    let lease = match &state.attachment {
+        Attachment::Closed => control::Lease::Closed,
+        attachment
+            if attachment
+                .lease()
+                .is_some_and(|lease| lease.expires_at_ms <= nanocode_platform::unix_millis()) =>
+        {
+            control::Lease::Expired {
+                expires_at_ms: attachment.lease().ok_or(Error::NotFound)?.expires_at_ms,
+                workbench: attachment.lease().ok_or(Error::NotFound)?.workbench,
+            }
+        }
+        Attachment::Issued { lease, .. } => control::Lease::Issued {
+            expires_at_ms: lease.expires_at_ms,
+            workbench: lease.workbench,
+        },
+        Attachment::Connected { lease, .. } => control::Lease::Connected {
+            expires_at_ms: lease.expires_at_ms,
+            workbench: lease.workbench,
+        },
+        Attachment::Ready { lease, .. } => control::Lease::Ready {
+            expires_at_ms: lease.expires_at_ms,
+            workbench: lease.workbench,
+        },
+    };
+    Ok(control::View {
+        binding: state.binding.clone(),
+        available: control::provider(&policy.provider).is_ok(),
+        policy,
+        revision: state.revision,
+        review,
+        lease,
+    })
 }
 
 fn authorization(binding: &SessionBinding) -> Value {

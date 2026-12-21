@@ -2,6 +2,7 @@ import * as Remote from '../../../output/cloudflare-sdk/Remote.js'
 import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
 import type * as Contracts from '../../../output/cloudflare-sdk/Contracts.js'
 import * as Engine from './Engine.ts'
+import type { Identity, Policy, Command } from './HandControl.ts'
 import type { Organization } from './Session.ts'
 
 export function create(options: create.Options): create.ReturnType {
@@ -27,6 +28,20 @@ export function create(options: create.Options): create.ReturnType {
     finally { await entry.executor.dispose('hand attachment closed; dispatched work is not repeated') }
   }
   return {
+    async control(identity, policy, command) {
+      const authorization = execute({ op: 'control_authorization', identity })
+      await authorize(authorization)
+      if (command.op === 'issue') await authorize(execute({ op: 'authorization' }))
+      const result = execute({ op: 'control', identity, policy, command })
+      if (command.op === 'revoke' && active) {
+        const entry = active
+        active = undefined
+        clearTimeout(entry.timer)
+        await entry.executor.dispose('hand lease revoked; dispatched work is not repeated')
+      }
+      await authorize(authorization)
+      return result
+    },
     async bind(binding) {
       const typed = binding as { session: string; context: { scope: unknown } }
       await authorize({ op: 'session', scope: typed.context.scope, session: typed.session, command: { op: 'hand_authorize', binding } })
@@ -141,6 +156,7 @@ export declare namespace create {
     timeoutMs: number
   }
   type ReturnType = {
+    control(identity: Identity, policy: Policy, command: Command): Promise<unknown>
     bind(binding: unknown): Promise<void>
     issue(expiresAtMs: number, workbench: unknown): Promise<unknown>
     revoke(): Promise<void>

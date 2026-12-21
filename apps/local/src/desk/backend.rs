@@ -45,6 +45,17 @@ pub struct SharedReview {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    HandHostConnect {
+        endpoint: String,
+        credential: String,
+    },
+    HandHostCommand {
+        id: String,
+        command: org_harness_workbench::control::Command,
+    },
+    HandHostForget {
+        id: String,
+    },
     HandAttach {
         endpoint: String,
         grant: Box<crate::hand_attach::Grant>,
@@ -249,7 +260,10 @@ impl Backend {
                         .await?,
                 )?)
             }
-            Operation::HandAttach { .. }
+            Operation::HandHostConnect { .. }
+            | Operation::HandHostCommand { .. }
+            | Operation::HandHostForget { .. }
+            | Operation::HandAttach { .. }
             | Operation::HandDisconnect { .. }
             | Operation::Tasks { .. }
             | Operation::Team {}

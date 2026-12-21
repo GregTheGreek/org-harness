@@ -1,3 +1,4 @@
+pub mod control;
 mod hand;
 mod scratch;
 pub use hand::Hand;

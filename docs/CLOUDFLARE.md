@@ -88,7 +88,8 @@ page, tool-output token and SQL binding limits. Export the returned class as a D
 The object requires SQLite storage.
 
 Call `execute` only through a private Durable Object service binding. Its HTTP
-`fetch` returns 404. There is no public authentication endpoint in this package.
+`fetch` returns 404. The optional `HandControl` HTTP adapter delegates authentication
+to the host; it is not an identity provider.
 The trusted caller must authenticate the user and map the organization to its
 object before selecting scope or sending commands. These fields are not identity
 proofs. Never expose the command endpoint or raw SQL to model tools or clients.
@@ -293,9 +294,88 @@ Bearer grants are not stored in desk SQL, browser storage, snapshots or exports.
 form clears submitted grants. Only the current process retains non-secret connection
 metadata. Closing a tab leaves the hand running; stopping or restarting the desk
 closes it without reconnecting. A lost HTTP response is uncertain: refresh status
-before retrying. Local disconnect is not a cloud grant-issuance/revocation API. For
-an unused or retained cloud lease, use the authenticated host's `hand.revoke` and
-issue a fresh grant. The loopback check routes are not a production control plane.
+before retrying. Local disconnect is not cloud grant revocation. Use the desk's
+authenticated cloud controls below to revoke an unused or retained lease. The loopback
+check routes are not a production control plane.
+
+### Authenticated desk grant controls
+
+`apps/cloudflare/src/HandControl.ts` composes with the host's existing authenticator,
+in the same callback style as nanocode-ts `App.create`. It adds no roles, tool-permission
+matrix, credential database or login service. The host must verify a bearer credential
+and select an authorized private session resource before invoking the Rust controls:
+
+```ts
+const controls = HandControl.create({
+  authenticate: authenticateHostBearer,
+  requestBytes: env => env.controlRequestBytes,
+  target: async (principal, request, env) => {
+    const resource = await authorizedSessionControl(principal, request, env)
+    if (!resource) return null
+    return {
+      handUrl: resource.handUrl,
+      control: command => resource.stub.controlHand(resource.identity, command),
+    }
+  },
+})
+```
+
+Here `authenticateHostBearer` is the application's real, verified authentication
+implementation, not a decoded token or user-supplied identity header.
+`authorizedSessionControl` maps that identity and route to its authorized organization,
+member, project and exact registered session. These are host functions, not library
+exports. Neither function may take trusted scope from the command body.
+The private session object's `controlHand(identity, command)` delegates to
+`hand.control(identity, hostSelectedPolicy, command)`. Its policy has `provider`,
+canonical `workbench` limits and positive `max_lease_ms`; derive the provider from the
+session's actual backend configuration. Bind the registered session first. Keep this
+RPC private. Mount `controls.fetch(request, env)` only on the authenticated control
+route; other organization commands remain private.
+
+The HTTP adapter requires native bearer POSTs with JSON, no ambient cookies or
+browser-origin headers, and host-bounded request bytes. It returns no-store responses
+and redacted errors. The Rust control checks the authenticated exact binding and
+current organization membership before inspection or mutation. Issuance also checks
+task execution authority and backend support. Revocation still works after a task
+becomes terminal or the configured backend no longer supports hands. Host credential
+revocation is enforced by the authenticator on every control request; it does not
+itself cancel an already-issued hand lease. Explicitly revoke that lease when needed.
+
+In the desk:
+
+1. Open **Hands → Connect cloud controls**. Enter the session's HTTPS control endpoint
+   and a credential issued by that host—not a model key or Cloudflare account API token.
+2. Review the authenticated session/account/scope, backend and next-grant limits.
+   **Issue & connect** confirms the expiry, issues once, and connects the Rust hand.
+   The one-use hand bearer never reaches the browser.
+3. **Refresh cloud state** shows the canonical lease. Current lease limits are distinct
+   from the host's policy for the next grant; changing policy does not retrofit a lease.
+4. **Revoke cloud grant** invalidates the reviewed unused or connected lease and stops
+   its transport. Stale revisions and changed policy are refused. A task remains
+   unaccepted, memory unshared and external actions unapproved.
+5. If a response is lost, the desk shows **UNCERTAIN** and does not repeat issuance.
+   Inspect cloud state, then explicitly revoke or issue as appropriate. A lost response
+   after issuance may leave an unused lease; the bearer cannot be recovered.
+
+The native desk keeps the host credential only in process memory, scoped to the
+local member. It is absent from SQL, snapshots, exports and logs. Forms clear it;
+no browser storage is used. Restart, membership changes, access-link reissue and
+**Forget cloud controls** discard it. Forgetting does not revoke a cloud lease or
+stop an attached hand. Credential recovery/sign-in remains a host responsibility.
+
+The native HTTP client requires HTTPS except for loopback development, rejects URL
+credentials/query/fragment, follows no redirects, bounds responses and applies the
+desk's request deadline. The returned hand endpoint must have the same origin.
+Issuance refuses limits exceeding desk policy instead of silently reducing them;
+inspection and revocation remain available for an existing larger lease.
+
+The review fingerprint covers the immutable binding, grant revision and host-selected
+policy. It is a stale-review check, not an authentication credential. Rust changes the
+lease transactionally before closing transport. An already-dispatched computation
+may have completed; revocation does not undo it or authorize replay. Private transcripts,
+organizational memory and business-action approvals retain their existing boundaries.
+No deployment, production sign-in or real-credential verification is implied by the
+loopback checks.
 
 Protect and remove the grant file according to your credential-retention policy.
 The last two arguments are maximum frame bytes and connection timeout milliseconds.
@@ -356,14 +436,17 @@ external business connector or cloud deployment is supplied here.
 
 ## Verification boundary
 
-`check:hand-policy` exercises Rust lease, binding, catalog and frame decisions.
+`check:hand-policy` exercises Rust lease, binding, catalog, frame, authenticated identity
+and reviewed control decisions.
 `check:hand` connects the real native CLI to local workerd, computes and reads back
 an exact file body, verifies fresh scratch, token/session/expiry/catalog failures,
 process restart, unsupported-backend rejection, attached-task start/Stop/handoff
 and authorization before dispatch and after polling. It also drives the authenticated local desk HTTP controls through connection, computation,
 cancellation during handshake, stale disconnect, member isolation, local revocation/link
 reissue, bad catalog, expiry and process restart. It checks that bearer tokens are not
-stored in plaintext and that implicit hand state/results do not enter either the
+stored in plaintext. Authenticated HTTP checks cover stale reviews, policy drift,
+unused/connected/terminal-task revocation, credential isolation, redirect refusal and
+lost-response reconciliation without retry. They also check that implicit hand state/results do not enter either the
 organization store or the local desk stores.
 
 `check-cloudflare` runs the original organization checks and actual native inference

@@ -1,6 +1,7 @@
 mod backend;
 #[cfg(test)]
 mod checks;
+mod hand_host;
 mod hands;
 mod server;
 #[cfg(test)]

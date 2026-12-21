@@ -7,18 +7,10 @@ use nanocode_sync::{Atom, Signal, SinkExt, StreamExt, mpsc};
 use nanocode_tool_host::embedded::HostFuture;
 use nanocode_websocket::{IntoClientRequest, Message};
 use org_harness::{Error, SessionBinding, prompt::TurnAuthorization};
-use org_harness_workbench::{Hand, Limits, Workbench};
-use serde::{Deserialize, Serialize};
+pub use org_harness_workbench::control::Grant;
+use org_harness_workbench::{Hand, Workbench};
+use serde::Serialize;
 use std::{io::Read, sync::Arc, time::Duration};
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Grant {
-    token: String,
-    pub binding: SessionBinding,
-    pub workbench: Limits,
-    pub expires_at_ms: u64,
-}
 
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]

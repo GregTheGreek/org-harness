@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct Team {
     automatic_tasks: Option<PrincipalId>,
     hands: BTreeMap<PrincipalId, super::hands::Attachment>,
+    hand_hosts: BTreeMap<PrincipalId, super::hand_host::Host>,
     directory: OrganizationStore,
     memory: MemoryStore,
     sql: Arc<dyn Sql + Send + Sync>,
@@ -43,6 +44,7 @@ impl Team {
         let mut this = Self {
             automatic_tasks: None,
             hands: BTreeMap::new(),
+            hand_hosts: BTreeMap::new(),
             directory,
             memory: MemoryStore::open(sql.clone()).await?,
             sql,
@@ -138,6 +140,58 @@ impl Team {
         org.access(principal)?;
         let owner = principal == &org.owner;
         match op {
+            Operation::HandHostConnect {
+                endpoint,
+                credential,
+            } => {
+                let host =
+                    super::hand_host::Host::connect(endpoint, credential, &self.policy).await?;
+                let snapshot = host.snapshot();
+                self.hand_hosts.insert(principal.clone(), host);
+                Ok(snapshot)
+            }
+            Operation::HandHostForget { id } => {
+                self.hand_hosts
+                    .get(principal)
+                    .ok_or(Error::NotFound)?
+                    .check(&id)?;
+                self.hand_hosts.remove(principal);
+                Ok(json!({"forgotten":true,"revoked":false}))
+            }
+            Operation::HandHostCommand { id, command } => {
+                use org_harness_workbench::control::Command;
+                if matches!(command, Command::Issue { .. })
+                    && self.hands.get(principal).is_some_and(|hand| hand.active())
+                {
+                    return Err(
+                        "Disconnect the active local hand before issuing another grant.".into(),
+                    );
+                }
+                let revoke = matches!(command, Command::Revoke { .. });
+                let host = self.hand_hosts.get_mut(principal).ok_or(Error::NotFound)?;
+                let issued = host.execute(&id, command).await?;
+                let snapshot = host.snapshot();
+                if revoke
+                    && let Some(hand) = self
+                        .hands
+                        .get(principal)
+                        .filter(|hand| hand.bound_to(host.binding()))
+                {
+                    hand.stop().await;
+                }
+                if let Some((url, grant)) = issued {
+                    let hand = super::hands::Attachment::start(
+                        url,
+                        grant,
+                        &self.policy,
+                        org.access(principal)?.scope().clone(),
+                        self.sql.clone(),
+                    )
+                    .await?;
+                    self.hands.insert(principal.clone(), hand);
+                }
+                Ok(snapshot)
+            }
             Operation::HandAttach { endpoint, grant } => {
                 if self.hands.get(principal).is_some_and(|hand| hand.active()) {
                     return Err("A hand is already connecting or connected. Disconnect it explicitly before attaching another.".into());
@@ -199,6 +253,7 @@ impl Team {
                 if let Some(hand) = self.hands.remove(&target) {
                     hand.stop().await;
                 }
+                self.hand_hosts.remove(&target);
                 self.tokens.retain(|_, p| p != &target);
                 self.desks.remove(&target);
                 Ok(json!({"ok":true,"previous_links_revoked":true}))
@@ -220,6 +275,7 @@ impl Team {
                 if let Some(hand) = self.hands.remove(&target) {
                     hand.stop().await;
                 }
+                self.hand_hosts.remove(&target);
                 self.tokens.retain(|_, p| p != &target);
                 let token = token();
                 self.tokens.insert(token.clone(), target);
@@ -256,6 +312,11 @@ impl Team {
                     )
                     .await?;
                     result["task_attempts"] = serde_json::to_value(attempts.list().await?)?;
+                    result["hand_host"] = self
+                        .hand_hosts
+                        .get(principal)
+                        .map(|host| host.snapshot())
+                        .unwrap_or(Value::Null);
                     result["hand"] = self
                         .hands
                         .get(principal)

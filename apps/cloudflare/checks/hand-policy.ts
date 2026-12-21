@@ -95,6 +95,34 @@ run({ op: 'close', connection })
 run({ op: 'check', connection }, false)
 run({ op: 'redeem', token: grant.token }, false)
 run({ op: 'revoke' })
+const identity = { scope: binding.context.scope, session: binding.session }
+const policy = { provider: 'codex', workbench, max_lease_ms: 3600000 }
+const control = (command: unknown, change = {}, ok = true) => run({ op: 'control', identity, policy, command, ...change }, ok)
+run({ op: 'control_authorization', identity })
+for (const changed of [{ ...identity, session: 'foreign' }, { ...identity, scope: { ...identity.scope, principal: 'foreign' } }, { ...identity, scope: { ...identity.scope, project: 'foreign' } }, { ...identity, scope: { ...identity.scope, organization: 'foreign' } }]) {
+  run({ op: 'control_authorization', identity: changed }, false)
+  control({ op: 'inspect' }, { identity: changed }, false)
+}
+const initial = control({ op: 'inspect' })
+Assert.equal(initial.grant, null)
+Assert.equal(initial.view.available, true)
+control({ op: 'issue', review: 'stale', expires_at_ms: Date.now() + 600000 }, {}, false)
+control({ op: 'issue', review: initial.view.review, expires_at_ms: Date.now() + 7200000 }, {}, false)
+control({ op: 'issue', review: initial.view.review, expires_at_ms: Date.now() + 600000 }, { policy: { ...policy, max_lease_ms: 600000 } }, false)
+const pi = control({ op: 'inspect' }, { policy: { ...policy, provider: 'pi' } })
+Assert.equal(pi.view.available, false)
+control({ op: 'issue', review: pi.view.review, expires_at_ms: Date.now() + 600000 }, { policy: { ...policy, provider: 'pi' } }, false)
+const issued = control({ op: 'issue', review: initial.view.review, expires_at_ms: Date.now() + 600000 })
+Assert.equal(issued.view.revision, initial.view.revision + 1)
+Assert.ok(!state()!.includes(issued.grant.token))
+control({ op: 'issue', review: initial.view.review, expires_at_ms: Date.now() + 600000 }, {}, false)
+control({ op: 'revoke', review: initial.view.review }, {}, false)
+const inspected = control({ op: 'inspect' })
+Assert.equal(inspected.grant, null)
+Assert.equal(inspected.view.lease.phase, 'issued')
+control({ op: 'revoke', review: inspected.view.review })
+run({ op: 'redeem', token: issued.grant.token }, false)
+control({ op: 'revoke', review: inspected.view.review }, {}, false)
 await Fs.writeFile(Path.join(dir, 'trace.json'), JSON.stringify(trace, null, 2))
 if (process.env.HAND_POLICY_NATIVE) {
   const native = spawnSync(process.env.HAND_POLICY_NATIVE, [Path.join(dir, 'native.sqlite')], { input: JSON.stringify(trace), encoding: 'utf8' })
@@ -103,6 +131,7 @@ if (process.env.HAND_POLICY_NATIVE) {
   const normalize = (command: any, value: any) => {
     value = structuredClone(value)
     if (command.op === 'issue' && value.value) value.value.token = '<generated>'
+    if (command.op === 'control' && value.value?.grant) value.value.grant.token = '<generated>'
     if (command.op === 'redeem' && value.value) value.value.connection = '<generated>'
     return value
   }
