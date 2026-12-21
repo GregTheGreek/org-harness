@@ -58,7 +58,7 @@ The organization object stores bindings and shared knowledge; private session ob
 | P11 | Compaction restores selected procedure, identities and unresolved work. | Nanocode native compaction; local scripted compact/next-turn check | Partial | Hosted automatic compaction, legacy/chunked history and long real tasks |
 | P12 | Attachments, server instructions and task reminders are effective context. | Native SDK supports attachments; app primarily text tools | Partial | File attachment restoration and selected connector guidance after compaction |
 | P13 | Optional advisor calls are explicit, not a mandatory critic. | Native model/tools can compose bounded helpers | Intentional | No hidden universal critic; the application helper interface is tracked separately in B18 |
-| P14 | A reviewed replacement creates a new immutable session, not a rewritten conversation. | Rust `desk/sessions.rs`, `SessionRegistry::prepare/claim_start`, Sessions UI; stale review rejection and same-ID receipt recovery | Checked | Desk foreground chat and hosted picker remain B15; startup claims do not prove model completion |
+| P14 | A reviewed replacement creates a new immutable session, not a rewritten conversation. | Rust `desk/sessions.rs`, `SessionRegistry::prepare/claim_start`, Sessions UI; stale review rejection and same-ID receipt recovery | Checked | Local foreground conversation uses the existing Rust loop; hosted picker remains B15; startup claims do not prove model completion |
 | P15 | Small pre-tool repairs reduce friction without inventing authority. | Installed-tool guidance and typed repair errors | Partial | Connector-specific path/schema/skill repairs and post-repair observations; do not copy arbitrary permissive rewrites |
 
 ## Memory and learning
@@ -180,7 +180,7 @@ Shared organizational policy must not silently disappear when the backend change
 | B12 | Shell startup, tool health and recovery make capabilities usable. | Local host checks and pinned artifacts | Partial | Authorized workbench environment and independent recovery interface |
 | B13 | Credential refresh is account/version-scoped and coalesced. | Nanocode auth/transport primitives | SDK | Organization connector secret ownership, refresh/recovery and redacted diagnostics |
 | B14 | Safe config changes compare reviewed versions and verify health. | No connector installer/config review UI | Open | Versioned reviewable patches and bounded installation repair; not a general planner |
-| B15 | Review UI displays canonical lifecycle and saves current edits. | Local desk review, memory, tasks and reviewed session preparation/rebinding | Partial | Foreground chat still requires stopping the desk and using the operator; streaming, cancel/resume and backend selection in the desk, then hosted authenticated multiplayer UI |
+| B15 | Review UI displays canonical lifecycle and saves current edits. | Local desk review, memory, tasks, reviewed sessions and Rust-native foreground conversation with durable private receipts, polled assistant progress, explicit stop and continuation | Partial | Host config selects one backend/member with explicit budgets; hosted authenticated multiplayer chat, backend picker, transcript pagination and attachments remain open |
 | B16 | Ambient suggestions are optional capture, not the foreground executor. | No ambient OS capture | Open | Explicit consent, bounded observation, grounded proposals and privacy controls |
 | B17 | Migration must inventory assets and distinguish omitted state. | No full reference migration importer | Open | Memory/workflow/preference import with provenance, dry-run and retention policy |
 | B18 | Explicit cheaper-model helpers can isolate bounded judgment or extraction. | Nanocode model/subagent primitives; no application advisor tool | Open | Caller-selected model, input/output budget, scope, structured result/error and receipts; no implicit approval or universal answer-quality guarantee |
@@ -199,10 +199,24 @@ Shared organizational policy must not silently disappear when the backend change
 | N07 | Bundled example preferences and user-authored heartbeat rules are not everyone's defaults. | Transfer mechanisms and provenance, not private values. |
 | N08 | No matched model/harness comparison establishes identical effectiveness. | Count failures and partial results; do not substitute plumbing checks for task quality. |
 
+## Conversation boundaries
+
+`ConversationLog` stores member-private submitted inputs and run receipts in Rust.
+Native nanocode sessions remain the conversation/tool-history authority.
+The host persists admission before dispatch, deduplicates request IDs, and rejects overlap.
+Stop uses native cancellation and flush before shutdown. Restarted work remains uncertain.
+A subsequent message requires explicit interruption acknowledgment, not automatic replay.
+
+The desk polls public assistant text and phase metadata. Reasoning and raw tool payloads
+never enter this projection. Existing memory, approval and current-membership hooks stay
+inside the native loop. Foreground enablement grants no provider-send or shared-memory approval.
+New session IDs come from Rust UUIDv7 generation, matching Codex's native requirement.
+
 ## Verification map
 
 | Contracts | Maintained checks |
 | --- | --- |
+| Local foreground conversation | `desk/conversation/checks.rs`, `backend/checks.rs`: real HTTP with all four native backends, private durable input, progress, deduplication, resume, stop, timeout, revocation and pending-review drafts. `tests/contracts.rs`: restart uncertainty and binding/budget checks; portable native/WASM receipt parity and local browser interaction. |
 | M01–M08, M15–M16, A01–A08 | `crates/org-harness/tests/{memory,memory_recall,organization,actions,desk,evidence}.rs`; local desk/team scripts |
 | P01–P09, T01–T11, C01–C03 | Prompt/workflow/task tests; `apps/local/src/operator*`, `task/checks.rs`, `task_worker/checks.rs`; Cloudflare inference checks |
 | H02–H05 | Portable `tests/support/history.rs`; local native history inference; `apps/cloudflare/checks/inference.ts` |
@@ -261,7 +275,7 @@ on every answer. Historical traces demonstrate particular work, not causal weigh
 
 ## Implementation order
 
-1. Close the foreground portion of B15: start/stream/cancel/resume private native sessions from the desk using the existing Rust operator and reviewed session bindings. Keep preparation, execution and uncertain startup visibly different. Do not invent another inference loop.
+1. Extend B15 beyond the local foreground path: hosted authenticated chat, explicit backend selection and bounded transcript pagination. Local start/progress/stop/continuation now reuse the existing Rust operator; uncertain work never replays.
 2. Close F02/B01–B07 for one bounded source-to-record workflow: discover and actually read the user's runbook, resolve exact account/schema, retrieve all declared pages, compose the existing hand and save an inspectable artifact. Start with credential-free connector fixtures, then separately authorize live acceptance.
 3. Complete A05/A08/A09: current conversation preview, exact human approval, one real provider adapter, uncertainty reconciliation and intended-field readback. Preserve the distinction between authorized ordinary record changes and communications requiring review.
 4. Close T11/C01/C10 on cloud: native event permits, durable paid budgets, wake receipts, production host authentication and interrupted-work recovery. Keep H02–H05 private-history boundaries and all backend hooks required; no silent downgrade.

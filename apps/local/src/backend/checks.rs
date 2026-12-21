@@ -642,3 +642,52 @@ fn every_native_backend_computes_on_the_hand_and_saves_a_private_deliverable() -
         Ok(())
     })
 }
+
+#[test]
+fn desk_foreground_http_supports_every_other_enabled_native_backend() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(Box::pin(async {
+        for kind in ["codex","antigravity","pi"] {
+            let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../output/backend-chat").join(nanocode_platform::uuid_v4().to_string());
+            std::fs::create_dir_all(&root)?;
+            let policy=Policy::local()?;
+            let sql=Arc::new(Sqlite::exclusive(&root.join("desk.sqlite"),Synchronous::Full)?);
+            let memory=MemoryStore::open(sql.clone()).await?.scoped(MemoryAccess::personal(policy.scope.clone()));
+            memory.commit(&MemoryMutation { space:MemorySpace::personal(&policy.scope),id:org_harness::MemoryId::new("style")?,expected:None,request:org_harness::RequestId::new("style")?,at_ms:1,replacement:NoteState::Active { note:Note { title:"current-memory-desk".into(),summary:"current-memory-desk".into(),document:"Memory never authorizes an action.".into(),kind:MemoryKind::Preference,provenance:Provenance::Unknown } } }).await?;
+            sql.close().await?;
+            let model=ModelSelection::new(nanocode::BackendId::new(kind),if kind=="antigravity" {"gemini-4-neon"} else {"gpt-6.2-astra"});
+            let script=Arc::new(Script {kind:kind.into(),round:AtomicU64::new(0),observed:nanocode_sync::Atom::new(Vec::new())});
+            let config=operator::Config {model:model.clone(),credentials:credentials(kind),requests:NonZeroU64::new(2).unwrap(),output_tokens:NonZeroU32::new(1024).unwrap(),request_bytes:policy.request_bytes,timeout_ms:NonZeroU64::new(15_000).unwrap()};
+            let scripts=script.clone();
+            let launch=crate::desk::conversation::Launch { model:config,member:policy.scope.principal().clone(),turns:NonZeroU64::new(2).unwrap(),client:Arc::new(move || client(kind,&model,scripts.clone())) };
+            let dir=root.clone();
+            let server=crate::run::AbortOnDrop(nanocode_executor::spawn(async move { crate::desk::serve_chat_for_check(&dir,policy,None,None,Some(launch)).await }));
+            let access=nanocode_platform::timeout(Duration::from_secs(15),async { loop {if let Ok(url)=nanocode_executor::fs::read_to_string(root.join("desk-url.txt")).await {break url;}nanocode_executor::yield_now().await;} }).await?;
+            let (url,token)=access.trim().split_once("/#token=").unwrap();
+            let api=|op:Value| async move {
+                let response=nanocode_http::Client::new().post(format!("{url}/api")).header("authorization",format!("Bearer {token}")).header("origin",url).json(&op).send().await?;
+                let status=response.status(); let value:Value=response.json().await?;assert_eq!(status,StatusCode::OK,"{value}");Ok::<_,Box<dyn std::error::Error+Send+Sync>>(value)
+            };
+            let reviewed=api(json!({"op":"session_new","role":"executive"})).await?;
+            let session=reviewed["session"].as_str().unwrap();
+            api(json!({"op":"session_create","session":session,"role":"executive","digest":reviewed["digest"]})).await?;
+            for turn in 0..2 {
+                api(json!({"op":"conversation_send","session":session,"request":format!("r{turn}"),"prompt":"Inspect authorized context; do not send anything", "after":if turn==0 {None} else {Some("r0")}})).await?;
+                nanocode_platform::timeout(Duration::from_secs(15),async {
+                    loop {
+                        let page=api(json!({"op":"conversation","session":session})).await?;
+                        if page["conversation"]["turns"][turn]["state"]["status"]=="completed" && page["host"]["active"].is_null() {
+                            assert_eq!(page["conversation"]["turns"][turn]["state"]["answer"],"Inspected authorized context. No external actions."); break;
+                        }
+                        assert_ne!(page["conversation"]["turns"][turn]["state"]["status"],"interrupted","{page}");
+                        nanocode_executor::sleep(Duration::from_millis(10)).await;
+                    }
+                    Ok::<_,Box<dyn std::error::Error+Send+Sync>>(())
+                }).await??;
+            }
+            assert_eq!(script.round.load(Ordering::SeqCst),4);
+            assert!(api(json!({"op":"snapshot"})).await?["actions"].as_array().unwrap().is_empty());
+            drop(server);
+        }
+        Ok(())
+    }))
+}

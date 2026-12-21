@@ -15,7 +15,7 @@ log = None
 url = None
 token = None
 binary = root/'target/debug/org-harness-local'
-env = {k:v for k,v in os.environ.items() if k not in ['ANTHROPIC_API_KEY','OPERATOR_AUTHORIZE','AUTOREVIEW_AUTHORIZE','TASK_WORKER_AUTHORIZE']}
+env = {k:v for k,v in os.environ.items() if not k.startswith('DESK_CHAT_') and k not in ['ANTHROPIC_API_KEY','OPERATOR_AUTHORIZE','AUTOREVIEW_AUTHORIZE','TASK_WORKER_AUTHORIZE']}
 
 
 def start():

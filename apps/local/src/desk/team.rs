@@ -140,6 +140,23 @@ impl Team {
         org.access(principal)?;
         let owner = principal == &org.owner;
         match op {
+            Operation::Conversation { .. }
+            | Operation::ConversationSend { .. }
+            | Operation::ConversationStop { .. } => {
+                Err("Conversation operations require the foreground host".into())
+            }
+            Operation::SessionNew { role, previous } => {
+                super::sessions::review(
+                    self.sql.clone(),
+                    &self.policy,
+                    principal,
+                    SessionId::new(nanocode_platform::uuid_v7().to_string())?,
+                    role,
+                    previous,
+                    None,
+                )
+                .await
+            }
             Operation::Sessions {} => {
                 super::sessions::list(self.sql.clone(), &self.policy, principal).await
             }

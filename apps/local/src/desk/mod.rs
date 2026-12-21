@@ -1,11 +1,14 @@
 mod backend;
 #[cfg(test)]
 mod checks;
+pub(crate) mod conversation;
 mod hand_host;
 mod hands;
 mod server;
 #[cfg(test)]
 pub(crate) use server::run as serve_for_check;
+#[cfg(test)]
+pub(crate) use server::run_with_chat as serve_chat_for_check;
 mod sessions;
 mod team;
 
@@ -79,6 +82,20 @@ pub fn run(
     review: Option<crate::review::Config>,
     tasks: Option<crate::task_worker::Launch>,
 ) -> Result<()> {
+    let chat = match std::env::var("DESK_CHAT_AUTHORIZE") {
+        Ok(_) => Some(conversation::Launch::from_env()?),
+        Err(std::env::VarError::NotPresent) => None,
+        Err(error) => return Err(error.into()),
+    };
+    run_with_chat(root, review, tasks, chat)
+}
+
+pub(crate) fn run_with_chat(
+    root: &Path,
+    review: Option<crate::review::Config>,
+    tasks: Option<crate::task_worker::Launch>,
+    chat: Option<conversation::Launch>,
+) -> Result<()> {
     let config = root.join("desk-config.json");
     if root.exists() && !config.exists() {
         for entry in std::fs::read_dir(root)? {
@@ -119,7 +136,7 @@ pub fn run(
     nanocode_executor::Builder::new_current_thread()
         .enable_all()
         .build()?
-        .block_on(server::run(root, policy, review, tasks))
+        .block_on(server::run_with_chat(root, policy, review, tasks, chat))
 }
 
 pub(crate) fn now() -> Result<i64> {

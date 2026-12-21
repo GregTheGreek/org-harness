@@ -60,9 +60,9 @@ pub async fn review(
     expected: Option<String>,
 ) -> Result<Value> {
     let parsed = nanocode_platform::Uuid::parse_str(session.as_str())
-        .map_err(|_| "New sessions require a canonical UUID supported by every backend")?;
+        .map_err(|_| "New sessions require a canonical UUID")?;
     if parsed.to_string() != session.as_str() {
-        return Err("New sessions require a canonical UUID supported by every backend".into());
+        return Err("New sessions require a canonical UUID".into());
     }
     let (scope, records, revision) = profile(sql.clone(), policy, principal).await?;
     let registry = SessionRegistry::open(sql.clone()).await?;

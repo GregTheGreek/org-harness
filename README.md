@@ -103,7 +103,7 @@ task and session through nanocode's durable inbox.
 `scripts/desk-tasks` keeps the desk open while an explicitly authorized, bounded
 worker executes queued tasks, resumes answers and runs due follow-ups through the
 same native inbox/session. `scripts/desk-auto-tasks` also enables separately
-authorized periodic memory review. Ordinary `scripts/desk` makes no model calls.
+authorized periodic memory review. Ordinary `scripts/desk` makes no model calls unless foreground chat is separately authorized.
 The separate `scripts/task-run` command remains available for one foreground turn.
 
 See [Attached tasks](docs/TASKS.md) for commands, privacy and recovery boundaries.
@@ -127,12 +127,47 @@ Legacy sessions without a complete preference snapshot are labeled explicitly.
 Older builds cannot read the new profile-bearing bindings; retain a workspace
 backup before upgrading if you need to return to an older application version.
 
-Creation makes no model call. **Launch instructions** shows the session ID and
-operator command: stop the desk and use the same workspace, member and role with
-an explicitly enabled backend. First launch is claimed once. After an uncertain
-startup, missing native state is an error, not permission to replay. Resume requires
-the original backend/model. Foreground chat in the running desk and a hosted
-session picker are not yet implemented; background task execution is separate.
+Creation makes no model call. **Open conversation** starts or continues the session
+inside the running desk through the existing Rust operator. New desk sessions use
+host-issued UUIDv7 identifiers, including when the selected backend is Codex.
+First launch is claimed once. Missing native state never authorizes replay.
+Resume requires the original backend/model; mismatches fail before admission.
+The standalone CLI remains available after stopping the desk.
+
+## Desk conversations
+
+Configure the existing `OPERATOR_*` backend, authorization and per-turn limits
+as described below. Then explicitly enable foreground access for one member:
+
+```sh
+export DESK_CHAT_AUTHORIZE=workspace-data-to-openai # Codex/Pi; anthropic for Claude, google for Antigravity
+export DESK_CHAT_MEMBER=owner
+export DESK_CHAT_MAX_TURNS_PER_PROCESS=20
+scripts/desk-chat output/desk
+```
+
+The value `20` is an example caller budget, not a built-in allowance.
+With these variables set, `scripts/desk`, `scripts/desk-tasks`, and the automatic
+review desks can also enable chat. Task execution and memory review still need
+their own authorization. Credentials stay in the host, never in the browser.
+
+Open **Sessions**, review a new session, then **Open conversation**. The desk
+shows assistant text, tool/compaction status, completion receipts and a stop button.
+Progress uses authenticated polling, not a separate browser inference loop.
+Each input and request ID are persisted privately before dispatch. Retrying that
+ID cannot execute another turn. Concurrent foreground submissions are rejected.
+
+A stopped, failed or interrupted turn never retries automatically. Review existing
+work and explicitly acknowledge the interruption before sending a new message.
+Stopping cannot undo tool effects. A host restart preserves receipts and marks
+unfinished work uncertain when opened. Missing native state requires a new session.
+
+Desk receipts include only messages submitted here and their public assistant text.
+Native history still owns the full conversation and tool record, including CLI turns.
+Chat does not capture prompts for learning review, publish transcripts, approve drafts,
+or attach hands. Explicitly enabled history review remains a separate workflow.
+The configured workspace byte budget bounds each conversation receipt log; overflow
+fails explicitly. Pagination, file attachments and the hosted chat UI remain open.
 
 ## Opt-in foreground operator
 

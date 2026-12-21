@@ -45,6 +45,24 @@ pub struct SharedReview {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    Conversation {
+        session: SessionId,
+    },
+    ConversationSend {
+        session: SessionId,
+        request: RequestId,
+        prompt: String,
+        after: Option<RequestId>,
+        acknowledge: Option<RequestId>,
+    },
+    ConversationStop {
+        session: SessionId,
+        request: RequestId,
+    },
+    SessionNew {
+        role: crate::operator::Role,
+        previous: Option<SessionId>,
+    },
     Sessions {},
     SessionReview {
         session: SessionId,
@@ -272,7 +290,11 @@ impl Backend {
                         .await?,
                 )?)
             }
-            Operation::Sessions {}
+            Operation::Conversation { .. }
+            | Operation::ConversationSend { .. }
+            | Operation::ConversationStop { .. }
+            | Operation::Sessions {}
+            | Operation::SessionNew { .. }
             | Operation::SessionReview { .. }
             | Operation::SessionCreate { .. }
             | Operation::HandHostConnect { .. }

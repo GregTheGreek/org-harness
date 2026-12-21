@@ -350,7 +350,25 @@ async fn turn_open(
     .await
 }
 
+pub(crate) trait ConversationOutput: Send + Sync {
+    fn event<'a>(
+        &'a self,
+        event: &'a nanocode::agent::events::AgentEvent,
+    ) -> nanocode_tool_host::embedded::HostFuture<'a, Result<()>>;
+    fn answer(&self, answer: String) -> Result<()>;
+}
+
 pub(crate) enum Execution {
+    Conversation {
+        session: Option<SessionId>,
+        role: Role,
+        prompt: String,
+        request: String,
+        output: Arc<dyn ConversationOutput>,
+        authorization: Arc<dyn org_harness::TurnAuthorization>,
+        cancel: Option<nanocode_sync::oneshot::Receiver<()>>,
+        timeout: Duration,
+    },
     Foreground {
         session: Option<SessionId>,
         role: Role,
@@ -372,7 +390,7 @@ pub(crate) fn execute_open(
     root: &Path,
     policy: Policy,
     member: PrincipalId,
-    input: Execution,
+    mut input: Execution,
     client: impl Into<crate::backend::Client>,
     model: impl Into<nanocode::ModelSelection>,
     output_tokens: NonZeroU32,
@@ -382,7 +400,9 @@ pub(crate) fn execute_open(
     let client = client.into();
     let model = model.into();
     Box::pin(async move {
-        let deadline = if let Execution::AutomaticTask { timeout, .. } = &input {
+        let deadline = if let Execution::AutomaticTask { timeout, .. }
+        | Execution::Conversation { timeout, .. } = &input
+        {
             Some(
                 std::time::Instant::now()
                     .checked_add(*timeout)
@@ -418,7 +438,8 @@ pub(crate) fn execute_open(
                 .authorize(binding)?;
                 (binding.as_ref().clone(), false)
             }
-            Execution::Foreground { session, role, .. } => {
+            Execution::Foreground { session, role, .. }
+            | Execution::Conversation { session, role, .. } => {
                 let fresh = session.is_none();
                 let session = session
                     .clone()
@@ -472,7 +493,9 @@ pub(crate) fn execute_open(
         );
         let desk = brain.desk().clone();
         let mut prompt_context = org_harness::prompt::HarnessPolicy::from_brain(brain.clone())?;
-        if let Execution::AutomaticTask { authorization, .. } = &input {
+        if let Execution::AutomaticTask { authorization, .. }
+        | Execution::Conversation { authorization, .. } = &input
+        {
             authorization.check(&binding).await?;
             prompt_context = prompt_context.authorization(authorization.clone());
         }
@@ -539,7 +562,9 @@ pub(crate) fn execute_open(
             brain.clone(),
             policy.workbench_limits()?,
         )?;
-        if let Execution::AutomaticTask { authorization, .. } = &input {
+        if let Execution::AutomaticTask { authorization, .. }
+        | Execution::Conversation { authorization, .. } = &input
+        {
             workbench = workbench.authorization(authorization.clone());
         }
         let hand = hand::connect_tools(root, socket, vec![workbench.into_tool()?]).await?;
@@ -555,15 +580,22 @@ pub(crate) fn execute_open(
             )
             .await?;
         let session = binding.session().clone();
+        let cancel = if let Execution::Conversation { cancel, .. } = &mut input {
+            cancel.take()
+        } else {
+            None
+        };
+        let active_agent = nanocode_sync::Atom::new(None::<nanocode::Agent>);
         let work = Box::pin(async {
             if prepared {
                 registry.claim_start(&binding).await?;
             }
-            let (agent, mut events) = if fresh {
+            let (agent, events) = if fresh {
                 runtime.spawn().session_id(session.as_str()).build().await?
             } else {
                 runtime.open_session(session.as_str()).await?
             };
+            active_agent.set(Some(agent.clone()));
             if fresh {
                 registry.register(&binding).await?;
             }
@@ -581,16 +613,27 @@ pub(crate) fn execute_open(
                 )
                 .await;
             }
-            let Execution::Foreground {
-                prompt,
-                record_user_turns,
-                ..
-            } = &input
-            else {
-                return Err("task admission was not prepared".into());
+            let (prompt, record_user_turns, request, output) = match &input {
+                Execution::Foreground {
+                    prompt,
+                    record_user_turns,
+                    ..
+                } => (
+                    prompt,
+                    *record_user_turns,
+                    nanocode_platform::uuid_v4().to_string(),
+                    None,
+                ),
+                Execution::Conversation {
+                    prompt,
+                    request,
+                    output,
+                    ..
+                } => (prompt, false, request.clone(), Some(output)),
+                _ => return Err("task admission was not prepared".into()),
             };
-            let request = nanocode_platform::uuid_v4().to_string();
-            if *record_user_turns {
+            agent.leave_interrupted_turns_to_host();
+            if record_user_turns {
                 let mut state = desk.load().await?;
                 if state.learning_enabled {
                     state.apply(
@@ -609,15 +652,17 @@ pub(crate) fn execute_open(
                     )?;
                 }
             }
-            let mut pending = std::pin::pin!(
-                agent
-                    .prompt(PromptRequest::new(prompt.as_str()).request_id(&request))
-                    .await?
-                    .result()
-            );
+            let turn = agent
+                .prompt(PromptRequest::new(prompt.as_str()).request_id(&request))
+                .await?;
+            let mut turn_events = turn.events;
+            let mut pending = turn.result;
             let answer = loop {
                 nanocode_sync::select! {
-                    Some(event) = events.recv() => {
+                    Some(event) = turn_events.recv() => {
+                        if let Some(output) = output {
+                            output.event(&event).await?;
+                        }
                         if matches!(event.kind, AgentEventKind::ToolCall) {
                             writeln!(std::io::stderr(), "Working with authorized tools…")?;
                         }
@@ -626,9 +671,19 @@ pub(crate) fn execute_open(
                 }
             };
             agent.flush().await?;
-            writeln!(std::io::stdout(), "{}", answer.final_message())?;
+            if let Some(output) = output {
+                output.answer(answer.final_message().to_owned())?;
+            } else {
+                writeln!(std::io::stdout(), "{}", answer.final_message())?;
+            }
             Ok(())
         });
+        let work = async {
+            nanocode_sync::select! {
+                result = work => result,
+                _ = async { match cancel { Some(cancel) => { let _ = cancel.await; }, None => std::future::pending::<()>().await } } => Err("conversation stop requested; inspect native history before continuing".into()),
+            }
+        };
         let result: Result<()> = if let Some(deadline) = deadline {
             match nanocode_platform::timeout(
                 deadline.saturating_duration_since(std::time::Instant::now()),
@@ -642,6 +697,17 @@ pub(crate) fn execute_open(
         } else {
             work.await
         };
+        if result.is_err()
+            && let Execution::Conversation { request, .. } = &input
+            && let Some(agent) = active_agent.read(Clone::clone)
+        {
+            if let Err(error) = agent.cancel_request(request).await {
+                eprintln!("native conversation cancellation did not confirm: {error}");
+            }
+            if let Err(error) = agent.flush().await {
+                eprintln!("native conversation flush did not confirm: {error}");
+            }
+        }
         let shutdown = runtime.shutdown().await;
         drop(hand_task);
         drop(runtime);

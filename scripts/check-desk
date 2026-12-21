@@ -25,7 +25,7 @@ def start():
     if marker.exists():
         marker.unlink()
     log = (output / (state.name + '-server.log')).open('a')
-    process = subprocess.Popen([str(root/'target/debug/org-harness-local'), 'desk', str(state)], stdout=log, stderr=log, env={k:v for k,v in os.environ.items() if k not in ['ANTHROPIC_API_KEY','LIVE_AUTHORIZE']})
+    process = subprocess.Popen([str(root/'target/debug/org-harness-local'), 'desk', str(state)], stdout=log, stderr=log, env={k:v for k,v in os.environ.items() if not k.startswith('DESK_CHAT_') and k not in ['ANTHROPIC_API_KEY','LIVE_AUTHORIZE']})
     deadline = time.monotonic() + 30
     while not marker.exists():
         if process.poll() is not None or time.monotonic() >= deadline:
@@ -133,6 +133,13 @@ try:
     entries=request({'op':'sessions'})['entries']
     assert [e['preference_drift'] for e in entries]==[True,False]
     assert all(e['start']=='prepared' for e in entries)
+    newest=request({'op':'session_new','role':'executive'})
+    import uuid
+    assert uuid.UUID(newest['session']).version == 7
+    assert request({'op':'conversation','session':sid})['conversation']['turns'] == []
+    request({'op':'conversation_send','session':sid,'request':'disabled','prompt':'Must not call a model'},status=409)
+    assert request({'op':'conversation','session':sid})['conversation']['turns'] == []
+
     assert snapshot()['actions'][0]['state']['status']=='pending_review'
     change({'op':'settings','learning_enabled':False,'attention_enabled':False})
     stop()

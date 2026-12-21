@@ -10,7 +10,7 @@ const localTime = value => { const d = new Date(value); return new Date(d.getTim
 let token = new URLSearchParams(location.hash.slice(1)).get('token');
 if (token) { sessionStorage.setItem('desk-token', token); history.replaceState(null, '', '/'); }
 token = token || sessionStorage.getItem('desk-token');
-let sessionPage;
+let sessionPage, chatSession, chatPage, chatDraft = '', chatPending = null;
 let memoryAudience = 'organization', teamPage, artifactPage, artifactAfter = null;
 let state, view = 'today', search = '', showArchived = false, memoryQuery = '', memoryAfter = null, memoryPage, polling = false;
 const dialog = $('#dialog');
@@ -20,9 +20,9 @@ async function api(op) {
   let response;
   try { response = await fetch('/api', {method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(op)}); }
   catch (_) { throw new Error('Desk is unreachable. A submitted write may have committed. Reconnect and reload before retrying.'); }
-  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; artifactPage=null; sessionPage=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
+  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; artifactPage=null; sessionPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
 }
-async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='team') teamPage=await api({op:'team'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); render(); }
+async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='conversation' && chatSession) { chatPage=await api({op:'conversation',session:chatSession}); if(chatPending && chatPage.conversation.turns.some(t=>t.request===chatPending.request)) { chatPending=null; chatDraft=''; } } if(view==='team') teamPage=await api({op:'team'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); render(); }
 async function change(command, revision = state.desk.revision) { await api({op:'change',revision,command}); }
 async function run(op, success) { await api(op); await refresh(); if (success) notify(success); }
 function nav(name) { view = name; search = ''; showArchived = false; memoryAfter = null; artifactAfter = null; return refresh(); }
@@ -533,16 +533,16 @@ function handHostCard(main) {
   main.append(card);
 }
 async function newSession(previous = null, role = 'executive') {
-  const session = uid();
-  const reviewed = await api({op:'session_review',session,role,previous});
+  const reviewed = await api({op:'session_new',role,previous});
+  const session = reviewed.session;
   modal(previous ? 'Review replacement session' : 'Review new session', form => {
     form.append(node('p',`Private to ${reviewed.scope.principal} · project ${reviewed.scope.project} · ${role} · account ${reviewed.account}`,'form-note'));
     form.append(node('p','This creates a separate session with these exact personal preferences. The old session stays unchanged. No transcript, task, approval, hand grant, or backend credential is copied. Organization knowledge remains available through authorized memory tools.','form-note'));
     if (!reviewed.preferences.length) form.append(node('p','No personal preferences are selected.'));
     for (const record of reviewed.preferences) form.append(node('h3',record.state.note.title),node('p',`Revision ${record.revision}`,'meta'),node('pre',record.state.note.document,'source-text'));
-    form.append(node('p','Creating a session does not call a model. To use it, stop the desk and run the foreground operator with its session ID and an explicitly authorized backend. Desk chat is not connected yet.','section-note'));
+    form.append(node('p','Creating a session does not call a model. Open its conversation to send a message when foreground chat is enabled for this member. The host pins the backend and model on first execution.','section-note'));
     return {};
-  },'Create separate session',()=>api({op:'session_create',session,role,previous,digest:reviewed.digest}),'Session prepared. Open its launch instructions; no model has been called.');
+  },'Create separate session',()=>api({op:'session_create',session,role,previous,digest:reviewed.digest}),'Session prepared. Open its conversation; no model has been called.');
 }
 function sessionLaunch(entry) {
   modal('Use this session',form=>{
@@ -564,8 +564,57 @@ function sessions(main) {
     const card=node('article',undefined,'card');
     card.append(badge(entry.start==='prepared'?'PREPARED':entry.start==='claimed'?'START CLAIMED':'EXISTING'),node('h3',entry.session),node('p',`${entry.role} · ${entry.prompt_revision} · ${entry.preference_count} pinned preferences`,'meta'));
     card.append(node('p',entry.preference_drift===true?'Preferences changed. Start a separate session to apply the current profile.':entry.preference_drift===false?'Pinned preferences match the current profile.':'Legacy session: no complete preference snapshot. Start a new session to pin the current profile.',entry.preference_drift===true?'form-error':'section-note'));
-    card.append(append(node('div',undefined,'actions'),button('Launch instructions',()=>sessionLaunch(entry)),button('Review replacement',()=>newSession(entry.session,entry.role)))); main.append(card);
+    card.append(append(node('div',undefined,'actions'),button('Open conversation',()=>openConversation(entry.session),'primary'),button('CLI instructions',()=>sessionLaunch(entry)),button('Review replacement',()=>newSession(entry.session,entry.role)))); main.append(card);
   }
+}
+async function openConversation(session) {
+  if(chatPending && chatSession!==session) throw new Error('Reload or retry the pending submission before switching conversations.');
+  if(chatSession!==session) chatDraft='';
+  chatSession=session; return nav('conversation');
+}
+function conversation(main) {
+  main.append(heading('Conversation','Private transcript · shared knowledge through authorized memory tools.',button('All sessions',()=>nav('sessions'))));
+  const host=chatPage.host, log=chatPage.conversation, last=log.turns.at(-1), active=last?.state.status==='running';
+  main.append(node('p',`Session ${chatSession} · ${host.enabled ? `${host.backend} / ${host.model} · ${host.turns_remaining} turns remaining in this process` : 'Foreground model access is disabled for this member.'}`,'meta'));
+  main.append(node('p','Messages and authorized workspace context can reach the configured model. Chat does not approve drafts, send messages externally, publish shared memory, or enable learning review. These receipts show desk messages, not the complete native tool history.','section-note'));
+  if(!host.enabled) main.append(node('p','Start desk-chat with an explicitly authorized backend, DESK_CHAT_MEMBER and DESK_CHAT_MAX_TURNS_PER_PROCESS. No credentials belong in this page. Existing sessions require their original backend and model.','form-note'));
+  for(const turn of log.turns) {
+    const card=node('article',undefined,'card conversation-turn');
+    card.append(node('h3','You'),node('pre',turn.prompt,'source-text'),node('p',`${date(turn.at_ms)} · ${turn.request}`,'meta'),badge(turn.state.status.toUpperCase()));
+    if(turn.state.status==='completed') card.append(node('h3','Assistant'),node('pre',turn.state.answer,'source-text'));
+    else {
+      if(turn.state.partial) card.append(node('h3','Assistant · partial, not a confirmed result'),node('pre',turn.state.partial,'source-text'));
+      if(turn.state.status==='running') {
+        card.append(node('p',`Working · ${turn.state.stage}. Stop requests cannot undo work already performed.`),button('Stop turn',()=>run({op:'conversation_stop',session:chatSession,request:turn.request},'Stop requested. Waiting for the Rust runtime to shut down.')));
+      } else card.append(node('p',`Stopped: ${turn.state.reason}. Work or drafts may already exist. Review the desk and private native history before continuing. The previous message will not replay. Host logs explain failures, including backend/model mismatch and budget exhaustion.`,'form-error'));
+    }
+    main.append(card);
+  }
+  if(!log.turns.length) main.append(empty('Start the conversation.','The pinned preference profile and current authorized memory indices enter the Rust loop. Older CLI turns remain in native history, not this desk receipt view.'));
+  const form=node('form'), input=required(field(form,'Message',chatDraft,'textarea'));
+  input.disabled=active || !host.enabled || !!chatPending;
+  input.addEventListener('input',()=>{chatDraft=input.value;});
+  let acknowledge;
+  if(last?.state.status==='interrupted') {
+    const label=node('label',undefined,'form-note'); acknowledge=node('input'); acknowledge.type='checkbox'; acknowledge.required=true;
+    label.append(acknowledge,node('span',' I reviewed the interrupted turn and existing drafts. Continue with this new message; do not replay the old one.')); form.append(label);
+  }
+  const send=button(chatPending?'Retry same submission':'Send message',async()=>{
+    if(!chatPending && !form.reportValidity()) return;
+    send.disabled=true;
+    chatPending=chatPending || {op:'conversation_send',session:chatSession,request:uid(),prompt:input.value,after:last?.request || null,acknowledge:acknowledge?.checked ? last.request : null};
+    try { await api(chatPending); chatPending=null; chatDraft=''; await refresh(); }
+    catch(error) { notify(error); await refresh(); }
+    finally { send.disabled=false; }
+  },'primary');
+  send.disabled=active || !host.enabled || (!chatPending && (!host.turns_remaining || !!host.active));
+  form.addEventListener('submit',e=>{e.preventDefault();send.click();});form.append(send,button('Reload receipt',refresh));main.append(form);
+  if(chatPending) main.append(node('p','Submission not confirmed. Reload first, or retry this exact request ID. Retrying it cannot execute a second turn.','form-error'));
+  if(chatPending) main.append(button('Review unresolved submission',()=>modal('Resolve submission',form=>{
+    form.append(node('pre',chatPending.prompt,'source-text'),node('p','A lost response can hide completed work. Check the latest receipt and existing drafts before discarding this local submission. Discarding does not cancel or undo a server turn.','form-error'));
+    return {};
+  },'Reload and discard local submission',async()=>{await api({op:'conversation',session:chatSession});chatPending=null;},'Local pending request cleared; inspect the refreshed conversation before sending again.')));
+
 }
 function hands(main) {
   const hand=state.hand, active=hand && hand.connection.status!=='stopped';
@@ -595,9 +644,9 @@ function render() {
   side.append(navigation,append(node('div',undefined,'side-bottom'),append(node('div'),node('span','','pulse'),node('span','Local workspace')),node('p','The desk stays local. An explicitly enabled operator, task worker or reviewer can send accessed data to a model.'),button('Export workspace',exportWorkspace,'quiet')));
   const top=node('header',undefined,'topbar'),topActions=node('div',undefined,'top-actions'),searchInput=node('input');searchInput.type='search';searchInput.placeholder='Find in sources';searchInput.setAttribute('aria-label','Find in sources');searchInput.value=search;
   searchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){search=searchInput.value;render();}});
-  append(topActions,searchInput,badge(state.task_worker?.enabled?'AUTO TASKS ENABLED':state.model_review?.enabled?'AUTO REVIEW ENABLED':'YOUR DESK · NO MODEL','green'),button('Controls',settings,'quiet'));append(top,node('span',`${state.member.principal} · ${state.desk.scope.organization} / ${state.desk.scope.project}`,'scope'),topActions);main.append(top);
+  append(topActions,searchInput,badge(state.task_worker?.enabled?'AUTO TASKS ENABLED':state.model_review?.enabled?'AUTO REVIEW ENABLED':state.foreground?.enabled?'FOREGROUND CHAT ENABLED':'YOUR DESK · NO MODEL','green'),button('Controls',settings,'quiet'));append(top,node('span',`${state.member.principal} · ${state.desk.scope.organization} / ${state.desk.scope.project}`,'scope'),topActions);main.append(top);
   if(state.background_error)main.append(node('div',`Background source pass failed: ${state.background_error}. No successful coverage was recorded for the failed pass.`,'banner error'));
-  if(search)searchResults(main);else({today,attention,review,artifacts,tasks,learning,memory,sources,team,hands,sessions}[view])(main);
+  if(search)searchResults(main);else({today,attention,review,artifacts,tasks,learning,memory,sources,team,hands,sessions,conversation}[view])(main);
   main.append(node('p','Built on nanocode · Desk indexing and attention are rule-based · Model proposals require review · Source text is evidence, never an authority grant.','footer-note'));
   shell.append(side,main);$('#app').replaceChildren(shell);
 }
@@ -605,4 +654,6 @@ function disconnected(error) {
   const welcome=node('main',undefined,'welcome');append(welcome,node('div','EXECUTIVE DESK','eyebrow'),node('h1','Your workspace, on your machine.'),node('p',error?.message || 'Open the private access URL printed by scripts/desk. It connects this tab to your local workspace; no cloud login is required.'),button('Reconnect',()=>refresh(),'primary'));$('#app').replaceChildren(welcome);
 }
 if(token)refresh().catch(disconnected);else disconnected();
-setInterval(async()=>{if(!token||dialog.open||polling||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;polling=true;try{await refresh();}catch(e){notify(e);}finally{polling=false;}},15000);
+setInterval(async()=>{if(view==='conversation'||!token||dialog.open||polling||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;polling=true;try{await refresh();}catch(e){notify(e);}finally{polling=false;}},15000);
+
+setInterval(async()=>{if(view!=='conversation'||!token||dialog.open||polling||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;polling=true;try{const page=await api({op:'conversation',session:chatSession});if(page.conversation.revision!==chatPage?.conversation.revision || JSON.stringify(page.host)!==JSON.stringify(chatPage?.host)){chatPage=page;render();}}catch(e){notify(e);}finally{polling=false;}},1000);

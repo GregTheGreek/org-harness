@@ -24,6 +24,12 @@ if env -u OPERATOR_AUTHORIZE -u ANTHROPIC_API_KEY target/debug/org-harness-local
     exit 1
 fi
 test ! -e "$parent/unauthorized-operator"
+if env -u DESK_CHAT_AUTHORIZE -u OPERATOR_AUTHORIZE target/debug/org-harness-local desk-chat "$parent/unauthorized-chat" > "$parent/chat-denied.log" 2>&1; then
+    echo 'unauthorized foreground chat succeeded' >&2
+    exit 1
+fi
+test ! -e "$parent/unauthorized-chat"
+grep -q 'set DESK_CHAT_AUTHORIZE' "$parent/chat-denied.log"
 if env -u HISTORY_IMPORT_AUTHORIZE target/debug/org-harness-local history-import "$parent/unauthorized-history" owner ignored > "$parent/history-denied.log" 2>&1; then
     echo 'unauthorized history invocation succeeded' >&2
     exit 1

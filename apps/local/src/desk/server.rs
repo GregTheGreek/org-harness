@@ -38,22 +38,35 @@ struct Web {
     jobs: mpsc::Sender<Job>,
 }
 
+#[cfg(test)]
 pub(crate) async fn run(
     root: &Path,
     policy: Policy,
     review: Option<crate::review::Config>,
     tasks: Option<crate::task_worker::Launch>,
 ) -> Result<()> {
+    run_with_chat(root, policy, review, tasks, None).await
+}
+
+pub(crate) async fn run_with_chat(
+    root: &Path,
+    policy: Policy,
+    review: Option<crate::review::Config>,
+    tasks: Option<crate::task_worker::Launch>,
+    chat: Option<super::conversation::Launch>,
+) -> Result<()> {
+    let foreground_enabled = chat.is_some();
     let sql = Arc::new(Sqlite::exclusive(
         &root.join("desk.sqlite"),
         Synchronous::Full,
     )?);
     let token = token();
     let mut team = Team::open(sql.clone(), policy.clone(), token.clone()).await?;
+    let mut chat = super::conversation::Chat::open(root, policy.clone(), sql.clone(), chat).await?;
     let listener =
         nanocode_executor::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, policy.port)).await?;
     let host = listener.local_addr()?.to_string();
-    let automatic = review.is_some() || tasks.is_some();
+    let automatic = review.is_some() || tasks.is_some() || foreground_enabled;
     team.automatic_tasks(tasks.as_ref().map(|launch| launch.member().clone()));
     let task_status = if let Some(config) = tasks {
         Some(crate::task_worker::launch(root, policy.clone(), sql.clone(), config).await?)
@@ -80,9 +93,19 @@ pub(crate) async fn run(
                     let snapshot = matches!(op, Operation::Snapshot {});
                     let result = match team.authenticate(&token).await {
                         Ok(principal) => {
-                            let result = team.handle(&principal, op).await;
+                            let result = if matches!(
+                                op,
+                                Operation::Conversation { .. }
+                                    | Operation::ConversationSend { .. }
+                                    | Operation::ConversationStop { .. }
+                            ) {
+                                chat.handle(&principal, op).await
+                            } else {
+                                team.handle(&principal, op).await
+                            };
                             result.map(|mut value| {
                                 if snapshot {
+                                    value["foreground"] = chat.snapshot(&principal);
                                     value["task_worker"] = task_status.as_ref().map(|status| status.snapshot(&principal)).unwrap_or_else(|| json!({"enabled":false}));
                                     value["model_review"] = match review_status.as_ref().filter(|status| status.member() == &principal) {
                                         Some(status) => json!({"enabled":status.remaining()>0,"reviews_remaining":status.remaining(),"start_failed":status.start_failed(),"history_enabled":status.history_enabled() && status.remaining()>0,"history_failed":status.history_failed()}),
@@ -135,7 +158,7 @@ pub(crate) async fn run(
         "Executive desk: {url}\nState: {}\nLocal-only. {} Keep this access URL private. Ctrl-C stops the desk; state survives.",
         root.display(),
         if automatic {
-            "Automatic model work explicitly enabled; see stderr and desk for task/review limits."
+            "Model work explicitly enabled; see desk for foreground/task/review limits."
         } else {
             "No model or provider calls."
         }

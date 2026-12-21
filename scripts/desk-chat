@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+scripts/verify-sdk
+cargo build --locked --offline -p org-harness-local
+exec target/debug/org-harness-local desk-chat "${1:-output/desk}"

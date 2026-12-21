@@ -1,0 +1,434 @@
+use super::*;
+use crate::model;
+use nanocode::claude::transport::{
+    HttpError, HttpFuture, HttpRequest, HttpResponse, HttpTransport,
+};
+use nanocode_http::{
+    Client,
+    types::{HeaderMap, HeaderValue, StatusCode},
+};
+use std::{num::NonZeroU32, sync::atomic::AtomicU64};
+
+struct Script {
+    calls: Arc<AtomicU64>,
+    release: Arc<AtomicBool>,
+}
+impl HttpTransport for Script {
+    fn post(
+        &self,
+        request: HttpRequest,
+    ) -> HttpFuture<'_, std::result::Result<HttpResponse, HttpError>> {
+        Box::pin(async move {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            let wire = request.body;
+            assert!(wire.contains("Executive operation"));
+            assert!(wire.contains("PINNED_PRIVATE_STYLE"));
+            assert!(!wire.contains("FOREIGN_TRANSCRIPT"));
+            if n == 2 {
+                assert!(wire.contains("First desk answer"));
+                assert!(wire.contains("Remember this draft"));
+            }
+            let text = if n == 0 || n == 3 {
+                model::events(
+                    json!({"type":"tool_use","id":format!("chat_{n}"),"name":"exec","input":{}}),
+                    json!({"type":"input_json_delta","partial_json":json!({"code":format!("text(await tools.actions_prepare({{id:'chat-draft-{n}',destination:{{kind:'new_message',recipient:'review@example.test'}},body:'Review before sending'}}));")}).to_string()}),
+                    "tool_use",
+                )
+            } else {
+                model::answer(if n == 1 {
+                    "First desk answer"
+                } else {
+                    "Continued desk answer"
+                })
+            };
+            while n >= 3 && !self.release.load(Ordering::SeqCst) {
+                nanocode_executor::yield_now().await;
+            }
+            let split = text.find("event: message_delta").unwrap_or(text.len());
+            let first = text.as_bytes()[..split].to_vec();
+            let last = text.as_bytes()[split..].to_vec();
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "content-type",
+                HeaderValue::from_static("text/event-stream"),
+            );
+            use nanocode_sync::stream::StreamExt;
+            let release = self.release.clone();
+            Ok(HttpResponse::new(
+                StatusCode::OK,
+                headers,
+                Box::pin(nanocode_sync::stream::once(async move { Ok(first) }).chain(
+                    nanocode_sync::stream::once(async move {
+                        while n == 1 && !release.load(Ordering::SeqCst) {
+                            nanocode_executor::yield_now().await;
+                        }
+                        nanocode_executor::sleep(Duration::from_millis(100)).await;
+                        Ok(last)
+                    }),
+                )),
+            ))
+        })
+    }
+}
+fn launch(policy: &Policy, calls: Arc<AtomicU64>, release: Arc<AtomicBool>) -> Launch {
+    Launch {
+        model: operator::Config {
+            model: nanocode::ClaudeModel::Haiku55.into(),
+            requests: NonZeroU64::new(4).unwrap(),
+            output_tokens: NonZeroU32::new(1024).unwrap(),
+            request_bytes: policy.request_bytes,
+            timeout_ms: NonZeroU64::new(15_000).unwrap(),
+            credentials: crate::backend::Credentials::Claude("synthetic-not-a-key".into()),
+        },
+        member: policy.scope.principal().clone(),
+        turns: NonZeroU64::new(4).unwrap(),
+        client: Arc::new(move || {
+            Ok(nanocode::ClaudeClient::messages_api(
+                "https://api.anthropic.com/v1",
+                "synthetic-not-a-key",
+                Duration::from_secs(15),
+                Duration::from_secs(15),
+            )?
+            .with_transport(Script {
+                calls: calls.clone(),
+                release: release.clone(),
+            })
+            .into())
+        }),
+    }
+}
+fn root() -> Result<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../output/chat-check")
+        .join(nanocode_platform::uuid_v4().to_string());
+    std::fs::create_dir_all(&root)?;
+    Ok(root)
+}
+async fn api(url: &str, token: &str, op: Value, expected: StatusCode) -> Result<Value> {
+    let response = Client::new()
+        .post(format!("{url}/api"))
+        .header("authorization", format!("Bearer {token}"))
+        .header("origin", url)
+        .json(&op)
+        .send()
+        .await?;
+    let status = response.status();
+    let value: Value = response.json().await?;
+    assert_eq!(status, expected, "{value}");
+    Ok(value)
+}
+async fn wait(url: &str, token: &str, session: &str, count: usize, status: &str) -> Result<Value> {
+    nanocode_platform::timeout(Duration::from_secs(20), async {
+        loop {
+            let value = api(
+                url,
+                token,
+                json!({"op":"conversation","session":session}),
+                StatusCode::OK,
+            )
+            .await?;
+            if value["conversation"]["turns"].as_array().unwrap().len() == count
+                && value["conversation"]["turns"][count - 1]["state"]["status"] == status
+                && value["host"]["active"].is_null()
+            {
+                return Ok(value);
+            }
+            nanocode_executor::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?
+}
+#[test]
+fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(Box::pin(async {
+        let root=root()?; let policy=Policy::local()?;
+        let calls=Arc::new(AtomicU64::new(0)); let release=Arc::new(AtomicBool::new(false));
+        let config=launch(&policy,calls.clone(),release.clone()); let dir=root.clone();
+        let server=crate::run::AbortOnDrop(nanocode_executor::spawn(async move { super::super::server::run_with_chat(&dir,policy,None,None,Some(config)).await }));
+        let access=nanocode_platform::timeout(Duration::from_secs(15),async { loop { if let Ok(url)=nanocode_executor::fs::read_to_string(root.join("desk-url.txt")).await { break url; } nanocode_executor::yield_now().await; } }).await?;
+        let (url,token)=access.trim().split_once("/#token=").unwrap();
+        api(url,token,json!({"op":"memory_write","id":"style","request":"style","at_ms":1,"title":"Style","summary":"Personal style","document":"PINNED_PRIVATE_STYLE","kind":"preference"}),StatusCode::OK).await?;
+        let session=nanocode_platform::uuid_v4().to_string();
+        let review=api(url,token,json!({"op":"session_review","session":session,"role":"executive"}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"session_create","session":session,"role":"executive","digest":review["digest"]}),StatusCode::OK).await?;
+        let send=json!({"op":"conversation_send","session":session,"request":"first","prompt":"Remember this draft"});
+        api(url,token,send.clone(),StatusCode::OK).await?;
+        api(url,token,send.clone(),StatusCode::OK).await?;
+        nanocode_platform::timeout(Duration::from_secs(15),async {
+            loop {
+                let page=api(url,token,json!({"op":"conversation","session":session}),StatusCode::OK).await?;
+                if page["conversation"]["turns"][0]["state"]["partial"].as_str().is_some_and(|text|text.contains("First desk answer")) { assert_eq!(page["conversation"]["turns"][0]["state"]["status"],"running");break; }
+                nanocode_executor::sleep(Duration::from_millis(10)).await;
+            }
+            Ok::<_,Box<dyn std::error::Error+Send+Sync>>(())
+        }).await??;
+        release.store(true,Ordering::SeqCst);
+        let first=wait(url,token,&session,1,"completed").await?;
+        assert_eq!(first["conversation"]["turns"][0]["state"]["answer"],"First desk answer");
+        let snapshot=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
+        assert_eq!(snapshot["actions"][0]["state"]["status"],"pending_review");
+        assert!(snapshot["desk"]["endorsements"].as_object().unwrap().is_empty());
+        assert!(snapshot["desk"]["sources"].as_object().unwrap().is_empty());
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"first","prompt":"changed"}),StatusCode::CONFLICT).await?;
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"second","prompt":"Continue without sending","after":"first"}),StatusCode::OK).await?;
+        let second=wait(url,token,&session,2,"completed").await?;
+        assert_eq!(second["conversation"]["turns"][1]["state"]["answer"],"Continued desk answer");
+        assert_eq!(calls.load(Ordering::SeqCst),3);
+        release.store(false,Ordering::SeqCst);
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"third","prompt":"Wait for my review","after":"second"}),StatusCode::OK).await?;
+        nanocode_platform::timeout(Duration::from_secs(15),async { while calls.load(Ordering::SeqCst)<4 { nanocode_executor::yield_now().await; } }).await?;
+        api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"overlap","prompt":"Do not overlap","after":"third"}),StatusCode::CONFLICT).await?;
+        api(url,token,json!({"op":"conversation_stop","session":session,"request":"first"}),StatusCode::CONFLICT).await?;
+        api(url,token,json!({"op":"conversation_stop","session":session,"request":"third"}),StatusCode::OK).await?;
+        let stopped=wait(url,token,&session,3,"interrupted").await?;
+        assert_eq!(stopped["conversation"]["turns"][2]["state"]["reason"],"cancelled");
+        release.store(true,Ordering::SeqCst);
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"fourth","prompt":"I reviewed existing work; continue","after":"third"}),StatusCode::CONFLICT).await?;
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"fourth","prompt":"I reviewed existing work; continue","after":"third","acknowledge":"third"}),StatusCode::OK).await?;
+        wait(url,token,&session,4,"completed").await?;
+        assert_eq!(calls.load(Ordering::SeqCst),5,"interrupted message was replayed");
+        api(url,token,send,StatusCode::OK).await?;
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"budget","prompt":"extra","after":"fourth"}),StatusCode::CONFLICT).await?;
+        let end=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
+        assert_eq!(end["actions"].as_array().unwrap().len(),1,"cancelled tool ran");
+        assert_eq!(end["actions"][0]["state"]["status"],"pending_review");
+        let team=api(url,token,json!({"op":"team"}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"team_set","revision":team["revision"],"principal":"colleague","membership":{"status":"active","project":"executive","project_access":"read","organization_access":"read"}}),StatusCode::OK).await?;
+        let team=api(url,token,json!({"op":"team"}),StatusCode::OK).await?;
+        let invited=api(url,token,json!({"op":"team_invite","revision":team["revision"],"principal":"colleague"}),StatusCode::OK).await?;
+        let foreign=invited["token"].as_str().unwrap();
+        api(url,foreign,json!({"op":"conversation","session":session}),StatusCode::CONFLICT).await?;
+        api(url,foreign,json!({"op":"conversation_stop","session":session,"request":"fourth"}),StatusCode::CONFLICT).await?;
+        drop(server); Ok(())
+    }))
+}
+
+#[test]
+fn foreground_revocation_and_timeout_prevent_late_tool_effects() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(Box::pin(async {
+            for revoke in [true, false] {
+                let root = root()?;
+                let policy = Policy::local()?;
+                let sql = Arc::new(Sqlite::exclusive(
+                    &root.join("desk.sqlite"),
+                    nanocode_store_sqlite::Synchronous::Full,
+                )?);
+                let directory = OrganizationStore::open(
+                    sql.clone(),
+                    policy.scope.clone(),
+                    policy.workspace_bytes,
+                )
+                .await?;
+                let member = PrincipalId::new("peer")?;
+                let mut org = directory.load().await?;
+                org.set_member(
+                    policy.scope.principal(),
+                    member.clone(),
+                    Membership::Active {
+                        project: policy.scope.project().clone(),
+                        project_access: memory::Access::Read,
+                        organization_access: memory::Access::Read,
+                    },
+                )?;
+                directory.save(&org).await?;
+                let scope = org.access(&member)?.scope().clone();
+                let session = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
+                let memory = memory::MemoryStore::open(sql.clone())
+                    .await?
+                    .scoped(memory::MemoryAccess::personal(scope.clone()));
+                memory
+                    .commit(&memory::MemoryMutation {
+                        space: memory::MemorySpace::personal(&scope),
+                        id: MemoryId::new("style")?,
+                        expected: None,
+                        request: RequestId::new("style")?,
+                        at_ms: 1,
+                        replacement: memory::NoteState::Active {
+                            note: memory::Note {
+                                title: "Style".into(),
+                                summary: "Personal style".into(),
+                                document: "PINNED_PRIVATE_STYLE".into(),
+                                kind: memory::MemoryKind::Preference,
+                                provenance: memory::Provenance::Unknown,
+                            },
+                        },
+                    })
+                    .await?;
+                let binding = SessionBinding::new(
+                    session.clone(),
+                    ContextSnapshot::new(
+                        scope.clone(),
+                        TaskId::new(session.as_str())?,
+                        AccountId::new("local-imports")?,
+                        Revision::new("desk-v3")?,
+                        vec![],
+                        operator::Role::Executive.policy(operator::PromptVersion::V3),
+                    )?
+                    .with_preference_profile(
+                        preferences::load(&memory, policy.request_bytes).await?,
+                        policy.request_bytes,
+                    )?,
+                );
+                SessionRegistry::open(sql.clone())
+                    .await?
+                    .prepare(&binding)
+                    .await?;
+                let calls = Arc::new(AtomicU64::new(3));
+                let release = Arc::new(AtomicBool::new(false));
+                let mut config = launch(&policy, calls.clone(), release.clone());
+                config.member = member.clone();
+                if !revoke {
+                    config.model.timeout_ms = NonZeroU64::new(1000).unwrap();
+                }
+                let mut chat = Chat::open(&root, policy.clone(), sql.clone(), Some(config)).await?;
+                chat.handle(
+                    &member,
+                    Operation::ConversationSend {
+                        session: session.clone(),
+                        request: RequestId::new("late")?,
+                        prompt: "Prepare only an authorized draft".into(),
+                        after: None,
+                        acknowledge: None,
+                    },
+                )
+                .await?;
+                nanocode_platform::timeout(Duration::from_secs(10), async {
+                    while calls.load(Ordering::SeqCst) < 4 {
+                        nanocode_executor::yield_now().await;
+                    }
+                })
+                .await?;
+                if revoke {
+                    let mut org = directory.load().await?;
+                    org.set_member(
+                        policy.scope.principal(),
+                        member.clone(),
+                        Membership::Revoked,
+                    )?;
+                    directory.save(&org).await?;
+                    release.store(true, Ordering::SeqCst);
+                }
+                nanocode_platform::timeout(Duration::from_secs(10), async {
+                    while !chat
+                        .active
+                        .as_ref()
+                        .unwrap()
+                        .finished
+                        .load(Ordering::SeqCst)
+                    {
+                        nanocode_executor::yield_now().await;
+                    }
+                })
+                .await?;
+                release.store(true, Ordering::SeqCst);
+                let log =
+                    ConversationLog::open(sql.clone(), binding, policy.workspace_bytes).await?;
+                assert!(matches!(
+                    log.load().await?.turns[0].state,
+                    TurnState::Interrupted { .. }
+                ));
+                assert!(
+                    actions::ActionStore::open(sql.clone())
+                        .await?
+                        .scoped(scope)
+                        .list(policy.workspace_bytes)
+                        .await?
+                        .is_empty()
+                );
+                assert_eq!(calls.load(Ordering::SeqCst), 4);
+                if revoke {
+                    assert!(
+                        chat.handle(&member, Operation::Conversation { session })
+                            .await
+                            .is_err()
+                    );
+                }
+                drop(chat);
+                sql.close().await?;
+            }
+            Ok(())
+        }))
+}
+
+#[test]
+fn foreground_unconfirmed_admission_is_uncertain_not_replayed() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let root = root()?;
+            let policy = Policy::local()?;
+            let sql = Arc::new(Sqlite::exclusive(
+                &root.join("desk.sqlite"),
+                nanocode_store_sqlite::Synchronous::Full,
+            )?);
+            let mut team =
+                super::super::team::Team::open(sql.clone(), policy.clone(), "synthetic".into())
+                    .await?;
+            let reviewed = team
+                .handle(
+                    policy.scope.principal(),
+                    Operation::SessionNew {
+                        role: operator::Role::Executive,
+                        previous: None,
+                    },
+                )
+                .await?;
+            let session: SessionId = serde_json::from_value(reviewed["session"].clone())?;
+            team.handle(
+                policy.scope.principal(),
+                Operation::SessionCreate {
+                    session: session.clone(),
+                    role: operator::Role::Executive,
+                    previous: None,
+                    digest: reviewed["digest"].as_str().unwrap().into(),
+                },
+            )
+            .await?;
+            let mut chat = Chat::open(&root, policy.clone(), sql.clone(), None).await?;
+            let binding = SessionRegistry::open(sql.clone())
+                .await?
+                .load(&policy.scope, &session)
+                .await?;
+            let log = ConversationLog::open(sql.clone(), binding, policy.workspace_bytes).await?;
+            log.admit(
+                RequestId::new("lost")?,
+                "Durable input; worker never acknowledged".into(),
+                None,
+                None,
+                &chat.process,
+                1,
+            )
+            .await?;
+            let page = chat
+                .handle(
+                    policy.scope.principal(),
+                    Operation::Conversation {
+                        session: session.clone(),
+                    },
+                )
+                .await?;
+            assert_eq!(
+                page["conversation"]["turns"][0]["state"]["status"],
+                "interrupted"
+            );
+            chat.handle(
+                policy.scope.principal(),
+                Operation::ConversationSend {
+                    session,
+                    request: RequestId::new("lost")?,
+                    prompt: "Durable input; worker never acknowledged".into(),
+                    after: None,
+                    acknowledge: None,
+                },
+            )
+            .await?;
+            assert_eq!(log.load().await?.turns.len(), 1);
+            sql.close().await?;
+            Ok(())
+        })
+}

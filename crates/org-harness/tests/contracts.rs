@@ -285,3 +285,41 @@ fn prepared_start_is_one_use_and_never_restarts_registered_history() -> Result {
         Ok(())
     })
 }
+
+#[test]
+fn conversation_receipts_survive_restart_without_replaying_or_sharing() -> Result {
+    use org_harness::{RequestId, conversation::*};
+    use std::num::NonZeroUsize;
+    let sql = store()?;
+    runtime()?.block_on(async {
+        let binding=binding("v1")?;
+        SessionRegistry::open(sql.clone()).await?.register(&binding).await?;
+        let log=ConversationLog::open(sql.clone(),binding.clone(),NonZeroUsize::new(4096).unwrap()).await?;
+        let first=RequestId::new("first")?;
+        let second=RequestId::new("second")?;
+        let (before,admitted)=log.admit(first.clone(),"Original private input".into(),None,None,"process-one",1).await?;
+        assert!(admitted);
+        assert!(!log.admit(first.clone(),"Original private input".into(),None,None,"process-two",2).await?.1);
+        assert!(matches!(log.admit(first.clone(),"Changed input".into(),None,None,"process-one",1).await,Err(Error::RequestConflict)));
+        assert!(log.admit(second.clone(),"Next".into(),Some(&first),None,"process-one",2).await.is_err());
+        log.progress(&first,Stage::Thinking,"Partial answer").await?;
+        let recovered=log.recover("process-two").await?;
+        assert!(matches!(&recovered.turns[0].state,TurnState::Interrupted{reason:StopReason::HostRestarted,partial} if partial=="Partial answer"));
+        assert_eq!(recovered.turns[0].prompt,before.turns[0].prompt);
+        assert!(log.admit(second.clone(),"Next".into(),Some(&first),None,"process-two",2).await.is_err());
+        assert!(log.admit(second.clone(),"Next".into(),None,Some(&first),"process-two",2).await.is_err());
+        assert!(log.admit(second.clone(),"Next".into(),Some(&first),Some(&first),"process-two",2).await?.1);
+        assert!(log.progress(&first,Stage::Tool,"").await.is_err());
+        assert!(log.progress(&second,Stage::Thinking,&"x".repeat(4096)).await.is_err());
+        log.finish(&second,Ok("Confirmed answer".into())).await?;
+        assert!(log.finish(&second,Ok("Changed answer".into())).await.is_err());
+        assert_eq!(log.recover("process-three").await?.turns.len(),2);
+        let mut foreign=serde_json::to_value(&binding)?;
+        foreign["context"]["scope"]["principal"]=json!("other");
+        let foreign:SessionBinding=serde_json::from_value(foreign)?;
+        assert!(ConversationLog::open(sql.clone(),foreign,NonZeroUsize::new(4096).unwrap()).await.is_err());
+        let tiny=ConversationLog::open(sql,binding,NonZeroUsize::new(1).unwrap()).await?;
+        assert!(tiny.load().await.is_err());
+        Ok(())
+    })
+}
