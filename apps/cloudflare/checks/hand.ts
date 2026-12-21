@@ -1,6 +1,7 @@
 import * as Assert from 'node:assert/strict'
 import * as ChildProcess from 'node:child_process'
 import { once } from 'node:events'
+import { createServer, type Socket } from 'node:net'
 import * as Fs from 'node:fs/promises'
 import * as Path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -148,6 +149,188 @@ async function issue(scope: typeof owner, id: string, expires = Date.now() + 300
 async function revoke(scope: typeof owner, id: string) {
   await send({ binding: binding(scope, id), revoke: true }, '/hand-control')
 }
+
+async function deskAttachmentCheck(id: string) {
+  const stateDir = Path.join(dir, 'desk')
+  const logs: Buffer[] = []
+  let desk: ChildProcess.ChildProcess | undefined
+  let base = '', ownerToken = ''
+  async function start() {
+    await Fs.mkdir(stateDir, { recursive: true })
+    await Fs.rm(Path.join(stateDir, 'desk-url.txt'), { force: true })
+    desk = ChildProcess.spawn(Path.join(root, 'target/debug/org-harness-local'), ['desk', stateDir], { stdio: ['ignore', 'pipe', 'pipe'] })
+    children.push(desk)
+    desk.stdout!.on('data', () => {})
+    desk.stderr!.on('data', chunk => logs.push(chunk))
+    const deadline = Date.now() + 30000
+    for (;;) {
+      try {
+        const url = new URL((await Fs.readFile(Path.join(stateDir, 'desk-url.txt'), 'utf8')).trim())
+        base = url.origin
+        ownerToken = new URLSearchParams(url.hash.slice(1)).get('token')!
+        break
+      } catch {
+        Assert.ok(Date.now() < deadline && desk.exitCode === null, 'desk startup failed')
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+    }
+  }
+  async function stop() {
+    if (desk?.exitCode === null && desk.signalCode === null) {
+      const exit = once(desk, 'exit')
+      desk.kill('SIGTERM')
+      await exit
+    }
+  }
+  async function api(op: unknown, token = ownerToken, status = 200, origin = base) {
+    const response = await fetch(base + '/api', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(op) })
+    const value = await response.json() as any
+    Assert.equal(response.status, status, JSON.stringify(value))
+    for (const token of tokens) Assert.ok(!JSON.stringify(value).includes(token), 'desk leaked bearer')
+    return value
+  }
+  async function phase(expected: string, token = ownerToken) {
+    const deadline = Date.now() + 30000
+    for (;;) {
+      const value = await api({ op: 'snapshot' }, token)
+      if (value.hand?.connection.status === expected) return value.hand
+      Assert.ok(Date.now() < deadline, `hand did not become ${expected}: ${JSON.stringify(value.hand)}`)
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+  }
+  const endpoint = running.base.replace('http:', 'ws:') + '/hand/' + id
+  const attach = (grant: any, token = ownerToken) => api({ op: 'hand_attach', endpoint, grant }, token)
+  await start()
+  try {
+    const original = await api({ op: 'snapshot' })
+    Assert.equal(original.hand, null)
+    const html = await (await fetch(base + '/app.js')).text()
+    Assert.match(html, /Attach hand/)
+    Assert.match(html, /Disconnect hand/)
+    let grant = await issue(owner, id)
+    await api({ op: 'hand_attach', endpoint, grant }, 'invalid', 401)
+    await api({ op: 'hand_attach', endpoint, grant }, ownerToken, 403, 'https://untrusted.example')
+    for (const bad of ['ws://remote.example/hand', endpoint + '?token=secret', endpoint + '#secret', 'wss://name:secret@example.test/hand']) {
+      await api({ op: 'hand_attach', endpoint: bad, grant }, ownerToken, 409)
+    }
+    await api({ op: 'hand_attach', endpoint, grant: { ...grant, expires_at_ms: 1 } }, ownerToken, 409)
+    await api({ op: 'hand_attach', endpoint, grant: { ...grant, workbench: { ...limits, memory_bytes: Number.MAX_SAFE_INTEGER } } }, ownerToken, 409)
+    const sockets = new Set<Socket>()
+    const silent = createServer(socket => { sockets.add(socket); socket.on('data', () => {}); socket.on('close', () => sockets.delete(socket)) })
+    silent.listen(0, '127.0.0.1')
+    await once(silent, 'listening')
+    try {
+      const address = silent.address()
+      Assert.ok(address && typeof address !== 'string')
+      const pending = await api({ op: 'hand_attach', endpoint: `ws://127.0.0.1:${address.port}/hand`, grant })
+      Assert.equal(pending.connection.status, 'connecting')
+      await api({ op: 'hand_disconnect', id: pending.id })
+      Assert.match((await phase('stopped')).connection.reason, /Disconnected locally/)
+    } finally {
+      for (const socket of sockets) socket.destroy()
+      await new Promise<void>((resolve, reject) => silent.close(error => error ? reject(error) : resolve()))
+    }
+    const connected = await attach(grant)
+    Assert.equal(connected.connection.status, 'connecting')
+    await phase('connected')
+    await api({ op: 'hand_attach', endpoint, grant }, ownerToken, 409)
+    await api({ op: 'hand_disconnect', id: 'stale-connection' }, ownerToken, 409)
+    const membership = { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' }
+    await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'engineer', membership })
+    const invite = await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })
+    let memberToken = invite.token
+    Assert.equal((await api({ op: 'snapshot' }, memberToken)).hand, null)
+    await api({ op: 'hand_disconnect', id: connected.id }, memberToken, 409)
+    if (provider !== 'pi') {
+      const computed = await inference(owner, id, 'desk-connected-computation', [{ name: 'exec', input: { code: sum } }, null], { hand: true })
+      Assert.equal(computed.turn.report.status, 'completed')
+      const result = toolResult(computed.requests.at(-1))
+      Assert.match(result, /sum.txt/)
+      const texts = JSON.parse(result).content
+      const flat = typeof texts === 'string' ? texts : texts.map((part: { text?: string }) => part.text ?? '').join('\n')
+      const records = flat.split('\n').filter((line: string) => line.startsWith('{')).map((line: string) => JSON.parse(line))
+      Assert.deepEqual(records[0].files.map(({ path, body }: { path: string; body: string }) => ({ path, body })), [{ path: 'sum.txt', body: '10\n' }])
+      Assert.equal(records[0].completion, 'complete')
+      Assert.equal(records[0].output_truncated, false)
+      Assert.equal(records[1].completion, 'incomplete')
+      Assert.equal(records[1].files.length, 0)
+      await phase('stopped')
+    } else {
+      await api({ op: 'hand_disconnect', id: connected.id })
+    }
+    await revoke(owner, id)
+    grant = await issue(owner, id)
+    const removable = await attach(grant)
+    await phase('connected')
+    await api({ op: 'hand_disconnect', id: removable.id })
+    const stopped = await phase('stopped')
+    Assert.match(stopped.connection.reason, /Disconnected locally/)
+    await api({ op: 'hand_disconnect', id: connected.id }, ownerToken, 409)
+    await attach(grant)
+    await phase('stopped')
+    await revoke(owner, id)
+    grant = await issue(owner, id)
+    await attach({ ...grant, workbench: { ...limits, request_bytes: limits.request_bytes + 1 } })
+    const deadline = Date.now() + 30000
+    for (;;) {
+      const hand = (await api({ op: 'snapshot' })).hand
+      Assert.notEqual(hand.connection.status, 'connected', 'catalog rejection was shown as connected')
+      if (hand.connection.status === 'stopped') break
+      Assert.ok(Date.now() < deadline)
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    await revoke(owner, id)
+    await attach(await issue(owner, id, Date.now() + 1000))
+    await phase('connected')
+    Assert.match((await phase('stopped')).connection.reason, /expired/)
+    await revoke(owner, id)
+    await attach(await issue(owner, id), memberToken)
+    await phase('connected', memberToken)
+    Assert.equal((await api({ op: 'snapshot' })).hand.connection.status, 'stopped')
+    await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'engineer', membership: { status: 'revoked' } })
+    await api({ op: 'snapshot' }, memberToken, 401)
+    Assert.equal((await fetch(running.base + '/hand-ready?session=' + id)).status, 400)
+    await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'engineer', membership })
+    memberToken = (await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })).token
+    await revoke(owner, id)
+    await attach(await issue(owner, id), memberToken)
+    await phase('connected', memberToken)
+    const oldToken = memberToken
+    memberToken = (await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })).token
+    await api({ op: 'snapshot' }, oldToken, 401)
+    Assert.equal((await api({ op: 'snapshot' }, memberToken)).hand, null)
+    Assert.equal((await fetch(running.base + '/hand-ready?session=' + id)).status, 400)
+    await revoke(owner, id)
+    await attach(await issue(owner, id))
+    await phase('connected')
+    await stop()
+    await start()
+    const reopened = await api({ op: 'snapshot' })
+    Assert.equal(reopened.hand, null)
+    Assert.deepEqual(reopened.desk.sources, original.desk.sources)
+    Assert.deepEqual(reopened.desk.candidates, original.desk.candidates)
+    Assert.deepEqual(reopened.actions, original.actions)
+    Assert.deepEqual(reopened.tasks, original.tasks)
+    Assert.equal((await fetch(running.base + '/hand-ready?session=' + id)).status, 400)
+    console.log(`PASS desk hand (${provider === 'pi' ? 'transport only; Pi inference refused' : 'native computation'}): member isolation, origin checks, limits, cancel while connecting, stale disconnect, rejection, expiry, revoke/reissue, restart without reconnect`)
+  } finally {
+    await stop()
+    await revoke(owner, id)
+    const db = new DatabaseSync(Path.join(stateDir, 'desk.sqlite'), { readOnly: true })
+    try {
+      const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'org_%'").all() as { name: string }[]
+      for (const { name } of tables) {
+        const rows = JSON.stringify(db.prepare(`SELECT * FROM "${name.replaceAll('"', '""')}"`).all())
+        for (const token of tokens) Assert.ok(!rows.includes(token), 'desk persisted bearer')
+        Assert.doesNotMatch(rows, /sum.txt|scratch_discarded/)
+      }
+    } finally { db.close() }
+    const log = Buffer.concat(logs).toString()
+    for (const token of tokens) Assert.ok(!log.includes(token), 'desk logged bearer')
+    await Fs.writeFile(Path.join(dir, 'desk-hand.log'), log)
+  }
+}
+
 const sum = `text(await tools.workbench_run(${JSON.stringify({ hand: 'workbench', script: "jq '[.[]] | add' input.json > sum.txt", files: [{ path: 'input.json', body: '[2,3,5]' }], outputs: ['sum.txt'] })})); text(await tools.workbench_run({hand:'workbench',script:'cat sum.txt',files:[],outputs:[]}))`
 try {
   await send({ op: 'initialize', owner })
@@ -255,6 +438,7 @@ try {
     Assert.equal(withheld.requests.length, 1)
     await afterPoll.ended
   }
+  await deskAttachmentCheck(other)
   console.log('PASS bearer, one-use token, session isolation, expiry, catalog binding and restart without reconnection')
 } finally {
   for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')

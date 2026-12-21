@@ -561,3 +561,11 @@ The local operator uses the portable organizational `Brain` composition.
 It accepts nanocode SQL hosts and keeps shared organization state separate from
 native session intake and GateLog. See [Brain composition](docs/BRAIN.md) for
 host responsibilities, remote-hand wiring and the current cloud boundary.
+
+### Desk hand attachment
+
+Open **Hands → Attach hand**, paste a host-issued one-use grant and its WSS endpoint,
+review the exact scope and limits, then connect. The Rust desk owns the connection;
+use its status and disconnect controls without running a second CLI process. No
+cloud login or public grant issuer is included. See [hand attachment](docs/CLOUDFLARE.md#authenticated-computation-hand)
+and [why the SDK pins currently use forks](docs/SDK.md).

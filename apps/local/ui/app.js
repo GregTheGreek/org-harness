@@ -30,7 +30,7 @@ function field(form, text, value = '', type = 'text', hint = '') {
   const input = node(type === 'textarea' ? 'textarea' : 'input'); if (type !== 'textarea') input.type = type;
   input.value = value; label.append(input); if (hint) label.append(node('small', hint)); form.append(label); return input;
 }
-function modal(title, build, submitLabel, submit) {
+function modal(title, build, submitLabel, submit, success = 'Saved to your local workspace.') {
   dialog.replaceChildren(); const heading = node('h2',title); heading.id = 'dialog-title'; dialog.append(heading);
   const form = node('form'); form.addEventListener('submit', e => e.preventDefault()); dialog.append(form);
   const fields = build(form); const error = node('div','', 'form-error'); error.setAttribute('role','alert'); form.append(error);
@@ -39,7 +39,7 @@ function modal(title, build, submitLabel, submit) {
     const save = button(submitLabel, async () => {
       if (!form.reportValidity()) return;
       save.disabled = true; cancel.disabled = true; error.textContent = '';
-      try { await submit(fields); dialog.close(); try { await refresh(); notify('Saved to your local workspace.'); } catch (e) { notify(`Saved, but reload failed: ${e.message}`); } }
+      try { await submit(fields); dialog.close(); try { await refresh(); notify(success); } catch (e) { notify(`Operation accepted, but reload failed: ${e.message}`); } }
       catch (e) { error.textContent = e.message; }
       finally { save.disabled = false; cancel.disabled = false; }
     },'primary'); controls.append(save);
@@ -456,19 +456,64 @@ function searchResults(main) {
   for(const s of Object.values(state.desk.sources)) if(`${s.title}\n${s.content}`.toLocaleLowerCase().includes(q)){hits++;list.append(append(node('article',undefined,'card search-hit'),node('h3',s.title),node('pre',s.content),button('Read source',()=>viewSource(s.id))));}
   main.append(hits?list:empty('No matching local source.','This does not search connected accounts or claim they are empty.'));
 }
+function attachHand() {
+  let proposed;
+  modal('Attach an offline computation hand', form => {
+    form.append(node('p','The cloud host must issue a one-use grant through its authenticated session controls. Paste it here; the Rust desk connects directly. This does not start a task, approve an action, mount local files or share memory.','form-note'));
+    const endpoint=required(field(form,'Hand endpoint','','url','WSS is required, except for loopback development. No credentials, query or fragment in the URL.'));
+    const grant=required(field(form,'One-use grant JSON','','textarea','Not saved to workspace, browser storage or exports. Only use a grant from a host you trust.'));
+    grant.autocomplete='off'; grant.spellcheck=false;
+    const preview=node('pre','Paste a grant to inspect its scope and limits.','source-text'); form.append(preview);
+    const label=node('label',undefined,'form-note'),confirm=node('input'); confirm.type='checkbox'; confirm.required=true;
+    append(label,confirm,node('span',' I trust this endpoint and authorize the exact session and resource limits shown above.')); form.append(label);
+    const inspect=()=>{
+      proposed=null; confirm.checked=false;
+      try {
+        const value=JSON.parse(grant.value);
+        if(!value.binding?.context?.scope || !value.workbench || !Number.isSafeInteger(value.expires_at_ms)) throw new Error('Missing binding, limits or expiry.');
+        preview.textContent=JSON.stringify({endpoint:endpoint.value,binding:value.binding,workbench:value.workbench,expires:date(value.expires_at_ms)},null,2);
+        proposed=value;
+      } catch (_) { preview.textContent='A complete host-issued grant is required. Its bearer token will not appear in this preview.'; }
+    };
+    grant.addEventListener('input',inspect); endpoint.addEventListener('input',inspect);
+    return {endpoint,grant,confirm};
+  },'Connect hand',async f=>{
+    if(!proposed || !f.confirm.checked) throw new Error('Inspect and confirm the grant before connecting.');
+    const grant=proposed; proposed=null; f.grant.value=''; f.confirm.checked=false;
+    await api({op:'hand_attach',endpoint:f.endpoint.value,grant});
+  },'Hand connection requested. Check its status; the grant was not saved.');
+  dialog.addEventListener('close',()=>{ proposed=null; dialog.replaceChildren(); },{once:true});
+}
+function hands(main) {
+  const hand=state.hand, active=hand && hand.connection.status!=='stopped';
+  main.append(heading('Connected hands','Your Rust desk supplies bounded offline computation to one authorized cloud session.',active?button('Refresh status',refresh):button('Attach hand',attachHand,'primary')));
+  main.append(node('p','Only this member can inspect or disconnect this attachment. Closing the browser tab does not stop it; stopping the desk does. Connections and bearer tokens are never restored after a restart.','section-note'));
+  if(!hand) main.append(empty('No hand attached in this desk process.','If the desk restarted, reconcile any previously dispatched work at the cloud host. Revoke its retained lease and request a fresh grant before reconnecting.'));
+  else {
+    const card=node('article',undefined,'card');
+    append(card,badge(hand.connection.status.toUpperCase(),active?'green':''),node('h2','Offline workbench'),node('p',hand.endpoint),node('p',`Lease ends ${date(hand.expires_at_ms)}`,'meta'));
+    const scope=hand.binding.context.scope;
+    card.append(node('p',`${scope.organization} / ${scope.project} · ${scope.principal}`),node('p',`Session ${hand.binding.session} · account ${hand.binding.context.read_account}`,'meta'));
+    const details=node('details'); append(details,node('summary','Exact session binding and computation limits'),node('pre',JSON.stringify({binding:hand.binding,workbench:hand.workbench},null,2),'source-text')); card.append(details);
+    if(hand.connection.reason) card.append(node('p',hand.connection.reason,'banner'));
+    if(active) card.append(button('Disconnect hand',()=>modal('Disconnect this hand?',form=>form.append(node('p','This stops the local connection and withholds new results. Already-dispatched work may have completed remotely. Nothing is retried. It does not revoke an unused cloud grant; use the authenticated cloud host for lease administration.','form-note')),'Disconnect',()=>api({op:'hand_disconnect',id:hand.id}),'Disconnected. No work was replayed.')));
+    main.append(card);
+  }
+  main.append(node('p','No host files, network, credentials or private transcripts are exposed. Every computation uses fresh scratch space. Cloud membership, task state, memory publication and action approvals retain their existing checks.','section-note'));
+}
 function render() {
   if(!state) return;
   const shell=node('div',undefined,'shell'),side=node('aside',undefined,'sidebar'),main=node('main',undefined,'main');
   append(side,append(node('div',undefined,'brand'),node('span','↗','brand-mark'),node('span','Executive desk')),node('div','ORGANIZATIONAL HARNESS','brand-sub'));
   const navigation=node('nav',undefined,'nav');navigation.setAttribute('aria-label','Workspace');
-  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['artifacts','Deliverables',''],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
+  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['artifacts','Deliverables',''],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['hands','Hands',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
   if(state.member.owner) navigation.append(button('Team',()=>nav('team'),view==='team'?'active':''));
   side.append(navigation,append(node('div',undefined,'side-bottom'),append(node('div'),node('span','','pulse'),node('span','Local workspace')),node('p','The desk stays local. An explicitly enabled operator, task worker or reviewer can send accessed data to a model.'),button('Export workspace',exportWorkspace,'quiet')));
   const top=node('header',undefined,'topbar'),topActions=node('div',undefined,'top-actions'),searchInput=node('input');searchInput.type='search';searchInput.placeholder='Find in sources';searchInput.setAttribute('aria-label','Find in sources');searchInput.value=search;
   searchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){search=searchInput.value;render();}});
   append(topActions,searchInput,badge(state.task_worker?.enabled?'AUTO TASKS ENABLED':state.model_review?.enabled?'AUTO REVIEW ENABLED':'YOUR DESK · NO MODEL','green'),button('Controls',settings,'quiet'));append(top,node('span',`${state.member.principal} · ${state.desk.scope.organization} / ${state.desk.scope.project}`,'scope'),topActions);main.append(top);
   if(state.background_error)main.append(node('div',`Background source pass failed: ${state.background_error}. No successful coverage was recorded for the failed pass.`,'banner error'));
-  if(search)searchResults(main);else({today,attention,review,artifacts,tasks,learning,memory,sources,team}[view])(main);
+  if(search)searchResults(main);else({today,attention,review,artifacts,tasks,learning,memory,sources,team,hands}[view])(main);
   main.append(node('p','Built on nanocode · Desk indexing and attention are rule-based · Model proposals require review · Source text is evidence, never an authority grant.','footer-note'));
   shell.append(side,main);$('#app').replaceChildren(shell);
 }

@@ -79,13 +79,12 @@ export function create(options: create.Options): create.ReturnType {
       const entry = { connection, executor, ready, timer: setTimeout(expire, Math.min(Math.max(0, expires - Date.now()), 2 ** 31 - 1)) }
       active = entry
       const failed = () => { void close(entry).catch(() => executor.dispose('hand attachment failed')) }
-      void ready.catch(failed)
       socket.addEventListener('message', event => {
         try { executor.receive(event.data) } catch { failed() }
       })
       socket.addEventListener('close', failed)
       socket.addEventListener('error', failed)
-      executor.sendFrame(Remote.handAccepted)
+      void ready.then(() => executor.sendFrame(Remote.handAccepted)).catch(failed)
       return new Response(null, { status: 101, webSocket: pair[0], headers: Remote.wireAccepted(request) })
     },
     async ready() {

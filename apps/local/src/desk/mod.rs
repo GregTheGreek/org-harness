@@ -1,6 +1,7 @@
 mod backend;
 #[cfg(test)]
 mod checks;
+mod hands;
 mod server;
 #[cfg(test)]
 pub(crate) use server::run as serve_for_check;

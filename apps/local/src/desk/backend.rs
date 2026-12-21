@@ -45,6 +45,13 @@ pub struct SharedReview {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    HandAttach {
+        endpoint: String,
+        grant: Box<crate::hand_attach::Grant>,
+    },
+    HandDisconnect {
+        id: String,
+    },
     ArtifactList {
         after: Option<ArtifactId>,
     },
@@ -242,7 +249,9 @@ impl Backend {
                         .await?,
                 )?)
             }
-            Operation::Tasks { .. }
+            Operation::HandAttach { .. }
+            | Operation::HandDisconnect { .. }
+            | Operation::Tasks { .. }
             | Operation::Team {}
             | Operation::TeamSet { .. }
             | Operation::TeamInvite { .. } => Err(Error::AccessDenied.into()),

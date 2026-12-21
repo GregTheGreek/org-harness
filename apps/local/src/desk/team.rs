@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 pub struct Team {
     automatic_tasks: Option<PrincipalId>,
+    hands: BTreeMap<PrincipalId, super::hands::Attachment>,
     directory: OrganizationStore,
     memory: MemoryStore,
     sql: Arc<dyn Sql + Send + Sync>,
@@ -41,6 +42,7 @@ impl Team {
         }
         let mut this = Self {
             automatic_tasks: None,
+            hands: BTreeMap::new(),
             directory,
             memory: MemoryStore::open(sql.clone()).await?,
             sql,
@@ -136,6 +138,27 @@ impl Team {
         org.access(principal)?;
         let owner = principal == &org.owner;
         match op {
+            Operation::HandAttach { endpoint, grant } => {
+                if self.hands.get(principal).is_some_and(|hand| hand.active()) {
+                    return Err("A hand is already connecting or connected. Disconnect it explicitly before attaching another.".into());
+                }
+                let hand = super::hands::Attachment::start(
+                    endpoint,
+                    *grant,
+                    &self.policy,
+                    org.access(principal)?.scope().clone(),
+                    self.sql.clone(),
+                )
+                .await?;
+                let snapshot = hand.snapshot();
+                self.hands.insert(principal.clone(), hand);
+                Ok(snapshot)
+            }
+            Operation::HandDisconnect { id } => {
+                let hand = self.hands.get(principal).ok_or(Error::NotFound)?;
+                hand.disconnect(&id).await?;
+                Ok(hand.snapshot())
+            }
             Operation::Tasks { command } => {
                 if self.automatic_tasks.as_ref() == Some(principal)
                     && matches!(
@@ -173,6 +196,9 @@ impl Team {
                 }
                 org.set_member(principal, target.clone(), membership)?;
                 self.directory.save(&org).await?;
+                if let Some(hand) = self.hands.remove(&target) {
+                    hand.stop().await;
+                }
                 self.tokens.retain(|_, p| p != &target);
                 self.desks.remove(&target);
                 Ok(json!({"ok":true,"previous_links_revoked":true}))
@@ -191,6 +217,9 @@ impl Team {
                     return Err(Error::AccessDenied.into());
                 }
                 org.access(&target)?;
+                if let Some(hand) = self.hands.remove(&target) {
+                    hand.stop().await;
+                }
                 self.tokens.retain(|_, p| p != &target);
                 let token = token();
                 self.tokens.insert(token.clone(), target);
@@ -227,6 +256,11 @@ impl Team {
                     )
                     .await?;
                     result["task_attempts"] = serde_json::to_value(attempts.list().await?)?;
+                    result["hand"] = self
+                        .hands
+                        .get(principal)
+                        .map(|hand| hand.snapshot())
+                        .unwrap_or(Value::Null);
                     result["member"] = json!({"principal":principal,"owner":owner,"directory_revision":org.revision,"membership":org.members[principal]});
                 }
                 Ok(result)

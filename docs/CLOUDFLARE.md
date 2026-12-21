@@ -275,6 +275,28 @@ target/debug/org-harness-local hand-attach \
   wss://your-host.example/your-private-session-hand 2097152 30000 < grant.json
 ```
 
+Alternatively open the local desk's **Hands → Attach hand**, enter the WSS endpoint,
+and paste that same grant. Inspect its exact session/account/scope, expiry and limits,
+then confirm and connect. The desk starts the same Rust native client as the CLI;
+the browser does not run computation or own the WebSocket. Status is Connecting until
+the cloud adapter accepts the catalog, then Connected or Stopped with a recovery hint.
+Use **Refresh status** for immediate updates and **Disconnect hand** to stop it.
+
+The desk accepts at most one active attachment per member. Grant limits must fit its
+configured workbench policy; they are never silently reduced. Other members cannot
+inspect or disconnect it. Membership changes and access-link reissue stop the old
+attachment; computations recheck local membership before execution and result release.
+The cloud host independently checks its own exact binding, membership and task state.
+Possession of a local member link is not proof of a cloud identity.
+
+Bearer grants are not stored in desk SQL, browser storage, snapshots or exports. The
+form clears submitted grants. Only the current process retains non-secret connection
+metadata. Closing a tab leaves the hand running; stopping or restarting the desk
+closes it without reconnecting. A lost HTTP response is uncertain: refresh status
+before retrying. Local disconnect is not a cloud grant-issuance/revocation API. For
+an unused or retained cloud lease, use the authenticated host's `hand.revoke` and
+issue a fresh grant. The loopback check routes are not a production control plane.
+
 Protect and remove the grant file according to your credential-retention policy.
 The last two arguments are maximum frame bytes and connection timeout milliseconds.
 WSS is required except for loopback development. Credential-bearing URLs and query
@@ -329,8 +351,8 @@ Runtime disposal, lease expiry or disconnection closes the attachment. Object or
 hand restart does not reconnect or replay dispatched work. After interruption,
 reconcile the native turn; explicitly revoke any retained lease, issue a new grant
 and reconnect. A new connection is not authority to repeat an uncertain operation.
-No WebSocket hibernation, automatic reconnect, production login, grant UI, external
-business connector or cloud deployment is supplied here.
+No WebSocket hibernation, automatic reconnect, production login, cloud grant-issuance UI,
+external business connector or cloud deployment is supplied here.
 
 ## Verification boundary
 
@@ -338,8 +360,11 @@ business connector or cloud deployment is supplied here.
 `check:hand` connects the real native CLI to local workerd, computes and reads back
 an exact file body, verifies fresh scratch, token/session/expiry/catalog failures,
 process restart, unsupported-backend rejection, attached-task start/Stop/handoff
-and authorization before dispatch and after polling. It checks that bearer tokens are not stored in plaintext and
-that implicit hand state/results do not enter the organization store.
+and authorization before dispatch and after polling. It also drives the authenticated local desk HTTP controls through connection, computation,
+cancellation during handshake, stale disconnect, member isolation, local revocation/link
+reissue, bad catalog, expiry and process restart. It checks that bearer tokens are not
+stored in plaintext and that implicit hand state/results do not enter either the
+organization store or the local desk stores.
 
 `check-cloudflare` runs the original organization checks and actual native inference
 inside workerd. Both use private local Durable Objects and a scripted provider, with
