@@ -76,6 +76,14 @@ The latest completed source pass is retained; idle polls are not new coverage.
 
 See [the local desk contract](docs/LOCAL-DESK.md) for recovery, privacy and host policy.
 
+## Computation
+
+The local operator and task worker can transform authorized data using `workbench_run`.
+It assembles nanocode’s Rust virtual filesystem, bounded shell and authenticated hand transport.
+Scratch files exist only for one call. Returned files can become private Deliverables through `artifacts_write`.
+No host files, credentials, network access or external programs are available.
+See [workbench](docs/WORKBENCH.md) for limits, supported tools and cloud boundaries.
+
 ## Deliverables
 
 The **Deliverables** page holds private reports, plans, Markdown documents, CSVs and JSON files.
@@ -121,7 +129,7 @@ uncertainty; a recent review does not make an old fact current.
 Its tool-aware workflow directs investigation before drafting, same-ID draft
 revision, explicit withdrawal, evidence-backed handoff and source-grounded
 learning proposals. A proposal still requires human review before memory changes.
-The operator is **not** a complete autonomous executive assistant: there are no connected accounts, provider sends, shell, browser,
+The operator is **not** a complete autonomous executive assistant: there are no connected accounts, provider sends, host shell, browser,
 connected-app learning or full conversation-history review. A private Cloudflare
 adapter exists and passes local workerd checks, but is not deployed. A separate opt-in importer can review retained foreground user prompts as described below; it does not import assistant replies or lost history. A bounded live Codex subscription check verified draft persistence, restart and a memory-driven revision. This does not establish general model quality.
 
@@ -477,6 +485,7 @@ not wired. There is no unattended background scheduler or external provider adap
 - `crates/backends/claude`: Claude-specific composition; retains the pinned native
   upstream prompt and adds the organizational policy separately.
 - `crates/integrations/nanocode`: portable guarded composition for any supported native backend.
+- `crates/integrations/workbench`: bounded offline computation and file readback on a hand, using nanocode primitives.
 - `crates/org-harness`: compatibility facade re-exporting those crates.
 - `packs/executive`: supplemental operating guidance. The library accepts other policy packs.
 - `apps/local`: local review desk, bounded provider adapters, task/review workers, SQLite host and scripted checks.
@@ -497,7 +506,8 @@ not an authenticated public API and must not be exposed directly to untrusted ca
 
 `Scope` must come from a trusted host. A session ID is not an authentication token.
 This local demo does not implement a public login or organization membership service.
-The hand exposes no arbitrary file, shell, network, or mutation tools.
+The fixture hand exposes no arbitrary file, shell, network, or mutation tools.
+The operator hand adds an offline virtual [workbench](docs/WORKBENCH.md), never access to host files or programs.
 
 ## Verify
 

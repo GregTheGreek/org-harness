@@ -530,7 +530,15 @@ pub(crate) fn execute_open(
                 return Err("session belongs to a different backend or model; restore its original selection or start a new session".into());
             }
         }
-        let hand = hand::connect_empty(root, socket).await?;
+        let mut workbench = org_harness_workbench::Workbench::new(
+            binding.clone(),
+            brain.clone(),
+            policy.workbench_limits()?,
+        )?;
+        if let Execution::AutomaticTask { authorization, .. } = &input {
+            workbench = workbench.authorization(authorization.clone());
+        }
+        let hand = hand::connect_tools(root, socket, vec![workbench.into_tool()?]).await?;
         let hand_task = crate::run::AbortOnDrop(hand.task);
         let runtime = client
             .compose(

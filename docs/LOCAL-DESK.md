@@ -6,7 +6,9 @@ making model/provider calls. `scripts/desk-auto [STATE_DIR]` is a separate,
 explicitly authorized mode that runs a bounded periodic model reviewer.
 `scripts/desk-tasks` runs a bounded task worker without stopping the desk;
 `scripts/desk-auto-tasks` combines both with separate authorizations and budgets.
-No mode offers shell tools, an arbitrary filesystem reader, or a send endpoint.
+No mode offers a host shell, an arbitrary host filesystem reader, or a send endpoint.
+Operator and task execution offer an offline virtual [workbench](WORKBENCH.md).
+The periodic memory reviewer does not receive that tool.
 Source files are selected in the browser and uploaded as UTF-8. No data is preloaded.
 
 ## Where the pieces live
@@ -38,9 +40,8 @@ the narrow periodic reviewer. The opt-in task worker uses native inbox admission
 not a second inference loop, and shares the desk's SQL owner. The separate opt-in
 local operator composes the same
 source tools with member-scoped memory and actions. It uses an isolated code-mode
-hand with no default shell or provider-send tools. It holds the same workspace lock;
-the desk and operator cannot run concurrently. The operator does not yet expose native-history search, connected providers, or a
-hosted identity boundary. Optional capture records new explicit user prompts. A
+hand with bounded scratch computation, no host shell and no provider-send tools. It holds the same workspace lock;
+the desk and operator cannot run concurrently. The operator can search authorized native history, but has no connected providers or hosted identity boundary. Optional capture records new explicit user prompts. A
 separately authorized importer can copy retained foreground operator user prompts;
 assistant replies and sessions from other applications are not imported.
 

@@ -1,5 +1,7 @@
 use nanocode::{ModelSelection, Nanocode, RuntimeBackend, Tools, gates::GateFacts};
-use nanocode_tool_host::{FunctionTool, Tool};
+mod hand;
+
+use nanocode_tool_host::{FunctionTool, Tool, ToolDefinition, embedded::CodeModeHost};
 use org_harness_core::Error;
 use org_harness_runtime::{context_tool, prompt::HarnessPolicy};
 use std::sync::Arc;
@@ -13,10 +15,34 @@ pub async fn compose_harness<B: RuntimeBackend>(
     mut extra_tools: Vec<FunctionTool>,
 ) -> Result<Nanocode, Error> {
     extra_tools.push(context_tool(policy.binding().clone()));
-    let definitions: Vec<_> = extra_tools.iter().map(Tool::definition).collect();
+    let remote = remote.map(Arc::new);
+    let hand_definitions = remote
+        .as_ref()
+        .map(|host| host.tool_definitions(policy.binding().session().as_str()))
+        .transpose()
+        .map_err(|error| Error::InvalidInput(error.to_string()))?
+        .unwrap_or_default();
+    let mut definitions: Vec<_> = extra_tools.iter().map(Tool::definition).collect();
+    for definition in &hand_definitions {
+        if !matches!(definition, ToolDefinition::Function { .. }) {
+            return Err(Error::InvalidInput(
+                "this harness requires structured hand tools".into(),
+            ));
+        }
+        if definitions
+            .iter()
+            .any(|installed| installed.name() == definition.name())
+        {
+            return Err(Error::InvalidInput(format!(
+                "hand tool conflicts with a brain tool: {}",
+                definition.name()
+            )));
+        }
+        definitions.push(definition.clone());
+    }
     let names: Vec<_> = definitions.iter().map(|tool| tool.name()).collect();
     policy.check_tools(&names)?;
-    let policy = policy.tools(&names);
+    let policy = Arc::new(policy.tools(&names));
     let backend = configure(policy.project_instructions())?;
     if !backend.supports_loop_guard() {
         return Err(Error::InvalidInput(format!(
@@ -32,10 +58,19 @@ pub async fn compose_harness<B: RuntimeBackend>(
     for tool in extra_tools {
         tools = tools.tool(tool);
     }
+    if let Some(host) = &remote {
+        for definition in hand_definitions {
+            tools = tools.tool(hand::HandTool {
+                definition,
+                host: host.clone(),
+                policy: policy.clone(),
+            });
+        }
+    }
     let mut builder = Nanocode::builder()
         .harness(backend)
         .harness_model(model)
-        .loop_guard(Arc::new(policy))
+        .loop_guard(policy)
         .tools(tools.build()?)
         .gates(facts)
         .thinking(nanocode::Thinking::Low);

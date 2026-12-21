@@ -131,10 +131,22 @@ pub async fn connect(
 }
 
 pub async fn connect_empty(workspace: &Path, policy: SocketPolicy) -> Result<Hand> {
+    connect_tools(workspace, policy, Vec::new()).await
+}
+
+pub async fn connect_tools(
+    workspace: &Path,
+    policy: SocketPolicy,
+    offered: Vec<FunctionTool>,
+) -> Result<Hand> {
     let listener = nanocode_executor::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let token = nanocode_platform::uuid_v4().to_string();
-    let tools = Tools::builder().without_defaults().build()?;
+    let mut tools = Tools::builder().without_defaults();
+    for tool in offered {
+        tools = tools.tool(tool);
+    }
+    let tools = tools.build()?;
     let directory = workspace.to_owned();
     let hand_token = token.clone();
     let task = nanocode_executor::spawn(async move {

@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+org-harness-workbench.workspace = true
 org-harness.workspace = true
 nanocode-agent.workspace = true
 nanocode = { workspace = true, features = ["local-cells", "codex", "antigravity", "pi"] }

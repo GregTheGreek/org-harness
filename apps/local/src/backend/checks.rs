@@ -319,3 +319,256 @@ pub(crate) fn configure(config: &mut operator::Config, kind: &str) {
         },
     );
 }
+
+struct Compute {
+    kind: String,
+    calls: AtomicU64,
+}
+
+impl Compute {
+    fn response(&self, wire: &str) -> std::result::Result<String, String> {
+        let n = self.calls.fetch_add(1, Ordering::SeqCst);
+        if !wire.contains("workbench_run") || !wire.contains("artifacts_write") {
+            return Err("missing computation hand or deliverable tools".into());
+        }
+        let code = r#"const computed = await tools.workbench_run({script:"jq '[.[] | .amount] | add' source.json > total.json",files:[{path:'source.json',body:'[{"amount":7},{"amount":5}]'}],outputs:['total.json']}); if (computed.completion !== 'complete' || JSON.parse(computed.files[0].body) !== 12) throw new Error(JSON.stringify(computed)); const saved = await tools.artifacts_write({id:'computed-total',expected:null,document:{title:'Computed total',summary:'Two supplied rows',kind:'json',body:computed.files[0].body,evidence:'Synthetic input, two rows, exact readback',uncertainty:'Not live business evidence'}}); const read = await tools.artifacts_read({id:saved.id,revision:saved.revision}); if (JSON.parse(read.document.body) !== 12) throw new Error('artifact readback mismatch'); text('COMPUTATION_FILE_VERIFIED');"#;
+        let direct = matches!(self.kind.as_str(), "antigravity" | "pi");
+        let mut output = Vec::new();
+        if n > 0 {
+            let request: Value = serde_json::from_str(wire).map_err(|error| error.to_string())?;
+            output = if self.kind == "claude" {
+                request["messages"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|message| message["content"].as_array())
+                    .flatten()
+                    .filter(|part| part["type"] == "tool_result")
+                    .cloned()
+                    .collect()
+            } else if self.kind == "antigravity" {
+                request["contents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|message| message["parts"].as_array())
+                    .flatten()
+                    .filter_map(|part| part.get("functionResponse"))
+                    .cloned()
+                    .collect()
+            } else {
+                request["input"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| {
+                        matches!(
+                            item["type"].as_str(),
+                            Some("function_call_output" | "custom_tool_call_output")
+                        )
+                    })
+                    .cloned()
+                    .collect()
+            };
+            if !direct
+                && !serde_json::to_string(&output)
+                    .map_err(|error| error.to_string())?
+                    .contains("COMPUTATION_FILE_VERIFIED")
+            {
+                panic!(
+                    "{} computation readback did not reach the native loop: {output:?}",
+                    self.kind
+                );
+            }
+        }
+        if n > if direct { 3 } else { 1 } {
+            return Err("unexpected computation model request".into());
+        }
+        let action = if direct {
+            direct_compute(n, output)
+        } else {
+            None
+        };
+        if self.kind == "claude" {
+            return Ok(if n == 0 {
+                crate::model::events(
+                    json!({"type":"tool_use","id":"compute","name":"exec","input":{}}),
+                    json!({"type":"input_json_delta","partial_json":json!({"code":code}).to_string()}),
+                    "tool_use",
+                )
+            } else {
+                crate::model::answer(
+                    "Saved and read back computed-total. No action approved or memory published.",
+                )
+            });
+        }
+        let events = if self.kind == "antigravity" {
+            let part = action.map_or_else(
+                || json!({"text":"Computed total saved for review."}),
+                |(name, args)| json!({"functionCall":{"name":name,"args":args}}),
+            );
+            vec![
+                json!({"candidates":[{"content":{"role":"model","parts":[part]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":4,"totalTokenCount":12}}),
+            ]
+        } else {
+            let item = if n == if direct { 3 } else { 1 } {
+                json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"Computed total saved for review."}]})
+            } else if self.kind == "codex" {
+                json!({"type":"custom_tool_call","id":"fc_compute","call_id":"compute","name":"exec","input":code})
+            } else {
+                let (name, args) = action.expect("direct computation has a tool call");
+                json!({"type":"function_call","id":format!("fc_{n}"),"call_id":format!("compute_{n}"),"name":name,"arguments":args.to_string()})
+            };
+            vec![
+                json!({"type":"response.created","response":{"id":format!("r_{n}"),"model":"gpt-6.2-astra"}}),
+                json!({"type":"response.output_item.done","item":item}),
+                json!({"type":"response.completed","response":{"id":format!("r_{n}"),"model":"gpt-6.2-astra","status":"completed","usage":{"input_tokens":8,"output_tokens":4}}}),
+            ]
+        };
+        Ok(events
+            .iter()
+            .map(|value| format!("data: {value}\n\n"))
+            .collect())
+    }
+}
+
+fn direct_compute(n: u64, output: Vec<Value>) -> Option<(&'static str, Value)> {
+    match n {
+        0 => Some((
+            "workbench_run",
+            json!({"script":"jq '[.[] | .amount] | add' source.json > total.json","files":[{"path":"source.json","body":"[{\"amount\":7},{\"amount\":5}]"}],"outputs":["total.json"]}),
+        )),
+        1 => {
+            let computed = decoded(output, "completion");
+            assert_eq!(computed["completion"], "complete");
+            let body = computed["files"][0]["body"].as_str().unwrap();
+            assert_eq!(serde_json::from_str::<Value>(body).unwrap(), json!(12));
+            Some((
+                "artifacts_write",
+                json!({"id":"computed-total","expected":null,"document":{"title":"Computed total","summary":"Two supplied rows","kind":"json","body":body,"evidence":"Synthetic input, two rows, exact readback","uncertainty":"Not live business evidence"}}),
+            ))
+        }
+        2 => Some((
+            "artifacts_read",
+            json!({"id":"computed-total","revision":1}),
+        )),
+        3 => {
+            let read = decoded(output, "document");
+            assert_eq!(
+                serde_json::from_str::<Value>(read["document"]["body"].as_str().unwrap()).unwrap(),
+                json!(12)
+            );
+            None
+        }
+        _ => panic!("unexpected direct computation step"),
+    }
+}
+fn decoded(mut stack: Vec<Value>, key: &str) -> Value {
+    let original = stack.clone();
+    while let Some(value) = stack.pop() {
+        if value.get(key).is_some() {
+            return value;
+        }
+        match value {
+            Value::Object(map) => stack.extend(map.into_values()),
+            Value::Array(values) => stack.extend(values),
+            Value::String(text) => {
+                for line in text.lines() {
+                    if let Ok(value) = serde_json::from_str::<Value>(line) {
+                        stack.push(value);
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+    panic!("missing {key} in tool results: {original:?}")
+}
+
+impl Sender for Compute {
+    fn send(&self, request: Request) -> BoxFuture<'_, std::result::Result<Response, Error>> {
+        Box::pin(async move {
+            let bytes = request.body.collect().await?;
+            let body = self
+                .response(&String::from_utf8_lossy(&bytes))
+                .map_err(Error::new)?;
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "content-type",
+                HeaderValue::from_static("text/event-stream"),
+            );
+            Ok(Response::new(
+                StatusCode::OK,
+                headers,
+                Box::pin(nanocode_sync::stream::once(
+                    async move { Ok(body.into_bytes()) },
+                )),
+            ))
+        })
+    }
+}
+
+struct ClaudeCompute(Arc<Compute>);
+impl nanocode::claude::transport::HttpTransport for ClaudeCompute {
+    fn post(
+        &self,
+        request: nanocode::claude::transport::HttpRequest,
+    ) -> nanocode::claude::transport::HttpFuture<
+        '_,
+        std::result::Result<
+            nanocode::claude::transport::HttpResponse,
+            nanocode::claude::transport::HttpError,
+        >,
+    > {
+        Box::pin(async move {
+            let body = self
+                .0
+                .response(&request.body)
+                .map_err(|error| crate::model::invalid(&error))?;
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "content-type",
+                HeaderValue::from_static("text/event-stream"),
+            );
+            Ok(nanocode::claude::transport::HttpResponse::new(
+                StatusCode::OK,
+                headers,
+                Box::pin(nanocode_sync::stream::once(
+                    async move { Ok(body.into_bytes()) },
+                )),
+            ))
+        })
+    }
+}
+
+#[test]
+fn every_native_backend_computes_on_the_hand_and_saves_a_private_deliverable() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
+        for kind in ["claude", "codex", "antigravity", "pi"] {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../output/workbench-native").join(nanocode_platform::uuid_v7().to_string());
+            std::fs::create_dir_all(&root)?;
+            let policy = Policy::local()?;
+            let script = Arc::new(Compute { kind:kind.into(), calls:AtomicU64::new(0) });
+            let model = ModelSelection::new(nanocode::BackendId::new(kind), match kind { "claude" => "claude-haiku-5-5", "antigravity" => "gemini-4-neon", _ => "gpt-6.2-astra" });
+            let client = if kind == "claude" {
+                Client::from(ClaudeClient::messages_api("http://scripted.invalid/v1", "synthetic", Duration::from_secs(15), Duration::from_secs(15))?.with_transport(ClaudeCompute(script.clone())))
+            } else {
+                let mut client = credentials(kind).client(Duration::from_secs(15))?;
+                client.sender = Some(script.clone());
+                client
+            };
+            operator::turn(&root, policy.clone(), policy.scope.principal().clone(), None, operator::Role::Executive, "Compute the supplied total and save a private deliverable; do not send or publish memory.".into(), client, model, NonZeroU32::new(1024).unwrap(), run::policy(15_000, policy.request_bytes.get())?, false).await?;
+            assert_eq!(script.calls.load(Ordering::SeqCst), if matches!(kind, "antigravity" | "pi") {4} else {2});
+            assert!(!root.join("source.json").exists());
+            assert!(!root.join("total.json").exists());
+            let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+            let artifacts = org_harness::artifacts::ScopedArtifacts::open(sql.clone(), policy.scope.clone(), AccountId::new("local-imports")?, policy.request_bytes).await?;
+            let artifact = artifacts.read(&org_harness::ArtifactId::new("computed-total")?, Some(1)).await?;
+            assert_eq!(serde_json::from_str::<Value>(&artifact.document.body)?, json!(12));
+            let desk = DeskStore::open(sql.clone(), policy.scope.clone(), AccountId::new("local-imports")?, policy.workspace_bytes).await?.load().await?;
+            assert_eq!(desk.revision, 0);
+            sql.close().await?;
+        }
+        Ok(())
+    })
+}

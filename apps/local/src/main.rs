@@ -271,3 +271,6 @@ fn main_result() -> Result<()> {
     }
 }
 mod context;
+
+#[cfg(test)]
+mod workbench_checks;

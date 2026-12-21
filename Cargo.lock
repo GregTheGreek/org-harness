@@ -527,6 +527,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanocode-cost-fold"
+version = "1.0.0"
+dependencies = [
+ "nanocode-agent-types",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nanocode-credential-pool"
 version = "1.0.0"
 dependencies = [
@@ -647,6 +656,20 @@ dependencies = [
  "nanocode-sync",
  "nanocode-sys",
  "nanocode-url",
+ "serde_json",
+]
+
+[[package]]
+name = "nanocode-hands"
+version = "1.0.0"
+dependencies = [
+ "nanocode-code-mode",
+ "nanocode-cost-fold",
+ "nanocode-digest",
+ "nanocode-platform",
+ "nanocode-psh-classify",
+ "nanocode-sync",
+ "nanocode-tool-contracts",
  "serde_json",
 ]
 
@@ -876,6 +899,52 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanocode-psh-classify"
+version = "1.0.0"
+dependencies = [
+ "nanocode-psh-syntax",
+]
+
+[[package]]
+name = "nanocode-psh-engine"
+version = "1.0.0"
+dependencies = [
+ "nanocode-psh-regex",
+ "nanocode-psh-syntax",
+]
+
+[[package]]
+name = "nanocode-psh-pattern"
+version = "1.0.0"
+dependencies = [
+ "memchr",
+ "nanocode-sys",
+]
+
+[[package]]
+name = "nanocode-psh-regex"
+version = "1.0.0"
+
+[[package]]
+name = "nanocode-psh-syntax"
+version = "1.0.0"
+
+[[package]]
+name = "nanocode-psh-utils"
+version = "1.0.0"
+dependencies = [
+ "memchr",
+ "nanocode-compression",
+ "nanocode-digest",
+ "nanocode-djs-libm",
+ "nanocode-psh-classify",
+ "nanocode-psh-engine",
+ "nanocode-psh-pattern",
+ "nanocode-psh-regex",
+ "nanocode-sys",
+]
+
+[[package]]
 name = "nanocode-scope"
 version = "1.0.0"
 dependencies = [
@@ -886,6 +955,17 @@ dependencies = [
  "nanocode-sync",
  "nanocode-turnlog",
  "serde_json",
+]
+
+[[package]]
+name = "nanocode-shell"
+version = "1.0.0"
+dependencies = [
+ "nanocode-bytes",
+ "nanocode-psh-classify",
+ "nanocode-psh-engine",
+ "nanocode-psh-syntax",
+ "nanocode-psh-utils",
 ]
 
 [[package]]
@@ -1095,6 +1175,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nanocode-workspace"
+version = "1.0.0"
+dependencies = [
+ "nanocode-bytes",
+ "nanocode-code-mode",
+ "nanocode-digest",
+ "nanocode-hands",
+ "nanocode-platform",
+ "nanocode-process-contracts",
+ "nanocode-shell",
+ "nanocode-sync",
+ "serde_json",
+]
+
+[[package]]
 name = "nanocode-workspace-fs"
 version = "1.0.0"
 dependencies = [
@@ -1102,6 +1197,7 @@ dependencies = [
  "nanocode-digest",
  "nanocode-durability-core",
  "nanocode-platform",
+ "nanocode-shell",
  "nanocode-sync",
  "nanocode-sys",
  "serde_json",
@@ -1182,6 +1278,7 @@ dependencies = [
  "nanocode-tool-host",
  "nanocode-tool-runtime",
  "org-harness",
+ "org-harness-workbench",
  "serde",
  "serde_json",
 ]
@@ -1194,6 +1291,7 @@ dependencies = [
  "nanocode-tool-host",
  "org-harness-core",
  "org-harness-runtime",
+ "serde_json",
 ]
 
 [[package]]
@@ -1210,6 +1308,20 @@ dependencies = [
  "nanocode-platform",
  "nanocode-tool-host",
  "org-harness-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "org-harness-workbench"
+version = "0.1.0"
+dependencies = [
+ "nanocode-shell",
+ "nanocode-sync",
+ "nanocode-tool-host",
+ "nanocode-workspace",
+ "nanocode-workspace-fs",
+ "org-harness-runtime",
  "serde",
  "serde_json",
 ]
