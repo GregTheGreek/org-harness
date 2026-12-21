@@ -1,0 +1,139 @@
+use super::*;
+use crate::{AccountId, Scope};
+use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
+use std::{num::NonZeroUsize, sync::Arc};
+
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_desk (scope TEXT PRIMARY KEY, revision TEXT NOT NULL, record TEXT NOT NULL)";
+const READ: &str = "SELECT record FROM org_desk WHERE scope = $1";
+const SAVE: &str = "WITH args(scope,base,revision,record) AS (VALUES ($1,$2,$3,$4)) INSERT INTO org_desk (scope,revision,record) SELECT scope,revision,record FROM args WHERE (base = '0' AND NOT EXISTS (SELECT 1 FROM org_desk d WHERE d.scope = args.scope)) OR EXISTS (SELECT 1 FROM org_desk d WHERE d.scope = args.scope AND d.revision = args.base) ON CONFLICT(scope) DO UPDATE SET revision = excluded.revision, record = excluded.record WHERE org_desk.revision = (SELECT base FROM args) RETURNING revision";
+
+#[derive(Clone)]
+pub struct DeskStore {
+    sql: Arc<dyn Sql + Send + Sync>,
+    scope: Scope,
+    account: AccountId,
+    max_bytes: NonZeroUsize,
+}
+
+impl DeskStore {
+    pub async fn open(
+        sql: Arc<dyn Sql + Send + Sync>,
+        scope: Scope,
+        account: AccountId,
+        max_bytes: NonZeroUsize,
+    ) -> Result<Self, Error> {
+        sql.run(
+            SqlAccess::Schema,
+            "desk.schema",
+            &[SqlStatement {
+                sql: SCHEMA,
+                params: vec![],
+            }],
+        )
+        .await?;
+        Ok(Self {
+            sql,
+            scope,
+            account,
+            max_bytes,
+        })
+    }
+    pub async fn load(&self) -> Result<DeskState, Error> {
+        let scope = serde_json::to_string(&self.scope)?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "desk.read",
+                &[SqlStatement {
+                    sql: READ,
+                    params: vec![&scope],
+                }],
+            )
+            .await?;
+        let Some(row) = rows.first().ok_or(Error::InvalidRecord)?.first() else {
+            return Ok(DeskState::new(self.scope.clone(), self.account.clone()));
+        };
+        let encoded = row
+            .first()
+            .and_then(Option::as_deref)
+            .ok_or(Error::InvalidRecord)?;
+        let state: DeskState = serde_json::from_str(encoded)?;
+        if !valid_format(&state) || state.scope != self.scope || state.account != self.account {
+            return Err(Error::InvalidRecord);
+        }
+        Ok(state)
+    }
+    pub async fn save(&self, state: &DeskState) -> Result<DeskState, Error> {
+        if state.scope != self.scope || state.account != self.account || !valid_format(state) {
+            return Err(Error::AccessDenied);
+        }
+        let mut updated = state.clone();
+        updated.revision = increment(state.revision)?;
+        let encoded = serde_json::to_string(&updated)?;
+        if encoded.len() > self.max_bytes.get() {
+            return Err(Error::BudgetExceeded {
+                required: encoded.len(),
+                allowed: self.max_bytes.get(),
+            });
+        }
+        let scope = serde_json::to_string(&self.scope)?;
+        let base = state.revision.to_string();
+        let revision = updated.revision.to_string();
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Write,
+                "desk.save",
+                &[SqlStatement {
+                    sql: SAVE,
+                    params: vec![&scope, &base, &revision, &encoded],
+                }],
+            )
+            .await?;
+        if rows.first().is_none_or(Vec::is_empty) {
+            return Err(Error::RevisionConflict);
+        }
+        Ok(updated)
+    }
+}
+
+fn valid_format(state: &DeskState) -> bool {
+    if state.format < 4
+        && (!state.history.is_empty()
+            || state.sources.values().any(|source| {
+                matches!(source.origin, Some(SourceOrigin::HistoricalUserTurn { .. }))
+            }))
+    {
+        return false;
+    }
+    match state.format {
+        1 => {
+            state.reviews.is_empty()
+                && state.sources.values().all(|source| source.origin.is_none())
+                && state.candidates.values().all(|candidate| {
+                    candidate.inference.is_none()
+                        && candidate.target.is_none()
+                        && match &candidate.state {
+                            LearningState::Writing { mutation } => {
+                                mutation.space == crate::memory::MemorySpace::personal(&state.scope)
+                            }
+                            LearningState::Saved { receipt } => {
+                                receipt.space == crate::memory::MemorySpace::personal(&state.scope)
+                            }
+                            _ => true,
+                        }
+                })
+        }
+        2 => {
+            state.reviews.is_empty()
+                && state.sources.values().all(|source| source.origin.is_none())
+                && state
+                    .candidates
+                    .values()
+                    .all(|candidate| candidate.target.is_none())
+        }
+        3 | 4 => true,
+        _ => false,
+    }
+}

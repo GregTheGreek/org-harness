@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+revision=$(cat nanocode.rev)
+if [ ! -d .deps/nanocode ]; then
+  mkdir -p .deps
+  git clone --no-hardlinks --no-checkout "${1:-https://github.com/odyslam/nanocode}" .deps/nanocode
+  git -C .deps/nanocode checkout --detach "$revision"
+fi
+scripts/verify-sdk
+cargo fetch --locked

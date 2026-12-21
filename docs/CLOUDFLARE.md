@@ -1,0 +1,263 @@
+# Cloudflare organization service
+
+`apps/cloudflare` hosts the existing Rust organizational brain in a SQLite-backed
+Durable Object. `Session.connect` binds that behavior to nanocode's Rust
+inference loop through nanocode-ts. This package is not a deployed replacement for the local desk.
+
+## Ownership
+
+| Component | Implementation |
+| --- | --- |
+| Shared organization state | One organization Durable Object, using nanocode-ts `Sql.create` |
+| Memory, source, learning, actions, tasks | Existing Rust `Brain` and scoped stores |
+| Turn context and completion decisions | Rust `HarnessPolicy` through nanocode `LoopGuard` on every enabled backend |
+| Organization tool checks | Shared `HarnessPolicy::before`, followed by existing Rust tools |
+| Lifecycle ordering, failure decisions, durable receipts and interrupted-hook recovery | Nanocode Rust SDK |
+| Native session, inference and hand transport | Nanocode Rust SDK |
+| Callback marshaling and Cloudflare host I/O | Thin nanocode-ts bindings |
+
+The TypeScript layer supplies synchronous SQL, clock and randomness. It does not
+rewrite prompts, reproduce task transitions, implement a memory algorithm or add
+a second inference loop. The application binding lives outside nanocode's reusable crates.
+The adapter uses a pinned nanocode-ts SQL module, not a copied implementation.
+
+Lifecycle callback failures reach Rust unchanged. The SDK blocks failed
+`UserPromptSubmit`, `PreCompact`, `Stop` and `SubagentStop` hooks. Observational
+events retain diagnostics without blocking. A persisted intent without an outcome
+reports uncertainty and does not repeat the callback. Completed receipts replay
+without calling the host again. Application-specific memory, authorization and task
+decisions remain in `HarnessPolicy` and the Rust organizational brain. These effectful lifecycle
+receipts are separate from read-only loop guards, which may recheck current policy.
+
+## Build and verify
+
+First acquire dependencies explicitly:
+
+```sh
+scripts/bootstrap
+scripts/bootstrap-cloudflare /path/to/nanocode-ts /path/to/nanocode
+```
+
+The current hook bridge commit is local and unpublished. Bootstrap needs a local
+nanocode-ts repository containing `nanocode-ts.rev`, rather than the upstream URL.
+The second path supplies the same Rust SDK revision as `nanocode.rev`. The installed `.deps/`
+checkouts contain these sources. No fork or remote release is assumed.
+
+Then build and check without dependency downloads:
+
+```sh
+SHIPPY_REMOTE_BUILD=0 scripts/check
+SHIPPY_REMOTE_BUILD=0 scripts/check-cloudflare
+```
+
+The cloud check requires Node, the repository Rust toolchain, the WASM target and
+permission to open a loopback socket. It uses pinned workerd and local disk SQL.
+No account token, model credential or Cloudflare resource is used. Its workerd
+configuration contains no outbound network service. Generated bundles, logs and
+databases stay under ignored `output/`.
+
+`build-cloudflare` compiles pinned nanocode-ts TypeScript with its upstream strict
+settings, the application WASM, and nanocode-ts's `front-claude` agent WASM. The agent
+build uses nanocode-ts's `sdk-revision.json` in `.deps/nanocodex`.
+`scripts/verify-cloudflare-sdk` requires that revision to equal the application's
+`nanocode.rev` and verifies both clean checkouts. Both builds are locked and offline.
+The application applies stricter indexed-access and optional-property checks against
+compiled dependency declarations. This is a focused source build, not a full
+nanocode-ts release build. Generated agent WASM lives in `output/cloudflare-sdk/agent.wasm`.
+
+A host can instead supply the agent module built by nanocode-ts:
+
+```sh
+NANOCODE_AGENT_WASM=/path/to/verified/nanocode_wasm.wasm SHIPPY_REMOTE_BUILD=0 scripts/check-cloudflare
+```
+
+This explicit artifact input preserves the application's compiler wrapper and avoids
+rebuilding the SDK inside a host workspace. The artifact must come from the exact
+`nanocode-ts.rev` and its SDK pin. The inference checks reject an old module without
+the callback ABI. An adjacent `artifact.json` must record `nanocode_ts`, `sdk`,
+`sha256` and `bytes`. The verifier checks both revisions and the artifact bytes
+before compiling or running checks. A receipt is local provenance, not a signed release.
+The local installed check uses this route: its inherited compiler
+cache currently fails the nested SDK source build on proc-macro probing and a macOS
+dylib. No wrapper or source pin is silently disabled to avoid that failure.
+
+## Compose a private object
+
+Import the generated `org_harness_cloudflare.wasm` as a Worker WASM module. Pass it
+to `Organization.create` with host-selected positive request, response, state,
+page, tool-output token and SQL binding limits. Export the returned class as a Durable Object class.
+The object requires SQLite storage.
+
+Call `execute` only through a private Durable Object service binding. Its HTTP
+`fetch` returns 404. There is no public authentication endpoint in this package.
+The trusted caller must authenticate the user and map the organization to its
+object before selecting scope or sending commands. These fields are not identity
+proofs. Never expose the command endpoint or raw SQL to model tools or clients.
+The loopback worker in `checks/` is a test fixture, not a deployment entrypoint.
+
+The first `initialize` command pins the complete owner scope. A repeated identical
+initialization succeeds; a different owner or organization fails. `register` pins
+an exact session binding after checking membership. Reusing a session with changed
+account, policy, task or scope fails instead of silently replacing its authority.
+
+Host-only commands include member administration, an exact authorized memory
+correction, task attachment, and explicit human task transitions. They are separate
+from the model tool manifest. Recording a task does not start it. Persisting a
+reviewable outcome does not accept it, approve an action or send anything.
+
+Every command runs inside a synchronous Durable Object transaction. SQL errors,
+domain errors, traps and oversized responses roll back the command. An engine that
+throws is discarded; the next invocation recreates it over durable state. Changed
+host limits also recreate the engine rather than retaining a stale policy. A command
+cannot spawn or await background work. The adapter has no network or hand imports.
+It never automatically retries a command or an external effect.
+
+See [backend policy](BACKENDS.md) for the shared Rust policy and current native
+adapter limits. The connected inference entrypoint supports Claude, Codex, Antigravity and Pi.
+
+## Behavioral endpoints
+
+`session.manifest` returns the registered Rust tool definitions and the same
+`HarnessPolicy::project_instructions` used by the native composers. Its
+`lifecycle_events` lists only hooks that the registered Rust prompt handles. Project
+instructions augment the native prompt; they do not replace it.
+
+`session.lifecycle` accepts nanocode's serialized `ClaudeLifecycleInvocation` plus
+an explicit `root_session_id`. Nanocode omits the root identity from its serialized
+invocation, so the host must carry it separately. Both identities are checked.
+`UserPromptSubmit` loads current authorized context. A task session also gets its
+canonical `task_start`. `Stop` rejects an attached task without a durable question,
+external wait or reviewable outcome. Unsupported lifecycle events fail explicitly.
+
+`session.before_tool` exposes the same native pre-tool hook for runtime dispatch.
+An allow result is only the organizational check, not external-action approval.
+`session.tool` applies that check and invokes the same Rust tool used locally.
+Both preserve nanocode's tool-call identity, model, turn, instruction revision and
+origin. Subagent calls fail rather than inheriting a parent's private scope.
+The tool endpoint cannot dispatch host-only commands. Memory reads retain uncertainty and
+source age. Shared memory is organization-scoped; member-private tasks, sources and
+actions do not become shared merely because they occupy the same object.
+
+## Connect native inference
+
+`apps/cloudflare/src/Session.ts` loads the manifest from an authenticated, private
+organization binding. It returns nanocode-ts configuration and runtime options:
+
+```ts
+const organization = await Session.connect({ organization: stub, scope, session })
+const runtime = await AgentRuntime.instantiate(agentModule, sql, { resume: true })
+await runtime.open({
+  ...organization.configuration,
+  scope: session,
+  provider: 'claude',
+  model,
+  subscription: false,
+  endpoint,
+  code_mode: false,
+  claude_orchestration: 'direct',
+}, {
+  ...organization.options,
+  dispatch,
+})
+```
+
+The normal nanocode session APIs submit and drive turns. The application adds no
+inference loop. Select `provider` and its native model in the configuration above.
+Instructions augment the native prompt. `TurnStart` loads current memory and task
+context. `BeforeTool` and `Resume` check current authority. `TurnStop` blocks incomplete
+attached tasks; ordinary sessions may finish without a task record.
+
+The generic nanocode-ts API is `RuntimeOptions.loopGuard`. The callback transports
+session, root, turn and tool identity to `session.guard`. The Rust WASM bridge installs
+nanocode `LoopGuard`; the organizational Rust policy evaluates the decision. Old WASM
+modules without this capability fail before guarded execution. Guarded sessions use
+the full native runtime, not the resume-only optimization. Existing `claudeHooks`
+and the legacy organizational lifecycle endpoints remain available.
+
+Guard callbacks are read-only and may repeat on recovery. Tools own mutations and
+explicit human commands own approvals. Unknown external outcomes require reconciliation,
+not automatic execution. Shared memory grants neither tool permission nor permission
+to accept a task. A reviewable task is not runnable until its human-controlled lifecycle
+allows it.
+
+## Private history
+
+Install optional `Session.connect.history` transport to advertise `history_sessions`
+and `history_query`. Without it, neither tool nor its workflow instructions appear.
+The manifest and query schema come from Rust, including nanocode's `log_query` arguments.
+
+```ts
+const localHistory = History.create({
+  module: organizationModule, storage: ctx.storage, organization: stub,
+  limits, sqlValueBytes,
+})
+const connection = await Session.connect({
+  organization: stub, scope, session,
+  history: {
+    bind: localHistory.bind,
+    read: async ({ target_session, read }, signal) => {
+      signal.throwIfAborted()
+      const result = await privateSession(target_session).readHistory(read)
+      signal.throwIfAborted()
+      return result
+    },
+  },
+})
+```
+
+The target object's private `readHistory(read)` delegates to its own
+`History.create(...).read(read)`. `privateSession` is trusted organization-qualified
+routing, not a model-controlled URL or HTTP endpoint. Bind each private object to
+one immutable registered session before opening its nanocode runtime. Legacy objects
+need an explicitly authorized binding migration before retrieval; no scanning adopts
+unknown transcripts automatically.
+
+1. Rust checks the native caller/root and current membership, then selects the exact registered target.
+2. Only the same member, project and account can appear in the catalog or read plan.
+3. The target Rust reader verifies its locally persisted binding, preventing misrouting.
+4. Private RPC rechecks the organization revision before reading the target's gate log.
+5. Rust uses `SqlGates::sole`, `GateLogIndex` and `LogQueryTools`, with only that target visible.
+6. The reader revalidates after reading. The caller revalidates again before returning model-visible text.
+
+Read plans are private RPC data, not signed bearer credentials or public authorization
+proofs. Keep prepare/validate/read endpoints behind trusted service bindings. The
+organization receives query intent and bindings, not result text. Recalled text can
+be retained in the caller's private native transcript as its tool result.
+It does not become a source, candidate, memory, approval or task answer automatically.
+
+The reader uses the existing native SQL gate format. It creates only its local binding
+row and performs the SDK's normal schema initialization when opening the gate store.
+Model SQL passes through nanocode's read-only projection, never directly to SQLite.
+A missing native log is an error, not an empty successful search.
+
+Rows and output bytes are host-bounded. Truncation is explicit. Catalog overflow
+fails instead of hiding sessions. The current catalog has no paging and scans the
+registered bindings. The gate projector does not provide a preemptive CPU deadline;
+its timeout argument is not proof of one. Hosts still need RPC cancellation/deadlines.
+Compaction, retention and projection can omit text even on an untruncated page.
+
+A directory change invalidates an in-flight plan conservatively. Revocation after
+text already reached a provider cannot retract that text. Production provider-egress
+authorization, private routing, retention policy and hosted identity remain required.
+No read or remote failure automatically retries, and cancellation drops returned text.
+
+## Verification boundary
+
+`check-cloudflare` runs the original organization checks and actual native inference
+inside workerd. Both use private local Durable Objects and a scripted provider, with
+no outbound network service. The inference check verifies fresh shared memory,
+private-memory isolation, provenance, blocked unstarted tasks, native Stop continuation,
+persisted questions, process restart, human answers, reviewable outcomes, blocked
+acceptance and membership revocation between submit and tool dispatch. Evidence stays
+under `output/inference-check-*`. History checks exercise retained user/assistant
+turns across objects and restart, scoped discovery, invalid caller/root/subagent,
+wrong target, unavailable store, mutation denial, explicit truncation and revocation
+between read and release. They also inspect organization tables for private text
+and confirm no native gate-log table exists there.
+
+This proves the connected deterministic paths, not live-model effectiveness or full
+end-to-end effectiveness. Mid-flight crash recovery for every hook boundary, compaction behavior,
+multiplayer UI acceptance, paid-execution limits, authenticated public controls and
+cloud autonomous task intake still require acceptance. Production task execution
+also needs the native task-event permit at hook and provider-egress boundaries.
+Reconstructing a new permit after an interrupted dispatch must not authorize replay.

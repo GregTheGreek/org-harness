@@ -1,0 +1,20 @@
+pub mod actions;
+mod context;
+pub mod desk;
+mod error;
+pub mod evidence;
+mod identity;
+pub mod memory;
+pub mod organization;
+pub mod procedures;
+pub mod prompt;
+mod session;
+pub mod tasks;
+
+pub use context::{ContextSnapshot, MemorySelection, Scope, SessionBinding, assemble_context};
+pub use error::Error;
+pub use identity::{
+    AccountId, ActionId, CapabilityId, MemoryId, OrganizationId, PrincipalId, ProcedureId,
+    ProjectId, RequestId, Revision, SessionId, TaskId,
+};
+pub use session::SessionRegistry;

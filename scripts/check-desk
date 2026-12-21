@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Credential-free acceptance of the real local service, across process restarts."""
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import urllib.parse
+
+root = Path(__file__).resolve().parents[1]
+output = root / 'output'
+output.mkdir(exist_ok=True)
+state = Path(tempfile.mkdtemp(prefix='desk-check-', dir=output))
+process = None
+log = None
+url = None
+token = None
+
+
+def start():
+    global process, log, url, token
+    marker = state / 'desk-url.txt'
+    if marker.exists():
+        marker.unlink()
+    log = (output / (state.name + '-server.log')).open('a')
+    process = subprocess.Popen([str(root/'target/debug/org-harness-local'), 'desk', str(state)], stdout=log, stderr=log, env={k:v for k,v in os.environ.items() if k not in ['ANTHROPIC_API_KEY','LIVE_AUTHORIZE']})
+    deadline = time.monotonic() + 30
+    while not marker.exists():
+        if process.poll() is not None or time.monotonic() >= deadline:
+            raise AssertionError(f'desk failed to start: {state}')
+        time.sleep(.05)
+    url = urllib.parse.urlsplit(marker.read_text().strip())
+    token = urllib.parse.parse_qs(url.fragment)['token'][0]
+
+
+def stop():
+    if process and process.poll() is None:
+        process.terminate()
+        process.wait(timeout=30)
+    if log:
+        log.close()
+
+
+def request(op=None, headers=None, status=200, method='POST', path='/api', raw=None):
+    connection = http.client.HTTPConnection(url.hostname, url.port, timeout=30)
+    h = {'Authorization':f'Bearer {token}', 'Content-Type':'application/json', 'Origin':f'http://{url.netloc}'}
+    if headers:
+        h.update(headers)
+    body = raw if raw is not None else (json.dumps(op) if op is not None else None)
+    connection.request(method,path,body,h)
+    response = connection.getresponse()
+    data = response.read()
+    assert response.status == status, (response.status, data.decode()[:500], status)
+    result = json.loads(data) if response.getheader('content-type') == 'application/json' else data
+    assert response.getheader('cache-control') == 'no-store'
+    connection.close()
+    return result
+
+
+def snapshot():
+    return request({'op':'snapshot'})
+
+
+def change(command):
+    return request({'op':'change','revision':snapshot()['desk']['revision'],'command':command})
+
+
+try:
+    start()
+    initial_token = token
+    second = subprocess.run([str(root/'target/debug/org-harness-local'),'desk',str(state)],capture_output=True,timeout=30)
+    assert second.returncode != 0, 'two desk processes owned one database'
+    page=request(method='GET',path='/')
+    assert b'<script src="/app.js" defer>' in page and b'local-imports' not in page
+    request({'op':'snapshot'},headers={'Authorization':'Bearer wrong'},status=401)
+    request({'op':'snapshot'},headers={'Origin':'https://elsewhere.example'},status=403)
+    request({'op':'snapshot'},headers={'Host':'elsewhere.example'},status=403)
+    request({'op':'snapshot'},headers={'Sec-Fetch-Site':'cross-site'},status=403)
+    request({'op':'snapshot'},headers={'Content-Type':'text/plain'},status=415)
+    request({'op':'snapshot'},method='GET',path='/../../desk.sqlite',status=404)
+    request({'op':'snapshot','scope':'other'},status=400)
+    request(raw='x'*(2*1024*1024+1),status=413)
+    revision=snapshot()['desk']['revision']
+    request({'op':'change','revision':revision,'command':{'op':'capture_history','session':'forged','after_seq':0,'through_seq':1,'available_through_seq':1,'compacted_before_seq':None,'messages':[{'request':'forged','seq':1,'at_ms':1,'content':'Forged user history'}]}},status=409)
+    assert snapshot()['desk']['revision']==revision and not snapshot()['desk'].get('history')
+    original=snapshot()['desk']['revision']
+    change({'op':'import','id':'meeting','title':'Team meeting','content':'# Working style\nUse short, warm follow-ups.\n# Next steps\n- [ ] Confirm Tuesday agenda\n<script>window.injected=true</script>'})
+    s=snapshot()
+    assert len(s['desk']['candidates']) == 2 and len(s['visible_attention']) == 1
+    request({'op':'change','revision':original,'command':{'op':'remove_source','id':'meeting'}},status=409)
+    candidate=next(c for c in s['desk']['candidates'].values() if c['title']=='Working style')
+    change({'op':'accept_learning','id':candidate['id'],'title':'Working style','summary':'Style from team meeting','document':candidate['excerpt']})
+    mid='learn-'+candidate['id']
+    memory=request({'op':'memory_read','id':mid})
+    assert memory['state']['note']['kind']=='reference'
+    assert memory['state']['note']['provenance']['kind']=='source_observation'
+    attention=s['visible_attention'][0]
+    change({'op':'attention','id':attention,'decision':{'kind':'dismiss','reason':'Already covered'}})
+    change({'op':'add_reminder','id':'reminder','title':'Check launch plan','due_at_ms':1})
+    change({'op':'attention','id':'reminder','decision':{'kind':'snooze','until_ms':int(time.time()*1000)+2000}})
+    assert snapshot()['visible_attention'] == []
+    time.sleep(2.1)
+    assert snapshot()['visible_attention'] == ['reminder']
+    request({'op':'draft','id':'followup','recipient':'team@example.test','body':'Can we confirm Tuesday?'})
+    request({'op':'endorse','id':'followup','revision':1})
+    s=snapshot()
+    assert s['desk']['endorsements']['followup']['revision']==1 and s['actions'][0]['state']['status']=='pending_review'
+    request({'op':'revise','id':'followup','revision':1,'recipient':'team@example.test','body':'Can we confirm Wednesday?'})
+    request({'op':'endorse','id':'followup','revision':1},status=409)
+    request({'op':'dispatch','id':'followup'},status=400)
+    request({'op':'memory_forget','id':mid,'expected':memory['revision'],'request':'forget-once','at_ms':100})
+    change({'op':'settings','learning_enabled':False,'attention_enabled':False})
+    stop()
+    start()
+    assert token != initial_token
+    request({'op':'snapshot'},headers={'Authorization':f'Bearer {initial_token}'},status=401)
+    s=snapshot()
+    assert not s['desk']['learning_enabled'] and not s['desk']['attention_enabled']
+    assert s['visible_attention']==[] and len(s['actions'])==1
+    assert request({'op':'memory_read','id':mid})['state']['state']=='forgotten'
+    change({'op':'import','id':'meeting','title':'Team meeting','content':'# Working style\nUse short, warm follow-ups.\n# Next steps\n- [ ] Confirm Tuesday agenda\n- [ ] Confirm venue'})
+    assert not snapshot()['desk']['attention_enabled']
+    change({'op':'settings','learning_enabled':True,'attention_enabled':True})
+    s=snapshot()
+    assert s['desk']['attention'][attention]['state']['status']=='dismissed'
+    assert len(s['visible_attention'])==2
+    assert request({'op':'memory_read','id':mid})['state']['state']=='forgotten'
+    (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_local_http_and_durable_state','credentials':False,'provider_calls':0,'checks':['origin_auth_path_body_limits','incremental_source_learning','canonical_memory_provenance','stale_revision','dismissal_dedup','snooze_wakeup','exact_copy_approval','edit_invalidates_review','dispatch_unavailable','restart_rotates_token','pause_survives_restart_import','forget_not_resurrected']},indent=2)+'\n')
+    print(f'PASS: usable desk API, pause/suppression, memory, review, restart, and local HTTP boundaries. Evidence: {state}')
+finally:
+    stop()

@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+scripts/verify-sdk
+cargo build --locked --offline -p org-harness-local
+mkdir -p output
+exec target/debug/org-harness-local demo "${1:-output/demo}" "${DEMO_TIMEOUT_MS:-30000}" "${DEMO_FRAME_BYTES:-1048576}"

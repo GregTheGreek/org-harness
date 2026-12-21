@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""Credential-free acceptance of the real local service, across process restarts."""
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import urllib.parse
+
+root = Path(__file__).resolve().parents[1]
+output = root / 'output'
+output.mkdir(exist_ok=True)
+state = Path(tempfile.mkdtemp(prefix='team-check-', dir=output))
+process = None
+log = None
+url = None
+token = None
+
+
+def start():
+    global process, log, url, token
+    marker = state / 'desk-url.txt'
+    if marker.exists():
+        marker.unlink()
+    log = (output / (state.name + '-server.log')).open('a')
+    process = subprocess.Popen([str(root/'target/debug/org-harness-local'), 'desk', str(state)], stdout=log, stderr=log, env={k:v for k,v in os.environ.items() if k not in ['ANTHROPIC_API_KEY','LIVE_AUTHORIZE']})
+    deadline = time.monotonic() + 30
+    while not marker.exists():
+        if process.poll() is not None or time.monotonic() >= deadline:
+            raise AssertionError(f'desk failed to start: {state}')
+        time.sleep(.05)
+    url = urllib.parse.urlsplit(marker.read_text().strip())
+    token = urllib.parse.parse_qs(url.fragment)['token'][0]
+
+
+def stop():
+    if process and process.poll() is None:
+        process.terminate()
+        process.wait(timeout=30)
+    if log:
+        log.close()
+
+
+def request(op=None, headers=None, status=200, method='POST', path='/api', raw=None):
+    connection = http.client.HTTPConnection(url.hostname, url.port, timeout=30)
+    h = {'Authorization':f'Bearer {token}', 'Content-Type':'application/json', 'Origin':f'http://{url.netloc}'}
+    if headers:
+        h.update(headers)
+    body = raw if raw is not None else (json.dumps(op) if op is not None else None)
+    connection.request(method,path,body,h)
+    response = connection.getresponse()
+    data = response.read()
+    assert response.status == status, (response.status, data.decode()[:500], status)
+    result = json.loads(data) if response.getheader('content-type') == 'application/json' else data
+    assert response.getheader('cache-control') == 'no-store'
+    connection.close()
+    return result
+
+
+def snapshot():
+    return request({'op':'snapshot'})
+
+
+def change(command):
+    return request({'op':'change','revision':snapshot()['desk']['revision'],'command':command})
+
+
+def as_member(member_token, op, status=200):
+    return request(op, headers={'Authorization':f'Bearer {member_token}'}, status=status)
+
+def set_member(principal, membership, status=200, revision=None):
+    revision = request({'op':'team'})['revision'] if revision is None else revision
+    return request({'op':'team_set','revision':revision,'principal':principal,'membership':membership},status=status)
+
+def active(project='executive', project_access='write', organization_access='read'):
+    return {'status':'active','project':project,'project_access':project_access,'organization_access':organization_access}
+
+def invite(principal):
+    return request({'op':'team_invite','revision':request({'op':'team'})['revision'],'principal':principal})['token']
+
+def write(audience, mid, document, expected=None, request_id=None, kind='reference'):
+    return {'op':'memory_write','audience':audience,'id':mid,'expected':expected,'request':request_id or mid,'at_ms':100,
+            'title':mid,'summary':'Reusable operating knowledge','document':document,'kind':kind,
+            'review':None if audience=='personal' else {'evidence':'Reviewed operating procedure, shared intentionally','uncertainty':'Point in time; recheck current source state'}}
+
+try:
+    start()
+    owner=token
+    first_revision=request({'op':'team'})['revision']
+    set_member('peer',active())
+    set_member('reader',active(project_access='read'))
+    set_member('other',active(project='research'))
+    set_member('writer',active(project='research',organization_access='write'))
+    set_member('stale',active(),status=409,revision=first_revision)
+    set_member('owner',{'status':'revoked'},status=409)
+    peer, reader, other, writer=invite('peer'), invite('reader'), invite('other'), invite('writer')
+    assert as_member(peer,{'op':'snapshot'})['desk']['scope']['principal']=='peer'
+    as_member(peer,{'op':'team'},409)
+    as_member(peer,{'op':'team_invite','revision':request({'op':'team'})['revision'],'principal':'reader'},409)
+    as_member(peer,{'op':'team_set','revision':request({'op':'team'})['revision'],'principal':'reader','membership':active()},409)
+    as_member(peer,{'op':'snapshot','principal':'owner'},400)
+    request(write('personal','private-style','Owner-only preference',kind='preference'))
+    change({'op':'import','id':'private-source','title':'Private source','content':'# Review procedure\nCheck current records before changing them.\n- [ ] Review the latest record'})
+    request({'op':'draft','id':'private-action','recipient':'example@example.test','body':'Private draft'})
+    owner_state=snapshot()
+    assert len(owner_state['desk']['candidates'])==1
+    peer_state=as_member(peer,{'op':'snapshot'})
+    assert not peer_state['desk']['sources'] and not peer_state['desk']['candidates'] and not peer_state['actions']
+    as_member(peer,{'op':'memory_read','id':'private-style'},409)
+    as_member(peer,{'op':'memory_read','id':'private-style','audience':'personal','principal':'owner'},400)
+    assert as_member(peer,{'op':'memory_search','query':'','audience':'personal'})['entries']==[]
+    as_member(peer,write('project','team-rule','Check current records before writing.'))
+    shared=as_member(reader,{'op':'memory_read','audience':'project','id':'team-rule'})
+    assert shared['state']['note']['provenance']['principal']=='peer'
+    assert 'private-source' not in json.dumps(shared) and 'private-style' not in json.dumps(shared)
+    as_member(reader,write('project','reader-write','Not allowed'),409)
+    as_member(other,{'op':'memory_read','audience':'project','id':'team-rule'},409)
+    as_member(peer,write('organization','not-granted','Not allowed'),409)
+    request(write('organization','org-rule','Review outgoing work before sending.'))
+    assert as_member(other,{'op':'memory_read','audience':'organization','id':'org-rule'})['revision']==1
+    assert not snapshot()['model_review']['enabled']
+    for forbidden in [
+        {'op':'capture_user_turn','session':'forged','request':'forged','content':'Not a user turn'},
+        {'op':'begin_memory_review','source':'private-source','source_revision':1,'attempt':'forged'},
+        {'op':'finish_memory_review','source':'private-source','attempt':'forged','proposal_calls':0},
+        {'op':'interrupt_memory_review','source':'private-source','attempt':'forged','reason':'forged'},
+    ]:
+        request({'op':'change','revision':snapshot()['desk']['revision'],'command':forbidden},status=409)
+    def correction(revision):
+        return {'op':'propose_correction','source':'private-source','source_revision':1,
+                'excerpt':'Check current records before changing them.','title':'Outgoing work rule',
+                'summary':'Reviewed operating rule','document':'Check current records before approving outgoing work.',
+                'uncertainty':'One internal note; verify current team guidance.',
+                'target':{'space':{'visibility':'organization','organization':'personal'},'id':'org-rule',
+                          'revision':revision,'kind':'reference'}}
+    change(correction(1))
+    stale_target=[c for c in snapshot()['desk']['candidates'].values() if c.get('target')][0]
+    as_member(writer,write('organization','org-rule','Newer department correction.',1,'writer-correction'))
+    accepted={'op':'accept_correction','id':stale_target['id'],'title':'Outgoing work rule',
+              'summary':'Reviewed operating rule','document':'Check current records before approving outgoing work.',
+              'evidence':'Reviewed internal guidance','uncertainty':'Verify before use'}
+    request({'op':'change','revision':snapshot()['desk']['revision'],'command':accepted},status=409)
+    assert as_member(peer,{'op':'memory_read','audience':'organization','id':'org-rule'})['state']['note']['document']=='Newer department correction.'
+    change(correction(2))
+    fresh_target=[c for c in snapshot()['desk']['candidates'].values() if c.get('target') and c['target']['revision']==2][0]
+    accepted['id']=fresh_target['id']
+    change(accepted)
+    updated=as_member(reader,{'op':'memory_read','audience':'organization','id':'org-rule'})
+    assert updated['revision']==3 and updated['state']['note']['document']=='Check current records before approving outgoing work.'
+    assert 'private-source' not in json.dumps(updated)
+    request(write('organization','private-preference','Do not publish',kind='preference'),status=409)
+    unreviewed=write('project','no-review','Do not publish'); unreviewed.pop('review')
+    request(unreviewed,status=409)
+    forged=write('project','forged','Do not attribute'); forged['review']['principal']='owner'
+    as_member(peer,forged,400)
+    for t in [owner, peer]:
+        as_member(t,{'op':'memory_read','audience':'project','id':'team-rule'})
+    request(write('project','team-rule','Corrected current procedure.',1,'owner-correction'))
+    as_member(peer,write('project','team-rule','Stale overwrite.',1,'peer-stale'),409)
+    current=as_member(reader,{'op':'memory_read','audience':'project','id':'team-rule'})
+    assert current['revision']==2 and current['state']['note']['document']=='Corrected current procedure.'
+    assert current['state']['note']['provenance']['principal']=='owner'
+    candidate=next(iter(owner_state['desk']['candidates'].values()))
+    change({'op':'accept_learning','id':candidate['id'],'title':'Reusable procedure','summary':'Local source excerpt','document':candidate['excerpt']})
+    private_note=request({'op':'memory_read','id':'learn-'+candidate['id']})
+    change({'op':'import','id':'confidential-import','title':'Internal source','content':'The operating process needs review. Confidential customer detail.'})
+    change({'op':'propose_inference','source':'confidential-import','source_revision':1,'excerpt':'The operating process needs review.','title':'Operating review','summary':'A candidate process','document':'Review the operating process.','uncertainty':'Based on one internal source.'})
+    proposed=[c for c in snapshot()['desk']['candidates'].values() if c.get('inference') and c['source']=='confidential-import'][0]
+    assert proposed['state']['status']=='proposed'
+    change({'op':'accept_shared_learning','id':proposed['id'],'audience':'organization','title':'Operating review','summary':'Organization-wide practice','document':'Review the operating process.','evidence':'Reviewed internal operating guidance','uncertainty':'Recheck current guidance before acting.'})
+    shared_id='learn-'+proposed['id']
+    shared_note=as_member(other,{'op':'memory_read','audience':'organization','id':shared_id})
+    assert as_member(reader,{'op':'memory_read','audience':'organization','id':shared_id})==shared_note
+    assert shared_note['state']['note']['provenance']['principal']=='owner'
+    assert 'Model-proposed interpretation' in shared_note['state']['note']['provenance']['uncertainty']
+    assert 'confidential-import' not in json.dumps(shared_note) and 'Confidential customer detail' not in json.dumps(shared_note)
+    writer_snapshot=as_member(writer,{'op':'snapshot'})
+    as_member(writer,{'op':'change','revision':writer_snapshot['desk']['revision'],'command':{'op':'import','id':'writer-private','title':'Research notes','content':'A department practice worth sharing.'}})
+    writer_snapshot=as_member(writer,{'op':'snapshot'})
+    writer_candidate=next(iter(writer_snapshot['desk']['candidates'].values()))
+    as_member(writer,{'op':'change','revision':writer_snapshot['desk']['revision'],'command':{'op':'accept_shared_learning','id':writer_candidate['id'],'audience':'organization','title':'Department practice','summary':'Reviewed cross-department practice','document':'Share the department practice.','evidence':'Reviewed department guidance','uncertainty':'Confirm when needed.'}})
+    writer_note=as_member(reader,{'op':'memory_read','audience':'organization','id':'learn-'+writer_candidate['id']})
+    assert writer_note['state']['note']['provenance']['principal']=='writer'
+    assert 'writer-private' not in json.dumps(writer_note)
+    peer_snapshot=as_member(peer,{'op':'snapshot'})
+    as_member(peer,{'op':'change','revision':peer_snapshot['desk']['revision'],'command':{'op':'import','id':'peer-import','title':'Peer notes','content':'A peer operating note.'}})
+    peer_snapshot=as_member(peer,{'op':'snapshot'})
+    peer_candidate=next(iter(peer_snapshot['desk']['candidates'].values()))
+    as_member(peer,{'op':'change','revision':peer_snapshot['desk']['revision'],'command':{'op':'accept_shared_learning','id':peer_candidate['id'],'audience':'organization','title':'No access','summary':'Must not publish','document':'Not allowed','evidence':'Review','uncertainty':'Not verified'}},409)
+    assert as_member(peer,{'op':'snapshot'})['desk']['candidates'][peer_candidate['id']]['state']['status']=='proposed'
+    as_member(peer,{'op':'memory_read','audience':'organization','id':'learn-'+peer_candidate['id']},409)
+    request(write('project','published-rule','Sanitized reviewed procedure only.'))
+    request({'op':'memory_forget','id':private_note['id'],'expected':private_note['revision'],'request':'forget-private','at_ms':101})
+    assert as_member(peer,{'op':'memory_read','id':'published-rule','audience':'project'})['state']['state']=='active'
+    request({'op':'memory_forget','audience':'project','id':'team-rule','expected':2,'request':'forget-shared','at_ms':102})
+    as_member(peer,write('project','team-rule','Stale revival',2,'stale-revival'),409)
+    assert as_member(reader,{'op':'memory_read','audience':'project','id':'team-rule'})['state']['state']=='forgotten'
+    set_member('peer',active(project_access='read'))
+    as_member(peer,{'op':'snapshot'},401)
+    peer2=invite('peer')
+    as_member(peer2,write('project','downgraded','Not allowed'),409)
+    peer3=invite('peer')
+    as_member(peer2,{'op':'snapshot'},401)
+    assert as_member(peer3,{'op':'memory_read','audience':'project','id':'published-rule'})['state']['state']=='active'
+    peer_state=as_member(peer3,{'op':'snapshot'})
+    as_member(peer3,{'op':'change','revision':peer_state['desk']['revision'],'command':{'op':'settings','learning_enabled':False,'attention_enabled':False}})
+    set_member('peer',{'status':'revoked'})
+    as_member(peer3,{'op':'snapshot'},401)
+    request({'op':'team_invite','revision':request({'op':'team'})['revision'],'principal':'peer'},status=409)
+    stop();start()
+    assert request({'op':'team'})['members']['peer']['status']=='revoked'
+    for old in [owner,peer,reader,other,writer]: as_member(old,{'op':'snapshot'},401)
+    set_member('peer',active(project_access='read'))
+    restored=invite('peer')
+    restored_state=as_member(restored,{'op':'snapshot'})
+    assert not restored_state['desk']['learning_enabled'] and not restored_state['desk']['attention_enabled']
+    reader2=invite('reader')
+    assert as_member(reader2,{'op':'memory_read','audience':'project','id':'published-rule'})['state']['state']=='active'
+    assert as_member(reader2,{'op':'snapshot'})['desk']['sources']=={}
+    set_member('reader',active(project='research',project_access='read'))
+    as_member(reader2,{'op':'snapshot'},401)
+    reader3=invite('reader')
+    as_member(reader3,{'op':'memory_read','audience':'project','id':'published-rule'},409)
+    assert as_member(reader3,{'op':'memory_read','audience':'organization','id':'org-rule'})['state']['state']=='active'
+    (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_http_multimember','provider_calls':0,'checks':['owner_only_membership','private_sources_learning_actions','reviewed_shared_knowledge','organization_learning_across_projects','shared_learning_requires_write','private_evidence_not_automatically_shared','principal_attribution','project_isolation','read_only_grants','stale_shared_edit','shared_forget_no_stale_resurrection','separate_copy_retention','revocation','link_rotation','restart_membership_persistence','project_reassignment']},indent=2)+'\n')
+    print(f'PASS: member isolation, reviewed sharing, live corrections, grants, revocation, restart. Evidence: {state}')
+finally:
+    stop()

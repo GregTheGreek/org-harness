@@ -1,0 +1,14 @@
+/target/
+/output/
+.env
+.DS_Store
+/.deps/
+/apps/cloudflare/node_modules/
+
+.env.*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+/auth.json
+/desk-state/

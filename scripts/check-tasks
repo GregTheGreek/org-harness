@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import urllib.parse
+
+root = Path(__file__).resolve().parents[1]
+state = Path(tempfile.mkdtemp(prefix='tasks-check-', dir=root/'output'))
+process = None
+log = None
+url = None
+token = None
+binary = root/'target/debug/org-harness-local'
+env = {k:v for k,v in os.environ.items() if k not in ['ANTHROPIC_API_KEY','OPERATOR_AUTHORIZE','AUTOREVIEW_AUTHORIZE','TASK_WORKER_AUTHORIZE']}
+
+
+def start():
+    global process, log, url, token
+    marker = state/'desk-url.txt'
+    if marker.exists():
+        marker.unlink()
+    log = (state.parent/(state.name+'-server.log')).open('a')
+    process = subprocess.Popen([str(binary),'desk',str(state)],stdout=log,stderr=log,env={**env,'ANTHROPIC_API_KEY':'synthetic-not-a-real-key','OPERATOR_AUTHORIZE':'workspace-data-to-anthropic','AUTOREVIEW_AUTHORIZE':'periodic-workspace-data-to-anthropic','TASK_WORKER_AUTHORIZE':'periodic-workspace-data-to-anthropic'})
+    deadline = time.monotonic()+30
+    while not marker.exists():
+        assert process.poll() is None and time.monotonic()<deadline, f'desk startup failed: {state}'
+        time.sleep(.05)
+    url = urllib.parse.urlsplit(marker.read_text().strip())
+    token = urllib.parse.parse_qs(url.fragment)['token'][0]
+
+
+def stop():
+    if process and process.poll() is None:
+        process.terminate()
+        process.wait(timeout=30)
+    if log:
+        log.close()
+
+
+def api(op, status=200, access=None):
+    connection = http.client.HTTPConnection(url.hostname,url.port,timeout=30)
+    connection.request('POST','/api',json.dumps(op),{'Authorization':f'Bearer {access or token}','Content-Type':'application/json','Origin':f'http://{url.netloc}'})
+    response=connection.getresponse()
+    data=json.loads(response.read())
+    assert response.status==status,(response.status,data,status)
+    connection.close()
+    return data
+
+
+def task(command,status=200,access=None):
+    return api({'op':'tasks','command':command},status,access)
+
+
+def read():
+    return task({'command':'read','id':'release'})
+
+
+def change(command,revision=None,status=200):
+    return task({'command':'change','id':'release','revision':revision if revision is not None else read()['revision'],'change':command},status)
+
+
+def cli(command,member='owner'):
+    result=subprocess.run([str(binary),'task',str(state),member],input=json.dumps(command),text=True,capture_output=True,timeout=30,env=env)
+    assert result.returncode==0,(result.stdout,result.stderr)
+    return json.loads(result.stdout)
+
+
+try:
+    start()
+    task({'command':'create','id':'release','role':'executive','details':{'title':'Review release','rationale':'Resolve scope','description':'Imported evidence only. No sending.'}})
+    assert read()['state']['status']=='recorded'
+    snapshot=api({'op':'snapshot'})
+    assert snapshot['tasks'][0]['details']['title']=='Review release'
+    assert snapshot['task_worker']=={'enabled':False}
+    assert snapshot['task_attempts']==[]
+    change({'command':'start'})
+    admitted=task({'command':'admit','id':'release'})
+    assert len(admitted)==1 and admitted[0]['status']=='queued'
+    question=change({'command':'request_input','request':'scope-question','message':'Evidence inventory prepared. Which release and scope?'})
+    assert task({'command':'admit','id':'release'})==[], 'waiting task dispatched an obsolete start'
+    old_token=token
+    stop()
+    start()
+    assert token!=old_token
+    assert read()==question
+    task({'command':'read','id':'release'},401,old_token)
+    change({'command':'answer','request':'scope-question','answer':'stale'},question['revision']-1,409)
+    answered=change({'command':'answer','request':'scope-question','answer':'Release A, public scope'})
+    assert answered['state']['cause']['answer']=='Release A, public scope'
+    change({'command':'answer','request':'scope-question','answer':'duplicate'},answered['revision'],409)
+    queued=task({'command':'admit','id':'release'})
+    assert len(queued)==1
+    assert task({'command':'admit','id':'release'})==queued
+    followup=change({'command':'schedule','id':'check-release','run_at_ms':int(time.time()*1000)+1000,'instruction':'Check release evidence; if absent report missing, if present verify.'})
+    change({'command':'schedule','id':'other','run_at_ms':int(time.time()*1000)+60000,'instruction':'Wrong ID'},followup['revision'],409)
+    assert task({'command':'admit','id':'release'})==[]
+    stop()
+    time.sleep(1.1)
+    tick=cli({'command':'tick'})
+    assert len(tick)==1 and len(tick[0]['inbox'])==1
+    assert tick[0]['task']['state']['cause']['kind']=='followup_due'
+    assert cli({'command':'tick'})==tick, 'one-shot follow-up repeated'
+    start()
+    reviewed=change({'command':'outcome','summary':'Reviewable imported evidence. No live-source verification or message send.'})
+    completed=change({'command':'accept'})
+    assert completed['state']['status']=='completed'
+    resumed=change({'command':'followup','message':'Add the missing caveat'})
+    assert resumed['binding']['session']==reviewed['binding']['session']
+    assert resumed['state']['cause']['kind']=='user_followup'
+    change({'command':'cancel','reason':'User stopped the task'})
+    assert task({'command':'admit','id':'release'})==[]
+    org=api({'op':'team'})
+    api({'op':'team_set','revision':org['revision'],'principal':'colleague','membership':{'status':'active','project':'executive','project_access':'write','organization_access':'write'}})
+    org=api({'op':'team'})
+    colleague=api({'op':'team_invite','revision':org['revision'],'principal':'colleague'})['token']
+    assert task({'command':'list'},access=colleague)==[]
+    task({'command':'read','id':'release'},409,colleague)
+    task({'command':'list','principal':'owner'},400,colleague)
+    stop()
+    denied=subprocess.run([str(binary),'task-run',str(state),'owner','release'],capture_output=True,text=True,timeout=30,env=env)
+    assert denied.returncode!=0 and 'set OPERATOR_AUTHORIZE' in denied.stderr
+    assert not (state/'operator-runtime').exists(), 'offline task management dispatched inference'
+    (state/'acceptance.json').write_text(json.dumps({'mode':'credential-free-host-commands-http-cli-restarts','passed':True,'no_model_runtime_created':True},indent=2))
+    print(f'PASS: task recording, durable questions/answers, exact revisions, one-shot restart recovery, outcome review, user follow-up, cancellation, isolation and paid-execution denial. Evidence: {state}')
+finally:
+    stop()

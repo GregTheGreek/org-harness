@@ -1,0 +1,84 @@
+mod policy;
+pub use policy::{
+    HarnessPolicy, PolicyDecision, PolicyEvent, PolicyHooks, PolicyInvocation, PolicyOutcome,
+};
+mod requests;
+pub use requests::AuthorizedRequests;
+mod workspace;
+use nanocode_tool_host::embedded::HostFuture;
+use org_harness_core::{
+    Error, SessionBinding,
+    desk::DeskStore,
+    memory::{Access, MemoryLimits, MemorySpace, ScopedMemory},
+    organization::OrganizationStore,
+};
+pub use workspace::WorkspaceContextSource;
+
+pub trait TurnAuthorization: Send + Sync {
+    fn check<'a>(&'a self, binding: &'a SessionBinding) -> HostFuture<'a, Result<(), Error>>;
+}
+
+pub trait TurnContextSource: Send + Sync {
+    fn load<'a>(
+        &'a self,
+        binding: &'a SessionBinding,
+    ) -> HostFuture<'a, Result<TurnContext, Error>>;
+}
+
+pub async fn assemble_turn_context(
+    binding: &SessionBinding,
+    observed_at_ms: i64,
+    directory: &OrganizationStore,
+    desk: &DeskStore,
+    memory: &ScopedMemory,
+    limits: MemoryLimits,
+) -> Result<TurnContext, Error> {
+    let scope = binding.context().scope();
+    binding.authorize(memory.access().scope())?;
+    let organization = directory.load().await?;
+    let current = organization.authorize_scope(scope)?;
+    let state = desk.load().await?;
+    binding.authorize(&state.scope)?;
+    if state.account != *binding.context().read_account() {
+        return Err(Error::AccessDenied);
+    }
+    let mut indices = Vec::new();
+    for space in [
+        MemorySpace::organization(scope),
+        MemorySpace::project(scope),
+        MemorySpace::personal(scope),
+    ] {
+        if current.check(&space, false).is_err() || memory.access().check(&space, false).is_err() {
+            continue;
+        }
+        let access =
+            if current.check(&space, true).is_ok() && memory.access().check(&space, true).is_ok() {
+                Access::Write
+            } else {
+                Access::Read
+            };
+        indices.push(MemoryIndex::new(
+            memory.search(&space, "", None, limits).await?,
+            access,
+        )?);
+    }
+    let latest = directory.load().await?;
+    latest.authorize_scope(scope)?;
+    if latest.revision != organization.revision || desk.load().await?.revision != state.revision {
+        return Err(Error::RevisionConflict);
+    }
+    TurnContext::new(
+        binding,
+        observed_at_ms,
+        organization.revision,
+        WorkspaceContext::LocalImports {
+            revision: state.revision,
+            source_count: state.sources.len(),
+            learning_enabled: state.learning_enabled,
+            attention_enabled: state.attention_enabled,
+        },
+        indices,
+    )
+}
+
+pub use org_harness_core::prompt::*;

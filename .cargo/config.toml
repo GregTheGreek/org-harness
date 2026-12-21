@@ -1,0 +1,8 @@
+[build]
+rustc-wrapper = ".deps/nanocode/scripts/buildcache"
+
+[env]
+SHIPPY_REMOTE_BUILD = "0"
+NANOCODE_BUILDCACHE_URL = "off"
+MACOSX_DEPLOYMENT_TARGET = "12.3"
+LIBSQLITE3_FLAGS = "-DHAVE_FDATASYNC=1"

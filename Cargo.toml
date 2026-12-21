@@ -1,0 +1,64 @@
+[workspace]
+members = ["crates/integrations/nanocode", "crates/core/harness", "crates/runtime/harness", "crates/backends/claude", "crates/org-harness", "apps/local", "apps/cloudflare/bridge"]
+exclude = [".deps/nanocode", ".deps/nanocode-ts", ".deps/nanocodex"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[workspace.dependencies]
+org-harness-nanocode = { path = "crates/integrations/nanocode" }
+org-harness-core = { path = "crates/core/harness" }
+org-harness-runtime = { path = "crates/runtime/harness" }
+org-harness-claude = { path = "crates/backends/claude" }
+nanocode-agent-core = { path = ".deps/nanocode/crates/core/agent" }
+nanocode-agent = { path = ".deps/nanocode/crates/runtime/agent", default-features = false }
+nanocode-gates = { path = ".deps/nanocode/crates/runtime/gates" }
+nanocode-log-query-runtime = { path = ".deps/nanocode/crates/runtime/log-query" }
+org-harness = { path = "crates/org-harness" }
+nanocode = { path = ".deps/nanocode/crates/nanocode", default-features = false, features = ["code-mode", "log-query"] }
+nanocode-durability-core = { path = ".deps/nanocode/crates/core/durability" }
+nanocode-digest = { path = ".deps/nanocode/crates/core/digest" }
+nanocode-executor = { path = ".deps/nanocode/crates/core/executor" }
+nanocode-sync = { path = ".deps/nanocode/crates/core/sync" }
+nanocode-http = { path = ".deps/nanocode/crates/core/http" }
+nanocode-platform = { path = ".deps/nanocode/crates/core/platform" }
+nanocode-store-sqlite = { path = ".deps/nanocode/crates/integrations/store-sqlite" }
+nanocode-tool-host = { path = ".deps/nanocode/crates/runtime/tool-host" }
+nanocode-tool-runtime = { path = ".deps/nanocode/crates/integrations/tool-runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.dev]
+debug = false
+split-debuginfo = "unpacked"
+strip = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+[patch.crates-io]
+serde_derive = { path = ".deps/nanocode/crates/core/serde-derive" }
+serde = { path = ".deps/nanocode/crates/patches/serde" }
+serde_core = { path = ".deps/nanocode/crates/patches/serde_core" }
+serde_json = { path = ".deps/nanocode/crates/patches/serde_json" }
+rustls-platform-verifier = { path = ".deps/nanocode/crates/patches/rustls-platform-verifier" }
+graviola = { path = ".deps/nanocode/crates/patches/graviola" }
+rustls = { path = ".deps/nanocode/crates/patches/rustls" }
+rustls-pki-types = { path = ".deps/nanocode/crates/patches/rustls-pki-types" }
+rustls-webpki = { path = ".deps/nanocode/crates/patches/rustls-webpki" }
+itoa = { path = ".deps/nanocode/crates/core/itoa" }
+memchr = { path = ".deps/nanocode/crates/core/memchr" }
+unicode-normalization = { path = ".deps/nanocode/crates/core/unicode-normalization" }

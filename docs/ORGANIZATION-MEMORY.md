@@ -1,0 +1,118 @@
+# Membership and shared learning
+
+The organizational harness sits above nanocode. `org-harness::organization` is
+portable Rust (native and WASM); `apps/local` owns HTTP credentials and the browser
+UI. Neither layer depends on Cloudflare Durable Objects. The host supplies `Sql`.
+
+## Use it
+
+1. Start `scripts/desk`, open the printed owner URL, then open **Team**.
+2. Add a member with a stable ID, project ID, and separate read/write grants for
+   project and organization memory. All active members can read organization
+   memory. A member currently belongs to one project. The bootstrap owner cannot
+   be edited or revoked through the API.
+3. Issue a member link; open it in a separate browser profile or isolated session.
+   It acts as that member, not as the owner. There is no impersonation selector.
+4. In **Memory**, switch between **Personal**, **Project**, and **Organization**.
+   Readers can inspect shared notes; contributors can create, correct and forget
+   them. Shared edits use the current revision, not last-writer-wins.
+5. Review a learning proposal and choose its audience. Organization is the default
+   for a member with organization write access; otherwise choose an authorized
+   project or personal memory. To publish, review and redact the exact text, then
+   supply shareable evidence and uncertainty. You can also use **Share reviewed
+   copy** on a personal note. A personal preference cannot be published as a shared
+   preference. A separately authored team procedure is a different concept.
+
+Membership changes invalidate that member's access links. Reissuing a link
+invalidates the previous one. Restart invalidates every link, while membership,
+shared notes, personal desks and pause settings survive. Revoked members cannot
+get another link until restored. A project reassignment removes access to the old
+project; it does not move or publish old desk data. Personal memory follows the
+member within the organization; imports/attention/actions remain project-scoped.
+
+## Distinct knowledge lifetimes
+
+| Surface | Scope and behavior |
+| --- | --- |
+| Imports, learning candidates, attention, drafts | Private to member/project; never shared by membership alone |
+| Personal notes and preferences | Member/organization; other members cannot read them through the API |
+| Project memory | Reviewed knowledge visible to active members of that project |
+| Organization memory | Reviewed knowledge visible to every active organization member |
+| Native session context/history | Separately scoped; no history pooling or retroactive prompt rewrite |
+| Action state | Canonical proposal/execution state, not inferred from notes or attention |
+
+Shared memory is discoverable reference material, not a new system prompt or
+permission grant. Search the index, read relevant notes, inspect age/provenance,
+then check mutable facts against current sources. Updating a note updates its
+index in the same transaction. Unknown Markdown remains intact. The existing
+context assembler checks the selected revisions and byte budget before binding a
+fresh task. It does not silently replace an older session's context snapshot.
+The local foreground operator defaults its memory tools to organization memory;
+their descriptions also identify the authorized project and personal spaces.
+Searching one audience does not automatically search the others.
+
+`MemoryTools::with_membership(directory)` checks the live organization directory
+on **every actual tool call**, including exact correction grants. It rejects
+revoked or project-reassigned bindings and reflects grant downgrades. Current
+membership is intersected with the tool’s original task grant: it can narrow
+access but cannot broaden a deliberately personal-only task. Expanded task access
+requires an explicit new host binding. Shared
+reads consult the current canonical note, not a copied team cache. Hosts must
+use this membership-aware path for member-facing sessions; the lower-level
+`MemoryAccess` constructor remains a trusted-host API, not authentication.
+Authorization checks cannot recall information already delivered to a session.
+Concurrent hosts must serialize membership changes with dispatched work if they
+need stronger cancellation semantics. The local desk already has one owning
+command worker; it does not run model tasks.
+
+## Review and retention
+
+A shared note records `MemberReview`: reviewer principal (from the authenticated
+host binding, never request text), request ID, shareable evidence and uncertainty.
+This attests a member review, not independent verification of the source claim.
+The exact title, index summary, document, evidence and uncertainty are shared.
+Private source IDs, private provenance and history are **not copied automatically**.
+The reviewer must remove sensitive material from the text itself; there is no
+claim of automatic secret detection.
+
+Sharing creates an independent copy. Forgetting its private original does not
+remove the shared copy; forgetting the shared copy does not remove private
+originals or exports. Later edits do not silently propagate between copies.
+Repeated publication to the same generated copy ID is refused: read/edit its
+current shared revision instead. Different IDs may still describe the same
+concept; semantic deduplication and consolidation are not implemented.
+
+Mutations retain existing CAS, idempotent receipt and content-free tombstone
+behavior. A stale edit cannot overwrite a newer correction or revive a forgotten
+note. A member leaving does not erase their shared contributions. Attribution
+remains attached to the last reviewed revision, not an invented authorship claim.
+
+## Local trust boundary
+
+This is not an internet-ready collaboration service. The server is loopback-only.
+A link is a bearer credential, not proof of a person's identity. The owner can
+issue links for members; the machine operator can read the database and private
+desk files. Members on different computers need a separately designed authenticated
+host, not a public tunnel to this server. Tokens are process-local, absent from
+roster/snapshot/export records, and are not stored in the database.
+
+Revocation prevents later API operations and scheduled source passes. It cannot
+recall screenshots, exports, previously rendered data, or a request already
+committed. An unauthorized browser response clears the displayed workspace.
+
+## Verification and present limits
+
+`scripts/check-team` exercises separate bearer identities over real HTTP, private
+source/action isolation, three knowledge audiences, review attribution, read-only
+members, project isolation, stale correction conflicts, forgetting, link rotation,
+revocation, project reassignment and restart. Portable tests exercise fresh-task
+shared context and retained native tools after knowledge and membership changes.
+The full `scripts/check` also retains the earlier learning/recovery, action and
+native-runtime checks.
+
+Source learning still extracts exact Markdown sections and explicit tasks. It is
+not semantic understanding, connected-app onboarding, transcript consolidation,
+contact reconciliation, writing-style learning, or a complete executive assistant.
+Shared task assignment, team action review, hosted identity and live provider
+acceptance are not implemented. These are distinct from the shared memory core;
+no successful storage/UI check establishes autonomous executive quality.

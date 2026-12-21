@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+scripts/verify-cloudflare-sdk
+apps/cloudflare/node_modules/.bin/tsc .deps/nanocode-ts/src/cloudflare/Sql.ts .deps/nanocode-ts/src/AgentRuntime.ts --outDir output/cloudflare-sdk --rootDir .deps/nanocode-ts/src --declaration --target ES2022 --module NodeNext --strict --skipLibCheck --rewriteRelativeImportExtensions
+printf '%s\n' '{"type":"module"}' > output/cloudflare-sdk/package.json
+cargo build --locked --offline -p org-harness-cloudflare --target wasm32-unknown-unknown
+if [ -n "${NANOCODE_AGENT_WASM:-}" ]; then
+  test -f "$NANOCODE_AGENT_WASM"
+  cp "$NANOCODE_AGENT_WASM" output/cloudflare-sdk/agent.wasm
+else
+  (cd .deps/nanocode-ts && cargo build --locked --offline --profile front --no-default-features --features front,antigravity,pi --target wasm32-unknown-unknown --target-dir "$root/output/cloudflare-agent")
+  cp output/cloudflare-agent/wasm32-unknown-unknown/front/nanocode_wasm.wasm output/cloudflare-sdk/agent.wasm
+fi

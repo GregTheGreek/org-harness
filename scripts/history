@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+scripts/verify-sdk
+cargo build --locked --offline -p org-harness-local
+if [ "$#" -eq 2 ]; then
+    exec target/debug/org-harness-local history-sessions "$@"
+elif [ "$#" -eq 3 ]; then
+    exec target/debug/org-harness-local history-import "$@"
+fi
+echo 'Usage: scripts/history STATE_DIR MEMBER [SESSION_ID]' >&2
+exit 2

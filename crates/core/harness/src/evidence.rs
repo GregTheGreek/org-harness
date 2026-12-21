@@ -1,0 +1,192 @@
+use crate::{AccountId, Error, Revision};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceFailure {
+    Authentication,
+    Permission,
+    RateLimit,
+    Unavailable,
+    Schema,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PageResult<T> {
+    Available {
+        records: Vec<T>,
+        next: Option<String>,
+    },
+    Unavailable {
+        kind: SourceFailure,
+        repair: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct SourcePage<T> {
+    pub account: AccountId,
+    pub binding_revision: Revision,
+    pub requested_cursor: Option<String>,
+    pub observed_at_ms: i64,
+    pub result: PageResult<T>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "coverage", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SourceCoverage<T> {
+    Incomplete {
+        records: Vec<T>,
+        next: Option<String>,
+        reason: String,
+    },
+    Complete {
+        records: Vec<T>,
+        observed_at_ms: i64,
+        pages: usize,
+    },
+}
+
+enum Progress<T> {
+    Collecting {
+        records: Vec<T>,
+        next: Option<String>,
+        seen: BTreeSet<String>,
+        pages: usize,
+    },
+    Complete {
+        records: Vec<T>,
+        observed_at_ms: i64,
+        pages: usize,
+    },
+    Blocked {
+        records: Vec<T>,
+        next: Option<String>,
+        reason: String,
+    },
+}
+
+pub struct SourceReader<T> {
+    account: AccountId,
+    binding_revision: Revision,
+    state: Progress<T>,
+}
+
+impl<T: Clone> SourceReader<T> {
+    pub fn new(account: AccountId, binding_revision: Revision) -> Self {
+        Self {
+            account,
+            binding_revision,
+            state: Progress::Collecting {
+                records: vec![],
+                next: None,
+                seen: BTreeSet::new(),
+                pages: 0,
+            },
+        }
+    }
+    pub fn accept(&mut self, page: SourcePage<T>) -> Result<(), Error> {
+        if page.account != self.account || page.binding_revision != self.binding_revision {
+            return Err(Error::AccessDenied);
+        }
+        let Progress::Collecting {
+            records,
+            next,
+            seen,
+            pages,
+        } = &self.state
+        else {
+            return Err(Error::InvalidInput("source read is already terminal; start a new read rather than silently extending it".into()));
+        };
+        if page.requested_cursor != *next {
+            return Err(Error::InvalidInput(
+                "source page does not continue the requested cursor".into(),
+            ));
+        }
+        self.state = match page.result {
+            PageResult::Unavailable { kind, repair } => Progress::Blocked {
+                records: records.clone(),
+                next: next.clone(),
+                reason: format!("{kind:?}: {repair}"),
+            },
+            PageResult::Available {
+                records: incoming,
+                next: following,
+            } => {
+                if following.as_ref().is_some_and(|cursor| {
+                    cursor.is_empty() || seen.contains(cursor) || next.as_ref() == Some(cursor)
+                }) {
+                    return Err(Error::InvalidInput(
+                        "source returned an empty or repeated pagination cursor".into(),
+                    ));
+                }
+                let mut collected = records.clone();
+                collected.extend(incoming);
+                let count = pages
+                    .checked_add(1)
+                    .ok_or_else(|| Error::InvalidInput("source page count overflow".into()))?;
+                if following.is_none() {
+                    Progress::Complete {
+                        records: collected,
+                        observed_at_ms: page.observed_at_ms,
+                        pages: count,
+                    }
+                } else {
+                    let mut visited = seen.clone();
+                    if let Some(cursor) = next {
+                        visited.insert(cursor.clone());
+                    }
+                    Progress::Collecting {
+                        records: collected,
+                        next: following,
+                        seen: visited,
+                        pages: count,
+                    }
+                }
+            }
+        };
+        Ok(())
+    }
+    pub fn coverage(&self) -> SourceCoverage<T> {
+        match &self.state {
+            Progress::Collecting { records, next, .. } => SourceCoverage::Incomplete {
+                records: records.clone(),
+                next: next.clone(),
+                reason: "more source pages have not been checked".into(),
+            },
+            Progress::Blocked {
+                records,
+                next,
+                reason,
+            } => SourceCoverage::Incomplete {
+                records: records.clone(),
+                next: next.clone(),
+                reason: reason.clone(),
+            },
+            Progress::Complete {
+                records,
+                observed_at_ms,
+                pages,
+            } => SourceCoverage::Complete {
+                records: records.clone(),
+                observed_at_ms: *observed_at_ms,
+                pages: *pages,
+            },
+        }
+    }
+    pub fn completed(&self) -> Result<(&[T], i64), Error> {
+        match &self.state {
+            Progress::Complete {
+                records,
+                observed_at_ms,
+                ..
+            } => Ok((records, *observed_at_ms)),
+            _ => Err(Error::InvalidInput(
+                "source coverage is incomplete; do not advance its successful coverage cursor"
+                    .into(),
+            )),
+        }
+    }
+}

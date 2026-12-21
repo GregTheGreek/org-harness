@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+revision=$(cat nanocode-ts.rev)
+if [ ! -d .deps/nanocode-ts ]; then
+  git clone --no-checkout "${1:-https://github.com/odyslam/nanocode-ts}" .deps/nanocode-ts
+  git -C .deps/nanocode-ts checkout --detach "$revision"
+fi
+test "$(git -C .deps/nanocode-ts rev-parse HEAD)" = "$revision"
+sdk_revision=$(python3 -c 'import json; print(json.load(open(".deps/nanocode-ts/sdk-revision.json"))["revision"])')
+if [ ! -d .deps/nanocodex ]; then
+  git clone --no-checkout "${2:-https://github.com/odyslam/nanocode}" .deps/nanocodex
+  git -C .deps/nanocodex checkout --detach "$sdk_revision"
+fi
+test "$(git -C .deps/nanocodex rev-parse HEAD)" = "$sdk_revision"
+scripts/verify-cloudflare-sdk
+(cd .deps/nanocode-ts && cargo fetch --locked)
+cd apps/cloudflare
+npm ci --ignore-scripts --no-audit --no-fund

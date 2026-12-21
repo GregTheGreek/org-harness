@@ -1,0 +1,320 @@
+use super::{
+    Policy,
+    backend::Operation,
+    team::{Team, token},
+};
+use crate::Result;
+use nanocode_http::{
+    Method, StatusCode, header,
+    server::{self, Outgoing, Reply, Request},
+};
+use nanocode_store_sqlite::{Sqlite, Synchronous};
+use nanocode_sync::{mpsc, oneshot};
+use serde_json::json;
+use std::{
+    io::Write,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+type Answer = std::result::Result<serde_json::Value, (StatusCode, String)>;
+type Job = (String, Operation, oneshot::Sender<Answer>);
+
+struct Guard(Arc<AtomicUsize>);
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[derive(Clone)]
+struct Web {
+    host: String,
+    policy: Policy,
+    jobs: mpsc::Sender<Job>,
+}
+
+pub(crate) async fn run(
+    root: &Path,
+    policy: Policy,
+    review: Option<crate::review::Config>,
+    tasks: Option<crate::task_worker::Launch>,
+) -> Result<()> {
+    let sql = Arc::new(Sqlite::exclusive(
+        &root.join("desk.sqlite"),
+        Synchronous::Full,
+    )?);
+    let token = token();
+    let mut team = Team::open(sql.clone(), policy.clone(), token.clone()).await?;
+    let listener =
+        nanocode_executor::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, policy.port)).await?;
+    let host = listener.local_addr()?.to_string();
+    let automatic = review.is_some() || tasks.is_some();
+    team.automatic_tasks(tasks.as_ref().map(|launch| launch.member().clone()));
+    let task_status = if let Some(config) = tasks {
+        Some(crate::task_worker::launch(root, policy.clone(), sql.clone(), config).await?)
+    } else {
+        None
+    };
+    let review_status = if let Some(review) = review {
+        Some(crate::review::launch(root, policy.clone(), sql, review).await?)
+    } else {
+        None
+    };
+    let (jobs, mut inbox) = mpsc::channel::<Job>(policy.connections.get());
+    let interval = Duration::from_millis(policy.sweep_interval_ms.get());
+    nanocode_executor::spawn(async move {
+        let mut next = Instant::now() + interval;
+        loop {
+            match nanocode_platform::timeout(
+                next.saturating_duration_since(Instant::now()),
+                inbox.recv(),
+            )
+            .await
+            {
+                Ok(Some((token, op, answer))) => {
+                    let snapshot = matches!(op, Operation::Snapshot {});
+                    let result = match team.authenticate(&token).await {
+                        Ok(principal) => {
+                            let result = team.handle(&principal, op).await;
+                            result.map(|mut value| {
+                                if snapshot {
+                                    value["task_worker"] = task_status.as_ref().map(|status| status.snapshot(&principal)).unwrap_or_else(|| json!({"enabled":false}));
+                                    value["model_review"] = match review_status.as_ref().filter(|status| status.member() == &principal) {
+                                        Some(status) => json!({"enabled":status.remaining()>0,"reviews_remaining":status.remaining(),"start_failed":status.start_failed(),"history_enabled":status.history_enabled() && status.remaining()>0,"history_failed":status.history_failed()}),
+                                        None => json!({"enabled":false}),
+                                    };
+                                }
+                                value
+                            }).map_err(|error| (StatusCode::CONFLICT, error.to_string()))
+                        }
+                        Err(error)
+                            if matches!(
+                                error.downcast_ref::<org_harness::Error>(),
+                                Some(org_harness::Error::AccessDenied)
+                            ) =>
+                        {
+                            Err((
+                                StatusCode::UNAUTHORIZED,
+                                "Access expired or revoked; request a new member link".into(),
+                            ))
+                        }
+                        Err(_) => Err((
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "Membership storage unavailable; no operation was authorized".into(),
+                        )),
+                    };
+                    let _ = answer.send(result);
+                }
+                Ok(None) => return,
+                Err(_) => {}
+            }
+            if Instant::now() >= next {
+                if let Err(error) = team.sweep().await {
+                    eprintln!("desk: member source pass failed: {error}");
+                }
+                next = Instant::now() + interval;
+            }
+        }
+    });
+    let web = Web {
+        host: host.clone(),
+        policy,
+        jobs,
+    };
+    let url = format!("http://{host}/#token={token}");
+    let marker = root.join(format!(".desk-url-{}.tmp", nanocode_platform::uuid_v4()));
+    nanocode_executor::fs::write(&marker, format!("{url}\n")).await?;
+    nanocode_executor::fs::rename(&marker, root.join("desk-url.txt")).await?;
+    writeln!(
+        std::io::stdout(),
+        "Executive desk: {url}\nState: {}\nLocal-only. {} Keep this access URL private. Ctrl-C stops the desk; state survives.",
+        root.display(),
+        if automatic {
+            "Automatic model work explicitly enabled; see stderr and desk for task/review limits."
+        } else {
+            "No model or provider calls."
+        }
+    )?;
+    let connections = Arc::new(AtomicUsize::new(0));
+    loop {
+        let (stream, _) = listener.accept().await?;
+        if connections
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < web.policy.connections.get()).then_some(count + 1)
+            })
+            .is_err()
+        {
+            drop(stream);
+            continue;
+        }
+        let guard = Guard(connections.clone());
+        let web = web.clone();
+        nanocode_executor::spawn(async move {
+            let _guard = guard;
+            let duration = Duration::from_millis(web.policy.request_timeout_ms.get());
+            let result = nanocode_platform::timeout(
+                duration,
+                server::serve(
+                    Box::new(stream),
+                    server::Options {
+                        header_read_timeout: Some(duration),
+                    },
+                    move |request| {
+                        let web = web.clone();
+                        async move { web.handle(request).await }
+                    },
+                ),
+            )
+            .await;
+            if let Ok(Err(_)) = result {
+                eprintln!("desk: invalid or interrupted local HTTP connection");
+            }
+        });
+    }
+}
+
+impl Web {
+    fn permitted(&self, request: &Request) -> bool {
+        let text = |name: &str| {
+            request
+                .headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+        };
+        if text("host") != Some(self.host.as_str()) {
+            return false;
+        }
+        if text("origin").is_some_and(|origin| origin != format!("http://{}", self.host)) {
+            return false;
+        }
+        if text("sec-fetch-site").is_some_and(|site| site != "same-origin" && site != "none") {
+            return false;
+        }
+        true
+    }
+
+    async fn handle(&self, mut request: Request) -> Reply {
+        if !self.permitted(&request) {
+            return problem(StatusCode::FORBIDDEN, "Local origin required");
+        }
+        if request.method == Method::GET {
+            let (kind, body) = match request.target.as_str() {
+                "/" => (
+                    "text/html; charset=utf-8",
+                    include_str!("../../ui/index.html"),
+                ),
+                "/app.js" => (
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../ui/app.js"),
+                ),
+                "/style.css" => (
+                    "text/css; charset=utf-8",
+                    include_str!("../../ui/style.css"),
+                ),
+                _ => return problem(StatusCode::NOT_FOUND, "Not found"),
+            };
+            return reply(StatusCode::OK, kind, body.as_bytes().to_vec());
+        }
+        if request.method != Method::POST || request.target != "/api" {
+            return problem(StatusCode::NOT_FOUND, "Not found");
+        }
+        let Some(token) = request
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .map(str::to_owned)
+        else {
+            return problem(
+                StatusCode::UNAUTHORIZED,
+                "Open your private member access URL",
+            );
+        };
+        if request
+            .headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            != Some("application/json")
+        {
+            return problem(StatusCode::UNSUPPORTED_MEDIA_TYPE, "JSON required");
+        }
+        let mut body = Vec::new();
+        loop {
+            match request.body.chunk().await {
+                Ok(Some(chunk))
+                    if body
+                        .len()
+                        .checked_add(chunk.len())
+                        .is_some_and(|len| len <= self.policy.request_bytes.get()) =>
+                {
+                    body.extend_from_slice(&chunk)
+                }
+                Ok(Some(_)) => {
+                    return problem(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "Request exceeds configured request_bytes",
+                    );
+                }
+                Ok(None) => break,
+                Err(_) => return problem(StatusCode::BAD_REQUEST, "Incomplete request"),
+            }
+        }
+        let operation = match serde_json::from_slice::<Operation>(&body) {
+            Ok(operation) => operation,
+            Err(_) => return problem(StatusCode::BAD_REQUEST, "Invalid operation or fields"),
+        };
+        let (answer, result) = oneshot::channel();
+        if self.jobs.send((token, operation, answer)).await.is_err() {
+            return problem(StatusCode::SERVICE_UNAVAILABLE, "Desk worker stopped");
+        }
+        match result.await {
+            Ok(Ok(value)) => match serde_json::to_vec(&value) {
+                Ok(bytes) if bytes.len() <= self.policy.workspace_bytes.get() => {
+                    reply(StatusCode::OK, "application/json", bytes)
+                }
+                _ => problem(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "Result exceeds configured workspace_bytes; narrow the query or raise the local policy",
+                ),
+            },
+            Ok(Err((status, error))) => problem(status, &error),
+            Err(_) => problem(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Outcome uncertain; reload canonical state before retrying",
+            ),
+        }
+    }
+}
+
+fn problem(status: StatusCode, message: &str) -> Reply {
+    reply(
+        status,
+        "application/json",
+        json!({"error":message}).to_string().into_bytes(),
+    )
+}
+fn reply(status: StatusCode, content_type: &str, bytes: Vec<u8>) -> Reply {
+    let mut result = Reply::new(status, Outgoing::Full(bytes.into()));
+    for (key, value) in [
+        ("content-type", content_type),
+        ("cache-control", "no-store"),
+        ("connection", "close"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        (
+            "content-security-policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        ),
+    ] {
+        result.headers.insert(
+            key,
+            header::HeaderValue::from_str(value).expect("static header"),
+        );
+    }
+    result
+}

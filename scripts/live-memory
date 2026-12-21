@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+: "${LIVE_AUTHORIZE:?set to synthetic-memory only after authorizing paid model requests}"
+: "${ANTHROPIC_API_KEY:?configure locally, do not paste credentials into chat}"
+: "${LIVE_MODEL:?choose a model supported by the pinned SDK and your account}"
+: "${LIVE_MAX_REQUESTS_PER_PHASE:?choose a positive model-request limit for each phase}"
+: "${LIVE_MAX_OUTPUT_TOKENS:?choose a positive per-request output-token limit}"
+: "${LIVE_MAX_REQUEST_BYTES:?choose a positive per-request byte limit}"
+: "${LIVE_TIMEOUT_MS:?choose a positive per-phase wall-clock limit}"
+: "${LIVE_FRAME_BYTES:?choose a positive local tool-frame byte limit}"
+scripts/verify-sdk
+cargo build --locked --offline -p org-harness-local
+target/debug/org-harness-local --live-preflight
+mkdir -p output
+exec target/debug/org-harness-local live-memory-demo "${1:?provide a new isolated output directory}" "$LIVE_TIMEOUT_MS" "$LIVE_FRAME_BYTES"

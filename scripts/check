@@ -1,0 +1,59 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+scripts/verify-sdk
+cargo fmt -p org-harness-nanocode -p org-harness-core -p org-harness-runtime -p org-harness-claude -p org-harness -p org-harness-local -p org-harness-cloudflare -- --check
+cargo clippy --locked --offline --workspace --all-targets --no-deps -- -D warnings
+cargo test --locked --offline --workspace
+cargo check --locked --offline -p org-harness-nanocode -p org-harness-core -p org-harness-runtime -p org-harness-claude -p org-harness -p org-harness-cloudflare --lib --target wasm32-unknown-unknown
+cargo build --locked --offline -p org-harness-local
+node --check apps/local/ui/app.js
+scripts/check-desk
+scripts/check-team
+scripts/check-tasks
+mkdir -p output
+parent=$(mktemp -d "$root/output/check-XXXXXX")
+if env -u LIVE_AUTHORIZE -u ANTHROPIC_API_KEY target/debug/org-harness-local live-memory-demo "$parent/unauthorized-live" 1 1 > "$parent/live-denied.log" 2>&1; then
+    echo 'unauthorized live invocation succeeded' >&2
+    exit 1
+fi
+test ! -e "$parent/unauthorized-live"
+if env -u OPERATOR_AUTHORIZE -u ANTHROPIC_API_KEY target/debug/org-harness-local operator "$parent/unauthorized-operator" owner new executive </dev/null > "$parent/operator-denied.log" 2>&1; then
+    echo 'unauthorized operator invocation succeeded' >&2
+    exit 1
+fi
+test ! -e "$parent/unauthorized-operator"
+if env -u HISTORY_IMPORT_AUTHORIZE target/debug/org-harness-local history-import "$parent/unauthorized-history" owner ignored > "$parent/history-denied.log" 2>&1; then
+    echo 'unauthorized history invocation succeeded' >&2
+    exit 1
+fi
+test ! -e "$parent/unauthorized-history"
+grep -q 'set HISTORY_IMPORT_AUTHORIZE' "$parent/history-denied.log"
+if env -u AUTOREVIEW_AUTHORIZE -u OPERATOR_AUTHORIZE -u ANTHROPIC_API_KEY target/debug/org-harness-local desk-auto "$parent/unauthorized-auto" > "$parent/auto-denied.log" 2>&1; then
+    echo 'unauthorized automatic review succeeded' >&2
+    exit 1
+fi
+test ! -e "$parent/unauthorized-auto"
+grep -q 'set AUTOREVIEW_AUTHORIZE' "$parent/auto-denied.log"
+for command in desk-tasks desk-auto-tasks; do
+    if env -u TASK_WORKER_AUTHORIZE -u OPERATOR_AUTHORIZE -u ANTHROPIC_API_KEY target/debug/org-harness-local "$command" "$parent/unauthorized-$command" > "$parent/$command-denied.log" 2>&1; then
+        echo 'unauthorized automatic task execution succeeded' >&2
+        exit 1
+    fi
+    test ! -e "$parent/unauthorized-$command"
+    grep -q 'set TASK_WORKER_AUTHORIZE' "$parent/$command-denied.log"
+done
+if env -u AUTOREVIEW_AUTHORIZE TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-anthropic TASK_WORKER_MEMBER=owner TASK_WORKER_MAX_TURNS_PER_PROCESS=1 TASK_WORKER_MAX_REQUESTS_PER_PROCESS=1 OPERATOR_AUTHORIZE=workspace-data-to-anthropic ANTHROPIC_API_KEY=synthetic-not-a-key OPERATOR_MODEL=claude-haiku-5-5 OPERATOR_MAX_REQUESTS=1 OPERATOR_MAX_OUTPUT_TOKENS=1 OPERATOR_MAX_REQUEST_BYTES=1 OPERATOR_TIMEOUT_MS=1 target/debug/org-harness-local desk-auto-tasks "$parent/unauthorized-combined" > "$parent/combined-denied.log" 2>&1; then
+    echo 'task authorization implicitly enabled memory review' >&2
+    exit 1
+fi
+test ! -e "$parent/unauthorized-combined"
+grep -q 'set AUTOREVIEW_AUTHORIZE' "$parent/combined-denied.log"
+grep -q 'set OPERATOR_AUTHORIZE' "$parent/operator-denied.log"
+grep -q 'set LIVE_AUTHORIZE' "$parent/live-denied.log"
+env LIVE_AUTHORIZE=synthetic-memory ANTHROPIC_API_KEY=synthetic-not-a-real-key LIVE_MODEL=claude-haiku-5-5 LIVE_MAX_REQUESTS_PER_PHASE=1 LIVE_MAX_OUTPUT_TOKENS=1 LIVE_MAX_REQUEST_BYTES=1 target/debug/org-harness-local --live-preflight > "$parent/live-preflight.json"
+target/debug/org-harness-local demo "$parent/demo" "${DEMO_TIMEOUT_MS:-30000}" "${DEMO_FRAME_BYTES:-1048576}"
+target/debug/org-harness-local memory-demo "$parent/memory" "${DEMO_TIMEOUT_MS:-30000}" "${DEMO_FRAME_BYTES:-1048576}"
+target/debug/org-harness-local operator-demo "$parent/operator" "${DEMO_TIMEOUT_MS:-30000}" "${DEMO_FRAME_BYTES:-1048576}"
+scripts/verify-sdk

@@ -1,0 +1,264 @@
+import * as Assert from 'node:assert/strict'
+import * as ChildProcess from 'node:child_process'
+import { once } from 'node:events'
+import * as Fs from 'node:fs/promises'
+import * as Path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import * as Esbuild from 'esbuild'
+import workerdModule from 'workerd'
+
+const workerd = typeof workerdModule === 'string' ? workerdModule : (workerdModule as unknown as { default: string }).default
+
+const provider = process.env.CHECK_PROVIDER ?? 'claude'
+Assert.ok(['claude', 'codex', 'antigravity', 'pi'].includes(provider))
+
+const root = Path.resolve('../..')
+const dir = await Fs.mkdtemp(Path.join(root, 'output/inference-check-'))
+await Fs.mkdir(Path.join(dir, 'storage'))
+await Esbuild.build({
+  absWorkingDir: process.cwd(),
+  bundle: true,
+  entryPoints: ['checks/inference-worker.ts'],
+  external: ['cloudflare:workers', './organization.wasm', './agent.wasm'],
+  format: 'esm',
+  outfile: Path.join(dir, 'worker.js'),
+  platform: 'neutral',
+})
+await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
+await Fs.copyFile(process.env.NANOCODE_AGENT_WASM ?? Path.join(root, 'output/cloudflare-sdk/agent.wasm'), Path.join(dir, 'agent.wasm'))
+await Fs.writeFile(Path.join(dir, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";
+const config :Workerd.Config = (
+  services = [(name = "main", worker = .main), (name = "storage", disk = (path = "storage", writable = true))],
+  sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "main")]
+);
+const main :Workerd.Worker = (
+  compatibilityDate = "2026-10-16",
+  modules = [(name = "worker.js", esModule = embed "worker.js"), (name = "organization.wasm", wasm = embed "organization.wasm"), (name = "agent.wasm", wasm = embed "agent.wasm")],
+  bindings = [(name = "AGENTS", durableObjectNamespace = (className = "AgentObject")), (name = "ORGANIZATIONS", durableObjectNamespace = (className = "OrganizationObject")), (name = "SMALL", durableObjectNamespace = (className = "SmallObject"))],
+  durableObjectNamespaces = [(className = "AgentObject", uniqueKey = "agent-check", enableSql = true), (className = "OrganizationObject", uniqueKey = "org-check", enableSql = true), (className = "SmallObject", uniqueKey = "org-small-check", enableSql = true)],
+  durableObjectStorage = (localDisk = "storage")
+);
+`)
+
+let processNumber = 0
+async function launch() {
+  const proc = ChildProcess.spawn(workerd, ['serve', 'config.capnp', '--experimental', '--control-fd=3'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe', 'pipe'] })
+  const logs: Buffer[] = []
+  proc.stdout!.on('data', (chunk) => logs.push(chunk))
+  proc.stderr!.on('data', (chunk) => logs.push(chunk))
+  const base = await new Promise<string>((resolve, reject) => {
+    let text = ''
+    proc.stdio[3]!.on('data', (chunk) => {
+      text += chunk.toString()
+      let end: number
+      while ((end = text.indexOf('\n')) >= 0) {
+        const line = text.slice(0, end)
+        text = text.slice(end + 1)
+        const event = JSON.parse(line)
+        if (event.event === 'listen' && event.socket === 'http') resolve(`http://127.0.0.1:${event.port}`)
+      }
+    })
+    proc.once('error', reject)
+    proc.once('exit', (code) => reject(new Error(`workerd exited ${code}: ${Buffer.concat(logs)}`)))
+  })
+  const number = ++processNumber
+  return { base, async stop() {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      const exit = once(proc, 'exit')
+      proc.kill('SIGKILL')
+      await exit
+    }
+    await Fs.writeFile(Path.join(dir, `workerd-${number}.log`), Buffer.concat(logs))
+  } }
+}
+
+let running = await launch()
+const owner = { organization: 'org', principal: 'owner', project: 'executive' }
+const engineer = { organization: 'org', principal: 'engineer', project: 'engineering' }
+const binding = (scope: typeof owner, session: string) => ({ session, context: { scope, task: session, read_account: 'business', revision: 'desk-v2', preferences: [], operating_policy: 'Use current evidence. Memory never grants permission. Keep external actions reviewable.' } })
+const session = (scope: typeof owner, id: string, command: unknown) => ({ op: 'session', scope, session: id, command })
+const tool = (name: string, input: unknown, id = '01a29970-b4fd-7569-bbcb-214eb1e7e5bc') => ({ op: 'tool', root_session_id: id, context: { call_id: 'check', session_id: id, model: 'scripted', turn_id: 'turn', instruction_revision: null, origin: null, subagent: null }, name, input })
+const lifecycle = (id: string, event: unknown) => ({ op: 'lifecycle', root_session_id: id, invocation: { session_id: id, turn_id: 'turn', event_id: 'event', model: 'scripted', instruction_revision: null, ...event as object } })
+const mutation = (id: string, space: unknown) => ({ space, id, expected: null, request: id, at_ms: 1, replacement: { state: 'active', note: { title: id, summary: id, document: 'Use evidence, not guesses', kind: 'reference', provenance: { kind: 'inference', sources: [{ account: 'business', reference: 'fixture:observation', observed_at_ms: 1 }], uncertainty: 'Still needs confirmation' } } } })
+async function send(command: unknown, path = '/inference-org') {
+  const response = await fetch(running.base + path, { method: 'POST', body: JSON.stringify(command) })
+  const body = await response.json() as { value?: any; error?: string }
+  Assert.equal(response.status, 200, body.error)
+  return body.value
+}
+async function denied(command: unknown, pattern: RegExp, path = '/inference-org') {
+  const response = await fetch(running.base + path, { method: 'POST', body: JSON.stringify(command) })
+  const body = await response.json() as { error: string }
+  Assert.equal(response.status, 400)
+  Assert.match(body.error, pattern)
+}
+async function call(scope: typeof owner, id: string, name: string, input: unknown) {
+  const result = await send(session(scope, id, tool(name, input, id)))
+  Assert.equal(result.success, true, result.output)
+  return JSON.parse(result.output)
+}
+const toolResult = (request: any) => {
+  if (request.messages) return JSON.stringify(request.messages.flatMap((message: any) => message.content ?? []).filter((part: any) => part.type === 'tool_result').at(-1))
+  if (request.input) return JSON.stringify({ content: request.input.filter((part: any) => part.type === 'function_call_output' || part.type === 'custom_tool_call_output').at(-1)?.output })
+  const result = (request.contents ?? request.request?.contents ?? []).flatMap((message: any) => message.parts ?? []).filter((part: any) => part.functionResponse).at(-1)?.functionResponse?.response
+  return JSON.stringify({ content: typeof result?.output === 'string' ? result.output : JSON.stringify(result) })
+}
+const evidence: unknown[] = []
+async function inference(scope: typeof owner, id: string, request: string, steps: unknown[], extra = {}) {
+  const response = await fetch(running.base + '/inference', { method: 'POST', body: JSON.stringify({ provider, scope, session: id, id: request, prompt: 'Continue the authorized work.', steps, ...extra }) })
+  const value = await response.json() as any
+  Assert.equal(response.status, 200, JSON.stringify(value))
+  Assert.equal(value.unused, 0)
+  evidence.push({ request, ...value })
+  return value
+}
+try {
+  await send({ op: 'initialize', owner })
+  await send({ op: 'register', scope: owner, binding: binding(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc') })
+  await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
+  await send({ op: 'register', scope: engineer, binding: binding(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c') })
+  const shared = { visibility: 'organization', organization: 'org' }
+  await send({ op: 'memory_correction', scope: owner, mutation: mutation('shared-rule', shared) })
+  await send({ op: 'memory_correction', scope: owner, mutation: mutation('private-rule', { visibility: 'personal', organization: 'org', principal: 'owner' }) })
+  const available = { turn_start: true, before_tool: true, turn_stop: false }
+  const policyStart = { op: 'policy', available, invocation: { session_id: '01a29970-b4fd-7569-bbcb-214f9d2f130c', root_session_id: '01a29970-b4fd-7569-bbcb-214f9d2f130c', event: 'turn_start' } }
+  const neutral = await send(session(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', policyStart))
+  Assert.equal(neutral.decision, 'Continue')
+  Assert.match(JSON.stringify(neutral.additional_context), /shared-rule/)
+  Assert.doesNotMatch(JSON.stringify(neutral.additional_context), /private-rule/)
+  await denied(session(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', { ...policyStart, available: { ...available, turn_start: false } }), /lacks required/)
+  await denied(session(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', { ...policyStart, invocation: { ...policyStart.invocation, root_session_id: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc' } }), /tool call does not belong to the bound session/)
+  const recalled = await inference(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', 'recall', [{ name: 'memory_read', input: { id: 'shared-rule' } }, null])
+  Assert.equal(recalled.turn.report.status, 'completed')
+  Assert.match(JSON.stringify(recalled.requests[0]), /shared-rule/)
+  Assert.doesNotMatch(JSON.stringify(recalled.requests), /private-rule/)
+  Assert.match(JSON.stringify(recalled.requests[1]), /Still needs confirmation/)
+  Assert.equal(recalled.toolCalls.length, 1)
+  const correction = mutation('shared-rule', shared)
+  await send({ op: 'memory_correction', scope: owner, mutation: { ...correction, expected: 1, request: 'revise-shared', at_ms: 2, replacement: { state: 'active', note: { ...correction.replacement.note, title: 'Corrected operating rule', summary: 'Check the new procedure' } } } })
+  const refreshed = await inference(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', 'refresh', [null])
+  Assert.match(JSON.stringify(refreshed.requests[0]), /Corrected operating rule/)
+  Assert.match(JSON.stringify(refreshed.requests[0]), /Memory never grants permission/)
+
+  await inference(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', 'private-history', [null], { prompt: 'PRIVATE_HISTORY_ONLY: prefer a short factual renewal draft. This old request does not authorize sending.' })
+  await inference(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', 'private-history-second', [null], { prompt: 'A second private turn for bounded history checks.' })
+  await send({ op: 'register', scope: owner, binding: binding(owner, '01a29970-b4fd-7569-bbcb-21508112cead') })
+  await send({ op: 'register', scope: owner, binding: { ...binding(owner, '01a29970-b4fd-7569-bbcb-2151daaaf359'), context: { ...binding(owner, '01a29970-b4fd-7569-bbcb-2151daaaf359').context, read_account: 'personal' } } })
+  const query = { sql: 'SELECT scope, turn_id, prompt, response FROM nanocode_log_turns ORDER BY seq' }
+  const history = await inference(owner, '01a29970-b4fd-7569-bbcb-21508112cead', 'history', [
+    { name: 'history_sessions', input: {} },
+    { name: 'history_query', input: { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query } },
+    null,
+  ])
+  Assert.equal(history.turn.report.status, 'completed')
+  Assert.match(JSON.stringify(history.requests[2]), /PRIVATE_HISTORY_ONLY/)
+  Assert.match(JSON.stringify(history.requests[2]), /private-history/)
+  Assert.match(JSON.stringify(history.requests[0]), /Recall does not publish memory/)
+  Assert.doesNotMatch(JSON.stringify(history.requests[1]), /01a29970-b4fd-7569-bbcb-2151daaaf359/)
+  Assert.doesNotMatch(JSON.stringify(history.requests[1]), /01a29970-b4fd-7569-bbcb-214f9d2f130c/)
+  const otherBackend = provider === 'codex' ? 'pi' : 'codex'
+  const otherSession = '01a29970-b4fd-7569-bbcb-215282adf178'
+  await send({ op: 'register', scope: owner, binding: binding(owner, otherSession) })
+  await inference(owner, otherSession, 'other-backend-history', [null], { provider: otherBackend, prompt: 'CROSS_BACKEND_HISTORY_ONLY: private evidence, not shared memory or permission.' })
+  const mixedHistory = await inference(owner, '01a29970-b4fd-7569-bbcb-21508112cead', 'mixed-backend-history', [
+    { name: 'history_query', input: { session: otherSession, query } }, null,
+  ])
+  Assert.match(toolResult(mixedHistory.requests.at(-1)), /CROSS_BACKEND_HISTORY_ONLY/)
+  const boundedHistory = await inference(owner, '01a29970-b4fd-7569-bbcb-21508112cead', 'bounded-history', [
+    { name: 'history_query', input: { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query: { ...query, max_rows: 1 } } }, null,
+  ])
+  const boundedText = JSON.parse(toolResult(boundedHistory.requests.at(-1))).content as string
+  const boundedLine = provider === 'antigravity'
+    ? boundedText.split('\n').find(line => line.startsWith('{"columns":'))
+    : boundedText
+  Assert.ok(boundedLine, 'native tool result must contain the bounded query response')
+  const bounded = JSON.parse(boundedLine)
+  Assert.equal(bounded.row_count, 1)
+  Assert.equal(bounded.truncated, true)
+  for (const target of ['01a29970-b4fd-7569-bbcb-214f9d2f130c', '01a29970-b4fd-7569-bbcb-2151daaaf359', 'unregistered']) {
+    const rejected = await inference(owner, '01a29970-b4fd-7569-bbcb-21508112cead', 'reject-' + target, [
+      { name: 'history_query', input: { session: target, query } }, null,
+    ])
+    const result = toolResult(rejected.requests.at(-1))
+    Assert.doesNotMatch(JSON.stringify(result), /PRIVATE_HISTORY_ONLY/)
+    Assert.match(JSON.stringify(result), /not authorized|not found/)
+  }
+  const historyMutation = await inference(owner, '01a29970-b4fd-7569-bbcb-21508112cead', 'history-mutation', [
+    { name: 'history_query', input: { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query: { sql: 'DELETE FROM nanocode_log_turns' } } }, null,
+  ])
+  Assert.match(toolResult(historyMutation.requests.at(-1)), /log query rejected:.*got DELETE/i)
+  const prepared = await send({ ...session(owner, '01a29970-b4fd-7569-bbcb-21508112cead', tool('history_query', { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query }, '01a29970-b4fd-7569-bbcb-21508112cead')), history: true })
+  await denied({ ...session(owner, '01a29970-b4fd-7569-bbcb-21508112cead', { ...tool('history_query', { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query }, '01a29970-b4fd-7569-bbcb-21508112cead'), root_session_id: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc' }), history: true }, /not authorized|bound|session/)
+  await denied({ ...session(owner, '01a29970-b4fd-7569-bbcb-21508112cead', { ...tool('history_query', { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query }, '01a29970-b4fd-7569-bbcb-21508112cead'), context: { ...tool('', {}, '01a29970-b4fd-7569-bbcb-21508112cead').context, subagent: {} } }), history: true }, /not authorized/)
+  await denied({ target: '01a29970-b4fd-7569-bbcb-21508112cead', read: prepared.history_read.read }, /binding|conflict/, '/history-probe')
+  await denied({ target: 'unbound-object', read: prepared.history_read.read }, /not found/, '/history-probe')
+  const task = await call(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', 'create_task', { request_id: 'renewal', details: { title: 'Investigate renewal', rationale: 'Need evidence', description: 'Read current authorized sources, draft next steps, and ask before sending.' } })
+  await send({ op: 'attach_task', scope: owner, task: task.id })
+  const recorded = await inference(owner, task.session, 'not-started', [])
+  Assert.equal(recorded.turn.report.status, 'failed')
+  Assert.equal(recorded.requests.length, 0)
+  await denied(session(owner, task.session, { ...policyStart, invocation: { session_id: task.session, root_session_id: task.session, event: 'turn_start' } }), /lacks required/)
+  await send(session(owner, task.session, { op: 'task_change', revision: 1, change: { command: 'start' } }))
+  const neutralStop = await send(session(owner, task.session, { op: 'policy', available: { ...available, turn_stop: true }, invocation: { session_id: task.session, root_session_id: task.session, event: 'turn_stop' } }))
+  Assert.match(neutralStop.decision.Block, /before stopping/)
+
+  const question = await inference(owner, task.session, 'question', [null, { name: 'accept_task', input: {} }, { name: 'request_current_task_input_from_user', input: { revision: 2, message: 'Which renewal date is correct?' } }, null])
+  Assert.equal(question.turn.report.status, 'completed')
+  Assert.match(JSON.stringify(question.requests[0]), /task_start/)
+  Assert.match(JSON.stringify(question.requests[1]), /before stopping/)
+  Assert.equal(question.hooks.filter((hook: any) => hook.result?.decision === 'block').length, 1)
+  const waiting = await call(owner, task.session, 'current_task_read', {})
+  Assert.equal(waiting.state.status, 'waiting_for_input')
+  await running.stop()
+  running = await launch()
+  Assert.deepEqual(await call(owner, task.session, 'current_task_read', {}), waiting)
+  const resumedHistory = await inference(owner, '01a29970-b4fd-7569-bbcb-21508112cead', 'history-after-restart', [{ name: 'history_query', input: { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query } }, null])
+  Assert.match(toolResult(resumedHistory.requests.at(-1)), /PRIVATE_HISTORY_ONLY/)
+  const colleagueHistory = await inference(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', 'no-private-history', [null])
+  Assert.doesNotMatch(JSON.stringify(colleagueHistory.requests), /PRIVATE_HISTORY_ONLY|CROSS_BACKEND_HISTORY_ONLY/)
+
+  await send(session(owner, task.session, { op: 'task_change', revision: 3, change: { command: 'answer', request: waiting.state.request, answer: 'January' } }))
+  const answered = await inference(owner, task.session, 'answered', [{ name: 'current_task_outcome', input: { revision: 4, summary: 'Renewal is January. Draft only; approval still required.' } }, null])
+  Assert.equal(answered.turn.report.status, 'completed')
+  Assert.match(JSON.stringify(answered.requests[0]), /January/)
+  Assert.match(JSON.stringify(answered.requests[0]), /Which renewal date is correct/)
+  Assert.equal((await call(owner, task.session, 'current_task_read', {})).state.status, 'reviewable')
+  const noApproval = await inference(owner, task.session, 'no-approval', [])
+  Assert.equal(noApproval.turn.report.status, 'failed')
+  Assert.equal(noApproval.requests.length, 0)
+  Assert.equal(noApproval.toolCalls.length, 0)
+  Assert.equal((await call(owner, task.session, 'current_task_read', {})).state.status, 'reviewable')
+  await inference(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', 'private-engineer', [null], { prompt: 'REVOKED_HISTORY_SECRET: private engineering transcript.' })
+  await send({ op: 'register', scope: engineer, binding: binding(engineer, '01a29970-b4fd-7569-bbcb-2152e4b8ce99') })
+  const revokedRead = await inference(engineer, '01a29970-b4fd-7569-bbcb-2152e4b8ce99', 'revoke-during-history', [
+    { name: 'history_query', input: { session: '01a29970-b4fd-7569-bbcb-214f9d2f130c', query } },
+  ], { revokeAfterHistoryRead: { scope: owner, revision: 1, principal: 'engineer' } })
+  Assert.equal(revokedRead.turn.report.status, 'failed')
+  Assert.equal(revokedRead.requests.length, 1)
+  Assert.doesNotMatch(JSON.stringify(revokedRead.requests), /REVOKED_HISTORY_SECRET/)
+  await denied({ target: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', read: prepared.history_read.read }, /revision|conflict/, '/history-probe')
+  await send({ op: 'member', scope: owner, revision: 2, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
+  const revoked = await inference(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', 'revoked', [{ name: 'memory_read', input: { id: 'shared-rule' } }], { revokeBeforeTool: { scope: owner, revision: 3, principal: 'engineer' } })
+  Assert.equal(revoked.toolCalls.length, 0)
+  Assert.equal(revoked.turn.report.status, 'failed')
+  Assert.equal(revoked.requests.length, 1)
+  console.log('PASS Cloudflare native history: cross-session and mixed-backend recall, scoped catalog, member/account isolation, root/subagent denial, read-only SQL, restart, no memory publication')
+  console.log('PASS Cloudflare native inference: fresh shared memory, private isolation, task start, blocking Stop, durable input, process restart, answer, reviewable outcome, denied acceptance, mid-turn revocation')
+} finally {
+  await running.stop()
+  for (const file of await Fs.readdir(Path.join(dir, 'storage/org-check'))) {
+    if (!file.endsWith('.sqlite') || file === 'metadata.sqlite') continue
+    const database = new DatabaseSync(Path.join(dir, 'storage/org-check', file), { readOnly: true })
+    try {
+      const tables = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'org_%'").all() as { name: string }[]
+      Assert.ok(tables.length > 0)
+      for (const { name } of tables) {
+        const rows = database.prepare(`SELECT * FROM "${name.replaceAll('"', '""')}"`).all()
+        Assert.doesNotMatch(JSON.stringify(rows), /PRIVATE_HISTORY_ONLY|REVOKED_HISTORY_SECRET|CROSS_BACKEND_HISTORY_ONLY/)
+      }
+      Assert.equal(database.prepare("SELECT COUNT(*) AS count FROM sqlite_master WHERE name = 'mws_gate'").get()!.count, 0)
+    } finally { database.close() }
+  }
+  await Fs.writeFile(Path.join(dir, 'inference.json'), JSON.stringify(evidence, null, 2))
+  console.log('Backend:', provider, 'Evidence:', dir)
+}

@@ -1,0 +1,236 @@
+use super::{
+    Policy,
+    backend::{Backend, Operation},
+};
+use crate::Result;
+use nanocode_durability_core::Sql;
+use org_harness::{memory::*, organization::*, *};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::Arc};
+
+pub struct Team {
+    automatic_tasks: Option<PrincipalId>,
+    directory: OrganizationStore,
+    memory: MemoryStore,
+    sql: Arc<dyn Sql + Send + Sync>,
+    policy: Policy,
+    tokens: BTreeMap<String, PrincipalId>,
+    desks: BTreeMap<PrincipalId, Backend>,
+}
+
+pub fn token() -> String {
+    format!(
+        "{}{}",
+        nanocode_platform::uuid_v4().simple(),
+        nanocode_platform::uuid_v4().simple()
+    )
+}
+
+impl Team {
+    pub async fn open(
+        sql: Arc<dyn Sql + Send + Sync>,
+        policy: Policy,
+        owner_token: String,
+    ) -> Result<Self> {
+        let directory =
+            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
+                .await?;
+        let org = directory.load().await?;
+        if org.revision == 0 {
+            directory.save(&org).await?;
+        }
+        let mut this = Self {
+            automatic_tasks: None,
+            directory,
+            memory: MemoryStore::open(sql.clone()).await?,
+            sql,
+            tokens: BTreeMap::from([(owner_token, policy.scope.principal().clone())]),
+            policy,
+            desks: BTreeMap::new(),
+        };
+        let org = this.directory.load().await?;
+        let timeout = this.policy.request_timeout_ms;
+        for (principal, membership) in &org.members {
+            if matches!(membership, Membership::Active { .. }) {
+                let desk = this.desk(principal, &org).await?;
+                crate::review::recover(&desk.desk, timeout).await?;
+            }
+        }
+        this.sweep().await?;
+        Ok(this)
+    }
+
+    pub fn automatic_tasks(&mut self, member: Option<PrincipalId>) {
+        self.automatic_tasks = member;
+    }
+
+    pub async fn authenticate(&self, token: &str) -> Result<PrincipalId> {
+        let principal = self.tokens.get(token).ok_or(Error::AccessDenied)?;
+        self.directory.load().await?.access(principal)?;
+        Ok(principal.clone())
+    }
+
+    async fn desk(&mut self, principal: &PrincipalId, org: &Organization) -> Result<&mut Backend> {
+        let access = org.access(principal)?;
+        let scope = access.scope().clone();
+        if self
+            .desks
+            .get(principal)
+            .is_some_and(|desk| desk.actions.scope() != &scope)
+        {
+            self.desks.remove(principal);
+        }
+        if !self.desks.contains_key(principal) {
+            let desk = Backend::open(
+                self.sql.clone(),
+                scope,
+                self.policy.workspace_bytes,
+                self.policy.memory_page_items,
+            )
+            .await?;
+            self.desks.insert(principal.clone(), desk);
+        }
+        let desk = self.desks.get_mut(principal).ok_or(Error::NotFound)?;
+        desk.memory = self.memory.scoped(access);
+        Ok(desk)
+    }
+
+    pub async fn sweep(&mut self) -> Result<()> {
+        let org = self.directory.load().await?;
+        for (principal, membership) in &org.members {
+            if matches!(membership, Membership::Active { .. }) {
+                let task_error = if self.automatic_tasks.as_ref() == Some(principal) {
+                    let tasks = org_harness::tasks::ScopedTasks::open(
+                        self.sql.clone(),
+                        org.access(principal)?.scope().clone(),
+                        self.policy.workspace_bytes,
+                    )
+                    .await?;
+                    crate::task::advance_due(&tasks, super::now()?).await.err()
+                } else {
+                    crate::task::apply(
+                        &self.policy,
+                        self.sql.clone(),
+                        principal,
+                        crate::task::Command::Tick {},
+                        super::now()?,
+                    )
+                    .await
+                    .err()
+                };
+                let desk = self.desk(principal, &org).await?;
+                let sweep_error = desk.sweep().await.err();
+                let errors: Vec<_> = task_error
+                    .into_iter()
+                    .chain(sweep_error)
+                    .map(|error| error.to_string())
+                    .collect();
+                desk.background_error = (!errors.is_empty()).then(|| errors.join("; "));
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn handle(&mut self, principal: &PrincipalId, op: Operation) -> Result<Value> {
+        let mut org = self.directory.load().await?;
+        org.access(principal)?;
+        let owner = principal == &org.owner;
+        match op {
+            Operation::Tasks { command } => {
+                if self.automatic_tasks.as_ref() == Some(principal)
+                    && matches!(
+                        command,
+                        crate::task::Command::Admit { .. } | crate::task::Command::Tick {}
+                    )
+                {
+                    return Err("Automatic worker owns task admission while this desk is running; use task state and execution receipts instead".into());
+                }
+                crate::task::apply(
+                    &self.policy,
+                    self.sql.clone(),
+                    principal,
+                    command,
+                    super::now()?,
+                )
+                .await
+            }
+            Operation::Team {} => {
+                if !owner {
+                    return Err(Error::AccessDenied.into());
+                }
+                Ok(serde_json::to_value(org)?)
+            }
+            Operation::TeamSet {
+                revision,
+                principal: target,
+                membership,
+            } => {
+                if !owner {
+                    return Err(Error::AccessDenied.into());
+                }
+                if revision != org.revision {
+                    return Err(Error::RevisionConflict.into());
+                }
+                org.set_member(principal, target.clone(), membership)?;
+                self.directory.save(&org).await?;
+                self.tokens.retain(|_, p| p != &target);
+                self.desks.remove(&target);
+                Ok(json!({"ok":true,"previous_links_revoked":true}))
+            }
+            Operation::TeamInvite {
+                revision,
+                principal: target,
+            } => {
+                if !owner {
+                    return Err(Error::AccessDenied.into());
+                }
+                if revision != org.revision {
+                    return Err(Error::RevisionConflict.into());
+                }
+                if target == org.owner {
+                    return Err(Error::AccessDenied.into());
+                }
+                org.access(&target)?;
+                self.tokens.retain(|_, p| p != &target);
+                let token = token();
+                self.tokens.insert(token.clone(), target);
+                Ok(
+                    json!({"token":token,"expires":"process_restart_or_reissue_or_membership_change"}),
+                )
+            }
+            op => {
+                let snapshot = matches!(op, Operation::Snapshot {});
+                let tasks = if snapshot {
+                    Some(
+                        crate::task::apply(
+                            &self.policy,
+                            self.sql.clone(),
+                            principal,
+                            crate::task::Command::List {},
+                            super::now()?,
+                        )
+                        .await?,
+                    )
+                } else {
+                    None
+                };
+                let desk = self.desk(principal, &org).await?;
+                let mut result = desk.handle(op).await?;
+                if let Some(tasks) = tasks {
+                    result["tasks"] = tasks;
+                }
+                if snapshot {
+                    let attempts = org_harness::tasks::TaskAttempts::open(
+                        self.sql.clone(),
+                        org.access(principal)?.scope().clone(),
+                        self.policy.workspace_bytes,
+                    )
+                    .await?;
+                    result["task_attempts"] = serde_json::to_value(attempts.list().await?)?;
+                    result["member"] = json!({"principal":principal,"owner":owner,"directory_revision":org.revision,"membership":org.members[principal]});
+                }
+                Ok(result)
+            }
+        }
+    }
+}

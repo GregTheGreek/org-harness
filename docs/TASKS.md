@@ -1,0 +1,226 @@
+# Attached tasks
+
+Tasks keep work attached to one organizational scope, account, session and pinned
+operating policy (`task-v1`). That revision pins the current role packs and the
+version-1 task policy. Later task policy revisions must preserve this one. They use the same authorized memory and imported-source tools
+as the foreground operator. Task execution runs through nanocode's native inbox.
+
+## Desk controls
+
+Open **Tasks** to record a title, rationale, execution context and operating role.
+Recording starts no work. **Start task** makes a durable continuation ready.
+
+Use the opt-in automatic desk to execute tasks without leaving the UI. Configure
+the operator model authorization and per-turn limits in the README, plus:
+
+```sh
+export TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-anthropic
+export TASK_WORKER_MEMBER='an-active-member-id'
+export TASK_WORKER_MAX_TURNS_PER_PROCESS='positive-maximum-task-turn-attempts'
+export TASK_WORKER_MAX_REQUESTS_PER_PROCESS='positive-maximum-model-request-attempts'
+scripts/desk-tasks /path/to/desk-state
+```
+
+The existing operator settings are required, not inferred from a key:
+`OPERATOR_AUTHORIZE=workspace-data-to-anthropic`, `ANTHROPIC_API_KEY`,
+`OPERATOR_MODEL`, `OPERATOR_MAX_REQUESTS`, `OPERATOR_MAX_OUTPUT_TOKENS`,
+`OPERATOR_MAX_REQUEST_BYTES`, and `OPERATOR_TIMEOUT_MS`. Each turn has these
+request/output/byte/time limits; the worker additionally shares the process-wide
+request and turn limits above. Limits are not a dollar cap. Turn attempts count
+from durable reservation, including setup failures. Request attempts count at the
+authorized egress gate, including requests subsequently denied by per-turn limits.
+Rejected authorization and already-exhausted process requests are not dispatched.
+
+**Start task**, **Save answer & queue**, explicit user follow-ups and due check-ins
+resume the same native session without a manual command. The worker scans on the
+desk's configured `sweep_interval_ms`, and drains runnable work sequentially while
+budget remains. The HTTP command owner never waits on inference. Only the explicitly
+selected member's tasks run; there is no organization-wide impersonation grant.
+The Tasks view shows worker budgets, active session and durable attempt receipts.
+Other members cannot see those private execution records.
+
+`scripts/desk-auto-tasks` additionally runs the memory reviewer. It requires the
+reviewer's separate authorization and limits from the README; task authorization
+never enables learning-model disclosure on its own. Task and review budgets are
+separate. The ordinary `scripts/desk` remains model-free even if all credentials
+and authorization variables exist. `scripts/desk-auto` enables only memory review.
+
+The separate foreground `scripts/task-run STATE_DIR MEMBER TASK_ID` remains
+available with explicit operator authorization and limits. Stop the desk first:
+this separate process requires the same exclusive workspace lock. It runs one
+queued continuation and exits. No automatic worker runs after the desk process ends.
+
+## Tracking work from an operator turn
+
+Foreground and attached-task operators expose `list_tasks`, `read_task`,
+`create_task`, `update_task` and `dismiss_task`. These tools operate on the current
+member/project's canonical tasks across sessions. They do not expose another
+member's private work, even when both members share organizational memory.
+
+List before creating so a different request ID does not duplicate existing intent.
+`list_tasks` returns a host-sized page and explicit `next` cursor; pass it as
+`after` to continue. Summaries include details, revision, session, account and
+lifecycle, not pinned policy or preference bodies. Read the current task before
+editing or claiming progress. Neither an empty page nor a task description proves
+anything about live sources.
+
+`create_task` accepts `request_id` and `details` (title, rationale, description).
+The host supplies scope, account, department policy and a new attached session.
+The request ID is stable within the originating session: identical retries return
+the same canonical task, including after reopening the operator. Changed creation
+arguments conflict instead of overwriting. Different sessions or request IDs are
+not semantic deduplication; list and reconcile first. New tasks use the current
+version-2 role pack, including when recorded by a legacy foreground session.
+
+Recording creates no continuation event and consumes no task-worker execution
+budget. Start remains an explicit human action in the desk or credential-free
+command interface. This intentionally does not reproduce a single-user design’s model-supplied
+`start_work` flag. There is no model start, answer, acceptance or external-approval
+tool. The automatic memory reviewer does not receive these catalog tools.
+
+`update_task` replaces the complete details at an exact revision while keeping
+the same task/session identity. `dismiss_task` requires a reason and exact revision.
+Both are restricted to unstarted tasks. Active, waiting and terminal work uses
+human follow-up/cancel controls; the catalog cannot supersede native work in flight.
+Explicit abandonment or authorized supersession is a prompt requirement, not a
+semantic intent verifier. A catalog dismissal cannot undo an external operation.
+The API/CLI also supports `change` with `{"command":"edit","details":{...}}`
+for unstarted tasks. No task or native durability format changes are required.
+
+The portable catalog lives in `org_harness::tasks::TaskCatalog`; its host-supplied
+`TaskBindingFactory` must return the requested task/session IDs in the caller's
+exact scope. The local host attaches current directory authorization, rechecked
+on each call. This is not an atomic revocation boundary for already-admitted work.
+
+## Lifecycle
+
+A task starts as `recorded`. An explicit start changes it to `running` and creates
+an outbox event in the same SQL transaction. Recording alone creates no event.
+
+The model persists one current stop condition: `waiting_for_input`,
+`waiting_for_followup`, or `reviewable`. This host deliberately supports one stop
+condition per task, not a single-user design’s multiple simultaneous pending requests and slots.
+
+Questions return immediately. Updating a question requires its current request ID
+and exact task revision. Answers preserve the exact question and supplied answer,
+then atomically create a continuation event. Stale or deleted questions reject answers.
+
+Follow-ups contain a due time and instructions covering both possible external
+outcomes. Updating or cancelling requires the pending ID and exact task revision.
+A due check-in resumes the existing task once. It proves no external event occurred.
+
+Withdrawing a question or follow-up queues a reassessment. If the current model
+turn persists a newer stop condition, the older reassessment becomes superseded.
+A human accepts `reviewable` as `completed`. Models have no acceptance or answer tool.
+
+Cancellation prevents later dispatch of queued task events. It does not undo any
+external effect. The task tools and native hook reject terminal tasks.
+
+## Durability
+
+Task records use independent format-1 SQL tables. Automatic execution has a separate
+scoped attempt table; it retains the latest reserved/finished/failed event revision
+per task. Existing desk and nanocode state
+formats do not change. The native inbox uses the task's existing session ID.
+
+Start, answer, due and explicit user-follow-up transitions atomically save their
+outbox event. Delivery uses a deterministic request ID and flushes native admission
+before acknowledging the outbox. A restart between these steps reuses that admission.
+
+The host cancels superseded queued events before dispatch. It refuses automatic
+replay when a prior native inbox turn remains `running`. Inspect native history
+and canonical task/action state before recovery. A timeout is not proof of no effect.
+
+A failed native turn does not automatically retry. If the task remains runnable,
+an explicit human follow-up can supply new instructions after inspecting its effects.
+An unresolved dispatched turn still blocks automatic execution, including newer events.
+
+The automatic worker durably reserves an event before runtime setup. It never
+retries that event, even after setup failure or a restart that leaves a reservation
+unconfirmed. A new explicit human instruction creates a new event; it cannot bypass
+an unresolved native `running` turn. The UI labels a reservation without an active
+matching session as unconfirmed, not proof of active work. Native inbox state and
+canonical task/draft state remain the recovery evidence. Failed turns can leave a
+useful question, draft or outcome; inspect those before giving new instructions.
+
+A single worker owns admission for its selected member. Its desk `tick` and `admit`
+API calls explicitly reject concurrent manual inbox access. Task state changes and
+questions remain usable. Ordinary desk/CLI admission remains unchanged when this
+worker is absent. On timeout the host shuts down the native runtime and local hand;
+shutdown is awaited before the worker can start another task. Teardown can exceed
+the turn's execution window. A dispatched request or admitted tool cannot be unsent.
+
+Offline time does not execute work. On restart, the next sweep queues overdue
+check-ins and unattempted queued work can run within freshly authorized process
+budgets. Failed and unconfirmed attempts do not retry. No service installer,
+external delivery provider or cloud deployment is included.
+
+## Command interface
+
+The credential-free interface accepts one JSON command on stdin:
+
+```sh
+scripts/task /path/to/desk-state owner <<'JSON'
+{"command":"create","id":"release-review","role":"executive","details":{"title":"Review the release","rationale":"Resolve readiness before launch","description":"Inspect imported evidence and prepare a reviewable outcome. Do not send anything."}}
+JSON
+scripts/task /path/to/desk-state owner <<'JSON'
+{"command":"change","id":"release-review","revision":1,"change":{"command":"start"}}
+JSON
+scripts/task /path/to/desk-state owner <<'JSON'
+{"command":"read","id":"release-review"}
+JSON
+```
+
+Other commands are `list`, `tick` and `admit` with a task `id`. `tick` processes
+due work and admits pending events for this member. `admit` queues one task's
+pending events without model calls. Start and answer remain durable if admission fails.
+
+Use the returned task revision and pending request ID when answering:
+
+```json
+{"command":"change","id":"release-review","revision":3,"change":{"command":"answer","request":"RETURNED_REQUEST_ID","answer":"Release A, public scope"}}
+```
+
+For a human follow-up after inspecting an outcome or failed turn:
+
+```json
+{"command":"change","id":"release-review","revision":7,"change":{"command":"followup","message":"Include the unresolved caveat. Reuse the existing draft."}}
+```
+
+`change` also accepts `accept`, `cancel` with `reason`, and the typed task
+operations exposed by the desk. Identities come from the authenticated member and
+stored binding, never from model-supplied task or account overrides.
+
+## Boundaries
+
+Tasks and their answers remain private to the bound member/project scope. Task
+execution reads shared organizational memory through existing membership permissions.
+No task answer automatically becomes an organizational memory or user approval.
+The local executor also installs scoped native history recall. It can retrieve
+this member/project/account's retained earlier turns, not other members' transcripts.
+Task execution authorization covers retrieved history as accessed workspace data;
+it does not enable periodic learning or shared publication.
+
+The native history retains task data and answers. Explicit task-run or recurring
+task-worker authorization permits their disclosure, plus accessed workspace data,
+to the explicitly selected provider. An enabled worker can transmit an answer as soon as it is saved.
+Current membership, pinned scope/grants, event identity, execution deadline and nonterminal task state
+are checked before each model request and native top-level tool/lifecycle hook.
+Revocation, changed grants/project, cancellation or a newer continuation blocks
+further admission. A scheduling authorization/storage error stops the worker and
+surfaces in the UI. Changing grants requires explicit worker restart. These checks
+are not atomic revocation of a request or multi-tool Code Mode invocation already
+admitted; effects already in flight cannot be recalled. The foreground
+history importer does not mistake programmatic task events for human chat prompts.
+
+Model tool timestamps use nonnegative safe JavaScript integer milliseconds. Integral
+floating-point JSON from Code Mode retains its exact value. Fractional, negative
+and unsafe timestamp values fail before mutation.
+
+Questions and outcome text display as plain text in the desk. They never execute
+HTML or source instructions. Local host operators can access the database and
+choose members. This is not hosted member authentication.
+
+Credential-free checks exercise scripted model decisions through the real native
+runtime, Code Mode, SQL inbox and process reopening. They verify mechanics, not
+live model quality, external-source coverage or full end-to-end equivalence.

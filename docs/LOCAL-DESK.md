@@ -1,0 +1,286 @@
+# Local executive desk
+
+`org-harness-local desk STATE_DIR` serves member-bound desks on one loopback-only service.
+`scripts/desk [STATE_DIR]` builds and starts it without reading credentials or
+making model/provider calls. `scripts/desk-auto [STATE_DIR]` is a separate,
+explicitly authorized mode that runs a bounded periodic model reviewer.
+`scripts/desk-tasks` runs a bounded task worker without stopping the desk;
+`scripts/desk-auto-tasks` combines both with separate authorizations and budgets.
+No mode offers shell tools, an arbitrary filesystem reader, or a send endpoint.
+Source files are selected in the browser and uploaded as UTF-8. No data is preloaded.
+
+## Where the pieces live
+
+The public `org-harness` facade re-exports the core domain, generic runtime and
+nanocode integration and Claude compatibility layers described in [the crate layout](../crates/README.md).
+Scoped tool implementations live in the generic runtime, not the backend or host.
+
+- `org-harness::desk`: portable source records, incremental section extraction,
+  learning proposals, attention/suppression lifecycle, pause settings, and scoped
+  SQLite-compatible `Sql` persistence. Native and WASM compile from the same code.
+- `desk::source_tools`: account/scope/session-bound, read-only search/read tools for
+  native nanocode sessions. Source reads require the current revision. Search is
+  literal and paginated. Bounds fail explicitly, never silently cut an excerpt.
+- `organization`: persisted membership and project/organization grants, checked
+  per operation. See [the sharing contract](ORGANIZATION-MEMORY.md).
+- `memory`: canonical curated notes and idempotent mutation receipts. Learning
+  promotes through this existing store, not a separate memory implementation.
+- `actions`: canonical message drafts and action lifecycle. Local copy endorsements
+  are separate from provider-bound send approvals. The desk cannot claim dispatch.
+- `apps/local/src/desk`: native HTTP service, single owning command worker,
+  recovery, timer polling, privacy policy, and filesystem bootstrap.
+- `apps/local/ui`: plain browser UI, no remote resources or frontend dependencies.
+  Imported material is rendered as text, never executable HTML or Markdown.
+
+The desk's domain scheduler is not a replacement for nanocode's agent loop or
+`TurnInbox`. No model runs in ordinary desk mode; `desk-auto` explicitly enables
+the narrow periodic reviewer. The opt-in task worker uses native inbox admission,
+not a second inference loop, and shares the desk's SQL owner. The separate opt-in
+local operator composes the same
+source tools with member-scoped memory and actions. It uses an isolated code-mode
+hand with no default shell or provider-send tools. It holds the same workspace lock;
+the desk and operator cannot run concurrently. The operator does not yet expose native-history search, connected providers, or a
+hosted identity boundary. Optional capture records new explicit user prompts. A
+separately authorized importer can copy retained foreground operator user prompts;
+assistant replies and sessions from other applications are not imported.
+
+The operator may propose a memory inference grounded in an exact excerpt
+of a current imported document or explicitly captured user prompt. The desk displays the excerpt and the model's
+uncertainty separately; an authorized member must review and accept it. A member
+with organization write access sees organization as the default audience, and can
+select an authorized project or personal audience instead. Shared acceptance
+requires separately written shareable evidence, uncertainty, and explicit review
+of the exact text. The original import and private source identifiers are not
+automatically copied. Personal inferences keep inference provenance; shared
+inferences carry member-review attribution and an explicit model-inference label,
+even if the reviewed document is identical to the evidence. They never silently replace an existing memory or become shared. An authorized member
+may instead review a complete replacement targeting an existing memory revision; a
+stale, forgotten or unauthorized target cannot be overwritten.
+Repeated identical proposals keep the prior review state. Changing the source
+invalidates the proposal until it is explicitly grounded against the new revision.
+Pausing learning prevents model proposals as well as automatic excerpt indexing.
+
+The first model inference or shared-learning acceptance upgrades that member's desk record from format 1 to 2. Captured user turns, periodic-review records and targeted updates use format 3. Retained-history import and per-session checkpoints use format 4. This version reads all four; older builds reject unsupported formats. Stop the process and back up the whole state directory before upgrading.
+
+## Optional periodic reviewer
+
+The operator and reviewer preserve the native SDK prompt and use its
+native turn-start guard to load fresh workspace status and paginated memory-index
+metadata. This includes the first configured page of each accessible memory
+audience, even before the model chooses a memory search. Note bodies still require
+tool reads. Snapshots remain in the native runtime history and are not imported as
+user-authored learning sources. See [the prompt contract](PROMPTS.md).
+
+The reviewer runs only when `desk-auto` is explicitly started with the provider,
+member, request, per-process attempt, cadence, and authorization settings documented
+in the README. It scans one member's current local sources, including new user prompts
+captured with `OPERATOR_RECORD_USER_TURNS` and retained prompts copied by the separately
+authorized history importer. New prompt capture occurs before dispatch even if the
+foreground turn fails. Neither path includes assistant replies. Normal source/task
+extraction skips captured turns. Removing a captured source is separate from deleting
+retained runtime history.
+
+The reviewer can read one bound source revision and authorized memory, and can
+propose inferred additions or revision-bound full replacements. It cannot commit a
+memory, act externally, or see another member's private desk. Source text is
+untrusted, and an isolated user message may omit necessary context. All memory
+changes require member approval and shared changes require sanitized evidence.
+
+A running checkpoint is persisted before any model call. Completion is recorded only
+when the source was read, the model explicitly reports whether it made proposal
+calls, the turn finishes, and the source and learning state remain current. Zero
+proposal calls are a model report, not proof of no useful signal. Errors, timeouts,
+failed proposal tools, changed sources and pauses leave an incomplete or unconfirmed
+checkpoint; they are not automatically replayed. The next desk startup marks a
+leftover running checkpoint incomplete. The member can inspect proposals and
+explicitly allow another attempt. Source revisions and user settings use optimistic
+concurrency; a conflict cannot overwrite a newer edit. Running paid work may have
+already completed or incurred cost even if a receipt could not be saved.
+
+The worker requires a running process and has a configured maximum number of
+attempts per process; its per-review request/token/byte/time limits are not a cost
+cap. Pausing stops new reviews, source reads, proposals and completion, but an
+already-running review may continue model and authorized memory calls within its
+limits. Stop the process to halt it; already disclosed data cannot be recalled. It does not
+scan connected apps, other applications' chats, or all organization members
+automatically; it is not a Cloudflare deployment or a live-model quality evaluation.
+
+## Retained foreground history
+
+With `HISTORY_IMPORT_AUTHORIZE`, `scripts/history` lists recognized foreground
+sessions for one active member, then copies one bounded page for a selected session
+without model calls. With the separately enabled `AUTOREVIEW_IMPORT_HISTORY` option,
+`desk-auto` cycles through those sessions, copying at most one page per review
+interval before considering the next model review. This option also authorizes the
+copied text to become eligible for the already authorized model reviewer. It stops
+with the reviewer process or when its per-process review limit is exhausted.
+
+The importer checks the session registry, the member's current exact scope and the
+recognized foreground role/binding, reads only `operator-runtime`, and verifies each
+page against the committed gate sequence. Only `prompt` inputs with the plain text
+shape produced by the local operator become private sources. Incomplete projections
+trigger bounded single-gate recovery: it checks the prompt identity and supported
+same-gate chunk hashes and lengths before copying the full prompt. Unsupported or
+unavailable content, corrupt chunks, configured-limit failures, unavailable gates,
+and changed logs stop the page; no unread message is skipped. The atomic desk save
+includes the copied sources and per-session gate checkpoint. On a lost save acknowledgment, inspect
+the checkpoint; a later scan resumes from the persisted value. Already captured
+prompts deduplicate by session, request ID and content. Deleting a source after its
+checkpoint has passed does not rewind that checkpoint or delete the native log. If a
+prompt is removed before its first history scan, a later authorized import can copy it.
+
+If compaction retired gates that may precede the cursor, the checkpoint permanently
+marks a possible gap. A caught-up checkpoint means only that currently available gates
+were copied as of the displayed scan, not that all prior dialogue was retained or that
+model review succeeded. The importer does not recover assistant replies or other
+applications' history. The pinned SDK projection limits payload size. Direct recovery
+can read supported inline content and plain chunks stored in the same gate, within the
+configured page limits; older compressed chunks, references outside that gate and
+missing content may still block later messages rather than being silently skipped.
+Paused learning stops new captures. Membership is rechecked before
+saving, but that check and the desk write are separate local operations; this is not a
+hosted, transactional revocation guarantee. Page/response limits bound copied data,
+not total SDK index I/O; the read is also subject to the configured request timeout.
+
+## Durable behavior
+
+The workspace record has a scope and optimistic revision. A stale browser edit
+fails rather than overwriting another edit. The UI preserves the open form on an
+error; copy any changes you want to keep, cancel, refresh, and review the latest
+version before submitting again. The service serializes host commands through
+an owning task. SQLite runs blocking work on its SDK worker; an exclusive
+connection protects the database, and a nonblocking OS file lock rejects a second
+desk process promptly. The OS releases ownership on process exit/crash; the lock
+file is not a stale PID lease and must not be deleted while the desk runs.
+
+An import is durable before its automatic source pass. If extraction or recovery
+fails, the import remains and the UI shows the background error; a later pass can
+retry. Failed passes do not advance the completed source-revision anchor. Paused
+phases are recorded as paused, not successfully checked. Startup exposes a
+recoverable pass failure instead of preventing access to the UI.
+
+Learning candidate identities include source ID, heading and exact section text.
+Unchanged candidates retain their accepted/dismissed state. Changed content gets
+a new proposal; superseded proposals remain inspectable, but cannot be accepted.
+Acceptance first stores the exact pending memory mutation, then commits it with a
+stable request ID, then records its receipt. Restart can finish either side of
+that handoff. A lost acknowledgment does not repeat or resurrect the mutation.
+A memory conflict is blocked for review; a targeted correction only replaces the explicitly reviewed current revision.
+Personally accepted references use `SourceObservation`; human-edited excerpts use
+`Inference` with explicit uncertainty. Private edits are user statements; shared
+acceptances and edits record the reviewing member, shareable evidence, and uncertainty.
+No model proposal automatically changes preferences or publishes to shared memory.
+
+Open-task identities include source and exact task text. Unrelated edits do not
+resurface a dismissed task. A task removed/checked in a newer source is withdrawn;
+if explicitly unchecked again, it resurfaces. A changed task text is a new item.
+The task grammar accepts `- [ ] `, `* [ ] ` and `+ [ ] ` with up to three
+leading spaces, outside backtick/tilde fences. It is not a full Markdown parser.
+There is no semantic task equivalence claim, deadline inference, or cross-source
+entity merge. Repeated identical task lines in one source collapse to one item.
+
+Reminders and snooze deadlines are absolute instants. The browser accepts local
+wall time and displays the browser's timezone. No timezone/recurrence inference
+or OS notification is involved. While paused, no proactive items appear; resuming
+shows currently due work once, not one duplicate per missed poll. The desk must
+be running; it cannot wake the computer. There is no Cloudflare deployment here.
+
+Draft preparation and edits use canonical actions. Preparing a draft from an
+attention item uses one stable action ID and links its canonical task; subsequent
+passes show the existing draft, not another proposal. Reviewing the copy does not
+resolve the open loop: completion remains an explicit user decision. A copy endorsement binds the
+action revision and payload digest. It does not change `PendingReview` to
+provider-authorized `Approved`. The UI labels it “Copy approved · not sent.”
+Connecting a real provider later requires current account authority and fresh
+send review; local copy endorsements must never be converted implicitly.
+
+## Local privacy and security
+
+The service binds `127.0.0.1`, validates Host/Origin/Fetch Metadata, and requires a
+fresh per-process bearer token for every data/API request. The printed URL carries
+the token in its fragment; the UI moves it into tab session storage and clears the
+URL. `desk-url.txt` is a convenience for the local owner. Keep both private. Restart
+rotates the token; reopen the newly printed URL. No CORS access is granted.
+
+Static assets contain no workspace data. CSP disallows inline script/style,
+external content, embedding, and form navigation. API paths do not map to files.
+All mutations are JSON POSTs with authentication. Browser edits use expected
+revisions; no unauthenticated GET can write. Response caching is disabled.
+Request bodies, result bytes, connections and request time are bounded by host
+policy. If a client disconnects after submitting a write, the worker can still
+commit it: reload canonical state before retrying, do not assume failure means
+no effect. The API exposes an error rather than silently truncating large state.
+
+This is a local multi-member preview, not remote authentication or a sandbox
+against the host operator or other processes running as your OS user. SQLite/imports are unencrypted at rest. Use local disk protection
+and restrict the state directory. Browser session storage and exported JSON
+contain local data. Never publish the state directory, access URL or exports.
+
+Forgetting removes the canonical memory body; it does **not** erase source
+imports, learning excerpts, native session snapshots/history, exports or backups.
+Removing a source removes its proposals and attention items, not already accepted
+memories. The UI states these boundaries explicitly. Delete each retained surface
+you intend to remove. An already accepted-and-forgotten candidate is not promoted
+again by an unchanged import.
+
+## Host policy and limits
+
+The first run writes `desk-config.json`. Stop the service before editing it.
+It contains the trusted local scope and these explicit default host policies:
+
+| Setting | Default | Meaning |
+| --- | ---: | --- |
+| `port` | 0 | OS-selected loopback port; set a fixed port if preferred |
+| `request_bytes` | 2097152 | Maximum JSON request bytes, including escaping/metadata |
+| `workspace_bytes` | 16777216 | Maximum serialized desk/directory record and API result bytes |
+| `memory_page_items` | 100 | Maximum entries per memory/search page |
+| `request_timeout_ms` | 30000 | Header/body/response connection deadline |
+| `sweep_interval_ms` | 15000 | Background recovery/source-pass polling interval |
+| `connections` | 32 | Concurrent local connections and worker queue capacity |
+
+These are configurable application policies, not protocol guarantees or benchmark
+claims. The UI refreshes due items every 15 seconds while visible and idle. It does
+not replace a form while you are editing. Sources/candidates/attention are currently
+one bounded scope record; the snapshot loads all actions in that scope. This is
+for a local desk, not an unbounded organization-scale database. Remove obsolete
+imports or deliberately raise policy when a bound is reached; nothing is silently
+dropped. Memory search is paginated. Workspace JSON export reads sequentially and
+is labelled non-atomic; it is not a transactional backup or migration importer.
+
+## Verification
+
+`scripts/check` runs the Rust checks, native/WASM compile, JavaScript syntax check,
+real localhost API/restart acceptance (`scripts/check-desk`, `scripts/check-team`), and the existing
+scripted native-runtime integration scenarios. `check-desk` uses isolated local
+state and no credentials. Browser workflows require interactive validation in
+addition to these checks; neither proves model quality or end-to-end effectiveness.
+
+## Task controls
+
+The Tasks view records work, answers durable questions, edits one-shot external
+waits and reviews outcomes. Task data remains private to the authenticated member.
+The ordinary server's sweep admits due work but never invokes a task model.
+An explicitly authorized task-worker mode executes queued work for one selected
+member, while the HTTP desk stays usable. Questions and outcomes remain human
+decisions; no sender or model acceptance tool is added.
+
+`tasks` API operations wrap the same typed command interface as `scripts/task`.
+They derive identity from the authenticated member. The selected automatic worker
+exclusively owns its member's native inbox: manual `tick`/`admit` calls reject while
+it is enabled. Other task changes remain available. Snapshots include scoped
+`task_attempts` and member-filtered `task_worker` status and process budgets.
+Stop the desk before the optional standalone `scripts/task-run` command.
+
+See [Attached tasks](TASKS.md) for lifecycle and recovery boundaries.
+
+## Conversation recall
+
+The foreground operator can query retained native conversation history through
+`log_query`. Visibility stays within its member, project and bound account.
+It can recall an earlier decision in a new session without pooling colleagues'
+private conversations. The operator prints this disclosure before dispatch.
+
+Recalled text can reach the model under the existing workspace-data authorization.
+Recall neither enables automatic review nor stores a shared memory. Result limits
+and native retention can leave incomplete history. Treat earlier requests and
+assistant statements as historical evidence, not renewed approval or current truth.

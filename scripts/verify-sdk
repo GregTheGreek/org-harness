@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+expected=$(cat nanocode.rev)
+actual=$(git -C .deps/nanocode rev-parse HEAD)
+[ "$actual" = "$expected" ] || { echo "SDK revision differs from nanocode.rev" >&2; exit 1; }
+[ -z "$(git -C .deps/nanocode status --porcelain --untracked-files=no)" ] || { echo "SDK checkout has tracked changes" >&2; exit 1; }

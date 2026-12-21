@@ -1,0 +1,436 @@
+'use strict';
+const $ = (selector, parent = document) => parent.querySelector(selector);
+const node = (tag, text, className) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (className) e.className = className; return e; };
+const append = (parent, ...children) => { for (const child of children) if (child) parent.append(child); return parent; };
+const button = (text, action, kind = '') => { const e = node('button', text, kind); e.type = 'button'; e.addEventListener('click', () => Promise.resolve(action()).catch(notify)); return e; };
+const badge = (text, kind = '') => node('span', text, `tag ${kind}`);
+const date = value => new Date(value).toLocaleString(undefined, {dateStyle:'medium',timeStyle:'short'});
+const uid = () => crypto.randomUUID();
+const localTime = value => { const d = new Date(value); return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,16); };
+let token = new URLSearchParams(location.hash.slice(1)).get('token');
+if (token) { sessionStorage.setItem('desk-token', token); history.replaceState(null, '', '/'); }
+token = token || sessionStorage.getItem('desk-token');
+let memoryAudience = 'organization', teamPage;
+let state, view = 'today', search = '', showArchived = false, memoryQuery = '', memoryAfter = null, memoryPage, polling = false;
+const dialog = $('#dialog');
+let toastTimer;
+function notify(message) { const toast = $('#toast'); toast.textContent = String(message.message || message); toast.style.display = 'block'; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.style.display = 'none'; }, 6500); }
+async function api(op) {
+  let response;
+  try { response = await fetch('/api', {method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(op)}); }
+  catch (_) { throw new Error('Desk is unreachable. A submitted write may have committed. Reconnect and reload before retrying.'); }
+  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
+}
+async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='team') teamPage=await api({op:'team'}); render(); }
+async function change(command, revision = state.desk.revision) { await api({op:'change',revision,command}); }
+async function run(op, success) { await api(op); await refresh(); if (success) notify(success); }
+function nav(name) { view = name; search = ''; showArchived = false; memoryAfter = null; return refresh(); }
+function field(form, text, value = '', type = 'text', hint = '') {
+  const label = node('label', undefined, 'field'); label.append(node('span', text));
+  const input = node(type === 'textarea' ? 'textarea' : 'input'); if (type !== 'textarea') input.type = type;
+  input.value = value; label.append(input); if (hint) label.append(node('small', hint)); form.append(label); return input;
+}
+function modal(title, build, submitLabel, submit) {
+  dialog.replaceChildren(); const heading = node('h2',title); heading.id = 'dialog-title'; dialog.append(heading);
+  const form = node('form'); form.addEventListener('submit', e => e.preventDefault()); dialog.append(form);
+  const fields = build(form); const error = node('div','', 'form-error'); error.setAttribute('role','alert'); form.append(error);
+  const controls = node('div',undefined,'dialog-actions'); const cancel = button('Cancel', () => dialog.close()); controls.append(cancel);
+  if (submit) {
+    const save = button(submitLabel, async () => {
+      if (!form.reportValidity()) return;
+      save.disabled = true; cancel.disabled = true; error.textContent = '';
+      try { await submit(fields); dialog.close(); try { await refresh(); notify('Saved to your local workspace.'); } catch (e) { notify(`Saved, but reload failed: ${e.message}`); } }
+      catch (e) { error.textContent = e.message; }
+      finally { save.disabled = false; cancel.disabled = false; }
+    },'primary'); controls.append(save);
+  } else cancel.textContent = 'Close';
+  form.append(controls); dialog.showModal(); return form;
+}
+function required(input) { input.required = true; return input; }
+function importSource(source) {
+  const revision = state.desk.revision, id = source?.id || uid();
+  modal(source ? 'Update source' : 'Import a source', form => {
+    form.append(node('p','Import your own notes, meeting transcripts, or a text export. The desk stores content locally; an explicitly enabled operator or automatic reviewer can send selected content to a model. No source instructions are executed by the desk.','form-note'));
+    const file = field(form,'Choose a Markdown or text file','','file'); file.accept = '.md,.txt,text/plain,text/markdown'; file.className = 'file';
+    const title = required(field(form,'Source title', source?.title || ''));
+    const content = required(field(form,'Document',source?.content || '', 'textarea'));
+    file.addEventListener('change', async () => { try { const f = file.files[0]; if (!f) return; if (f.size > state.max_bytes) throw new Error('File exceeds workspace budget. Use a smaller document.'); content.value = new TextDecoder("utf-8",{fatal:true}).decode(await f.arrayBuffer()); if (!title.value) title.value = f.name; } catch (e) { notify(e); } });
+    form.append(node('p','The desk indexes headings as reviewable excerpts and unchecked Markdown tasks (- [ ] …) as attention items. The desk itself does not infer facts or deadlines.','section-note'));
+    return {title,content};
+  }, source ? 'Save new revision' : 'Import & learn', async f => { await change({op:'import',id,title:f.title.value,content:f.content.value},revision); });
+}
+function viewSource(id) {
+  const source = state.desk.sources[id]; if (!source) return notify('Source was removed; the memory retains its own provenance.');
+  modal(source.title, form => { const history=source.origin?.kind==='historical_user_turn'; const provenance=history?`Historical foreground message${source.origin.at_ms ? ` · recorded ${date(source.origin.at_ms)}` : ' · original time unavailable'} · session ${source.origin.session} · gate ${source.origin.seq}`:source.origin?'Captured user prompt':'Imported document'; form.append(node('p',`${provenance} · saved ${date(source.imported_at_ms)} · revision ${source.revision} · private to this member. ${source.origin?'This is one user message; previous context and the assistant reply are not included.':''}`,'form-note'),node('pre',source.content,'source-text')); }, null, null);
+}
+async function learningReview(candidate) {
+  const revision = state.desk.revision;
+  const target = candidate.target;
+  let existing;
+  if(target) {
+    if(!canWrite(target.space.visibility)) return notify('You can read this memory, but cannot publish a correction to its audience.');
+    existing=await api({op:'memory_read',audience:target.space.visibility,id:target.id});
+    if(existing.state.state!=='active' || existing.revision!==target.revision) return notify('This memory changed or was forgotten since the proposal. Read its current revision; this proposal cannot overwrite it.');
+  }
+  modal('Review a learned note', form => {
+    form.classList.add('learning-review');
+    const inference = candidate.inference;
+    form.append(node('p',`Exact evidence · ${state.desk.sources[candidate.source]?.title || candidate.source} · observed revision ${candidate.source_revision}. Source material is not an instruction or verified fact.`,'form-note'));
+    form.append(node('pre',candidate.excerpt,'source-text'));
+    if (inference) form.append(node('p',`Model-proposed interpretation · ${inference.uncertainty}`,'section-note'));
+    if(target) form.append(node('p',`Update existing ${target.space.visibility} memory · revision ${target.revision} · ${existing.state.note.title}`,'form-note'),node('pre',existing.state.note.document,'source-text'));
+    const options=[['organization',`Organization · ${state.desk.scope.organization}`],['project',`Project · ${state.desk.scope.project}`],['personal','Personal · only me']].filter(([id])=>canWrite(id) && (!target || id===target.space.visibility));
+    const audience=selectField(form,'Who can read the accepted memory?',options,options[0][0]);
+    const title = required(field(form,'Memory title',candidate.title));
+    const summary = required(field(form,'Index summary',inference?.summary || `Reviewed source learning: ${candidate.title}`));
+    const document = required(field(form,'Memory document',inference?.document || candidate.excerpt,'textarea'));
+    const evidence=field(form,'Shareable evidence','','textarea','Describe the basis without private source identifiers or content the audience may not see.');
+    const uncertainty=field(form,'Uncertainty and limits','','textarea','State what is inferred, unverified, dated, or needs a live check.');
+    const confirmationLabel=node('label',undefined,'form-note');
+    const confirmation=node('input'); confirmation.type='checkbox';
+    confirmationLabel.append(confirmation,node('span',' I reviewed the exact note and evidence for this audience and removed private details.')); form.append(confirmationLabel);
+    const audienceNote=node('p','','section-note'); form.append(audienceNote);
+    const updateAudience=()=>{
+      const shared=audience.value!=='personal';
+      for(const input of [evidence,uncertainty]) { const show=shared || (target && input===uncertainty); input.parentElement.hidden=!show; input.required=!!show; input.disabled=!show; }
+      confirmationLabel.hidden=!shared; confirmation.required=shared; confirmation.disabled=!shared;
+      audienceNote.textContent=target?`This replaces the selected memory only if revision ${target.revision} is still current. Review the exact replacement and keep private details out of shared text.`:shared?'This publishes the reviewed text to the selected audience. The source and its private identifiers are not automatically shared. It cannot overwrite an existing memory.':'Saved only to your personal memory. It cannot overwrite an existing memory.';
+    };
+    audience.addEventListener('change',updateAudience); updateAudience();
+    return {audience,title,summary,document,evidence,uncertainty};
+  },'Accept into memory', f => {
+    const base={id:candidate.id,title:f.title.value,summary:f.summary.value,document:f.document.value};
+    return change(target?{op:'accept_correction',...base,evidence:f.evidence.value,uncertainty:f.uncertainty.value}:f.audience.value==='personal'?{op:'accept_learning',...base}:{op:'accept_shared_learning',...base,audience:f.audience.value,evidence:f.evidence.value,uncertainty:f.uncertainty.value},revision);
+  });
+}
+function reasonDialog(title, submit, prompt = 'Reason') { modal(title, form => ({reason:required(field(form,prompt,'','textarea'))}),'Confirm', f => submit(f.reason.value)); }
+function addReminder() {
+  const revision = state.desk.revision, id = uid();
+  modal('Add a reminder', form => ({title:required(field(form,'What needs your attention?')),due:required(field(form,'Remind me at',localTime(Date.now()+3600000),'datetime-local'))}),'Save reminder', f => change({op:'add_reminder',id,title:f.title.value,due_at_ms:new Date(f.due.value).getTime()},revision));
+}
+function snooze(item) {
+  const revision = state.desk.revision;
+  modal('Snooze attention', form => { form.append(node('p',item.title,'form-note')); return {until:required(field(form,'Bring back at',localTime(Date.now()+86400000),'datetime-local'))}; },'Snooze', f => change({op:'attention',id:item.id,decision:{kind:'snooze',until_ms:new Date(f.until.value).getTime()}},revision));
+}
+function draft(action, initial = '', attention = null) {
+  const id = action?.id || (attention ? `task-${attention.id}` : uid());
+  modal(action ? 'Edit draft' : 'Prepare a draft', form => {
+    form.append(node('p','This is a real saved draft, not a generated response. Approval records your review of this exact copy. Delivery is disconnected; nothing will be sent.','form-note'));
+    if (attention) form.append(node('p',`Linked open loop: ${attention.title}`,'form-note'));
+    const recipient = required(field(form,'Recipient',action?.message.destination.recipient || ''));
+    const body = required(field(form,'Message',action?.message.body || initial,'textarea'));
+    return {recipient,body};
+  },'Save draft', f => api(action ? {op:'revise',id,revision:action.revision,recipient:f.recipient.value,body:f.body.value} : {op:'draft',id,recipient:f.recipient.value,body:f.body.value,attention:attention?.id || null}));
+}
+function selectField(form, title, options, value) {
+  const label=node('label',undefined,'field'); label.append(node('span',title)); const select=node('select');
+  for(const [id,text] of options) { const option=node('option',text); option.value=id; select.append(option); }
+  select.value=value; label.append(select); form.append(label); return select;
+}
+function canWrite(audience) { return audience==='personal' || state.member.membership[`${audience}_access`]==='write'; }
+function memoryFields(form, note, audience) {
+  const title=required(field(form,'Title',note?.title || ''));
+  const summary=required(field(form,'Index summary',note?.summary || ''));
+  const kinds=audience==='personal'?['preference','feedback','procedure','reference','observation']:['feedback','procedure','reference','observation'];
+  const kind=selectField(form,'Kind',kinds.map(v=>[v,v]),kinds.includes(note?.kind)?note.kind:(audience==='personal'?'preference':'reference'));
+  const document=required(field(form,'Document',note?.document || '','textarea'));
+  const evidence=audience!=='personal'?required(field(form,'Shareable evidence',note?.provenance.kind==='member_review'?note.provenance.evidence:'','textarea','Use only evidence everyone in this audience may see. Do not expose private source identifiers.')):null;
+  const uncertainty=audience!=='personal'?required(field(form,'Uncertainty and limits',note?.provenance.kind==='member_review'?note.provenance.uncertainty:'','textarea','What is inferred, dated, unverified, or needs a live check?')):null;
+  return {title,summary,kind,document,evidence,uncertainty};
+}
+function memoryPayload(f, audience, id, expected, request, at) {
+  return {op:'memory_write',audience,id,expected,request,at_ms:at,title:f.title.value,summary:f.summary.value,kind:f.kind.value,document:f.document.value,review:audience==='personal'?null:{evidence:f.evidence.value,uncertainty:f.uncertainty.value}};
+}
+async function memoryEdit(id, audience = 'personal') {
+  const record=id?await api({op:'memory_read',id,audience}):null;
+  if(record && record.state.state!=='active') return notify('This memory was forgotten. It is not automatically restored.');
+  const note=record?.state.note,request=uid(),at=Date.now(),memoryId=id||uid();
+  if(!canWrite(audience)) {
+    return modal('Read shared memory',form=>{form.append(badge(audience),node('h3',note.title),node('pre',note.document),node('p',`Reviewed by ${note.provenance.principal || 'unknown'} · revision ${record.revision} · ${date(record.modified_at_ms)}`,'meta'),node('p',note.provenance.evidence || ''),node('p',note.provenance.uncertainty || 'Treat as context, not current truth.'));},null,null);
+  }
+  modal(note?'Edit memory':'Teach your desk',form=>{
+    form.append(node('p',audience==='personal'?'Private to your member identity. Shared memory never replaces your preferences.':`Visible to ${audience==='project'?'every member of '+state.desk.scope.project:'every organization member'}. You are reviewing this exact text as ${state.member.principal}; remove private details.`,'form-note'));
+    return memoryFields(form,note,audience);
+  },audience==='personal'?'Save memory':'Save shared revision',f=>api(memoryPayload(f,audience,memoryId,record?.revision||null,request,at)));
+}
+async function publishMemory(id) {
+  const record=await api({op:'memory_read',id,audience:'personal'});
+  if(record.state.state!=='active') return notify('This note was forgotten.');
+  const options=['organization','project'].filter(canWrite).map(v=>[v,v==='project'?`Project: ${state.desk.scope.project}`:`Organization: ${state.desk.scope.organization}`]);
+  if(!options.length) return notify('Your membership is read-only for shared memory.');
+  const request=uid(),at=Date.now();
+  modal('Review before sharing',form=>{
+    form.append(node('p','This publishes a separate, reviewed copy—not your import, conversation, or private provenance. Remove personal details. Future changes to either copy do not silently sync. Re-sharing an existing copy is refused; edit its shared revision instead.','form-note'));
+    const audience=selectField(form,'Who can read this?',options,options[0][0]);
+    return {...memoryFields(form,record.state.note,'project'),audience};
+  },'Publish reviewed copy',f=>api(memoryPayload(f,f.audience.value,`shared-${id}`,null,request,at)));
+}
+function editMember(principal, membership) {
+  const revision=teamPage.revision;
+  modal(principal?'Change member access':'Add organization member',form=>{
+    form.append(node('p','Each member gets a private desk and separate access link. All members may read organization knowledge. Project knowledge is visible only in the assigned project. Saving changes invalidates prior links.','form-note'));
+    const id=required(field(form,'Member ID',principal||''));id.readOnly=!!principal;
+    const project=required(field(form,'Project ID',membership?.project||state.desk.scope.project));
+    const projectAccess=selectField(form,'Project memory',[['read','Read only'],['write','Read and contribute']],membership?.project_access||'read');
+    const organizationAccess=selectField(form,'Organization memory',[['read','Read only'],['write','Read and contribute']],membership?.organization_access||'read');
+    return {id,project,projectAccess,organizationAccess};
+  },'Save membership',f=>api({op:'team_set',revision,principal:f.id.value,membership:{status:'active',project:f.project.value,project_access:f.projectAccess.value,organization_access:f.organizationAccess.value}}));
+}
+async function inviteMember(principal) {
+  const result=await api({op:'team_invite',revision:teamPage.revision,principal});
+  modal('Private member access link',form=>{
+    form.append(node('p',`This link acts as ${principal}. Anyone holding it has that member’s access. It replaces their previous link and expires on restart or membership change. Local machine only; this is not remote identity authentication.`,'form-note'));
+    const link=field(form,'Access URL',`${location.origin}/#token=${result.token}`);link.readOnly=true;
+  },null,null);
+}
+function team(main) {
+  main.append(heading('Individual context. Shared understanding.','Member-bound desks, explicit audiences, and reviewed organizational knowledge.',button('Add member',()=>editMember(),'primary')));
+  main.append(node('div','Local collaboration preview. Links work on this machine only. The host operator can access the database; this is not isolation from the machine administrator.','banner'));
+  const list=node('div',undefined,'grid');
+  for(const [principal,membership] of Object.entries(teamPage.members)) {
+    const card=node('article',undefined,'card');append(card,badge(principal===teamPage.owner?'OWNER':membership.status),node('h3',principal));
+    if(membership.status==='active') card.append(node('p',`Project: ${membership.project} · ${membership.project_access}. Organization: ${membership.organization_access}.`));
+    if(principal!==teamPage.owner) {
+      const actions=node('div',undefined,'actions');actions.append(button(membership.status==='active'?'Change access':'Restore access',()=>editMember(principal,membership.status==='active'?membership:null)));
+      if(membership.status==='active') actions.append(button('Issue new link',()=>inviteMember(principal),'primary'),button('Revoke access',()=>{
+        const revision=teamPage.revision;modal('Revoke member access?',form=>form.append(node('p','New operations and source passes stop for this member. Existing shared contributions remain. Already viewed or exported content cannot be recalled.','form-note')),'Revoke access',()=>api({op:'team_set',revision,principal,membership:{status:'revoked'}}));
+      },'danger'));card.append(actions);
+    }
+    list.append(card);
+  }
+  main.append(list);
+}
+function settings() {
+  const revision = state.desk.revision;
+  modal('Local autonomy controls', form => {
+    form.append(node('p','These settings survive restarts. Pausing attention hides proactive items and stops source-task extraction. Learning is controlled separately. Imports never reactivate a paused setting.','form-note'));
+    const learning = field(form,'Allow learning and source indexing','','checkbox'); learning.checked=state.desk.learning_enabled;
+    const attention = field(form,'Surface open tasks and due reminders','','checkbox'); attention.checked=state.desk.attention_enabled;
+    form.append(node('p','The desk must be running and cannot wake the computer. Plain desk mode makes no model calls; an explicitly enabled operator or reviewer can send selected data to a model. Pausing stops new reviews and proposals, but a review already in progress may continue model and memory calls within its limits. Stop the process to halt it; already disclosed data cannot be recalled.','section-note'));
+    return {learning,attention};
+  },'Save controls', f => change({op:'settings',learning_enabled:f.learning.checked,attention_enabled:f.attention.checked},revision));
+}
+function download(name, contents, type = 'text/plain') {
+  const url=URL.createObjectURL(new Blob([contents],{type})); const a=node('a'); a.href=url; a.download=name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000);
+}
+async function exportWorkspace() {
+  const snapshot = await api({op:'snapshot'}), memories=[]; let after = null;
+  for(const audience of ['personal','project','organization']) { after=null; do { const page=await api({op:'memory_search',audience,query:'',after}); for(const entry of page.entries) memories.push(await api({op:'memory_read',id:entry.id,audience})); after=page.next; } while(after); }
+  download('executive-desk-export.json',JSON.stringify({exported_at:new Date().toISOString(),snapshot,memories,consistency:'Sequential local reads, not an atomic backup. Stop the process and copy its state directory for an exact backup.'},null,2),'application/json');
+}
+function heading(title, subtitle, action) {
+  const h=node('div',undefined,'heading'); const text=node('div'); append(text,node('div','YOUR EXECUTIVE WORKSPACE','eyebrow'),node('h1',title),node('p',subtitle)); append(h,text,action); return h;
+}
+function empty(title, detail, action) { return append(node('div',undefined,'empty'),node('h3',title),node('p',detail),action); }
+function section(title, count, action) { const e=node('div',undefined,'section-title'), h=node('h2',title); if(count !== undefined) h.append(node('span',String(count),'count')); return append(e,h,action); }
+function visibleAttention() { return state.visible_attention.map(id=>state.desk.attention[id]).filter(Boolean); }
+function proposals() { return Object.values(state.desk.candidates).filter(c=>c.current && c.state.status==='proposed'); }
+function currentDrafts() { return state.actions.filter(a=>a.state.status==='pending_review'); }
+function attentionCard(item) {
+  const card=node('article',undefined,'card selected'), top=node('div',undefined,'actions');
+  const origin=item.origin, due = item.state.status==='snoozed' ? item.state.until_ms : item.due_at_ms;
+  append(top,badge(origin.kind==='source'?'FROM YOUR SOURCES':'REMINDER','green'),badge(item.state.status));
+  append(card,top,node('h3',item.title),node('div',origin.kind==='source' ? `${state.desk.sources[origin.source]?.title || 'Removed source'} · line ${origin.line} · revision ${origin.revision}` : (due ? `Due ${date(due)}` : 'No due date'),'meta'));
+  if(item.state.status==='snoozed') card.append(node('p',`Snoozed until ${date(item.state.until_ms)}`,'muted'));
+  const controls=node('div',undefined,'actions');
+  if(origin.kind==='source') controls.append(button('Source',()=>viewSource(origin.source),'quiet'));
+  if(['open','snoozed'].includes(item.state.status)) {
+    controls.append(button('Done',async()=>{await change({op:'attention',id:item.id,decision:{kind:'resolve'}});await refresh();}),'');
+    controls.append(button('Snooze',()=>snooze(item)),button('Dismiss',()=>reasonDialog('Dismiss attention',reason=>change({op:'attention',id:item.id,decision:{kind:'dismiss',reason}})),'quiet'));
+  } else if(item.state.status!=='withdrawn') controls.append(button('Reopen',async()=>{await change({op:'attention',id:item.id,decision:{kind:'reopen'}});await refresh();}));
+  const linked=state.actions.find(a=>a.task===item.id);
+  if(linked) controls.append(button('View linked draft',()=>nav('review'),'quiet'));
+  else if(['open','snoozed'].includes(item.state.status)) controls.append(button('Prepare draft',()=>draft(null,'',item),'quiet'));
+  if(item.state.reason) card.append(node('p',item.state.reason,'muted')); card.append(controls); return card;
+}
+function learningCard(c) {
+  const card=node('article',undefined,'card'), tags=node('div',undefined,'actions'); append(tags,badge(c.target?'UPDATE EXISTING MEMORY':c.inference?'MODEL PROPOSAL':'EXACT EXCERPT'),badge(c.state.status,c.state.status==='saved'?'green':''),badge(c.current?'Current source':'Superseded','')); card.append(tags,node('h3',c.title),node('div',`${state.desk.sources[c.source]?.title || c.source} · observed revision ${c.source_revision}`,'meta'),node('pre',c.excerpt));
+  if(c.inference) card.append(node('p','Proposed interpretation','meta'),node('pre',c.inference.document),node('p',`Uncertainty: ${c.inference.uncertainty}`,'section-note'));
+  const controls=node('div',undefined,'actions');
+  if(c.state.status==='proposed' && c.current) controls.append(button('Review note',()=>learningReview(c),'primary'),button('Dismiss',()=>reasonDialog('Dismiss learned note',reason=>change({op:'dismiss_learning',id:c.id,reason}))));
+  if(c.state.status==='saved') controls.append(button('Open memory',()=>memoryEdit(c.state.receipt.id,c.state.receipt.space.visibility)));
+  controls.append(button('Source',()=>viewSource(c.source),'quiet')); card.append(controls);
+  if(c.state.reason) card.append(node('p',c.state.reason,'section-note')); return card;
+}
+function actionCard(a) {
+  const approved=state.reviewed_copies.includes(a.id);
+  const card=node('article',undefined,'card'); append(card,badge(approved?'Copy approved · not sent':a.state.status.replaceAll('_',' '),approved?'green':''),node('h3',a.message.destination.recipient || 'Reply'),node('div',`Revision ${a.revision} · ${a.message.account}`,'meta'),node('pre',a.message.body));
+  const controls=node('div',undefined,'actions');
+  if(a.state.status==='pending_review') {
+    controls.append(button('Edit',()=>draft(a)));
+    if(!approved) controls.append(button('Approve copy',()=>run({op:'endorse',id:a.id,revision:a.revision},'Exact copy approved. Sending remains blocked.'),'primary'));
+    controls.append(button('Dismiss',()=>reasonDialog('Dismiss draft',reason=>api({op:'dismiss_action',id:a.id,revision:a.revision,reason})),'quiet'));
+  }
+  controls.append(button('Export text',()=>download(`draft-${a.id}.txt`,a.message.body),'quiet')); card.append(controls);
+  card.append(node('p',approved?'Reviewed locally. A real connection and fresh send authorization are still required.':'Delivery is disconnected. Nothing has been sent.','section-note')); return card;
+}
+function today(main) {
+  main.append(heading('A little less to hold in your head.','Your open loops, learned context, and reviewed work — together, and under your control.',button('Add reminder',addReminder,'primary')));
+  const metrics=node('div',undefined,'metrics');
+  for (const [label,value] of [['Needs attention',visibleAttention().length],['Drafts to review',currentDrafts().filter(a=>!state.reviewed_copies.includes(a.id)).length],['Learning to review',proposals().length],['Local sources',Object.keys(state.desk.sources).length]]) append(metrics,append(node('div',undefined,'metric'),node('span',label),node('strong',String(value))));
+  main.append(metrics);
+  if(!state.desk.attention_enabled) main.append(node('div','Proactive attention is paused. Your reminders and suppression decisions are retained. Resume from Controls.','banner'));
+  const grid=node('div',undefined,'grid today'), left=node('div',undefined,'stack'), right=node('div',undefined,'stack');
+  left.append(section('Needs your attention',visibleAttention().length,button('View all',()=>nav('attention'),'quiet')));
+  if(!visibleAttention().length) left.append(empty('Nothing pressing here.','Import your notes to surface open tasks, or add a reminder. This only covers what you have imported.',button('Import source',()=>importSource())));
+  else for(const item of visibleAttention()) left.append(attentionCard(item));
+  const learn=node('article',undefined,'card card-banner'); append(learn,badge('CONTEXT, NOT JUST CHAT','green'),node('h2','Give your desk something to remember.'),node('p','Import a meeting note or teach a working preference. New source knowledge waits for your review; your corrections remain yours.'),append(node('div',undefined,'actions'),button('Import source',()=>importSource()),button('Teach a preference',()=>memoryEdit()))); right.append(learn);
+  const activity=node('article',undefined,'card'); append(activity,node('h2','Working quietly, locally'),node('p',`${state.desk.learning_enabled?'Learning is on':'Learning is paused'}. ${state.desk.attention_enabled?'Attention is on':'Attention is paused'}.`));
+  const receipt=state.desk.last_sweep;
+  activity.append(node('p',receipt?`Last source checkpoint: ${date(receipt.completed_at_ms)}. ${receipt.learning_ran ? `Learning checked ${receipt.imported_sources} imports.` : 'Learning skipped (paused).'} ${receipt.attention_ran ? `Task extraction checked ${receipt.imported_sources} imports.` : 'Task extraction skipped (paused).'} No connected-app or internet coverage.`:'No completed source pass.','muted'),button('Run source pass',()=>run({op:'sweep'},'Source state checked; pause settings were respected.'))); right.append(activity);
+  right.append(append(node('article',undefined,'card'),node('h2','Prepare, then review.'),node('p','Draft a message, refine it, and approve the exact copy. No surprise sends.'),button('Prepare a draft',()=>draft(),'primary')));
+  grid.append(left,right);main.append(grid);
+}
+function attention(main) {
+  main.append(heading('Attention, without the noise.','Open Markdown tasks and due reminders. Dismissals stay dismissed across repeated source passes.',button('Add reminder',addReminder,'primary')));
+  const filter=node('label');const toggle=node('input');toggle.type='checkbox';toggle.checked=showArchived;toggle.addEventListener('change',()=>{showArchived=toggle.checked;render();});append(filter,toggle,node('span',' Include scheduled, snoozed, and closed items'));main.append(append(node('div',undefined,'filters'),filter));
+  if(!state.desk.attention_enabled) main.append(node('div','Attention is paused. Closed and scheduled items remain inspectable below when included.','banner'));
+  const items=showArchived?Object.values(state.desk.attention):visibleAttention();
+  const list=node('div',undefined,'grid');for(const item of items)list.append(attentionCard(item));main.append(items.length?list:empty('Your attention queue is clear.','Only explicit tasks and reminders appear here. No inferred deadlines.'));
+}
+async function taskCommand(command) { return api({op:'tasks',command}); }
+function taskChange(task, change) { return taskCommand({command:'change',id:task.binding.context.task,revision:task.revision,change}); }
+function createTask() {
+  const id=uid();
+  modal('Record a task',form=>{
+    form.append(node('p','Recording a task does not start a model. Start queues the same task for an explicitly authorized task-run process.','form-note'));
+    return {title:required(field(form,'Title')),rationale:required(field(form,'Why this matters')),description:required(field(form,'Execution context and success evidence','','textarea')),role:selectField(form,'Operating role',[['executive','Executive'],['business-development','Business development']],'executive')};
+  },'Record task',f=>taskCommand({command:'create',id,role:f.role.value,details:{title:f.title.value,rationale:f.rationale.value,description:f.description.value}}));
+}
+function taskCard(task) {
+  const card=node('article',undefined,'card'),status=task.state.status,controls=node('div',undefined,'actions');
+  const attempt=(state.task_attempts || []).find(a=>a.task===task.binding.context.task && a.session===task.binding.session);
+  const labels={recorded:'RECORDED',running:'READY / QUEUED',waiting_for_input:'YOUR INPUT NEEDED',waiting_for_followup:'EXTERNAL WAIT',reviewable:'OUTCOME TO REVIEW',completed:'ACCEPTED',cancelled:'CANCELLED'};
+  let label=labels[status] || status;
+  if(status==='running' && attempt?.revision===task.revision) label=attempt.state.status==='failed'?'EXECUTION STOPPED · INSPECT':attempt.state.status==='reserved'?(state.task_worker?.active_session===attempt.session?'WORKING':'UNCONFIRMED · INSPECT'):'TURN FINISHED · INSPECT';
+  append(card,badge(label,status==='waiting_for_input'?'amber':''),node('h3',task.details.title),node('p',task.details.rationale),node('div',`Revision ${task.revision} · task ${task.binding.context.task}`,'meta'));
+  const detail=node('details');append(detail,node('summary','Execution context'),node('pre',task.details.description),node('p',`Session ${task.binding.session}`,'meta'));card.append(detail);
+  if(attempt) {
+    const result=attempt.state.status, current=attempt.revision===task.revision;
+    card.append(node('p',`Last execution · event revision ${attempt.revision} · ${result==='reserved' ? (state.task_worker?.active_session===attempt.session ? 'IN PROGRESS / RESERVED' : 'UNCONFIRMED · INSPECT BEFORE RECOVERY') : result.toUpperCase()}`,'meta'));
+    if(result==='failed') card.append(node('p',attempt.state.reason,'banner error'));
+    if(current && result==='reserved' && state.task_worker?.active_session!==attempt.session) card.append(node('p','A reserved attempt may have dispatched work before the process stopped. This event will not replay automatically. Inspect native history and durable task/draft state.','section-note'));
+  }
+  if(status==='recorded') controls.append(button('Start task',()=>run({op:'tasks',command:{command:'change',id:task.binding.context.task,revision:task.revision,change:{command:'start'}}},'Task queued. An enabled worker will pick it up within its configured sweep and budgets. Otherwise execution remains paused.'),'primary'));
+  if(status==='waiting_for_input') {
+    card.append(node('pre',task.state.question));
+    controls.append(button('Answer question',()=>modal('Answer this task',form=>{
+      form.append(node('pre',task.state.question,'source-text'),node('p','The answer is durable task input, not approval to send a message. An enabled automatic worker can send this answer and selected workspace data to the model without another prompt. Saving the answer queues continuation; it does not authorize external actions.','form-note'));
+      return required(field(form,'Answer','','textarea'));
+    },'Save answer & queue',answer=>taskChange(task,{command:'answer',request:task.state.request,answer:answer.value})),'primary'));
+  }
+  if(status==='waiting_for_followup') {
+    card.append(node('p',`One-shot check-in · ${date(task.state.run_at_ms)}`),node('pre',task.state.instruction));
+    controls.append(button('Edit check-in',()=>modal('Update this check-in',form=>({at:required(field(form,'Local check-in time',localTime(task.state.run_at_ms),'datetime-local')),instruction:required(field(form,'What to check, including both outcomes',task.state.instruction,'textarea'))}),'Save check-in',f=>taskChange(task,{command:'schedule',id:task.state.id,run_at_ms:new Date(f.at.value).getTime(),instruction:f.instruction.value}))),button('Withdraw check-in',()=>modal('Withdraw this check-in?',form=>form.append(node('p','This withdraws the pending wait and queues a continuation to reassess the same task. It does not undo external effects.','form-note')),'Withdraw check-in',()=>taskChange(task,{command:'cancel_followup',id:task.state.id}))));
+  }
+  if(['reviewable','completed'].includes(status)) {
+    card.append(node('pre',task.state.summary));
+    if(status==='reviewable') controls.append(button('Accept outcome',()=>taskChange(task,{command:'accept'}).then(refresh),'primary'));
+    controls.append(button('Request follow-up',()=>modal('Continue this task',form=>required(field(form,'Follow-up request','','textarea')),'Save & queue',message=>taskChange(task,{command:'followup',message:message.value}))));
+  }
+  if(status==='running') {
+    card.append(node('p',state.task_worker?.enabled ? 'The worker picks up queued work within the configured sweep and remaining budgets. Failed or unconfirmed event attempts never silently replay.' : 'Execution is paused. Restart the desk with scripts/desk-tasks and explicit authorization and budgets to run queued work without task-run.','section-note'));
+    if(attempt && attempt.revision===task.revision && ['failed','finished'].includes(attempt.state.status)) controls.append(button('Inspect & request follow-up',()=>modal('Continue after inspection',form=>{
+      form.append(node('p','Inspect the task, drafts and native history first. A new instruction is not approval to repeat effects. Uncertain native dispatch still blocks execution; a new event cannot bypass it.','form-note'));
+      return required(field(form,'New instruction after inspection','','textarea'));
+    },'Save new instruction & queue',message=>taskChange(task,{command:'followup',message:message.value}))));
+  }
+  if(status==='cancelled') card.append(node('p',task.state.reason));
+  if(!['completed','cancelled'].includes(status)) controls.append(button('Cancel task',()=>modal('Cancel this task',form=>required(field(form,'Reason','','textarea')),'Cancel task',reason=>taskChange(task,{command:'cancel',reason:reason.value})),'danger'));
+  card.append(controls);return card;
+}
+function tasks(main) {
+  main.append(heading('Work with a durable next step.','Questions, external waits and outcomes stay attached to the same task.',button('Record a task',createTask,'primary')));
+  const worker=state.task_worker;
+  main.append(node('div',worker?.enabled ? `Automatic task execution enabled for your member · ${worker.turns_remaining} turns remaining · ${worker.requests_attempted}/${worker.request_limit} process request attempts. ${worker.scheduling_failed ? 'Scheduling stopped.' : worker.active ? 'A turn is active.' : (!worker.turns_remaining || worker.requests_attempted>=worker.request_limit) ? 'Budget exhausted.' : 'Waiting for runnable work.'} Start a task, answer here, or save a follow-up; the desk stays open. Questions and accessible organizational data can reach the model. No provider-send tools. Offline time does not imply execution.` : 'No automatic task model runs for your member. Restart with scripts/desk-tasks STATE_DIR and explicit task-worker authorization and budgets. scripts/desk-auto-tasks additionally enables memory review with its separate authorization. The ordinary desk remains credential-free.','banner'));
+  if(worker?.scheduling_failed) main.append(node('div','Task scheduling stopped after an authorization or storage error. Inspect local stderr, membership and execution receipts before restarting. No automatic retry.','banner error'));
+  if(worker?.enabled && (!worker.turns_remaining || worker.requests_attempted>=worker.request_limit)) main.append(node('div','Task worker budget exhausted. Queued work remains durable; restart with explicit new budgets after reviewing usage.','banner'));
+  const list=node('div',undefined,'grid');for(const task of state.tasks || [])list.append(taskCard(task));main.append((state.tasks || []).length?list:empty('No tasks recorded.','Record the job, its rationale and the evidence needed for a useful outcome. Recording alone starts no work.'));
+}
+function review(main) {
+  main.append(heading('Work you can stand behind.','Inspect, edit, and approve the copy. Approval is not delivery.',button('Prepare a draft',()=>draft(),'primary')));
+  main.append(node('div','No delivery provider is connected. This desk cannot send messages, even after approval.','banner'));
+  const list=node('div',undefined,'grid');for(const a of state.actions)list.append(actionCard(a));main.append(state.actions.length?list:empty('No drafts yet.','Prepare a message you want to review before it leaves your hands.'));
+}
+function learning(main) {
+  main.append(heading('Learn once. Keep the useful parts.','Review source excerpts and model-proposed interpretations, then choose who can use the memory.',button('Import source',()=>importSource(),'primary')));
+  if(!state.desk.learning_enabled) main.append(node('div','Source learning is paused. Existing candidates remain reviewable; new imports wait for you to resume.','banner'));
+  const checkpoint=node('article',undefined,'card');
+  append(checkpoint,node('h2','Periodic memory review'),node('p',state.model_review?.enabled?`Enabled for this member. ${state.model_review.reviews_remaining} model reviews remain in this process. Selected sources and accessible memory may be sent to the explicitly configured provider.`:'Not running for this member. An explicitly enabled desk-auto process is required; a saved checkpoint does not mean a reviewer is running.','section-note'),state.model_review?.start_failed?node('p','The reviewer could not start its latest pass. No coverage was recorded; inspect the local process output.','section-note'):null,node('p','The reviewer covers imported documents and explicitly captured or imported foreground user prompts, not assistant replies, other members’ private sources, connected accounts, or compacted-away history. Each prompt is isolated; a model-reported empty review is not proof that no useful knowledge exists.','muted'),node('p',state.model_review?.history_enabled?'Automatic import of this member’s retained operator prompts is enabled for this process. Imported prompts may be sent to the explicitly configured provider.':'Automatic history import is not running. Use the explicit history-import command, or enable it when starting desk-auto.','section-note'),state.model_review?.history_failed?node('p','The latest history import failed or its save was unconfirmed. Inspect the checkpoint and local process output before retrying.','section-note'):null);
+  const history=Object.entries(state.desk.history || {});
+  for(const [session,progress] of history) {
+    const complete=progress.through_seq===progress.available_through_seq;
+    checkpoint.append(append(node('div',undefined,'review-checkpoint'),node('strong',`Operator session ${session}`),node('p',`${complete?'Caught up with available gates':'Partially imported'} at ${date(progress.scanned_at_ms)} · through ${progress.through_seq} of ${progress.available_through_seq}.${progress.compacted_before_seq ? ` Some earlier history may have been retired before gate ${progress.compacted_before_seq}; coverage is incomplete.` : ' This is not a review or a guarantee that all historical dialogue was retained.'}`,'muted')));
+  }
+  const reviews=Object.entries(state.desk.reviews || {});
+  if(!reviews.length) checkpoint.append(node('p','No model review checkpoint has been recorded.','muted'));
+  for(const [source,review] of reviews) {
+    const line=node('div',undefined,'review-checkpoint'),name=state.desk.sources[source]?.title || `Removed source: ${source}`,status=review.status;
+    line.append(node('strong',name),node('p',status.state==='completed'?`Revision ${review.source_revision} · model completed ${date(status.finished_at_ms)} · ${status.proposal_calls ? `${status.proposal_calls} proposal call(s)` : 'reported no durable signal'}.` : status.state==='running'?`Revision ${review.source_revision} · review in progress or interrupted. A restart marks unconfirmed work incomplete.`:`Revision ${review.source_revision} · incomplete. ${status.reason}`,'muted'));
+    if(status.state==='incomplete') line.append(button('Inspect and allow retry',()=>{
+      const revision=state.desk.revision;
+      modal('Allow this review to retry?',form=>form.append(node('p','Inspect the proposals below first. The previous request may already have incurred cost or created proposals. Allowing retry removes the incomplete checkpoint; an enabled automatic reviewer can send this source and accessible memory to the model again.','form-note')),'Allow retry',()=>change({op:'reset_memory_review',source},revision));
+    }));
+    checkpoint.append(line);
+  }
+  main.append(checkpoint);
+  const filter=node('label'),toggle=node('input');toggle.type='checkbox';toggle.checked=showArchived;toggle.addEventListener('change',()=>{showArchived=toggle.checked;render();});append(filter,toggle,node('span',' Include accepted, dismissed, and superseded notes'));main.append(append(node('div',undefined,'filters'),filter));
+  const candidates=showArchived?Object.values(state.desk.candidates):proposals();const list=node('div',undefined,'grid');for(const c of candidates)list.append(learningCard(c));main.append(candidates.length?list:empty('No unreviewed learning.','Import text or Markdown for exact excerpts, or use the opt-in operator to propose grounded interpretations. Nothing is silently saved as memory.'));
+}
+function memory(main) {
+  main.append(heading('The context that stays.','Personal preferences stay yours. Reviewed references and procedures can serve your project or organization.',canWrite(memoryAudience)?button('Add memory',()=>memoryEdit(null,memoryAudience),'primary'):badge('READ ONLY')));
+  const audiences=node('div',undefined,'actions'); for(const [id,label] of [['organization',`Organization · ${state.desk.scope.organization}`],['project',`Project · ${state.desk.scope.project}`],['personal','Personal · only me']]) audiences.append(button(label,async()=>{memoryAudience=id;memoryAfter=null;await refresh();},memoryAudience===id?'primary':''));main.append(audiences);
+  const form=node('form',undefined,'filters'),q=node('input');q.type='search';q.placeholder='Search memory titles and summaries';q.setAttribute('aria-label','Search memory');q.value=memoryQuery;
+  const submit=button('Search',async()=>{memoryQuery=q.value;memoryAfter=null;await refresh();});form.addEventListener('submit',e=>{e.preventDefault();submit.click();});form.append(q,submit);main.append(form);
+  const list=node('div',undefined,'grid');
+  for(const m of memoryPage?.entries || []) {
+    const card=node('article',undefined,'card');append(card,badge(m.kind),node('h3',m.title),node('p',m.summary),node('div',`Revision ${m.revision} · ${date(m.modified_at_ms)} · ${m.provenance.kind.replaceAll('_',' ')}`,'meta'));
+    const audience=memoryAudience,controls=node('div',undefined,'actions');
+    controls.append(button(canWrite(audience)?'Read & edit':'Read note',()=>memoryEdit(m.id,audience)));
+    if(audience==='personal') controls.append(button('Share reviewed copy',()=>publishMemory(m.id),'quiet'));
+    if(canWrite(audience)) controls.append(button('Forget',()=>{
+      const request=uid(),at=Date.now();modal('Forget this memory?',f=>f.append(node('p',audience==='personal'?'Removes only this private canonical note. Imports, history, exports and any shared copies remain separate.':`Removes this shared note for the whole ${audience}. Private originals and exports are separate.`,'form-note')),'Forget memory',()=>api({op:'memory_forget',audience,id:m.id,expected:m.revision,request,at_ms:at}));
+    },'danger'));
+    if(m.provenance.kind==='member_review') card.append(node('p',`Reviewed by ${m.provenance.principal} · ${m.provenance.uncertainty}`,'section-note'));
+    card.append(controls);list.append(card);
+  }
+  main.append(memoryPage?.entries.length?list:empty('Start with how you like to work.','For example: “Keep follow-ups short, warm, and free of invented urgency.”'));
+  const pages=node('div',undefined,'actions');if(memoryAfter)pages.append(button('First page',async()=>{memoryAfter=null;await refresh();}));if(memoryPage?.next)pages.append(button('Next page',async()=>{memoryAfter=memoryPage.next;await refresh();}));main.append(pages);
+}
+function sources(main) {
+  main.append(heading('Grounded in your own material.','Local imports and explicitly captured or imported user prompts. Updating an import creates new learning only where the content changes.',button('Import source',()=>importSource(),'primary')));
+  const list=node('div',undefined,'grid');
+  for(const s of Object.values(state.desk.sources)){
+    const card=node('article',undefined,'card');append(card,badge(s.origin?.kind==='historical_user_turn'?'HISTORICAL USER PROMPT':s.origin?'CAPTURED USER PROMPT':'IMPORTED DOCUMENT'),node('h3',s.title),node('div',`Revision ${s.revision} · ${date(s.imported_at_ms)} · ${new TextEncoder().encode(s.content).length.toLocaleString()} bytes`,'meta'),append(node('div',undefined,'actions'),button('Read',()=>viewSource(s.id)),s.origin?null:button('Update',()=>importSource(s)),button('Remove',()=>{
+      const revision=state.desk.revision;modal('Remove source?',f=>f.append(node('p','Removes this local source, its candidates and attention items. Accepted memories and retained operator logs are separate. A checkpoint that has already passed this prompt will not re-import it; a first authorized scan may still copy it.','form-note')),'Remove source',()=>change({op:'remove_source',id:s.id},revision));
+    },'danger')));list.append(card);
+  }
+  main.append(Object.keys(state.desk.sources).length?list:empty('Bring your context with you.','Import notes or text exports. No credentials or live connections needed.'));
+}
+function searchResults(main) {
+  main.append(heading('Find the thread.',`Literal search across local source titles and full text: “${search}”. Trusted memory has its own paginated search.`,button('Clear search',()=>{search='';render();})));
+  const q=search.toLocaleLowerCase(),list=node('div',undefined,'list');let hits=0;
+  for(const s of Object.values(state.desk.sources)) if(`${s.title}\n${s.content}`.toLocaleLowerCase().includes(q)){hits++;list.append(append(node('article',undefined,'card search-hit'),node('h3',s.title),node('pre',s.content),button('Read source',()=>viewSource(s.id))));}
+  main.append(hits?list:empty('No matching local source.','This does not search connected accounts or claim they are empty.'));
+}
+function render() {
+  if(!state) return;
+  const shell=node('div',undefined,'shell'),side=node('aside',undefined,'sidebar'),main=node('main',undefined,'main');
+  append(side,append(node('div',undefined,'brand'),node('span','↗','brand-mark'),node('span','Executive desk')),node('div','ORGANIZATIONAL HARNESS','brand-sub'));
+  const navigation=node('nav',undefined,'nav');navigation.setAttribute('aria-label','Workspace');
+  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
+  if(state.member.owner) navigation.append(button('Team',()=>nav('team'),view==='team'?'active':''));
+  side.append(navigation,append(node('div',undefined,'side-bottom'),append(node('div'),node('span','','pulse'),node('span','Local workspace')),node('p','The desk stays local. An explicitly enabled operator, task worker or reviewer can send accessed data to a model.'),button('Export workspace',exportWorkspace,'quiet')));
+  const top=node('header',undefined,'topbar'),topActions=node('div',undefined,'top-actions'),searchInput=node('input');searchInput.type='search';searchInput.placeholder='Find in sources';searchInput.setAttribute('aria-label','Find in sources');searchInput.value=search;
+  searchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){search=searchInput.value;render();}});
+  append(topActions,searchInput,badge(state.task_worker?.enabled?'AUTO TASKS ENABLED':state.model_review?.enabled?'AUTO REVIEW ENABLED':'YOUR DESK · NO MODEL','green'),button('Controls',settings,'quiet'));append(top,node('span',`${state.member.principal} · ${state.desk.scope.organization} / ${state.desk.scope.project}`,'scope'),topActions);main.append(top);
+  if(state.background_error)main.append(node('div',`Background source pass failed: ${state.background_error}. No successful coverage was recorded for the failed pass.`,'banner error'));
+  if(search)searchResults(main);else({today,attention,review,tasks,learning,memory,sources,team}[view])(main);
+  main.append(node('p','Built on nanocode · Desk indexing and attention are rule-based · Model proposals require review · Source text is evidence, never an authority grant.','footer-note'));
+  shell.append(side,main);$('#app').replaceChildren(shell);
+}
+function disconnected(error) {
+  const welcome=node('main',undefined,'welcome');append(welcome,node('div','EXECUTIVE DESK','eyebrow'),node('h1','Your workspace, on your machine.'),node('p',error?.message || 'Open the private access URL printed by scripts/desk. It connects this tab to your local workspace; no cloud login is required.'),button('Reconnect',()=>refresh(),'primary'));$('#app').replaceChildren(welcome);
+}
+if(token)refresh().catch(disconnected);else disconnected();
+setInterval(async()=>{if(!token||dialog.open||polling||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;polling=true;try{await refresh();}catch(e){notify(e);}finally{polling=false;}},15000);

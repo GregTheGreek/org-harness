@@ -1,0 +1,81 @@
+import type * as Contracts from '../../../output/cloudflare-sdk/Contracts.js'
+
+export type Scope = { organization: string; principal: string; project: string }
+
+export type HistoryRead = { target_session: string; read: unknown }
+
+type ToolResult = { success: boolean; output: unknown }
+type ToolReply = ToolResult | { history_read: HistoryRead }
+
+export type Organization = { execute(command: unknown): Promise<unknown> }
+
+type Manifest = {
+  binding: { session: string; context: { scope: Scope } }
+  policy_hooks: { turn_start: boolean; before_tool: boolean; turn_stop: boolean }
+  project_instructions: string
+  tools: Contracts.HostTool[]
+}
+
+export async function connect(options: connect.Options): Promise<connect.ReturnType> {
+  const scope = { ...options.scope }
+  const session = options.session
+  const execute = async (command: unknown, signal?: AbortSignal): Promise<unknown> => {
+    signal?.throwIfAborted()
+    const value = await options.organization.execute({ op: 'session', scope, session, command, ...(options.history ? { history: true } : {}) })
+    signal?.throwIfAborted()
+    return value
+  }
+  const manifest = await execute({ op: 'manifest' }, options.signal) as Manifest
+  if (manifest.binding.session !== session ||
+      manifest.binding.context.scope.organization !== scope.organization ||
+      manifest.binding.context.scope.principal !== scope.principal ||
+      manifest.binding.context.scope.project !== scope.project)
+    throw new Error('organization session authority does not match')
+
+  if (manifest.policy_hooks?.turn_start !== true || manifest.policy_hooks?.before_tool !== true)
+    throw new Error('organization manifest does not provide required loop guards')
+
+  if (options.history) await options.history.bind(manifest.binding)
+  options.signal?.throwIfAborted()
+
+  return {
+    configuration: { session_id: session, tools: manifest.tools },
+    options: {
+      instructions: manifest.project_instructions,
+      loopGuard: async (invocation, signal) =>
+        await execute({ op: 'guard', invocation }, signal) as Contracts.GuardDecision,
+      tools: {
+        call: async (name, input, signal, context) => {
+          const reply = await execute({ op: 'tool', root_session_id: session, context, name, input }, signal) as ToolReply
+          let result: ToolResult
+          if ('history_read' in reply) {
+            if (!options.history) throw new Error('history transport is not installed')
+            const read = reply.history_read
+            result = await options.history.read(read, signal)
+            const authorization = await execute({ op: 'history_validate', read: read.read }, signal) as { authorized?: boolean }
+            if (authorization.authorized !== true) throw new Error('history authorization was not confirmed')
+          } else result = reply
+          if (!result.success) throw new Error(typeof result.output === 'string' ? result.output : JSON.stringify(result.output))
+          return result.output
+        },
+      },
+    },
+  }
+}
+
+export declare namespace connect {
+  type Options = {
+    organization: Organization
+    history?: {
+      bind(binding: unknown): Promise<void>
+      read(request: HistoryRead, signal: AbortSignal): Promise<{ success: boolean; output: unknown }>
+    }
+    scope: Scope
+    session: string
+    signal?: AbortSignal
+  }
+  type ReturnType = {
+    configuration: Pick<Contracts.AgentConfiguration, 'session_id' | 'tools'>
+    options: Pick<Contracts.RuntimeOptions, 'loopGuard' | 'instructions' | 'tools'>
+  }
+}
