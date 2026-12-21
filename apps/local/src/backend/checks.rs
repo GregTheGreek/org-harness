@@ -161,6 +161,31 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                         round + 1,
                     )?;
                     desk.save(&state).await?;
+                    if round == 0 {
+                        let id =
+                            org_harness::SessionId::new(nanocode_platform::uuid_v7().to_string())?;
+                        let binding = org_harness::SessionBinding::new(
+                            id.clone(),
+                            org_harness::ContextSnapshot::new(
+                                policy.scope.clone(),
+                                org_harness::TaskId::new(id.as_str())?,
+                                AccountId::new("local-imports")?,
+                                org_harness::Revision::new("desk-v3")?,
+                                vec![],
+                                operator::Role::Executive.policy(operator::PromptVersion::V3),
+                            )?
+                            .with_preference_profile(
+                                org_harness::preferences::load(&memory, policy.request_bytes)
+                                    .await?,
+                                policy.request_bytes,
+                            )?,
+                        );
+                        SessionRegistry::open(sql.clone())
+                            .await?
+                            .prepare(&binding)
+                            .await?;
+                        session = Some(id);
+                    }
                     sql.close().await?;
                     operator::turn(
                         &root,
@@ -184,6 +209,13 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                         .first()
                         .cloned();
                     assert!(session.is_some());
+                    assert_eq!(
+                        SessionRegistry::open(sql.clone())
+                            .await?
+                            .start_state(&policy.scope, session.as_ref().unwrap())
+                            .await?,
+                        Some(org_harness::SessionStart::Claimed)
+                    );
                     sql.close().await?;
                     assert!(script.observed.read(|values| {
                         values
@@ -214,6 +246,44 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                     .unwrap_err()
                     .to_string()
                     .contains("different backend")
+                );
+                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                let registry = SessionRegistry::open(sql.clone()).await?;
+                let ids = registry
+                    .sessions(&policy.scope, policy.workspace_bytes)
+                    .await?;
+                let context = registry
+                    .load(&policy.scope, &ids[0])
+                    .await?
+                    .context()
+                    .clone();
+                let interrupted_id =
+                    org_harness::SessionId::new(nanocode_platform::uuid_v7().to_string())?;
+                let interrupted = org_harness::SessionBinding::new(
+                    interrupted_id.clone(),
+                    context.with_task(org_harness::TaskId::new(interrupted_id.as_str())?),
+                );
+                registry.prepare(&interrupted).await?;
+                registry.claim_start(&interrupted).await?;
+                sql.close().await?;
+                assert!(
+                    operator::turn(
+                        &root,
+                        policy.clone(),
+                        policy.scope.principal().clone(),
+                        Some(interrupted_id),
+                        operator::Role::Executive,
+                        "Do not replay interrupted startup".into(),
+                        client(kind, &model, script.clone())?,
+                        model.clone(),
+                        NonZeroU32::new(1024).unwrap(),
+                        run::policy(15_000, policy.request_bytes.get())?,
+                        false
+                    )
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("session metadata is unavailable")
                 );
                 assert_eq!(script.round.load(Ordering::SeqCst), 4);
             }

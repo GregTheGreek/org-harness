@@ -108,6 +108,32 @@ The separate `scripts/task-run` command remains available for one foreground tur
 
 See [Attached tasks](docs/TASKS.md) for commands, privacy and recovery boundaries.
 
+## Preferences and private sessions
+
+Open **Sessions** in the desk to review your personal preference notes, see
+which foreground sessions have drifted, and create a separate session. The Rust
+host reviews exact note revisions and rejects a changed profile at confirmation.
+A lost response can be reconciled by reloading Sessions or retrying the same
+session ID and digest; it does not create a second session.
+
+**Review replacement** preserves the old binding and starts a separate conversation.
+It does not copy transcripts, task identity, approvals, connected hands or credentials.
+Shared organizational memory remains available through authorized memory tools;
+personal preferences are never published to the organization automatically.
+Changed, forgotten and newly added preferences appear as drift. Existing sessions
+retain their pinned text, while turn context warns about stale or forgotten notes.
+This cannot erase text already retained in private history or at a model provider.
+Legacy sessions without a complete preference snapshot are labeled explicitly.
+Older builds cannot read the new profile-bearing bindings; retain a workspace
+backup before upgrading if you need to return to an older application version.
+
+Creation makes no model call. **Launch instructions** shows the session ID and
+operator command: stop the desk and use the same workspace, member and role with
+an explicitly enabled backend. First launch is claimed once. After an uncertain
+startup, missing native state is an error, not permission to replay. Resume requires
+the original backend/model. Foreground chat in the running desk and a hosted
+session picker are not yet implemented; background task execution is separate.
+
 ## Opt-in foreground operator
 
 The local desk can also be used with a real foreground turn through any supported backend.
@@ -175,7 +201,7 @@ adapter exists and passes local workerd checks, but is not deployed. A separate 
    runtime history. See [prompt lifetimes](docs/PROMPTS.md).
    Action metadata omits draft bodies and does not authorize an edit or send.
    Read the canonical record before revising or withdrawing it. New sessions use
-   `desk-v2` policy; existing `desk-v1` sessions keep their original pinned policy.
+   `desk-v3` preference snapshot; existing `desk-v1` and `desk-v2` sessions keep their original pinned policy.
    To additionally retain **new explicit user prompts** as private review sources,
    set `OPERATOR_RECORD_USER_TURNS=review-explicit-user-prompts` before the operator.
    Each prompt is captured before dispatch even if the turn later fails; paused

@@ -6,6 +6,7 @@ mod hands;
 mod server;
 #[cfg(test)]
 pub(crate) use server::run as serve_for_check;
+mod sessions;
 mod team;
 
 use crate::Result;

@@ -481,3 +481,199 @@ fn deliverable_api_edits_exact_revisions_without_approval_or_memory_publication(
         Ok(())
     })
 }
+
+#[test]
+fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
+    runtime()?.block_on(async {
+        use crate::operator::Role;
+        let sql = sql()?;
+        let policy = Policy::local()?;
+        let mut team = team::Team::open(sql.clone(), policy.clone(), "owner-token".into()).await?;
+        let owner = policy.scope.principal();
+        let write = |id: &str, expected, document: &str| Operation::MemoryWrite {
+            review: None,
+            audience: backend::Audience::Personal,
+            id: MemoryId::new(id).unwrap(),
+            expected,
+            request: RequestId::new(nanocode_platform::uuid_v4().to_string()).unwrap(),
+            at_ms: 1,
+            title: id.into(),
+            summary: "Private preference".into(),
+            document: document.into(),
+            kind: MemoryKind::Preference,
+        };
+        team.handle(
+            owner,
+            write(
+                "style",
+                None,
+                "Prefer concise drafts; never infer approval.",
+            ),
+        )
+        .await?;
+        let session = SessionId::new("00000000-0000-4000-8000-000000000001")?;
+        let review = team
+            .handle(
+                owner,
+                Operation::SessionReview {
+                    session: session.clone(),
+                    role: Role::Executive,
+                    previous: None,
+                },
+            )
+            .await?;
+        let create = |digest: String| Operation::SessionCreate {
+            session: session.clone(),
+            role: Role::Executive,
+            previous: None,
+            digest,
+        };
+        let digest = review["digest"].as_str().unwrap().to_owned();
+        team.handle(
+            owner,
+            write(
+                "style",
+                Some(NoteRevision::new(1)?),
+                "Prefer warmer drafts.",
+            ),
+        )
+        .await?;
+        assert!(team.handle(owner, create(digest)).await.is_err());
+        assert!(
+            SessionRegistry::open(sql.clone())
+                .await?
+                .load(&policy.scope, &session)
+                .await
+                .is_err()
+        );
+        let review = team
+            .handle(
+                owner,
+                Operation::SessionReview {
+                    session: session.clone(),
+                    role: Role::Executive,
+                    previous: None,
+                },
+            )
+            .await?;
+        let digest = review["digest"].as_str().unwrap().to_owned();
+        team.handle(owner, create(digest.clone())).await?;
+        team.handle(owner, write("additional", None, "Private new preference"))
+            .await?;
+        team.handle(owner, create(digest.clone())).await?;
+        let list = team.handle(owner, Operation::Sessions {}).await?;
+        assert_eq!(list["entries"][0]["preference_drift"], true);
+        assert_eq!(list["entries"][0]["digest"], digest);
+        assert_eq!(list["entries"][0]["start"], "prepared");
+        let new_id = SessionId::new("00000000-0000-4000-8000-000000000002")?;
+        let new = team
+            .handle(
+                owner,
+                Operation::SessionReview {
+                    session: new_id.clone(),
+                    role: Role::Executive,
+                    previous: Some(session.clone()),
+                },
+            )
+            .await?;
+        team.handle(
+            owner,
+            Operation::SessionCreate {
+                session: new_id.clone(),
+                role: Role::Executive,
+                previous: Some(session.clone()),
+                digest: new["digest"].as_str().unwrap().into(),
+            },
+        )
+        .await?;
+        let registry = SessionRegistry::open(sql.clone()).await?;
+        let old = registry.load(&policy.scope, &session).await?;
+        let replacement = registry.load(&policy.scope, &new_id).await?;
+        assert_eq!(old.context().memories().len(), 1);
+        assert_eq!(replacement.context().memories().len(), 2);
+        assert_eq!(replacement.context().task().as_str(), new_id.as_str());
+        assert!(
+            ActionStore::open(sql.clone())
+                .await?
+                .scoped(policy.scope.clone())
+                .list(policy.workspace_bytes)
+                .await?
+                .is_empty()
+        );
+        team.handle(
+            owner,
+            Operation::MemoryForget {
+                audience: backend::Audience::Personal,
+                id: MemoryId::new("style")?,
+                expected: NoteRevision::new(2)?,
+                request: RequestId::new("forget")?,
+                at_ms: 2,
+            },
+        )
+        .await?;
+        assert!(
+            team.handle(owner, Operation::Sessions {}).await?["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["preference_drift"] == true)
+        );
+        let foreign = PrincipalId::new("member")?;
+        team.handle(
+            owner,
+            Operation::TeamSet {
+                revision: org_harness::organization::OrganizationStore::open(
+                    sql.clone(),
+                    policy.scope.clone(),
+                    policy.workspace_bytes,
+                )
+                .await?
+                .load()
+                .await?
+                .revision,
+                principal: foreign.clone(),
+                membership: org_harness::organization::Membership::Active {
+                    project: policy.scope.project().clone(),
+                    project_access: Access::Read,
+                    organization_access: Access::Read,
+                },
+            },
+        )
+        .await?;
+        let theirs = team.handle(&foreign, Operation::Sessions {}).await?;
+        assert_eq!(theirs["entries"], serde_json::json!([]));
+        assert_eq!(theirs["preferences"], serde_json::json!([]));
+        assert!(
+            team.handle(
+                &foreign,
+                Operation::SessionReview {
+                    session: SessionId::new("00000000-0000-4000-8000-000000000003")?,
+                    role: Role::Executive,
+                    previous: Some(session.clone())
+                }
+            )
+            .await
+            .is_err()
+        );
+        let mut corrupt = serde_json::to_value(&replacement)?;
+        corrupt["context"]["memories"][0]["state"]["note"]["document"] = "unreviewed".into();
+        assert!(serde_json::from_value::<SessionBinding>(corrupt).is_err());
+        assert!(
+            replacement
+                .context()
+                .clone()
+                .with_preference_profile(vec![], policy.request_bytes)
+                .is_err()
+        );
+        drop(team);
+        let mut team = team::Team::open(sql, policy.clone(), "new-token".into()).await?;
+        assert_eq!(
+            team.handle(owner, Operation::Sessions {}).await?["entries"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        Ok(())
+    })
+}

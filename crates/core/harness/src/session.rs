@@ -16,11 +16,91 @@ struct Record {
     binding: SessionBinding,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionStart {
+    Prepared,
+    Claimed,
+}
+
 pub struct SessionRegistry {
     sql: Arc<dyn Sql>,
 }
 
 impl SessionRegistry {
+    pub async fn prepare(&self, binding: &SessionBinding) -> Result<(), Error> {
+        binding.authorize(binding.context().scope())?;
+        let encoded = serde_json::to_string(&Record {
+            format: FORMAT,
+            binding: binding.clone(),
+        })?;
+        let rows = self.sql.transaction("org_prepare", &[
+            SqlStatement { sql: "INSERT INTO org_session_starts (session_id, state) SELECT $1, 'prepared' WHERE NOT EXISTS (SELECT 1 FROM org_harness_sessions WHERE session_id = $1) ON CONFLICT(session_id) DO NOTHING", params: vec![binding.session().as_str()] },
+            SqlStatement { sql: INSERT, params: vec![binding.session().as_str(), &encoded] },
+            SqlStatement { sql: SELECT, params: vec![binding.session().as_str()] },
+        ]).await?;
+        let stored = rows
+            .get(2)
+            .and_then(|r| r.first())
+            .and_then(|r| r.first())
+            .and_then(Option::as_deref)
+            .ok_or(Error::InvalidRecord)?;
+        if decode(stored)? != *binding
+            || self
+                .start_state(binding.context().scope(), binding.session())
+                .await?
+                .is_none()
+        {
+            return Err(Error::BindingConflict);
+        }
+        Ok(())
+    }
+
+    pub async fn start_state(
+        &self,
+        scope: &Scope,
+        session: &SessionId,
+    ) -> Result<Option<SessionStart>, Error> {
+        self.load(scope, session).await?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "org_start_state",
+                &[SqlStatement {
+                    sql: "SELECT state FROM org_session_starts WHERE session_id = $1",
+                    params: vec![session.as_str()],
+                }],
+            )
+            .await?;
+        match rows.first().ok_or(Error::InvalidRecord)?.first() {
+            None => Ok(None),
+            Some(row) => match row.first().and_then(Option::as_deref) {
+                Some("prepared") => Ok(Some(SessionStart::Prepared)),
+                Some("claimed") => Ok(Some(SessionStart::Claimed)),
+                _ => Err(Error::InvalidRecord),
+            },
+        }
+    }
+
+    pub async fn claim_start(&self, binding: &SessionBinding) -> Result<(), Error> {
+        if self
+            .load(binding.context().scope(), binding.session())
+            .await?
+            != *binding
+        {
+            return Err(Error::BindingConflict);
+        }
+        let rows = self.sql.transaction("org_claim_start", &[SqlStatement {
+            sql: "UPDATE org_session_starts SET state = 'claimed' WHERE session_id = $1 AND state = 'prepared' RETURNING state",
+            params: vec![binding.session().as_str()],
+        }]).await?;
+        if rows.first().ok_or(Error::InvalidRecord)?.len() != 1 {
+            return Err(Error::RevisionConflict);
+        }
+        Ok(())
+    }
+
     pub async fn sessions(
         &self,
         scope: &Scope,
@@ -61,8 +141,8 @@ impl SessionRegistry {
         sql.run(
             SqlAccess::Schema,
             "org_schema",
-            &[SqlStatement {
-                sql: SCHEMA,
+            &[SqlStatement { sql: SCHEMA, params: vec![] }, SqlStatement {
+                sql: "CREATE TABLE IF NOT EXISTS org_session_starts (session_id TEXT PRIMARY KEY, state TEXT NOT NULL)",
                 params: vec![],
             }],
         )

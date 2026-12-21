@@ -140,6 +140,42 @@ impl Team {
         org.access(principal)?;
         let owner = principal == &org.owner;
         match op {
+            Operation::Sessions {} => {
+                super::sessions::list(self.sql.clone(), &self.policy, principal).await
+            }
+            Operation::SessionReview {
+                session,
+                role,
+                previous,
+            } => {
+                super::sessions::review(
+                    self.sql.clone(),
+                    &self.policy,
+                    principal,
+                    session,
+                    role,
+                    previous,
+                    None,
+                )
+                .await
+            }
+            Operation::SessionCreate {
+                session,
+                role,
+                previous,
+                digest,
+            } => {
+                super::sessions::review(
+                    self.sql.clone(),
+                    &self.policy,
+                    principal,
+                    session,
+                    role,
+                    previous,
+                    Some(digest),
+                )
+                .await
+            }
             Operation::HandHostConnect {
                 endpoint,
                 credential,

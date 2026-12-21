@@ -18,13 +18,13 @@ const engine = Engine.create({ module, limits, sql: { transaction(_kind, _operat
     return statement.all(...params as (string | number | null)[]) as unknown as (string | number | null)[][]
   })
 } } })
-const trace: { command: unknown; result: unknown }[] = []
+const trace: { command: unknown; result: unknown; wire: string }[] = []
 function run(command: unknown, allowed = true): any {
   db.exec('BEGIN')
   let result: any
   try { result = { value: engine.execute(command) }; db.exec('COMMIT') }
   catch (error) { db.exec('ROLLBACK'); result = { error: (error as Error).message } }
-  trace.push({ command, result })
+  trace.push({ command, result, wire: JSON.stringify({command, limits:{page_items:limits.page_items,result_bytes:limits.result_bytes,state_bytes:limits.state_bytes,tool_output_tokens:limits.tool_output_tokens}}) })
   Assert.equal('value' in result, allowed, JSON.stringify(result))
   return result.value
 }
@@ -45,8 +45,8 @@ pins.push({ ...pins[2]!, id: 'missing-pin' })
 const binding = { session: 'session', context: { scope: member, task: 'task', read_account: 'account', revision: 'v1', preferences: ['Keep approvals explicit'], operating_policy: 'Memory does not authorize external actions', memories: pins } }
 run({ op: 'register', scope: member, binding })
 const start = { op: 'session', scope: member, session: 'session', command: { op: 'policy', available: { turn_start: true, before_tool: true, turn_stop: false }, invocation: { session_id: 'session', root_session_id: 'session', event: 'turn_start' } } }
-function context() {
-  const value = run(start)
+function context(command = start) {
+  const value = run(command)
   const text = value.additional_context.find((text: string) => text.startsWith('## Organizational turn context'))
   Assert.ok(!text.includes('PINNED_BODY') && !text.includes('CORRECTED_BODY'))
   return JSON.parse(text.split('\n').at(-1)!)
@@ -68,8 +68,24 @@ Assert.deepEqual(forgotten.pinned_memory.slice(0, 3).map((pin: any) => pin.state
 run({ ...start, scope: owner }, false)
 run({ ...start, command: { ...start.command, invocation: { ...start.command.invocation, root_session_id: 'foreign' } } }, false)
 run({ op: 'register', scope: member, binding: { ...binding, context: { ...binding.context, memories: [] } } }, false)
+const emptyProfile = 'd53d18c23212ea7b6300594bb89bce60218f6eff2b9d628b8cc42d3e79bbd5ab'
+const profileBinding = { session: 'profile', context: { ...binding.context, task: 'profile', preferences: [], memories: [], preference_profile: emptyProfile } }
+run({ op: 'register', scope: member, binding: profileBinding })
+const profileStart = { ...start, session: 'profile', command: { ...start.command, invocation: { ...start.command.invocation, session_id: 'profile', root_session_id: 'profile' } } }
+Assert.equal(context(profileStart).preference_drift, false)
+const preference = { ...note, kind: 'preference', document: 'NEW_PREFERENCE_BODY_REQUIRES_REBIND' }
+run({ op: 'memory_correction', scope: member, mutation: { space: spaces[2], id: 'preference', request: 'add-preference', expected: null, at_ms: 4, replacement: { state: 'active', note: preference } } })
+const drifted = context(profileStart)
+Assert.equal(drifted.preference_drift, true)
+Assert.ok(!JSON.stringify(drifted).includes(preference.document))
+run({ op: 'memory_correction', scope: member, mutation: { space: spaces[2], id: 'preference', request: 'change-preference', expected: 1, at_ms: 5, replacement: { state: 'active', note: { ...preference, document: 'CHANGED_PRIVATE_PREFERENCE' } } } })
+Assert.equal(context(profileStart).preference_drift, true)
+run({ op: 'memory_correction', scope: member, mutation: { space: spaces[2], id: 'preference', request: 'forget-preference', expected: 2, at_ms: 6, replacement: { state: 'forgotten' } } })
+Assert.equal(context(profileStart).preference_drift, false)
+run({ op: 'register', scope: member, binding: { ...profileBinding, context: { ...profileBinding.context, preference_profile: 'forged' } } }, false)
 run({ op: 'member', scope: owner, revision: 1, principal: 'member', membership: { status: 'revoked' } })
 run(start, false)
+run(profileStart, false)
 await Fs.writeFile(Path.join(dir, 'trace.json'), JSON.stringify(trace, null, 2))
 if (process.env.PINNED_MEMORY_NATIVE) {
   const native = spawnSync(process.env.PINNED_MEMORY_NATIVE, [Path.join(dir, 'native.sqlite')], { input: JSON.stringify(trace), encoding: 'utf8' })
@@ -87,5 +103,5 @@ if (process.env.PINNED_MEMORY_NATIVE) {
   Assert.deepEqual(JSON.parse(native.stdout).map(normalize), trace.map(row => normalize(row.result)))
   console.log('PASS native/WASM pinned memory parity:', trace.length, 'commands; only host observation clock normalized')
 }
-console.log('PASS scoped pinned memory: current/changed/forgotten/missing beyond paginated index, immutable binding, no bodies, foreign caller and revoked member denied; evidence:', dir)
+console.log('PASS complete preference profile and scoped pinned memory: current/changed/forgotten/missing beyond paginated index, immutable binding, no bodies, foreign caller and revoked member denied; evidence:', dir)
 db.close()

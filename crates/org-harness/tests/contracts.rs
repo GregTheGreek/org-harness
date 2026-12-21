@@ -240,3 +240,48 @@ fn context_deserialization_rejects_empty_policy_and_preferences() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn prepared_start_is_one_use_and_never_restarts_registered_history() -> Result {
+    runtime()?.block_on(async {
+        let sql = store()?;
+        let registry = SessionRegistry::open(sql.clone()).await?;
+        let original = binding("v1")?;
+        registry.prepare(&original).await?;
+        registry.prepare(&original).await?;
+        assert_eq!(
+            registry
+                .start_state(original.context().scope(), original.session())
+                .await?,
+            Some(org_harness::SessionStart::Prepared)
+        );
+        assert!(registry.prepare(&binding("v2")?).await.is_err());
+        assert!(
+            registry
+                .start_state(&scope("org-1", "other", "project-1")?, original.session())
+                .await
+                .is_err()
+        );
+        registry.claim_start(&original).await?;
+        assert!(registry.claim_start(&original).await.is_err());
+        drop(registry);
+        let registry = SessionRegistry::open(sql).await?;
+        registry.prepare(&original).await?;
+        assert_eq!(
+            registry
+                .start_state(original.context().scope(), original.session())
+                .await?,
+            Some(org_harness::SessionStart::Claimed)
+        );
+        let existing = SessionBinding::new(SessionId::new("legacy")?, original.context().clone());
+        registry.register(&existing).await?;
+        assert!(registry.prepare(&existing).await.is_err());
+        assert_eq!(
+            registry
+                .start_state(existing.context().scope(), existing.session())
+                .await?,
+            None
+        );
+        Ok(())
+    })
+}

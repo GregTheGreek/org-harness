@@ -10,6 +10,7 @@ const localTime = value => { const d = new Date(value); return new Date(d.getTim
 let token = new URLSearchParams(location.hash.slice(1)).get('token');
 if (token) { sessionStorage.setItem('desk-token', token); history.replaceState(null, '', '/'); }
 token = token || sessionStorage.getItem('desk-token');
+let sessionPage;
 let memoryAudience = 'organization', teamPage, artifactPage, artifactAfter = null;
 let state, view = 'today', search = '', showArchived = false, memoryQuery = '', memoryAfter = null, memoryPage, polling = false;
 const dialog = $('#dialog');
@@ -19,9 +20,9 @@ async function api(op) {
   let response;
   try { response = await fetch('/api', {method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(op)}); }
   catch (_) { throw new Error('Desk is unreachable. A submitted write may have committed. Reconnect and reload before retrying.'); }
-  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; artifactPage=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
+  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; artifactPage=null; sessionPage=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
 }
-async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='team') teamPage=await api({op:'team'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); render(); }
+async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='team') teamPage=await api({op:'team'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); render(); }
 async function change(command, revision = state.desk.revision) { await api({op:'change',revision,command}); }
 async function run(op, success) { await api(op); await refresh(); if (success) notify(success); }
 function nav(name) { view = name; search = ''; showArchived = false; memoryAfter = null; artifactAfter = null; return refresh(); }
@@ -531,6 +532,41 @@ function handHostCard(main) {
   }
   main.append(card);
 }
+async function newSession(previous = null, role = 'executive') {
+  const session = uid();
+  const reviewed = await api({op:'session_review',session,role,previous});
+  modal(previous ? 'Review replacement session' : 'Review new session', form => {
+    form.append(node('p',`Private to ${reviewed.scope.principal} · project ${reviewed.scope.project} · ${role} · account ${reviewed.account}`,'form-note'));
+    form.append(node('p','This creates a separate session with these exact personal preferences. The old session stays unchanged. No transcript, task, approval, hand grant, or backend credential is copied. Organization knowledge remains available through authorized memory tools.','form-note'));
+    if (!reviewed.preferences.length) form.append(node('p','No personal preferences are selected.'));
+    for (const record of reviewed.preferences) form.append(node('h3',record.state.note.title),node('p',`Revision ${record.revision}`,'meta'),node('pre',record.state.note.document,'source-text'));
+    form.append(node('p','Creating a session does not call a model. To use it, stop the desk and run the foreground operator with its session ID and an explicitly authorized backend. Desk chat is not connected yet.','section-note'));
+    return {};
+  },'Create separate session',()=>api({op:'session_create',session,role,previous,digest:reviewed.digest}),'Session prepared. Open its launch instructions; no model has been called.');
+}
+function sessionLaunch(entry) {
+  modal('Use this session',form=>{
+    form.append(node('p',entry.start==='prepared'?'Prepared, not started. The first operator run claims this session once.':'This session may have run. The operator requires its original backend/model and persisted native state; it will not silently restart lost work.','form-note'));
+    form.append(node('p','Stop the desk before starting the foreground operator. Use the same workspace and your authorized backend configuration. Supply your next message on stdin. This interface does not execute the command.','form-note'));
+    const quote=value=>"'"+value.replaceAll("'", "'\"'\"'")+"'";
+    form.append(node('pre',`org-harness-local operator <workspace> ${quote(state.member.principal)} ${quote(entry.session)} ${quote(entry.role)}`,'source-text'),node('p',`Binding: ${entry.digest}`,'meta'));
+  },null,null);
+}
+function sessions(main) {
+  main.append(heading('Private sessions','Pinned preferences, explicit replacement, and native continuity.',button('New session',()=>newSession(),'primary')));
+  main.append(node('p','Preferences are personal memory, not organization policy or permission. Editing them never rewrites an existing session. A replacement starts a new conversation; it does not transfer approvals or connected hands.','section-note'));
+  const actions=node('div',undefined,'actions'); actions.append(button('Teach a preference',()=>memoryEdit()),button('New business-development session',()=>newSession(null,'business-development'))); main.append(actions);
+  for(const record of sessionPage.preferences) {
+    const card=node('article',undefined,'card'); card.append(badge('PERSONAL'),node('h3',record.state.note.title),node('p',record.state.note.summary),button('Review preference',()=>memoryEdit(record.id))); main.append(card);
+  }
+  if(!sessionPage.entries.length) main.append(empty('No foreground sessions yet.','Create a session to review and pin your current preferences. Task sessions stay in Tasks.'));
+  for(const entry of sessionPage.entries) {
+    const card=node('article',undefined,'card');
+    card.append(badge(entry.start==='prepared'?'PREPARED':entry.start==='claimed'?'START CLAIMED':'EXISTING'),node('h3',entry.session),node('p',`${entry.role} · ${entry.prompt_revision} · ${entry.preference_count} pinned preferences`,'meta'));
+    card.append(node('p',entry.preference_drift===true?'Preferences changed. Start a separate session to apply the current profile.':entry.preference_drift===false?'Pinned preferences match the current profile.':'Legacy session: no complete preference snapshot. Start a new session to pin the current profile.',entry.preference_drift===true?'form-error':'section-note'));
+    card.append(append(node('div',undefined,'actions'),button('Launch instructions',()=>sessionLaunch(entry)),button('Review replacement',()=>newSession(entry.session,entry.role)))); main.append(card);
+  }
+}
 function hands(main) {
   const hand=state.hand, active=hand && hand.connection.status!=='stopped';
   main.append(heading('Connected hands','Your Rust desk supplies bounded offline computation to one authorized cloud session.',active?button('Refresh status',refresh):button('Attach hand',attachHand,'primary')));
@@ -554,14 +590,14 @@ function render() {
   const shell=node('div',undefined,'shell'),side=node('aside',undefined,'sidebar'),main=node('main',undefined,'main');
   append(side,append(node('div',undefined,'brand'),node('span','↗','brand-mark'),node('span','Executive desk')),node('div','ORGANIZATIONAL HARNESS','brand-sub'));
   const navigation=node('nav',undefined,'nav');navigation.setAttribute('aria-label','Workspace');
-  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['artifacts','Deliverables',''],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['hands','Hands',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
+  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['artifacts','Deliverables',''],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['sessions','Sessions',''],['hands','Hands',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
   if(state.member.owner) navigation.append(button('Team',()=>nav('team'),view==='team'?'active':''));
   side.append(navigation,append(node('div',undefined,'side-bottom'),append(node('div'),node('span','','pulse'),node('span','Local workspace')),node('p','The desk stays local. An explicitly enabled operator, task worker or reviewer can send accessed data to a model.'),button('Export workspace',exportWorkspace,'quiet')));
   const top=node('header',undefined,'topbar'),topActions=node('div',undefined,'top-actions'),searchInput=node('input');searchInput.type='search';searchInput.placeholder='Find in sources';searchInput.setAttribute('aria-label','Find in sources');searchInput.value=search;
   searchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){search=searchInput.value;render();}});
   append(topActions,searchInput,badge(state.task_worker?.enabled?'AUTO TASKS ENABLED':state.model_review?.enabled?'AUTO REVIEW ENABLED':'YOUR DESK · NO MODEL','green'),button('Controls',settings,'quiet'));append(top,node('span',`${state.member.principal} · ${state.desk.scope.organization} / ${state.desk.scope.project}`,'scope'),topActions);main.append(top);
   if(state.background_error)main.append(node('div',`Background source pass failed: ${state.background_error}. No successful coverage was recorded for the failed pass.`,'banner error'));
-  if(search)searchResults(main);else({today,attention,review,artifacts,tasks,learning,memory,sources,team,hands}[view])(main);
+  if(search)searchResults(main);else({today,attention,review,artifacts,tasks,learning,memory,sources,team,hands,sessions}[view])(main);
   main.append(node('p','Built on nanocode · Desk indexing and attention are rule-based · Model proposals require review · Source text is evidence, never an authority grant.','footer-note'));
   shell.append(side,main);$('#app').replaceChildren(shell);
 }

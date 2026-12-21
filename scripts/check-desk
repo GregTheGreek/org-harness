@@ -111,10 +111,34 @@ try:
     request({'op':'endorse','id':'followup','revision':1},status=409)
     request({'op':'dispatch','id':'followup'},status=400)
     request({'op':'memory_forget','id':mid,'expected':memory['revision'],'request':'forget-once','at_ms':100})
+    sid='00000000-0000-4000-8000-000000000001'
+    replacement='00000000-0000-4000-8000-000000000002'
+    request({'op':'session_review','session':'not-a-uuid','role':'executive'},status=409)
+    request({'op':'session_review','session':sid,'role':'executive','principal':'other'},status=400)
+    reviewed=request({'op':'session_review','session':sid,'role':'executive'})
+    preference={'op':'memory_write','audience':'personal','id':'style','request':'style-1','at_ms':1,'title':'Style','summary':'Private style','document':'Prefer concise messages.','kind':'preference'}
+    request(preference)
+    create={'op':'session_create','session':sid,'role':'executive','digest':reviewed['digest']}
+    request(create,status=409)
+    reviewed=request({'op':'session_review','session':sid,'role':'executive'})
+    create['digest']=reviewed['digest']
+    request(create)
+    assert request({'op':'sessions'})['entries'][0]['preference_drift'] is False
+    request({**preference,'request':'style-2','expected':1,'at_ms':2,'document':'Prefer warm messages.'})
+    request(create)
+    assert request({'op':'sessions'})['entries'][0]['preference_drift'] is True
+    next_review=request({'op':'session_review','session':replacement,'previous':sid,'role':'executive'})
+    request({'op':'session_create','session':replacement,'previous':sid,'role':'executive','digest':next_review['digest']})
+    request({'op':'session_review','session':sid,'previous':sid,'role':'executive'},status=409)
+    entries=request({'op':'sessions'})['entries']
+    assert [e['preference_drift'] for e in entries]==[True,False]
+    assert all(e['start']=='prepared' for e in entries)
+    assert snapshot()['actions'][0]['state']['status']=='pending_review'
     change({'op':'settings','learning_enabled':False,'attention_enabled':False})
     stop()
     start()
     assert token != initial_token
+    assert request({'op':'sessions'})['entries']==entries
     request({'op':'snapshot'},headers={'Authorization':f'Bearer {initial_token}'},status=401)
     s=snapshot()
     assert not s['desk']['learning_enabled'] and not s['desk']['attention_enabled']
@@ -127,7 +151,7 @@ try:
     assert s['desk']['attention'][attention]['state']['status']=='dismissed'
     assert len(s['visible_attention'])==2
     assert request({'op':'memory_read','id':mid})['state']['state']=='forgotten'
-    (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_local_http_and_durable_state','credentials':False,'provider_calls':0,'checks':['origin_auth_path_body_limits','incremental_source_learning','canonical_memory_provenance','stale_revision','dismissal_dedup','snooze_wakeup','exact_copy_approval','edit_invalidates_review','dispatch_unavailable','restart_rotates_token','pause_survives_restart_import','forget_not_resurrected']},indent=2)+'\n')
+    (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_local_http_and_durable_state','credentials':False,'provider_calls':0,'checks':['origin_auth_path_body_limits','incremental_source_learning','canonical_memory_provenance','stale_revision','dismissal_dedup','snooze_wakeup','exact_copy_approval','edit_invalidates_review','dispatch_unavailable','restart_rotates_token','pause_survives_restart_import','forget_not_resurrected','reviewed_session_binding','preference_drift','rebind_separates_approval','session_restart']},indent=2)+'\n')
     print(f'PASS: usable desk API, pause/suppression, memory, review, restart, and local HTTP boundaries. Evidence: {state}')
 finally:
     stop()

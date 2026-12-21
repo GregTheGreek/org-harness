@@ -72,12 +72,17 @@ pub async fn assemble_turn_context(
             Err(error) => return Err(error),
         });
     }
+    let preferences = if binding.context().preference_profile().is_some() {
+        Some(org_harness_core::preferences::load(memory, limits.result_bytes).await?)
+    } else {
+        None
+    };
     let latest = directory.load().await?;
     latest.authorize_scope(scope)?;
     if latest.revision != organization.revision || desk.load().await?.revision != state.revision {
         return Err(Error::RevisionConflict);
     }
-    TurnContext::new(
+    let context = TurnContext::new(
         binding,
         observed_at_ms,
         organization.revision,
@@ -89,7 +94,11 @@ pub async fn assemble_turn_context(
         },
         indices,
     )?
-    .with_pinned_memory_review(binding, pins)
+    .with_pinned_memory_review(binding, pins)?;
+    match preferences {
+        Some(records) => context.with_preference_review(binding, &records),
+        None => Ok(context),
+    }
 }
 
 pub use org_harness_core::prompt::*;

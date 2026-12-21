@@ -7,6 +7,7 @@ pub mod evidence;
 mod identity;
 pub mod memory;
 pub mod organization;
+pub mod preferences;
 pub mod procedures;
 pub mod prompt;
 mod session;
@@ -18,4 +19,4 @@ pub use identity::{
     AccountId, ActionId, ArtifactId, CapabilityId, MemoryId, OrganizationId, PrincipalId,
     ProcedureId, ProjectId, RequestId, Revision, SessionId, TaskId,
 };
-pub use session::SessionRegistry;
+pub use session::{SessionRegistry, SessionStart};

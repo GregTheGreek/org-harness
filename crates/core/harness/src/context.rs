@@ -45,6 +45,8 @@ pub struct ContextSnapshot {
     revision: Revision,
     preferences: Vec<String>,
     operating_policy: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preference_profile: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     memories: Vec<MemoryRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -60,6 +62,8 @@ struct UnvalidatedContext {
     revision: Revision,
     preferences: Vec<String>,
     operating_policy: String,
+    #[serde(default)]
+    preference_profile: Option<String>,
     #[serde(default)]
     memories: Vec<MemoryRecord>,
     #[serde(default)]
@@ -78,6 +82,7 @@ impl TryFrom<UnvalidatedContext> for ContextSnapshot {
             value.preferences,
             value.operating_policy,
         )?;
+        snapshot.preference_profile = value.preference_profile;
         snapshot.memories = value.memories;
         snapshot.procedures = value.procedures;
         snapshot.validate()?;
@@ -107,6 +112,7 @@ impl ContextSnapshot {
             revision,
             preferences,
             operating_policy,
+            preference_profile: None,
             memories: Vec::new(),
             procedures: Vec::new(),
         })
@@ -114,6 +120,36 @@ impl ContextSnapshot {
 
     pub fn scope(&self) -> &Scope {
         &self.scope
+    }
+    pub fn operating_policy(&self) -> &str {
+        &self.operating_policy
+    }
+    pub fn preferences(&self) -> &[String] {
+        &self.preferences
+    }
+    pub fn preference_profile(&self) -> Option<&str> {
+        self.preference_profile.as_deref()
+    }
+    pub fn with_preference_profile(
+        mut self,
+        records: Vec<MemoryRecord>,
+        max_bytes: std::num::NonZeroUsize,
+    ) -> Result<Self, Error> {
+        if !self.memories.is_empty() || !self.preferences.is_empty() {
+            return Err(Error::InvalidInput(
+                "preference profile requires an unselected context".into(),
+            ));
+        }
+        self.preference_profile = Some(crate::preferences::fingerprint(&self.scope, &records)?);
+        self.memories = records;
+        let required = self.instructions()?.len();
+        if required > max_bytes.get() {
+            return Err(Error::BudgetExceeded {
+                required,
+                allowed: max_bytes.get(),
+            });
+        }
+        Ok(self)
     }
     pub fn read_account(&self) -> &AccountId {
         &self.read_account
@@ -150,6 +186,12 @@ impl ContextSnapshot {
         }
         if self.preferences.iter().any(|value| value.trim().is_empty()) {
             return Err(Error::EmptyPreference);
+        }
+        if let Some(profile) = &self.preference_profile
+            && (!self.preferences.is_empty()
+                || *profile != crate::preferences::fingerprint(&self.scope, &self.memories)?)
+        {
+            return Err(Error::InvalidRecord);
         }
         for record in &self.memories {
             record.validate()?;

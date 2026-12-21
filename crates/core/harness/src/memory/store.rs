@@ -51,6 +51,28 @@ pub struct ScopedMemory {
 }
 
 impl ScopedMemory {
+    pub async fn preferences(
+        &self,
+        max_bytes: std::num::NonZeroUsize,
+    ) -> Result<Vec<MemoryRecord>, Error> {
+        let space = MemorySpace::personal(self.access.scope());
+        self.access.check(&space, false)?;
+        let key = serde_json::to_string(&space)?;
+        let rows = self.store.sql.run(SqlAccess::Read, "memory.preferences", &[SqlStatement {
+            sql: "SELECT record FROM org_memory WHERE space = $1 AND state = 'active' ORDER BY id",
+            params: vec![&key],
+        }]).await?;
+        let mut records = Vec::new();
+        for row in rows.first().ok_or(Error::InvalidRecord)? {
+            let record = decode(text(row, 0)?, &space)?;
+            if record.note()?.kind == MemoryKind::Preference {
+                records.push(record);
+                check_bytes(&records, max_bytes)?;
+            }
+        }
+        Ok(records)
+    }
+
     pub fn restrict(&self, current: &MemoryAccess) -> Result<Self, Error> {
         Ok(self.with_access(self.access.intersect(current)?))
     }

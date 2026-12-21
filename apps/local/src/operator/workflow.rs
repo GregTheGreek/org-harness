@@ -278,7 +278,7 @@ fn native_operator_revises_then_withdraws_the_same_cross_session_draft() -> Resu
                     session.clone(),
                     Role::Executive,
                     prompt.into(),
-                    client(phase, calls.clone(), "desk-v2")?,
+                    client(phase, calls.clone(), "desk-v3")?,
                     ClaudeModel::Haiku55,
                     NonZeroU32::new(128).unwrap(),
                     run::policy(15_000, policy.request_bytes.get())?,

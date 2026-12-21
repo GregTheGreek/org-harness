@@ -171,12 +171,14 @@ pub fn run(root: &Path, member: &str, session: &str, role: &str) -> Result<()> {
 pub(crate) enum PromptVersion {
     V1,
     V2,
+    V3,
 }
 impl PromptVersion {
     fn parse(revision: &Revision) -> Option<Self> {
         match revision.as_str() {
             "desk-v1" => Some(Self::V1),
             "desk-v2" => Some(Self::V2),
+            "desk-v3" => Some(Self::V3),
             _ => None,
         }
     }
@@ -184,11 +186,13 @@ impl PromptVersion {
         match self {
             Self::V1 => "desk-v1",
             Self::V2 => "desk-v2",
+            Self::V3 => "desk-v3",
         }
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub(crate) enum Role {
     Executive,
     BusinessDevelopment,
@@ -201,7 +205,7 @@ impl Role {
             _ => Err("role must be executive or business-development".into()),
         }
     }
-    fn for_binding(binding: &SessionBinding) -> Result<Self> {
+    pub(crate) fn for_binding(binding: &SessionBinding) -> Result<Self> {
         let context = binding.context();
         let version = if context.revision().as_str() == "task-v1" {
             PromptVersion::V2
@@ -209,7 +213,16 @@ impl Role {
             PromptVersion::parse(context.revision()).ok_or("unknown task catalog policy")?
         };
         for role in [Self::Executive, Self::BusinessDevelopment] {
-            if context
+            if matches!(version, PromptVersion::V3) {
+                if context.preference_profile().is_some()
+                    && context.operating_policy() == role.policy(version)
+                    && context.preferences().is_empty()
+                    && context.procedures().is_empty()
+                    && context.read_account().as_str() == "local-imports"
+                {
+                    return Ok(role);
+                }
+            } else if context
                 == &ContextSnapshot::new(
                     context.scope().clone(),
                     context.task().clone(),
@@ -232,16 +245,18 @@ impl Role {
             (Self::BusinessDevelopment, PromptVersion::V1) => {
                 include_str!("../../../packs/legacy/business-development-desk-v1.md")
             }
-            (Self::Executive, PromptVersion::V2) => {
+            (Self::Executive, PromptVersion::V2 | PromptVersion::V3) => {
                 include_str!("../../../packs/executive/operating.md")
             }
-            (Self::BusinessDevelopment, PromptVersion::V2) => {
+            (Self::BusinessDevelopment, PromptVersion::V2 | PromptVersion::V3) => {
                 include_str!("../../../packs/business_development/operating.md")
             }
         };
         let memory = match version {
             PromptVersion::V1 => include_str!("../../../packs/legacy/memory-desk-v1.md"),
-            PromptVersion::V2 => include_str!("../../../packs/executive/memory.md"),
+            PromptVersion::V2 | PromptVersion::V3 => {
+                include_str!("../../../packs/executive/memory.md")
+            }
         };
         format!(
             "{role}\n{memory}\n\nThis workspace contains only imported documents, scoped memory and reviewable local drafts. Search relevant memory and read the relevant notes before acting; check current imported source evidence where possible. Use available tools, not guesses. The account is local-imports, not a connected provider. There is no send, external account, arbitrary shell or connected-app capability. Never claim an import is a live source or a proposal was sent. If a capability is missing, say so. Preparing a draft is not approval or sending."
@@ -256,23 +271,10 @@ pub(crate) fn is_operator_binding(binding: &SessionBinding) -> Result<bool> {
     {
         return Ok(false);
     }
-    let Some(version) = PromptVersion::parse(context.revision()) else {
+    if PromptVersion::parse(context.revision()).is_none() {
         return Ok(false);
-    };
-    for role in [Role::Executive, Role::BusinessDevelopment] {
-        let expected = ContextSnapshot::new(
-            context.scope().clone(),
-            context.task().clone(),
-            AccountId::new("local-imports")?,
-            Revision::new(version.revision())?,
-            vec![],
-            role.policy(version),
-        )?;
-        if context == &expected {
-            return Ok(true);
-        }
     }
-    Ok(false)
+    Ok(Role::for_binding(binding).is_ok())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -428,30 +430,25 @@ pub(crate) fn execute_open(
                             scope.clone(),
                             TaskId::new(session.as_str())?,
                             AccountId::new("local-imports")?,
-                            Revision::new(PromptVersion::V2.revision())?,
+                            Revision::new(PromptVersion::V3.revision())?,
                             vec![],
-                            role.policy(PromptVersion::V2),
+                            role.policy(PromptVersion::V3),
+                        )?
+                        .with_preference_profile(
+                            org_harness::preferences::load(
+                                &org_harness::memory::MemoryStore::open(sql.clone())
+                                    .await?
+                                    .scoped(access.clone()),
+                                policy.request_bytes,
+                            )
+                            .await?,
+                            policy.request_bytes,
                         )?,
                     )
                 } else {
                     let binding = registry.load(&scope, &session).await?;
-                    let version = PromptVersion::parse(binding.context().revision())
-                        .ok_or("unsupported operator prompt version; start a new session")?;
-                    if binding.context().instructions()?
-                        != ContextSnapshot::new(
-                            scope.clone(),
-                            binding.context().task().clone(),
-                            AccountId::new("local-imports")?,
-                            Revision::new(version.revision())?,
-                            vec![],
-                            role.policy(version),
-                        )?
-                        .instructions()?
-                    {
-                        return Err(
-                "this session belongs to a different role or operating policy; start a new session"
-                    .into(),
-            );
+                    if !is_operator_binding(&binding)? || Role::for_binding(&binding)? != *role {
+                        return Err("this session belongs to a different role or operating policy; start a new session".into());
                     }
                     binding
                 };
@@ -513,10 +510,17 @@ pub(crate) fn execute_open(
             history_gates,
             Arc::new(gates::ClaudeExtract::new(Vec::new())),
         );
+        let prepared = !task_mode
+            && !fresh
+            && registry.start_state(&scope, binding.session()).await?
+                == Some(org_harness::SessionStart::Prepared);
+        if prepared && logs.facts().holds(binding.session().as_str()).await? {
+            return Err("prepared session already has native state; refusing to replay it".into());
+        }
         let fresh = if task_mode {
             !logs.facts().holds(binding.session().as_str()).await?
         } else {
-            fresh
+            fresh || prepared
         };
         if !fresh {
             use nanocode_durability_core::StateStore;
@@ -552,6 +556,9 @@ pub(crate) fn execute_open(
             .await?;
         let session = binding.session().clone();
         let work = Box::pin(async {
+            if prepared {
+                registry.claim_start(&binding).await?;
+            }
             let (agent, mut events) = if fresh {
                 runtime.spawn().session_id(session.as_str()).build().await?
             } else {
@@ -737,8 +744,18 @@ mod tests {
                         "turn context is stale, duplicated, or contains note bodies",
                     ));
                 }
-                if count == 0 && !resumed && wire.contains("Initial style: warm") {
-                    return Err(model::invalid("note body injected instead of retrieved"));
+                if current["preference_drift"] != resumed {
+                    return Err(model::invalid("complete preference drift not observed"));
+                }
+                if !body["system"].to_string().contains("Initial style: warm")
+                    || body["system"]
+                        .to_string()
+                        .contains("Updated style: concise")
+                    || (count == 0 && !resumed && wire.contains("Shared org operating rule"))
+                {
+                    return Err(model::invalid(
+                        "pinned preference changed or unselected body injected",
+                    ));
                 }
                 let tools = body["tools"]
                     .as_array()
