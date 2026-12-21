@@ -3,6 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "check:hand": "node checks/hand.ts",
+    "check:hand-policy": "node checks/hand-policy.ts",
     "check:inference": "node checks/inference.ts",
     "check:types": "tsc --noEmit && tsc --noEmit -p tsconfig.checks.json",
     "check:runtime": "node checks/session.ts && node checks/run.ts"

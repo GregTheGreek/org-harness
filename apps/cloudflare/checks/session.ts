@@ -76,3 +76,27 @@ calls = []
 await Assert.rejects(() => historyCall(cancelAfterRead!.signal), /abort/i)
 Assert.deepEqual(calls.map((call: any) => call.command.op), ['tool'])
 console.log('PASS history transport: bound target, final authorization, cancellation, unavailable is not empty, no automatic retries')
+
+const handDefinition = { name: 'workbench_run', description: 'Rust-owned workbench', parameters: { type: 'object' } }
+let attached = false
+const attachment = {
+  async bind(value: unknown) { Assert.deepEqual(value, manifest.binding); attached = true },
+  async remote(provider: string) {
+    Assert.equal(provider, 'claude')
+    return {
+      configuration: { hands: true, code_mode: true }, tools: [handDefinition], instructions: 'Rust-owned hand instructions',
+      async execute() { throw new Error('no hand execution in binding check') }, cancel() {}, async dispose() {},
+    }
+  },
+}
+reply = manifest
+const withHand = await Session.connect({ organization, scope, session: 'session', provider: 'claude', hand: attachment })
+Assert.equal(attached, true)
+Assert.deepEqual(withHand.configuration.tools, [handDefinition])
+Assert.equal(withHand.options.instructions, manifest.project_instructions + '\n\nRust-owned hand instructions')
+Assert.equal(typeof withHand.options.loopGuard, 'function')
+Assert.equal(typeof withHand.options.remote?.execute, 'function')
+reply = { ...manifest, tools: [handDefinition] }
+await Assert.rejects(() => Session.connect({ organization, scope, session: 'session', provider: 'claude', hand: attachment }), /must be distinct/)
+reply = manifest
+console.log('PASS hand composition: exact binding, explicit backend, Rust tools/instructions, native guard retained, collisions rejected')

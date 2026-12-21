@@ -38,6 +38,9 @@ execution, tool dispatch and the next model round, including after tools return.
 | Pi | Native turn and tool boundaries with existing durable facts | Same organizational checks |
 
 Run `scripts/check-cloudflare` for all four compiled backends, without live credentials.
+The optional Cloudflare computation hand requires Code Mode hand calls: Claude,
+Codex and Antigravity pass; Pi is rejected at setup before inference. This does not
+disable Pi organizational tools or the native local-desk hand. See [attachment](CLOUDFLARE.md#authenticated-computation-hand).
 New task sessions use UUIDv7 identifiers accepted by Codex. Repeated task requests keep
 the canonical stored session, including older non-UUID sessions. Old sessions are not
 silently migrated to a different backend.

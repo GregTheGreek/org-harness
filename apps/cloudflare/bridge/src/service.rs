@@ -75,6 +75,9 @@ pub enum Command {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
     Manifest {},
+    HandAuthorize {
+        binding: Box<SessionBinding>,
+    },
     Guard {
         invocation: nanocode::loop_guard::GuardInvocation,
     },
@@ -233,6 +236,19 @@ pub async fn execute(
             let remote =
                 RemoteHistory::new(binding.clone(), sql.clone(), directory, limits.result_bytes);
             match *command {
+                SessionCommand::HandAuthorize { binding: attached } => {
+                    if *attached != binding {
+                        return Err(Error::BindingConflict);
+                    }
+                    match policy
+                        .before(session.as_str(), session.as_str())
+                        .await
+                        .map_err(Error::InvalidInput)?
+                    {
+                        PolicyDecision::Continue => Ok(json!({"authorized":true})),
+                        PolicyDecision::Block(reason) => Err(Error::InvalidInput(reason)),
+                    }
+                }
                 SessionCommand::Guard { invocation } => {
                     use nanocode::loop_guard::LoopGuard;
                     if invocation.session_id != session.as_str() {

@@ -1,6 +1,9 @@
 import { DurableObject } from 'cloudflare:workers'
 import agent from './agent.wasm'
 import organizationModule from './organization.wasm'
+import * as HostCells from '../../../output/cloudflare-sdk/HostCells.js'
+import * as LoaderCells from '../../../output/cloudflare-sdk/cloudflare/LoaderCells.js'
+import * as Hand from '../src/Hand.ts'
 import * as History from '../src/History.ts'
 import * as AgentRuntime from '../../../output/cloudflare-sdk/AgentRuntime.js'
 import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
@@ -9,10 +12,33 @@ import * as Provider from './Provider.ts'
 import commands from './worker.ts'
 export { OrganizationObject, SmallObject } from './worker.ts'
 
-type Env = { ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; AGENTS: DurableObjectNamespace }
-type Run = { provider?: 'claude' | 'codex' | 'antigravity' | 'pi'; scope: Session.Scope; session: string; id: string; prompt: string; steps: ({ name: string; input: unknown } | null)[]; revokeAfterHistoryRead?: { scope: Session.Scope; revision: number; principal: string }; revokeBeforeTool?: { scope: Session.Scope; revision: number; principal: string } }
+type Env = { LOADER: WorkerLoader; ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; AGENTS: DurableObjectNamespace }
+type Run = { revokeAfterHandPoll?: { scope: Session.Scope; revision: number; principal: string }; hand?: boolean; provider?: 'claude' | 'codex' | 'antigravity' | 'pi'; scope: Session.Scope; session: string; id: string; prompt: string; steps: ({ name: string; input: unknown } | null)[]; revokeAfterHistoryRead?: { scope: Session.Scope; revision: number; principal: string }; revokeBeforeTool?: { scope: Session.Scope; revision: number; principal: string } }
 
 export class AgentObject extends DurableObject<Env> {
+  private attachment?: Hand.create.ReturnType
+  private revokeHand?: { remaining: number; change: NonNullable<Run['revokeAfterHandPoll']> }
+  private hand() {
+    return this.attachment ??= Hand.create({ module: organizationModule, storage: this.ctx.storage,
+      organization: { execute: async (command: unknown) => {
+        const organization = this.env.ORGANIZATIONS.get(this.env.ORGANIZATIONS.idFromName('/inference-org')) as unknown as Session.Organization
+        if (this.revokeHand && (command as { command?: { op: string } }).command?.op === 'hand_authorize' && --this.revokeHand.remaining === 0) {
+          await organization.execute({ op: 'member', ...this.revokeHand.change, membership: { status: 'revoked' } })
+          delete this.revokeHand
+        }
+        return organization.execute(command)
+      } },
+      timeoutMs: 30_000, sqlValueBytes: 2_097_152,
+      limits: { page_items: 10, request_bytes: 2_097_152, result_bytes: 2_097_152, state_bytes: 2_097_152, tool_output_tokens: 4096 } })
+  }
+  async readyHand() { await this.hand().ready(); return true }
+  override fetch(request: Request) { return this.hand().fetch(request) }
+  async handControl(input: { binding: unknown; workbench: unknown; expires: number; revoke?: boolean }) {
+    await this.hand().bind(input.binding)
+    if (input.revoke) return this.hand().revoke()
+    return this.hand().issue(input.expires, input.workbench)
+  }
+
   private history() {
     const organization = this.env.ORGANIZATIONS.get(this.env.ORGANIZATIONS.idFromName('/inference-org')) as unknown as Session.Organization
     return History.create({ organization, module: organizationModule, storage: this.ctx.storage, sqlValueBytes: 2_097_152,
@@ -26,7 +52,16 @@ export class AgentObject extends DurableObject<Env> {
   async run(input: Run) {
     const organization = this.env.ORGANIZATIONS.get(this.env.ORGANIZATIONS.idFromName('/inference-org')) as unknown as Session.Organization
     const local = this.history()
-    const connection = await Session.connect({ organization, scope: input.scope, session: input.session, history: {
+    const connection = await Session.connect({ organization, provider: input.provider ?? 'claude', scope: input.scope, session: input.session, ...(input.hand ? { hand: { bind: this.hand().bind, remote: async (provider: string) => {
+      const remote = await this.hand().remote(provider)
+      return { ...remote, execute: async (request, id) => {
+        if (request.op === 'remote_poll' && input.revokeAfterHandPoll && requests.length > 0) {
+          this.revokeHand = { remaining: 2, change: input.revokeAfterHandPoll }
+          delete input.revokeAfterHandPoll
+        }
+        return remote.execute(request, id)
+      } }
+    } } } : {}), history: {
       bind: local.bind,
       read: async (request, signal) => {
         signal.throwIfAborted()
@@ -53,16 +88,18 @@ export class AgentObject extends DurableObject<Env> {
       provider,
       model: provider === 'antigravity' ? 'gemini-4-neon' : provider === 'claude' ? 'claude-haiku-5-5' : 'gpt-6.2-astra',
       google: { auth: 'api_key' },
-      codex_orchestration: 'direct',
+      codex_orchestration: input.hand ? 'code_mode' : 'direct',
       headless: provider === 'codex',
       codesign: false,
       subscription: false,
       endpoint: 'https://scripted.invalid',
-      code_mode: false,
-      claude_orchestration: 'direct',
+      code_mode: !!input.hand,
+      host_cells: !!input.hand,
+      claude_orchestration: input.hand ? 'code_mode' : 'direct',
       subagents: false,
     }, {
       ...connection.options,
+      ...(input.hand ? { cells: HostCells.create({ evaluate: LoaderCells.create({ loader: this.env.LOADER }) }) } : {}),
       loopGuard: async (invocation, signal) => {
         if (invocation.event.event === 'before_tool' && input.revokeBeforeTool) {
           await organization.execute({ op: 'member', ...input.revokeBeforeTool, membership: { status: 'revoked' } })
@@ -103,6 +140,21 @@ export class AgentObject extends DurableObject<Env> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    const path = new URL(request.url).pathname
+    if (path === '/hand-ready') {
+      try {
+        const target = env.AGENTS.get(env.AGENTS.idFromName(new URL(request.url).searchParams.get('session')!)) as unknown as { readyHand(): Promise<boolean> }
+        return Response.json(await target.readyHand())
+      } catch (error) { return Response.json({ error: String(error) }, { status: 400 }) }
+    }
+    if (path.startsWith('/hand/')) return env.AGENTS.get(env.AGENTS.idFromName(path.slice('/hand/'.length))).fetch(request)
+    if (path === '/hand-control') {
+      try {
+        const input = await request.json() as { binding: { session: string }; workbench: unknown; expires: number }
+        const stub = env.AGENTS.get(env.AGENTS.idFromName(input.binding.session)) as unknown as { handControl(input: unknown): Promise<unknown> }
+        return Response.json({ value: await stub.handControl(input) })
+      } catch (error) { return Response.json({ error: String(error) }, { status: 400 }) }
+    }
     if (new URL(request.url).pathname === '/history-probe') {
       try {
         const input = await request.json() as { target: string; read: unknown }

@@ -16,7 +16,9 @@ export function response(code: { name: string; input: unknown } | null, provider
   }
   if (provider === 'codex' || provider === 'pi') {
     const item = code
-      ? { type: 'function_call', id: 'fc' + s, call_id: 't' + s, name: code.name, arguments: JSON.stringify(code.input) }
+      ? provider === 'codex' && code.name === 'exec'
+        ? { type: 'custom_tool_call', id: 'fc' + s, call_id: 't' + s, name: code.name, input: (code.input as { code: string }).code }
+        : { type: 'function_call', id: 'fc' + s, call_id: 't' + s, name: code.name, arguments: JSON.stringify(code.input) }
       : { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] }
     const events: [string, unknown][] = [['response.created', { type: 'response.created', response: { id: 'r' + s, model: 'gpt-6.2-astra' } }]]
     if (!code) events.push(['response.output_text.delta', { type: 'response.output_text.delta', delta: 'ok' }])

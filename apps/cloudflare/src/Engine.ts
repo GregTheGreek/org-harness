@@ -11,6 +11,7 @@ export type Limits = {
 type Exports = {
   execute(): void
   history_execute(): void
+  hand_execute(): void
   initialize(): void
   input(length: number): number
   memory: WebAssembly.Memory
@@ -85,7 +86,8 @@ export function create(options: create.Options): create.ReturnType {
       if (request.byteLength > 0xffff_ffff) throw new Error('organization request exceeds the WASM32 ABI')
       const pointer = exports.input(request.byteLength)
       new Uint8Array(exports.memory.buffer, pointer, request.byteLength).set(request)
-      if (options.history) exports.history_execute()
+      if (options.hand) exports.hand_execute()
+      else if (options.history) exports.history_execute()
       else exports.execute()
       const length = exports.output_length()
       if (length > options.limits.result_bytes) throw new Error('organization response exceeds host policy')
@@ -98,6 +100,6 @@ export function create(options: create.Options): create.ReturnType {
 }
 
 export declare namespace create {
-  type Options = { history?: boolean; limits: Limits; module: WebAssembly.Module; sql: Contracts.SqlHost }
+  type Options = { hand?: boolean; history?: boolean; limits: Limits; module: WebAssembly.Module; sql: Contracts.SqlHost }
   type ReturnType = { execute(command: unknown): unknown }
 }

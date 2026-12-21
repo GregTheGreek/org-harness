@@ -5,9 +5,12 @@ cd "$root"
 scripts/build-cloudflare
 cargo fmt -p org-harness-cloudflare -- --check
 cargo clippy --locked --offline -p org-harness-cloudflare --lib --target wasm32-unknown-unknown --no-deps -- -D warnings
+cargo build --locked --offline -p org-harness-local
 cd apps/cloudflare
 npm run check:types
 npm run check:runtime
+npm run check:hand-policy
 for provider in claude codex antigravity pi; do
   CHECK_PROVIDER="$provider" npm run check:inference
+  CHECK_PROVIDER="$provider" npm run check:hand
 done

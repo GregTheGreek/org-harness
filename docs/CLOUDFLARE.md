@@ -38,10 +38,9 @@ scripts/bootstrap
 scripts/bootstrap-cloudflare /path/to/nanocode-ts /path/to/nanocode
 ```
 
-The current hook bridge commit is local and unpublished. Bootstrap needs a local
-nanocode-ts repository containing `nanocode-ts.rev`, rather than the upstream URL.
-The second path supplies the same Rust SDK revision as `nanocode.rev`. The installed `.deps/`
-checkouts contain these sources. No fork or remote release is assumed.
+Bootstrap defaults to the public pinned SDK and wrapper forks. Optional local
+repository paths must contain the same revisions. This is a source build, not an
+upstream release claim.
 
 Then build and check without dependency downloads:
 
@@ -57,7 +56,7 @@ configuration contains no outbound network service. Generated bundles, logs and
 databases stay under ignored `output/`.
 
 `build-cloudflare` compiles pinned nanocode-ts TypeScript with its upstream strict
-settings, the application WASM, and nanocode-ts's `front-claude` agent WASM. The agent
+settings, the application WASM, and nanocode-ts's `front` agent WASM with Antigravity and Pi enabled. The agent
 build uses nanocode-ts's `sdk-revision.json` in `.deps/nanocodex`.
 `scripts/verify-cloudflare-sdk` requires that revision to equal the application's
 `nanocode.rev` and verifies both clean checkouts. Both builds are locked and offline.
@@ -109,7 +108,8 @@ Every command runs inside a synchronous Durable Object transaction. SQL errors,
 domain errors, traps and oversized responses roll back the command. An engine that
 throws is discarded; the next invocation recreates it over durable state. Changed
 host limits also recreate the engine rather than retaining a stale policy. A command
-cannot spawn or await background work. The adapter has no network or hand imports.
+cannot spawn or await background work. The Rust command ABI has no network imports.
+The optional hand host owns WebSocket I/O separately.
 It never automatically retries a command or an external effect.
 
 See [backend policy](BACKENDS.md) for the shared Rust policy and current native
@@ -241,7 +241,105 @@ text already reached a provider cannot retract that text. Production provider-eg
 authorization, private routing, retention policy and hosted identity remain required.
 No read or remote failure automatically retries, and cancellation drops returned text.
 
+## Authenticated computation hand
+
+The optional `Hand.create` adapter belongs to a **private session object**, not the
+organization object. It uses nanocode's existing `Remote.accept` transport and the
+portable Rust `HandHost`/`HandCore` contract. Rust owns the binding, one-use grant,
+lease, catalog validation and permitted wire operations. TS owns WebSocket and SQL I/O.
+There is no role-to-tool matrix or general RBAC engine.
+
+Create one adapter instance for the object lifetime:
+
+```ts
+const hand = Hand.create({
+  module: organizationModule, storage: ctx.storage, organization: stub,
+  limits, sqlValueBytes, timeoutMs,
+})
+```
+
+Through an **authenticated private host command**, bind the exact registered
+`SessionBinding`, then call `hand.issue(expiresAtMs, workbenchLimits)`. The caller
+must prove its identity and its grant for that session before invoking either
+method. User-supplied scope fields are not proof. Only the WebSocket upgrade goes
+through `hand.fetch(request)`; never expose `issue`, `revoke`, organization commands
+or raw SQL as unauthenticated HTTP endpoints or model tools.
+
+The issue response contains `{token, binding, workbench, expires_at_ms}`. Deliver it
+only to the authorized hand operator. The object persists its token hash, not the
+bearer itself. Keep the response out of logs and transcripts. Start the native hand
+with the response on stdin, not in its arguments or environment:
+
+```sh
+target/debug/org-harness-local hand-attach \
+  wss://your-host.example/your-private-session-hand 2097152 30000 < grant.json
+```
+
+Protect and remove the grant file according to your credential-retention policy.
+The last two arguments are maximum frame bytes and connection timeout milliseconds.
+WSS is required except for loopback development. Credential-bearing URLs and query
+strings are rejected by the client. A bearer can establish only one connection to
+its exact bound object. Expired, reused and wrong-object tokens fail.
+
+After `hand.ready()`, compose the session and install nanocode's existing host-cell
+adapter. This is Code Mode orchestration, not a new TS implementation of the harness:
+
+```ts
+const connection = await Session.connect({
+  organization: stub, scope, session, provider, hand,
+})
+await runtime.open({ ...connection.configuration, scope: session, provider, model }, {
+  ...connection.options,
+  dispatch,
+  cells: HostCells.create({
+    evaluate: LoaderCells.create({ loader: env.LOADER }),
+  }),
+})
+```
+
+The host needs a Cloudflare Worker Loader binding for these isolated orchestration
+cells. The pinned `LoaderCells` implementation gives them no outbound service.
+The local workerd fixture demonstrates the binding without a Cloudflare account.
+Do not replace it with unrestricted `eval` in the organization object.
+
+Rust supplies the canonical tool definition and invocation guidance. Code Mode
+calls `tools.workbench_run({hand: "workbench", script, files, outputs})`; nanocode's
+Rust hand router performs the nested call. Do not override the returned Code Mode
+configuration with direct orchestration. A direct host call cannot dispatch this
+hand through the organization tool endpoint.
+
+Claude, Codex and Antigravity are checked through their native loops. **Pi cannot
+enable this Cloudflare hand adapter:** its pinned embedded path lacks the required
+Code Mode hand calls. Setup reports that limitation before inference. Pi still
+supports the organizational tools and the separate native local-desk hand. No
+provider substitution or unguarded fallback occurs.
+
+The only advertised capability is the bounded offline workbench. Its catalog must
+exactly match the issued limits and canonical schema. Host files, peer transfer,
+network grants, capability requests, brain callbacks and arbitrary remote cells
+are rejected. No transcript, source store or credential directory is mounted.
+
+Each dispatch and result release revalidates current session membership and task
+state through Rust. Protocol frames also check session/root/connection identity.
+Tokens are transport grants, not approval to send, publish shared memory or accept
+tasks. Scratch results remain private unless a separately authorized tool saves or
+publishes them. See [workbench limits](WORKBENCH.md).
+
+Runtime disposal, lease expiry or disconnection closes the attachment. Object or
+hand restart does not reconnect or replay dispatched work. After interruption,
+reconcile the native turn; explicitly revoke any retained lease, issue a new grant
+and reconnect. A new connection is not authority to repeat an uncertain operation.
+No WebSocket hibernation, automatic reconnect, production login, grant UI, external
+business connector or cloud deployment is supplied here.
+
 ## Verification boundary
+
+`check:hand-policy` exercises Rust lease, binding, catalog and frame decisions.
+`check:hand` connects the real native CLI to local workerd, computes and reads back
+an exact file body, verifies fresh scratch, token/session/expiry/catalog failures,
+process restart, unsupported-backend rejection, attached-task start/Stop/handoff
+and authorization before dispatch and after polling. It checks that bearer tokens are not stored in plaintext and
+that implicit hand state/results do not enter the organization store.
 
 `check-cloudflare` runs the original organization checks and actual native inference
 inside workerd. Both use private local Durable Objects and a scripted provider, with

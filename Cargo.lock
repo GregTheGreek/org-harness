@@ -1243,10 +1243,13 @@ name = "org-harness-cloudflare"
 version = "0.1.0"
 dependencies = [
  "nanocode",
+ "nanocode-code-mode",
+ "nanocode-digest",
  "nanocode-durability-core",
  "nanocode-platform",
  "nanocode-tool-host",
  "org-harness",
+ "org-harness-workbench",
  "serde",
  "serde_json",
 ]
@@ -1275,8 +1278,10 @@ dependencies = [
  "nanocode-platform",
  "nanocode-store-sqlite",
  "nanocode-sync",
+ "nanocode-tls",
  "nanocode-tool-host",
  "nanocode-tool-runtime",
+ "nanocode-websocket",
  "org-harness",
  "org-harness-workbench",
  "serde",
@@ -1316,6 +1321,8 @@ dependencies = [
 name = "org-harness-workbench"
 version = "0.1.0"
 dependencies = [
+ "nanocode-code-mode",
+ "nanocode-platform",
  "nanocode-shell",
  "nanocode-sync",
  "nanocode-tool-host",

@@ -3,6 +3,7 @@ mod continuation_demo;
 mod desk;
 mod fixture;
 mod hand;
+mod hand_attach;
 mod history_demo;
 mod history_import;
 mod live;
@@ -19,7 +20,7 @@ use std::{io::Write, path::PathBuf, process::Command};
 
 type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
 
-const HELP: &str = "org-harness-local task STATE_DIR MEMBER < COMMAND.json\norg-harness-local task-run STATE_DIR MEMBER TASK_ID\norg-harness-local operator STATE_DIR MEMBER new|SESSION_ID ROLE < PROMPT.txt\norg-harness-local desk|desk-auto|desk-tasks|desk-auto-tasks STATE_DIR\norg-harness-local history-sessions STATE_DIR MEMBER\norg-harness-local history-import STATE_DIR MEMBER SESSION_ID\norg-harness-local <demo|memory-demo|operator-demo|live-memory-demo> STATE_DIR TIMEOUT_MS MAX_FRAME_BYTES\norg-harness-local --operator-preflight\norg-harness-local --live-preflight\n\nNormal demos are entirely synthetic. Automatic desks, operator/task execution and live mode require explicit authorization and limits; see README. Preflight only validates configuration and makes no model requests. Demo STATE_DIR must not already exist. The desk reopens its dedicated state directory.\n";
+const HELP: &str = "org-harness-local hand-attach WSS_URL MAX_FRAME_BYTES TIMEOUT_MS < GRANT.json\norg-harness-local task STATE_DIR MEMBER < COMMAND.json\norg-harness-local task-run STATE_DIR MEMBER TASK_ID\norg-harness-local operator STATE_DIR MEMBER new|SESSION_ID ROLE < PROMPT.txt\norg-harness-local desk|desk-auto|desk-tasks|desk-auto-tasks STATE_DIR\norg-harness-local history-sessions STATE_DIR MEMBER\norg-harness-local history-import STATE_DIR MEMBER SESSION_ID\norg-harness-local <demo|memory-demo|operator-demo|live-memory-demo> STATE_DIR TIMEOUT_MS MAX_FRAME_BYTES\norg-harness-local --operator-preflight\norg-harness-local --live-preflight\n\nNormal demos are entirely synthetic. Automatic desks, operator/task execution and live mode require explicit authorization and limits; see README. Preflight only validates configuration and makes no model requests. Demo STATE_DIR must not already exist. The desk reopens its dedicated state directory.\n";
 
 fn main() {
     if let Err(error) = main_result() {
@@ -33,6 +34,11 @@ fn main_result() -> Result<()> {
     if args.is_empty() || args == ["--help"] {
         std::io::stdout().write_all(HELP.as_bytes())?;
         return Ok(());
+    }
+    if let [command, url, frame, timeout] = args.as_slice()
+        && command == "hand-attach"
+    {
+        return hand_attach::run(url, frame.parse()?, timeout.parse()?);
     }
     if args == ["--operator-preflight"] {
         let config = operator::Config::from_env()?;

@@ -167,3 +167,23 @@ pub extern "C" fn output() -> *const u8 {
 pub extern "C" fn output_length() -> usize {
     OUTPUT.with_borrow(Vec::len)
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HandRequest {
+    limits: Limits,
+    command: crate::hand::Command,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hand_execute() {
+    let request = INPUT.with_borrow(|bytes| serde_json::from_slice::<HandRequest>(bytes));
+    let result = request.map_err(Error::from).and_then(|request| {
+        poll(crate::hand::execute(
+            Arc::new(HostSql),
+            request.limits,
+            request.command,
+        ))
+    });
+    respond(result);
+}

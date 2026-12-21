@@ -1,3 +1,4 @@
+import type * as Hand from './Hand.ts'
 import type * as Contracts from '../../../output/cloudflare-sdk/Contracts.js'
 
 export type Scope = { organization: string; principal: string; project: string }
@@ -38,10 +39,17 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   if (options.history) await options.history.bind(manifest.binding)
   options.signal?.throwIfAborted()
 
+  if (options.hand) await options.hand.bind(manifest.binding)
+  const remote = options.hand ? await options.hand.remote(options.provider ?? '') : undefined
+  options.signal?.throwIfAborted()
+  if (remote?.tools.some(tool => manifest.tools.some(existing => existing.name === tool.name)))
+    throw new Error('brain and hand tool names must be distinct')
+
   return {
-    configuration: { session_id: session, tools: manifest.tools },
+    configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? [])], ...(remote?.configuration ?? {}) },
     options: {
-      instructions: manifest.project_instructions,
+      ...(remote ? { remote } : {}),
+      instructions: [manifest.project_instructions, remote?.instructions].filter(Boolean).join('\n\n'),
       loopGuard: async (invocation, signal) =>
         await execute({ op: 'guard', invocation }, signal) as Contracts.GuardDecision,
       tools: {
@@ -66,6 +74,8 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
 export declare namespace connect {
   type Options = {
     organization: Organization
+    provider?: string
+    hand?: Pick<Hand.create.ReturnType, 'bind' | 'remote'>
     history?: {
       bind(binding: unknown): Promise<void>
       read(request: HistoryRead, signal: AbortSignal): Promise<{ success: boolean; output: unknown }>
@@ -75,7 +85,7 @@ export declare namespace connect {
     signal?: AbortSignal
   }
   type ReturnType = {
-    configuration: Pick<Contracts.AgentConfiguration, 'session_id' | 'tools'>
-    options: Pick<Contracts.RuntimeOptions, 'loopGuard' | 'instructions' | 'tools'>
+    configuration: Pick<Contracts.AgentConfiguration, 'session_id' | 'tools'> & Hand.Configuration
+    options: Pick<Contracts.RuntimeOptions, 'loopGuard' | 'instructions' | 'tools' | 'remote'>
   }
 }

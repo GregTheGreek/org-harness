@@ -3,7 +3,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 scripts/verify-cloudflare-sdk
-apps/cloudflare/node_modules/.bin/tsc .deps/nanocode-ts/src/cloudflare/Sql.ts .deps/nanocode-ts/src/AgentRuntime.ts --outDir output/cloudflare-sdk --rootDir .deps/nanocode-ts/src --declaration --target ES2022 --module NodeNext --strict --skipLibCheck --rewriteRelativeImportExtensions
+apps/cloudflare/node_modules/.bin/tsc .deps/nanocode-ts/src/cloudflare/Sql.ts .deps/nanocode-ts/src/AgentRuntime.ts .deps/nanocode-ts/src/Remote.ts .deps/nanocode-ts/src/HostCells.ts .deps/nanocode-ts/src/cloudflare/LoaderCells.ts apps/cloudflare/node_modules/@cloudflare/workers-types/index.d.ts --outDir output/cloudflare-sdk --rootDir .deps/nanocode-ts/src --declaration --target ES2022 --module NodeNext --strict --skipLibCheck --rewriteRelativeImportExtensions
 printf '%s\n' '{"type":"module"}' > output/cloudflare-sdk/package.json
 cargo build --locked --offline -p org-harness-cloudflare --target wasm32-unknown-unknown
 if [ -n "${NANOCODE_AGENT_WASM:-}" ]; then

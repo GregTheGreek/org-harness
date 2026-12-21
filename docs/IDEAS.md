@@ -34,7 +34,7 @@ The organization object stores bindings and shared knowledge; private session ob
 | F01 | Own the useful business result, not merely explain it. | `packs/executive`, `packs/business-development`; native operator | Partial | Real bounded goal with a useful artifact/effect and precise blocker reporting |
 | F02 | Read the user's actual procedures rather than invent a new workflow. | `core/harness/src/procedures.rs`, selected role packs | Partial | Project/skill discovery and proof of actual retrieval in ordinary work |
 | F03 | Structured sources first; browser fallback for missing capability. | Scoped imported-source tools | Partial | Real source connectors and authorized browser hand |
-| F04 | General computation, file joins and scripts complement business tools. | Rust `integrations/workbench`, nanocode virtual filesystem/shell, explicit durable hand-tool registration | Partial | Local operator/task hand provides bounded offline transforms and exact file readback; persistent scratch, Python, binary files and hosted hand attachment remain open |
+| F04 | General computation, file joins and scripts complement business tools. | Rust `integrations/workbench`, nanocode virtual filesystem/shell, explicit durable hand-tool registration | Partial | Native and authenticated Cloudflare hand provide bounded offline transforms and exact file readback; persistent scratch, Python, binary files, live acceptance and deployment remain open |
 | F05 | Inspect failures, repair arguments and continue useful work. | Native loop, typed errors, tool-aware guidance | Partial | Real connector repair cases without credential or permission escalation |
 | F06 | Return useful files/URLs through a deliverable interface. | Rust versioned artifact store, native model tools and desk preview/edit/download | Partial | UTF-8 files checked natively and in WASM; binary attachments, external URLs and live quality remain open |
 | F07 | Progress by meaningful phases; self-contained evidence-backed handoff. | Role packs and task outcome tools | Partial | Human acceptance of long workflows; no metric based solely on confident final prose |
@@ -97,6 +97,7 @@ Shared organizational policy must not silently disappear when the backend change
 | G05 | TS transports data, never copies memory/approval policy | Checked: single callback bridge; Rust policy owns every decision | Keep future host additions thin |
 | G06 | History, memory and tools retain the same scope across backends | Checked: all four local workerd native-loop fixtures, mixed-backend private recall, restarts, task input/follow-up, denied acceptance and mid-turn revocation; native/WASM guard results match | Live providers, the full mixed-backend matrix and exhaustive crash/compaction acceptance |
 | G07 | No fallback to a different backend or missing guards | Checked: unavailable policy fails closed, rejected work stops, tool-boundary revocation prevents next model egress | Full recovery fault-injection sweep and deployment |
+| G08 | Authenticated hand attachment is a resource grant, not RBAC | Rust one-use lease and canonical tools-only catalog; native client, nanocode Remote/HandCore transport; dispatch/result authority rechecks | Cloud deployment and grant UI; hosted Pi attachment fails setup until its embedded execution path supports this contract |
 
 ## Private history
 
@@ -202,6 +203,7 @@ Shared organizational policy must not silently disappear when the backend change
 | P01–P09, T01–T11, C01–C03 | Prompt/workflow/task tests; `apps/local/src/operator*`, `task/checks.rs`, `task_worker/checks.rs`; Cloudflare inference checks |
 | H02–H05 | Portable `tests/support/history.rs`; local native history inference; `apps/cloudflare/checks/inference.ts` |
 | Hosted history transport | `checks/session.ts`: cancellation, explicit authorization reply, failures and no automatic retries |
+| Hosted computation hand | `checks/hand-policy.ts`: Rust state/protocol decisions; `checks/hand.ts`: real native WebSocket hand, exact result, fresh scratch, bearer/lease/isolation/restart boundaries and post-poll revocation; Pi setup refusal |
 | Hosted storage/privacy | Native Rust WASM in workerd: actual gate-log recall, restarted objects, misrouting, revision races and organization-store inspection |
 
 The portable history fixture also runs in the ignored native/WASM parity harness.

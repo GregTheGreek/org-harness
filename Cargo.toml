@@ -10,6 +10,9 @@ rust-version = "1.97"
 publish = false
 
 [workspace.dependencies]
+nanocode-tls = { path = ".deps/nanocode/crates/core/tls" }
+nanocode-code-mode = { path = ".deps/nanocode/crates/runtime/code-mode" }
+nanocode-websocket = { path = ".deps/nanocode/crates/core/websocket" }
 org-harness-workbench = { path = "crates/integrations/workbench" }
 nanocode-workspace = { path = ".deps/nanocode/crates/runtime/workspace" }
 nanocode-workspace-fs = { path = ".deps/nanocode/crates/core/workspace-fs" }

@@ -6,6 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+nanocode-code-mode.workspace = true
+nanocode-platform.workspace = true
 org-harness-runtime.workspace = true
 nanocode-workspace.workspace = true
 nanocode-workspace-fs.workspace = true

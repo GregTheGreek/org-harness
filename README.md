@@ -537,7 +537,11 @@ The macOS development profile preserves the SDK's unpacked/no-strip configuratio
 ## Current boundaries
 
 The portable library composes nanocode's Rust APIs. A WASM compile check does not prove a Cloudflare deployment or JavaScript binding.
-The native hand runs in the local demo process over an authenticated loopback socket.
+The native hand runs locally over authenticated loopback transport. A separate
+[Cloudflare attachment adapter](docs/CLOUDFLARE.md#authenticated-computation-hand)
+connects the bounded workbench using a one-use session grant and nanocode's existing
+remote protocol. Its native Claude, Codex and Antigravity paths pass local workerd
+checks; Pi attachment fails setup explicitly. No cloud service is deployed.
 The operator demo restarts with a synthetic provider outcome unknown and between
 durable queue admission and outbox acknowledgment. It does not prove real-provider
 reconciliation or recovery during arbitrary mid-tool crashes and compaction.
@@ -547,8 +551,9 @@ review UI, incremental imported-source index, deterministic attention, and remin
 work without credentials. Live-model memory selection/quality, semantic learning and
 consolidation, real source connectors, provider effects, conversational question/reply
 routing, cloud wakeups, and compaction acceptance remain unverified or unimplemented.
-Cloud hosts must provide a `Sql + Send + Sync` store/bridge for tool handlers;
-the existing WASM compilation check does not validate a particular host binding.
+Cloud hosts must provide a `Sql + Send + Sync` store/bridge for tool handlers.
+The maintained Cloudflare adapter also has runtime checks in local workerd;
+these are not proof of production identity, deployment or live-provider quality.
 
 ## Portable brain
 
