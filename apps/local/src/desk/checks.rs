@@ -450,3 +450,34 @@ fn targeted_correction_updates_the_exact_shared_revision_and_conflicts_are_not_o
         Ok(())
     })
 }
+
+#[test]
+fn deliverable_api_edits_exact_revisions_without_approval_or_memory_publication() -> Result<()> {
+    runtime()?.block_on(async {
+        let sql = sql()?;
+        let mut b = backend(sql.clone()).await?;
+        let invoke = |value| serde_json::from_value::<Operation>(value);
+        let document = serde_json::json!({"title":"Plan","summary":"Work in progress","kind":"markdown","body":"# Original plan\n<script>untrusted</script>","evidence":"Imported note","uncertainty":"Draft only"});
+        let saved = b.handle(invoke(serde_json::json!({"op":"artifact_write","write":{"id":"plan","expected":null,"document":document}}))?).await?;
+        assert_eq!(saved["revision"],1);
+        let revised = serde_json::json!({"op":"artifact_write","write":{"id":"plan","expected":1,"document":document}});
+        let mut revised = revised;
+        revised["write"]["document"]["body"] = serde_json::json!("# Revised plan");
+        assert_eq!(b.handle(invoke(revised.clone())?).await?["revision"],2);
+        assert!(b.handle(invoke(revised)?).await.is_err());
+        drop(b);
+        let mut b=backend(sql.clone()).await?;
+        let current=b.handle(invoke(serde_json::json!({"op":"artifact_read","id":"plan"}))?).await?;
+        assert_eq!(current["document"]["body"],"# Revised plan");
+        let old=b.handle(invoke(serde_json::json!({"op":"artifact_read","id":"plan","revision":1}))?).await?;
+        assert_eq!(old["document"],document);
+        let page=b.handle(invoke(serde_json::json!({"op":"artifact_list"}))?).await?;
+        assert_eq!(page["entries"].as_array().unwrap().len(),1);
+        let snapshot=b.handle(Operation::Snapshot {}).await?;
+        assert_eq!(snapshot["actions"],serde_json::json!([]));
+        assert!(snapshot["desk"]["sources"].as_object().unwrap().is_empty());
+        assert!(snapshot["desk"]["candidates"].as_object().unwrap().is_empty());
+        sql.close().await?;
+        Ok(())
+    })
+}

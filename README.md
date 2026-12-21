@@ -2,7 +2,8 @@
 
 A reusable executive layer above nanocode, with a **local multiplayer review desk**.
 Import your own notes, review learned context, manage attention and reminders,
-and prepare and approve message copy. State survives process restarts.
+prepare and approve message copy, and produce versioned reports, plans and data files.
+State survives process restarts.
 The normal desk makes no model or provider calls. An explicitly enabled periodic
 reviewer and a separate opt-in foreground operator can use a real model. This is
 not yet a full autonomous executive assistant or proven end-to-end effectiveness.
@@ -74,6 +75,16 @@ source pass reports only imported-document coverage, never live-account coverage
 The latest completed source pass is retained; idle polls are not new coverage.
 
 See [the local desk contract](docs/LOCAL-DESK.md) for recovery, privacy and host policy.
+
+## Deliverables
+
+The **Deliverables** page holds private reports, plans, Markdown documents, CSVs and JSON files.
+An enabled operator or task worker can save a concrete work product instead of leaving only prose in chat.
+Open it to inspect evidence and uncertainty, edit the current revision, or download a saved version.
+
+Files retain exact revisions and remain separate from shared memory, message approval and task acceptance.
+Previews never execute HTML or Markdown.
+See [deliverables](docs/DELIVERABLES.md) for scope, budgets and recovery boundaries.
 
 ## Attached tasks
 

@@ -1,6 +1,7 @@
 use crate::{
-    ActionTools, Error, Scope, SessionBinding, SessionRegistry,
+    ActionTools, ArtifactTools, Error, Scope, SessionBinding, SessionRegistry,
     actions::ActionStore,
+    artifacts::ScopedArtifacts,
     desk::{DeskStore, learning_tools_with_memory, source_tools},
     memory::{MemoryLimits, MemorySpace, MemoryStore, MemoryTools, ScopedMemory},
     organization::OrganizationStore,
@@ -24,6 +25,7 @@ pub struct Brain {
     desk: DeskStore,
     memory: ScopedMemory,
     actions: ActionStore,
+    artifacts: ScopedArtifacts,
     tasks: ScopedTasks,
     limits: BrainLimits,
 }
@@ -50,6 +52,13 @@ impl Brain {
         )
         .await?;
         let actions = ActionStore::open(sql.clone()).await?;
+        let artifacts = ScopedArtifacts::open(
+            sql.clone(),
+            scope.clone(),
+            binding.context().read_account().clone(),
+            limits.state_bytes.min(limits.memory.result_bytes),
+        )
+        .await?;
         let tasks = ScopedTasks::open(sql.clone(), scope, limits.state_bytes).await?;
         SessionRegistry::open(sql.clone())
             .await?
@@ -62,6 +71,7 @@ impl Brain {
             desk,
             memory,
             actions,
+            artifacts,
             tasks,
             limits,
         })
@@ -129,6 +139,16 @@ impl Brain {
         )?);
         tools.extend(
             ActionTools::new(binding.clone(), &self.actions, limits.result_bytes).into_tools(),
+        );
+        tools.extend(
+            ArtifactTools::new(
+                binding.clone(),
+                self.artifacts.clone(),
+                self.directory.clone(),
+                limits.page_items,
+                limits.result_bytes,
+            )?
+            .into_tools(),
         );
         tools.extend(
             TaskCatalog::new(

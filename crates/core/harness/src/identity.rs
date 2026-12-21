@@ -52,6 +52,7 @@ identifier!(MemoryId, "memory ID");
 identifier!(ProcedureId, "procedure ID");
 identifier!(CapabilityId, "capability ID");
 identifier!(ActionId, "action ID");
+identifier!(ArtifactId, "artifact ID");
 
 #[cfg(test)]
 mod tests {

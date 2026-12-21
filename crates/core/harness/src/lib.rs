@@ -1,4 +1,5 @@
 pub mod actions;
+pub mod artifacts;
 mod context;
 pub mod desk;
 mod error;
@@ -14,7 +15,7 @@ pub mod tasks;
 pub use context::{ContextSnapshot, MemorySelection, Scope, SessionBinding, assemble_context};
 pub use error::Error;
 pub use identity::{
-    AccountId, ActionId, CapabilityId, MemoryId, OrganizationId, PrincipalId, ProcedureId,
-    ProjectId, RequestId, Revision, SessionId, TaskId,
+    AccountId, ActionId, ArtifactId, CapabilityId, MemoryId, OrganizationId, PrincipalId,
+    ProcedureId, ProjectId, RequestId, Revision, SessionId, TaskId,
 };
 pub use session::SessionRegistry;

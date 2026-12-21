@@ -98,6 +98,19 @@ try:
     peer, reader, other, writer=invite('peer'), invite('reader'), invite('other'), invite('writer')
     assert as_member(peer,{'op':'snapshot'})['desk']['scope']['principal']=='peer'
     as_member(peer,{'op':'team'},409)
+    artifact_doc={'title':'Private report','summary':'Synthetic fixture','kind':'markdown','body':'Owner-only result','evidence':'Synthetic note','uncertainty':'Not verified'}
+    artifact_write={'op':'artifact_write','write':{'id':'private-report','expected':None,'document':artifact_doc}}
+    artifact_read={'op':'artifact_read','id':'private-report','revision':1}
+    request(artifact_write)
+    assert request(artifact_read)['document']==artifact_doc
+    for member_token in [peer,reader,other,writer]:
+        assert as_member(member_token,{'op':'artifact_list'})['entries']==[]
+        as_member(member_token,artifact_read,409)
+    peer_artifact={**artifact_doc,'body':'Peer-only result'}
+    as_member(peer,{'op':'artifact_write','write':{'id':'private-report','expected':None,'document':peer_artifact}})
+    assert request(artifact_read)['document']==artifact_doc
+    as_member(peer,{**artifact_read,'principal':'owner'},400)
+
     as_member(peer,{'op':'team_invite','revision':request({'op':'team'})['revision'],'principal':'reader'},409)
     as_member(peer,{'op':'team_set','revision':request({'op':'team'})['revision'],'principal':'reader','membership':active()},409)
     as_member(peer,{'op':'snapshot','principal':'owner'},400)
@@ -208,6 +221,8 @@ try:
     as_member(peer3,{'op':'change','revision':peer_state['desk']['revision'],'command':{'op':'settings','learning_enabled':False,'attention_enabled':False}})
     set_member('peer',{'status':'revoked'})
     as_member(peer3,{'op':'snapshot'},401)
+    as_member(peer3,artifact_read,401)
+    as_member(peer3,artifact_write,401)
     request({'op':'team_invite','revision':request({'op':'team'})['revision'],'principal':'peer'},status=409)
     stop();start()
     assert request({'op':'team'})['members']['peer']['status']=='revoked'
@@ -215,6 +230,8 @@ try:
     set_member('peer',active(project_access='read'))
     restored=invite('peer')
     restored_state=as_member(restored,{'op':'snapshot'})
+    assert request(artifact_read)['document']==artifact_doc
+    assert as_member(restored,artifact_read)['document']==peer_artifact
     assert not restored_state['desk']['learning_enabled'] and not restored_state['desk']['attention_enabled']
     reader2=invite('reader')
     assert as_member(reader2,{'op':'memory_read','audience':'project','id':'published-rule'})['state']['state']=='active'
@@ -224,7 +241,7 @@ try:
     reader3=invite('reader')
     as_member(reader3,{'op':'memory_read','audience':'project','id':'published-rule'},409)
     assert as_member(reader3,{'op':'memory_read','audience':'organization','id':'org-rule'})['state']['state']=='active'
-    (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_http_multimember','provider_calls':0,'checks':['owner_only_membership','private_sources_learning_actions','reviewed_shared_knowledge','organization_learning_across_projects','shared_learning_requires_write','private_evidence_not_automatically_shared','principal_attribution','project_isolation','read_only_grants','stale_shared_edit','shared_forget_no_stale_resurrection','separate_copy_retention','revocation','link_rotation','restart_membership_persistence','project_reassignment']},indent=2)+'\n')
+    (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_http_multimember','provider_calls':0,'checks':['owner_only_membership','private_sources_learning_actions','reviewed_shared_knowledge','organization_learning_across_projects','shared_learning_requires_write','private_evidence_not_automatically_shared','principal_attribution','project_isolation','read_only_grants','stale_shared_edit','shared_forget_no_stale_resurrection','separate_copy_retention','revocation','link_rotation','restart_membership_persistence','project_reassignment','private_deliverable_versions','artifact_revocation','artifact_restart']},indent=2)+'\n')
     print(f'PASS: member isolation, reviewed sharing, live corrections, grants, revocation, restart. Evidence: {state}')
 finally:
     stop()

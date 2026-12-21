@@ -36,7 +36,7 @@ The organization object stores bindings and shared knowledge; private session ob
 | F03 | Structured sources first; browser fallback for missing capability. | Scoped imported-source tools | Partial | Real source connectors and authorized browser hand |
 | F04 | General computation, file joins and scripts complement business tools. | Nanocode Code Mode and hands | SDK | Supply a sandboxed shell/file hand; current operator does not expose a general shell |
 | F05 | Inspect failures, repair arguments and continue useful work. | Native loop, typed errors, tool-aware guidance | Partial | Real connector repair cases without credential or permission escalation |
-| F06 | Return useful files/URLs through a deliverable interface. | Local draft export only | Partial | Artifact production, durable retrieval, existence checks and presentation |
+| F06 | Return useful files/URLs through a deliverable interface. | Rust versioned artifact store, native model tools and desk preview/edit/download | Partial | UTF-8 files checked natively and in WASM; binary attachments, external URLs and live quality remain open |
 | F07 | Progress by meaningful phases; self-contained evidence-backed handoff. | Role packs and task outcome tools | Partial | Human acceptance of long workflows; no metric based solely on confident final prose |
 | F08 | Completion is proportional readback, not exit status or enqueue acknowledgment. | Action receipts and task states | Partial | Real provider readback and complete declared input coverage |
 | F09 | Concrete follow-up proposals instead of vague offers. | Task catalog, source-grounded learning proposals | Partial | Source-backed workflow cards and explicit recurring-work activation |
@@ -132,7 +132,7 @@ Shared organizational policy must not silently disappear when the backend change
 | --- | --- | --- | --- | --- |
 | T01 | Task attachment is conditional; bind current task in the host. | `TaskTools`, exact binding, `task_start` context | Checked | Hosted event permit and real backend intake |
 | T02 | Persist the underlying job, rationale, success criteria and constraints. | Task catalog and role guidance | Partial | Useful goal formulation on real business work |
-| T03 | Record, revise and dismiss canonical unstarted tasks across sessions. Source 735871–736197 | `tasks/catalog.rs`, desk Tasks UI | Checked | Cross-department task visibility if explicitly authorized |
+| T03 | Record, revise and dismiss canonical unstarted tasks across sessions. | `tasks/catalog.rs`, desk Tasks UI | Checked | Cross-department task visibility if explicitly authorized |
 | T04 | Recording is not starting; human start is a separate boundary. | Recorded/running lifecycle and separate start command | Intentional | Preserve stricter start approval rather than copying a single-user design’s model `start_work` |
 | T05 | Questions persist and answers resume the exact task. | Typed input request, answer event, native inbox | Checked | Hosted UI/admission; no model-supplied human answer |
 | T06 | Update/delete a pending question without losing identity. | Exact question ID/revision and reassessment event | Checked | Multiple simultaneous requests are not implemented |

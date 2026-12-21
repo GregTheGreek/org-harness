@@ -284,3 +284,12 @@ Recalled text can reach the model under the existing workspace-data authorizatio
 Recall neither enables automatic review nor stores a shared memory. Result limits
 and native retention can leave incomplete history. Treat earlier requests and
 assistant statements as historical evidence, not renewed approval or current truth.
+
+## Deliverables
+
+The Deliverables page stores private text, Markdown, CSV and JSON files.
+It supports exact-revision edits, plain-text previews and downloads of current or older versions.
+The operator and task worker use the same Rust store through native tools.
+
+File creation does not grant approval, publish memory or trigger learning.
+See [deliverables](DELIVERABLES.md) for authorization, storage and recovery behavior.

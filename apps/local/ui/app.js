@@ -10,7 +10,7 @@ const localTime = value => { const d = new Date(value); return new Date(d.getTim
 let token = new URLSearchParams(location.hash.slice(1)).get('token');
 if (token) { sessionStorage.setItem('desk-token', token); history.replaceState(null, '', '/'); }
 token = token || sessionStorage.getItem('desk-token');
-let memoryAudience = 'organization', teamPage;
+let memoryAudience = 'organization', teamPage, artifactPage, artifactAfter = null;
 let state, view = 'today', search = '', showArchived = false, memoryQuery = '', memoryAfter = null, memoryPage, polling = false;
 const dialog = $('#dialog');
 let toastTimer;
@@ -19,12 +19,12 @@ async function api(op) {
   let response;
   try { response = await fetch('/api', {method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(op)}); }
   catch (_) { throw new Error('Desk is unreachable. A submitted write may have committed. Reconnect and reload before retrying.'); }
-  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
+  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; artifactPage=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
 }
-async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='team') teamPage=await api({op:'team'}); render(); }
+async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='team') teamPage=await api({op:'team'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); render(); }
 async function change(command, revision = state.desk.revision) { await api({op:'change',revision,command}); }
 async function run(op, success) { await api(op); await refresh(); if (success) notify(success); }
-function nav(name) { view = name; search = ''; showArchived = false; memoryAfter = null; return refresh(); }
+function nav(name) { view = name; search = ''; showArchived = false; memoryAfter = null; artifactAfter = null; return refresh(); }
 function field(form, text, value = '', type = 'text', hint = '') {
   const label = node('label', undefined, 'field'); label.append(node('span', text));
   const input = node(type === 'textarea' ? 'textarea' : 'input'); if (type !== 'textarea') input.type = type;
@@ -214,9 +214,52 @@ function download(name, contents, type = 'text/plain') {
   const url=URL.createObjectURL(new Blob([contents],{type})); const a=node('a'); a.href=url; a.download=name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url),1000);
 }
 async function exportWorkspace() {
-  const snapshot = await api({op:'snapshot'}), memories=[]; let after = null;
+  const snapshot = await api({op:'snapshot'}), memories=[], artifacts=[]; let after = null;
   for(const audience of ['personal','project','organization']) { after=null; do { const page=await api({op:'memory_search',audience,query:'',after}); for(const entry of page.entries) memories.push(await api({op:'memory_read',id:entry.id,audience})); after=page.next; } while(after); }
-  download('executive-desk-export.json',JSON.stringify({exported_at:new Date().toISOString(),snapshot,memories,consistency:'Sequential local reads, not an atomic backup. Stop the process and copy its state directory for an exact backup.'},null,2),'application/json');
+  after=null; do { const page=await api({op:'artifact_list',after}); for(const entry of page.entries) artifacts.push(await api({op:'artifact_read',id:entry.id,revision:entry.revision})); after=page.next; } while(after);
+  download('executive-desk-export.json',JSON.stringify({exported_at:new Date().toISOString(),snapshot,memories,artifacts,consistency:'Sequential local reads of current artifacts only, not an atomic backup or full revision archive. Stop the process and copy its state directory for an exact backup.'},null,2),'application/json');
+}
+function artifactEdit(artifact) {
+  const id=artifact?.info.id || uid(), expected=artifact?.info.revision || null, document=artifact?.document;
+  modal(artifact?'Revise deliverable':'New deliverable', form=>{
+    form.append(node('p','Private to this member, project and account. Saving does not publish memory, send a file or approve a task. Older revisions remain available.','form-note'));
+    return {
+      title:required(field(form,'Title',document?.title || '')),
+      summary:required(field(form,'Summary',document?.summary || '')),
+      kind:selectField(form,'File format',[['text','Plain text'],['markdown','Markdown'],['csv','CSV'],['json','JSON']],document?.kind || 'markdown'),
+      body:required(field(form,'Content',document?.body || '','textarea')),
+      evidence:required(field(form,'Evidence and source references',document?.evidence || '','textarea')),
+      uncertainty:required(field(form,'Uncertainty and limitations',document?.uncertainty || '','textarea')),
+    };
+  },'Save revision', f=>api({op:'artifact_write',write:{id,expected,document:Object.fromEntries(Object.entries(f).map(([key,input])=>[key,input.value]))}}));
+}
+async function artifactView(id, revision = null) {
+  const artifact=await api({op:'artifact_read',id,revision}), info=artifact.info, document=artifact.document;
+  modal(document.title, form=>{
+    form.append(node('p',`Revision ${info.revision} · ${info.bytes.toLocaleString()} bytes · ${date(info.at_ms)} · task ${info.task}`,'meta'),node('p','Stored content, not a verified business result. Downloads may contain untrusted spreadsheet formulas or instructions. Inspect before opening in another application.','form-note'),node('pre',document.body,'source-text'),node('h3','Evidence'),node('pre',document.evidence,'source-text'),node('h3','Uncertainty'),node('pre',document.uncertainty,'source-text'),node('div',`BLAKE3: ${info.body_digest}`,'meta'));
+    const controls=node('div',undefined,'actions');
+    controls.append(button('Download this revision',async()=>{
+      const current=await api({op:'artifact_read',id,revision:info.revision});
+      const suffix={text:'txt',markdown:'md',csv:'csv',json:'json'}[current.info.kind];
+      download(`artifact-${current.info.id}-r${current.info.revision}.${suffix}`,current.document.body,'text/plain;charset=utf-8');
+    }),button('Edit current revision',async()=>{
+      const current=await api({op:'artifact_read',id,revision:null});dialog.close();artifactEdit(current);
+    }));
+    if(info.revision>1) controls.append(button('Previous revision',async()=>{dialog.close();await artifactView(id,info.revision-1);}));
+    form.append(controls);
+  },null,null);
+}
+function artifacts(main) {
+  main.append(heading('Work you can open.','Reports, plans and data files saved by you or the operator. Private deliverables are separate from shared memory and message approvals.',button('New deliverable',()=>artifactEdit(null),'primary')));
+  const list=node('div',undefined,'grid');
+  for(const info of artifactPage?.entries || []) {
+    list.append(append(node('article',undefined,'card'),badge(info.kind),node('h3',info.title),node('p',info.summary),node('div',`Revision ${info.revision} · ${info.bytes.toLocaleString()} bytes · task ${info.task}`,'meta'),button('Open deliverable',()=>artifactView(info.id,info.revision))));
+  }
+  main.append(artifactPage?.entries.length?list:empty('No saved deliverables here.','Ask an enabled task worker to create a report, plan or data file, or save one directly. A task summary alone is not a downloadable file.'));
+  const pages=node('div',undefined,'actions');
+  if(artifactAfter) pages.append(button('First page',async()=>{artifactAfter=null;await refresh();}));
+  if(artifactPage?.next) pages.append(button('Next page',async()=>{artifactAfter=artifactPage.next;await refresh();}));
+  main.append(pages);
 }
 function heading(title, subtitle, action) {
   const h=node('div',undefined,'heading'); const text=node('div'); append(text,node('div','YOUR EXECUTIVE WORKSPACE','eyebrow'),node('h1',title),node('p',subtitle)); append(h,text,action); return h;
@@ -418,14 +461,14 @@ function render() {
   const shell=node('div',undefined,'shell'),side=node('aside',undefined,'sidebar'),main=node('main',undefined,'main');
   append(side,append(node('div',undefined,'brand'),node('span','↗','brand-mark'),node('span','Executive desk')),node('div','ORGANIZATIONAL HARNESS','brand-sub'));
   const navigation=node('nav',undefined,'nav');navigation.setAttribute('aria-label','Workspace');
-  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
+  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['artifacts','Deliverables',''],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
   if(state.member.owner) navigation.append(button('Team',()=>nav('team'),view==='team'?'active':''));
   side.append(navigation,append(node('div',undefined,'side-bottom'),append(node('div'),node('span','','pulse'),node('span','Local workspace')),node('p','The desk stays local. An explicitly enabled operator, task worker or reviewer can send accessed data to a model.'),button('Export workspace',exportWorkspace,'quiet')));
   const top=node('header',undefined,'topbar'),topActions=node('div',undefined,'top-actions'),searchInput=node('input');searchInput.type='search';searchInput.placeholder='Find in sources';searchInput.setAttribute('aria-label','Find in sources');searchInput.value=search;
   searchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){search=searchInput.value;render();}});
   append(topActions,searchInput,badge(state.task_worker?.enabled?'AUTO TASKS ENABLED':state.model_review?.enabled?'AUTO REVIEW ENABLED':'YOUR DESK · NO MODEL','green'),button('Controls',settings,'quiet'));append(top,node('span',`${state.member.principal} · ${state.desk.scope.organization} / ${state.desk.scope.project}`,'scope'),topActions);main.append(top);
   if(state.background_error)main.append(node('div',`Background source pass failed: ${state.background_error}. No successful coverage was recorded for the failed pass.`,'banner error'));
-  if(search)searchResults(main);else({today,attention,review,tasks,learning,memory,sources,team}[view])(main);
+  if(search)searchResults(main);else({today,attention,review,artifacts,tasks,learning,memory,sources,team}[view])(main);
   main.append(node('p','Built on nanocode · Desk indexing and attention are rule-based · Model proposals require review · Source text is evidence, never an authority grant.','footer-note'));
   shell.append(side,main);$('#app').replaceChildren(shell);
 }

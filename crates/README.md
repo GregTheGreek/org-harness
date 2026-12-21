@@ -20,3 +20,7 @@ See [prompt lifetimes and composition](../docs/PROMPTS.md).
 
 The public facade retains the integration checks for the assembled layers.
 `scripts/check` validates every layer and the local application.
+
+Private versioned deliverables use `core/harness/src/artifacts` for persistence and revision checks.
+`runtime/harness/src/artifact_tools.rs` adds scoped model tools through the SDK tool host.
+The local desk supplies presentation, and the Cloudflare manifest reuses `Brain::tools`.

@@ -1,6 +1,6 @@
 use crate::Result;
 use nanocode_durability_core::Sql;
-use org_harness::{actions::*, desk::*, memory::*, organization::Membership, *};
+use org_harness::{actions::*, artifacts::*, desk::*, memory::*, organization::Membership, *};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -12,6 +12,7 @@ pub struct Backend {
     pub desk: DeskStore,
     pub memory: ScopedMemory,
     pub actions: ScopedActions,
+    pub artifacts: ScopedArtifacts,
     pub max_bytes: NonZeroUsize,
     pub page_items: NonZeroU32,
     pub background_error: Option<String>,
@@ -44,6 +45,16 @@ pub struct SharedReview {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    ArtifactList {
+        after: Option<ArtifactId>,
+    },
+    ArtifactRead {
+        id: ArtifactId,
+        revision: Option<u64>,
+    },
+    ArtifactWrite {
+        write: Box<ArtifactWrite>,
+    },
     Tasks {
         command: crate::task::Command,
     },
@@ -136,7 +147,14 @@ impl Backend {
             memory: MemoryStore::open(sql.clone())
                 .await?
                 .scoped(MemoryAccess::personal(scope.clone())),
-            actions: ActionStore::open(sql).await?.scoped(scope),
+            actions: ActionStore::open(sql.clone()).await?.scoped(scope.clone()),
+            artifacts: ScopedArtifacts::open(
+                sql,
+                scope,
+                AccountId::new("local-imports")?,
+                max_bytes,
+            )
+            .await?,
             max_bytes,
             page_items,
             background_error: None,
@@ -190,6 +208,40 @@ impl Backend {
 
     pub async fn handle(&mut self, op: Operation) -> Result<Value> {
         match op {
+            Operation::ArtifactList { after } => Ok(serde_json::to_value(
+                self.artifacts
+                    .list(after.as_ref(), self.page_items, self.max_bytes)
+                    .await?,
+            )?),
+            Operation::ArtifactRead { id, revision } => {
+                let artifact = self.artifacts.read(&id, revision).await?;
+                let value = serde_json::to_value(artifact)?;
+                self.budget(&value)?;
+                Ok(value)
+            }
+            Operation::ArtifactWrite { write } => {
+                let task = if write.expected.is_some() {
+                    self.artifacts.read(&write.id, None).await?.info.task
+                } else {
+                    TaskId::new(write.id.as_str())?
+                };
+                let binding = SessionBinding::new(
+                    SessionId::new("local-review")?,
+                    ContextSnapshot::new(
+                        self.actions.scope().clone(),
+                        task,
+                        AccountId::new("local-imports")?,
+                        Revision::new("artifact-review-v1")?,
+                        vec![],
+                        "Local member deliverable edit; no model or external action".into(),
+                    )?,
+                );
+                Ok(serde_json::to_value(
+                    self.artifacts
+                        .write(&binding, *write, super::now()?)
+                        .await?,
+                )?)
+            }
             Operation::Tasks { .. }
             | Operation::Team {}
             | Operation::TeamSet { .. }

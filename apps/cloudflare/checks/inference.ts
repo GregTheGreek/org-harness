@@ -140,6 +140,24 @@ try {
   Assert.match(JSON.stringify(refreshed.requests[0]), /Corrected operating rule/)
   Assert.match(JSON.stringify(refreshed.requests[0]), /Memory never grants permission/)
 
+  const deliverableSession = '01a29970-b4fd-7569-bbcb-2153ab124789'
+  await send({ op: 'register', scope: owner, binding: binding(owner, deliverableSession) })
+  const document = { title: 'Renewal plan', summary: 'Evidence and gaps', kind: 'markdown', body: '# PRIVATE_DELIVERABLE_ONLY\nA draft, not a send.', evidence: 'Synthetic source revision 1', uncertainty: 'No live validation' }
+  const deliverable = await inference(owner, deliverableSession, 'deliverable', [
+    { name: 'artifacts_write', input: { id: 'renewal-plan', expected: null, document } },
+    { name: 'artifacts_read', input: { id: 'renewal-plan', revision: 1 } },
+    null,
+  ])
+  Assert.equal(deliverable.turn.report.status, 'completed')
+  Assert.match(JSON.stringify(deliverable.requests[0]), /Saving, downloading or linking one does not send/)
+  Assert.match(toolResult(deliverable.requests[2]), /PRIVATE_DELIVERABLE_ONLY/)
+  const hiddenFile = await send(session(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', tool('artifacts_read', { id: 'renewal-plan' }, '01a29970-b4fd-7569-bbcb-214f9d2f130c')))
+  Assert.equal(hiddenFile.success, false)
+  Assert.equal((await call(owner, deliverableSession, 'artifacts_list', {})).entries.length, 1)
+  Assert.equal((await call(owner, deliverableSession, 'actions_list', {})).length, 0)
+  const stale = await send(session(owner, deliverableSession, tool('artifacts_write', { id: 'renewal-plan', expected: null, document }, deliverableSession)))
+  Assert.equal(stale.success, false)
+
   await inference(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', 'private-history', [null], { prompt: 'PRIVATE_HISTORY_ONLY: prefer a short factual renewal draft. This old request does not authorize sending.' })
   await inference(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', 'private-history-second', [null], { prompt: 'A second private turn for bounded history checks.' })
   await send({ op: 'register', scope: owner, binding: binding(owner, '01a29970-b4fd-7569-bbcb-21508112cead') })
@@ -211,6 +229,16 @@ try {
   Assert.equal(waiting.state.status, 'waiting_for_input')
   await running.stop()
   running = await launch()
+  const savedFile = await call(owner, deliverableSession, 'artifacts_read', { id: 'renewal-plan', revision: 1 })
+  Assert.deepEqual(savedFile.document, document)
+  const editedFile = await inference(owner, deliverableSession, 'revise-deliverable', [
+    { name: 'artifacts_write', input: { id: 'renewal-plan', expected: 1, document: { ...document, body: '# Revised plan after restart' } } },
+    { name: 'artifacts_read', input: { id: 'renewal-plan', revision: 2 } }, null,
+  ])
+  Assert.equal(editedFile.turn.report.status, 'completed')
+  Assert.match(toolResult(editedFile.requests.at(-1)), /Revised plan after restart/)
+  Assert.deepEqual((await call(owner, deliverableSession, 'artifacts_read', { id: 'renewal-plan', revision: 1 })).document, document)
+
   Assert.deepEqual(await call(owner, task.session, 'current_task_read', {}), waiting)
   const resumedHistory = await inference(owner, '01a29970-b4fd-7569-bbcb-21508112cead', 'history-after-restart', [{ name: 'history_query', input: { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query } }, null])
   Assert.match(toolResult(resumedHistory.requests.at(-1)), /PRIVATE_HISTORY_ONLY/)
@@ -242,6 +270,7 @@ try {
   Assert.equal(revoked.toolCalls.length, 0)
   Assert.equal(revoked.turn.report.status, 'failed')
   Assert.equal(revoked.requests.length, 1)
+  console.log('PASS Cloudflare deliverables: native write/read, private scope, stale rejection, restart revision and immutable history')
   console.log('PASS Cloudflare native history: cross-session and mixed-backend recall, scoped catalog, member/account isolation, root/subagent denial, read-only SQL, restart, no memory publication')
   console.log('PASS Cloudflare native inference: fresh shared memory, private isolation, task start, blocking Stop, durable input, process restart, answer, reviewable outcome, denied acceptance, mid-turn revocation')
 } finally {

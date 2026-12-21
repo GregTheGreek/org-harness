@@ -669,3 +669,50 @@ fn portable_permit_keeps_final_handoff_but_fences_new_events_membership_and_requ
         Ok(())
     })
 }
+
+#[test]
+fn artifact_tools_preserve_private_scope_membership_and_memory_approval_boundaries() -> Result {
+    runtime()?.block_on(async {
+        let root = root()?;
+        let sql = open(&root, "artifacts.sqlite")?;
+        let owner = scope("owner", "executive");
+        let directory = OrganizationStore::open(sql.clone(), owner.clone(), limits().state_bytes).await?;
+        let mut org = directory.load().await?;
+        org.set_member(owner.principal(), PrincipalId::new("engineer")?, Membership::Active {
+            project: ProjectId::new("engineering")?, project_access: Access::Read, organization_access: Access::Read,
+        })?;
+        directory.save(&org).await?;
+        let binding = binding("engineer", "engineering", "artifact-session", "business")?;
+        let brain = Brain::open(sql.clone(), owner.clone(), binding.clone(), limits()).await?;
+        let tools = brain.tools(Arc::new(Factory(binding.clone())))?;
+        let document = json!({"title":"Report","summary":"Evidence gaps","kind":"markdown","body":"# Private report","evidence":"Synthetic source","uncertainty":"Not independently verified"});
+        let write = json!({"id":"report","expected":null,"document":document});
+        assert!(!call(&tools,"artifacts_write",write.clone(),"foreign-session").await?.0);
+        let (ok, info) = call(&tools,"artifacts_write",write.clone(),binding.session().as_str()).await?;
+        assert!(ok);
+        assert_eq!(info["revision"],1);
+        assert!(!call(&tools,"artifacts_write",write,binding.session().as_str()).await?.0);
+        let read = json!({"id":"report","revision":1});
+        assert!(call(&tools,"artifacts_read",read.clone(),binding.session().as_str()).await?.0);
+        assert!(call(&tools,"memory_search",json!({"query":""}),binding.session().as_str()).await?.1["entries"].as_array().unwrap().is_empty());
+        assert_eq!(call(&tools,"actions_list",json!({}),binding.session().as_str()).await?.1,json!([]));
+        for (member, project, session, account, allowed) in [
+            ("engineer","engineering","next","business",true),
+            ("engineer","engineering","personal","personal",false),
+            ("owner","executive","owner","business",false),
+        ] {
+            let next = SessionBinding::new(SessionId::new(session)?,ContextSnapshot::new(scope(member,project),TaskId::new(session)?,AccountId::new(account)?,Revision::new("v1")?,vec![],"Authorized evidence only".into())?);
+            let other = Brain::open(sql.clone(),owner.clone(),next.clone(),limits()).await?;
+            let other_tools = other.tools(Arc::new(Factory(next)))?;
+            assert_eq!(call(&other_tools,"artifacts_read",read.clone(),session).await?.0,allowed);
+        }
+        let mut org = directory.load().await?;
+        org.set_member(owner.principal(),PrincipalId::new("engineer")?,Membership::Revoked)?;
+        directory.save(&org).await?;
+        for (name,input) in [("artifacts_read",read),("artifacts_list",json!({})),("artifacts_write",json!({"id":"after-revocation","expected":null,"document":document}))] {
+            assert!(!call(&tools,name,input,binding.session().as_str()).await?.0);
+        }
+        sql.close().await?;
+        Ok(())
+    })
+}
