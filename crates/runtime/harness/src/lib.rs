@@ -1,5 +1,6 @@
 pub mod brain;
 pub mod continuation;
+pub mod crm;
 pub mod history;
 pub mod prompt;
 pub mod tasks;

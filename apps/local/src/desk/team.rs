@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub struct Team {
+    crm: Option<crate::crm::Config>,
     automatic_tasks: Option<PrincipalId>,
     hands: BTreeMap<PrincipalId, super::hands::Attachment>,
     hand_hosts: BTreeMap<PrincipalId, super::hand_host::Host>,
@@ -42,6 +43,7 @@ impl Team {
             directory.save(&org).await?;
         }
         let mut this = Self {
+            crm: crate::crm::Config::from_env()?,
             automatic_tasks: None,
             hands: BTreeMap::new(),
             hand_hosts: BTreeMap::new(),
@@ -140,6 +142,22 @@ impl Team {
         org.access(principal)?;
         let owner = principal == &org.owner;
         match op {
+            Operation::Crm { command } => {
+                let config=self.crm.as_ref().ok_or("CRM is not configured. Select a reviewed account, procedure, memories and writer route on the host.")?;
+                let scope = org.access(principal)?.scope().clone();
+                let service = config
+                    .service(
+                        self.sql.clone(),
+                        self.policy.scope.clone(),
+                        scope,
+                        self.policy.workspace_bytes,
+                    )
+                    .await?
+                    .ok_or(Error::AccessDenied)?;
+                let result = crate::crm::command(&service, principal, command).await?;
+                self.directory.load().await?.access(principal)?;
+                Ok(result)
+            }
             Operation::Conversation { .. }
             | Operation::ConversationSend { .. }
             | Operation::ConversationStop { .. } => {

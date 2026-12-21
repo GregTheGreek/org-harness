@@ -76,6 +76,18 @@ The latest completed source pass is retained; idle polls are not new coverage.
 
 See [the local desk contract](docs/LOCAL-DESK.md) for recovery, privacy and host policy.
 
+## Source-to-CRM notes
+
+The **CRM** page and native operator can prepare an evidence-backed addition to
+an existing company's relationship notes. Rust reads the selected procedure and
+memory, checks the provider schema and complete list membership, preserves existing
+notes, and requires exact human approval through the designated writer.
+Readback verifies the intended field; uncertain writes never replay.
+
+This bounded workflow uses imported source snapshots, not live account ingestion.
+It is disabled until a host explicitly configures a reviewed connector route.
+See [CRM setup, private context import and recovery](docs/CRM.md).
+
 ## Computation
 
 The local operator and task worker can transform authorized data using `workbench_run`.

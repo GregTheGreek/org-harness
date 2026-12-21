@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import subprocess
+import shutil
+import tomllib
+root = Path(__file__).resolve().parents[1]
+out = root / 'output/crm-portable'
+out.mkdir(parents=True, exist_ok=True)
+manifest = ['[workspace]', '[package]', 'name="crm-portable"', 'version="0.0.0"', 'edition="2024"', '[lib]', 'crate-type=["cdylib"]', f'path={json.dumps(str(root/"checks/crm-portable.rs"))}', '[[bin]]', 'name="crm-portable"', f'path={json.dumps(str(root/"checks/crm-portable.rs"))}', '[dependencies]', f'org-harness-runtime={{path={json.dumps(str(root/"crates/runtime/harness"))}}}', 'serde_json="1"', '[profile.dev]', 'debug=0', 'strip=false', 'split-debuginfo="unpacked"', '[patch.crates-io]']
+for name, dependency in tomllib.loads((root/'Cargo.toml').read_text())['patch']['crates-io'].items():
+    manifest.append(f'{name}={{path={json.dumps(str(root/dependency["path"]))}}}')
+(out/'Cargo.toml').write_text('\n'.join(manifest)+'\n')
+env = dict(os.environ, SHIPPY_REMOTE_BUILD='0', CARGO_TARGET_DIR=str(root/'target'))
+shutil.copyfile(root/'Cargo.lock', out/'Cargo.lock')
+subprocess.run(['cargo', 'metadata', '--offline', '--format-version', '1', '--manifest-path', str(out/'Cargo.toml')], cwd=root, env=env, stdout=subprocess.DEVNULL, check=True)
+for args in [['build', '--locked', '--bin', 'crm-portable'], ['build', '--locked', '--lib', '--target', 'wasm32-unknown-unknown']]:
+    subprocess.run(['cargo', *args, '--offline', '--manifest-path', str(out/'Cargo.toml')], cwd=root, env=env, check=True)
+subprocess.run(['node', str(root/'checks/crm-portable.mjs'), str(root/'target/debug/crm-portable'), str(root/'target/wasm32-unknown-unknown/debug/crm_portable.wasm'), str(out/'parity.json')], cwd=root, check=True)

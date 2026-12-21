@@ -32,13 +32,13 @@ The organization object stores bindings and shared knowledge; private session ob
 | ID | Capability | Owner / existing implementation | State | Remaining gate |
 | --- | --- | --- | --- | --- |
 | F01 | Own the useful business result, not merely explain it. | `packs/executive`, `packs/business_development`; native operator | Partial | Real bounded goal with a useful artifact/effect and precise blocker reporting |
-| F02 | Read the user's actual procedures rather than invent a new workflow. | `core/harness/src/procedures.rs`, selected role packs | Partial | Project/skill discovery and proof of actual retrieval in ordinary work |
+| F02 | Read the user's actual procedures rather than invent a new workflow. | `core/harness/src/procedures.rs`, selected role packs | Partial | CRM context now retrieves a host-selected actual procedure and canonical memory revisions; general project/skill discovery and real-model compliance remain open |
 | F03 | Structured sources first; browser fallback for missing capability. | Scoped imported-source tools | Partial | Real source connectors and authorized browser hand |
 | F04 | General computation, file joins and scripts complement business tools. | Rust `integrations/workbench`, nanocode virtual filesystem/shell, explicit durable hand-tool registration | Partial | Native and authenticated Cloudflare hand provide bounded offline transforms and exact file readback; member-private desk attachment/status/disconnect uses the same Rust client; persistent scratch, Python, binary files, live acceptance and deployment remain open |
 | F05 | Inspect failures, repair arguments and continue useful work. | Native loop, typed errors, tool-aware guidance | Partial | Real connector repair cases without credential or permission escalation |
 | F06 | Return useful files/URLs through a deliverable interface. | Rust versioned artifact store, native model tools and desk preview/edit/download | Partial | UTF-8 files checked natively and in WASM; binary attachments, external URLs and live quality remain open |
 | F07 | Progress by meaningful phases; self-contained evidence-backed handoff. | Role packs and task outcome tools | Partial | Human acceptance of long workflows; no metric based solely on confident final prose |
-| F08 | Completion is proportional readback, not exit status or enqueue acknowledgment. | Action receipts and task states | Partial | Real provider readback and complete declared input coverage |
+| F08 | Completion is proportional readback, not exit status or enqueue acknowledgment. | Action receipts and task states | Partial | Bounded CRM relationship-note intended-field readback checked against fixtures; live acceptance and full source coverage remain open |
 | F09 | Concrete follow-up proposals instead of vague offers. | Task catalog, source-grounded learning proposals | Partial | Source-backed workflow cards and explicit recurring-work activation |
 
 ## Prompt and loop
@@ -168,11 +168,11 @@ Shared organizational policy must not silently disappear when the backend change
 | --- | --- | --- | --- | --- |
 | B01 | Critical business verbs must be discoverable, not hidden behind generic names. | Harness manifest directly exposes canonical tools | Partial | Connector discovery and account-qualified catalog |
 | B02 | Account/self identity is part of the effective tool contract. | Exact bound account in Rust | Partial | Current connected identities, OAuth and schema selection |
-| B03 | Translate business concepts into vendor arguments deterministically. | No business provider adapters | Open | Preserve actual filter semantics and supported values |
+| B03 | Translate business concepts into vendor arguments deterministically. | Rust Attio company/schema/list reader and relationship-notes PATCH/readback adapter | Partial | Broader field semantics, live acceptance and approved writer deployment |
 | B04 | Useful compact results retain IDs/provenance and a detail path. | Scoped bounded local results | Partial | Real provider shaping, full-result artifacts and loss reporting |
 | B05 | Tool result advice can guide repair but cannot grant authority. | Source/history trust instructions and scoped tools | Partial | Adversarial connector-result checks; never promote advice into policy |
 | B06 | Person, candidate contact, deliverability and ownership are different. | No enrichment provider | Open | Grounded identity/ambiguity and unknown/error/negative distinctions |
-| B07 | Pagination must retain coverage and stable source identities. | `SourceReader` coverage contracts | Partial | Provider-specific cursors, full pages and reconciliation |
+| B07 | Pagination must retain coverage and stable source identities. | `SourceReader` coverage contracts | Partial | Attio list offset paging now rejects incomplete budgets, duplicate pages and ambiguous company membership; live-source cursors and reconciliation remain open |
 | B08 | Artifact staging/download/office transforms require actual host capability. | Draft text export, SDK file primitives | Partial | Authorized upload/download, transformations and artifact inspection |
 | B09 | Local research CSV is not a CRM synchronization or identity graph. | No research CSV adapter | Intentional | Add only if needed; require explicit semantics and write receipts |
 | B10 | Browser pages belong to sessions; stale handles fail. | Nanocode browser/computer primitives | SDK | Install authorized browser hand, page ownership and takeover integration |
@@ -185,6 +185,23 @@ Shared organizational policy must not silently disappear when the backend change
 | B17 | Migration must inventory assets and distinguish omitted state. | No full reference migration importer | Open | Memory/workflow/preference import with provenance, dry-run and retention policy |
 | B18 | Explicit cheaper-model helpers can isolate bounded judgment or extraction. | Nanocode model/subagent primitives; no application advisor tool | Open | Caller-selected model, input/output budget, scope, structured result/error and receipts; no implicit approval or universal answer-quality guarantee |
 | B19 | Recovery remains usable when agent startup or a connector fails. | Local setup errors and hand controls, no connector recovery session | Partial | Exact failing account/config version, redacted diagnostics, reviewed repair and post-repair health; recovery cannot expand the original grant |
+
+## Bounded CRM workflow
+
+| ID | Capability | Implementation / status | Remaining gate |
+| --- | --- | --- | --- |
+| W01 | Read the actual procedure and memory before preparing work | Checked: private file import, host-selected procedure, canonical memory revisions and context digest | General runbook discovery and real-model compliance |
+| W02 | Ground a change in actual source evidence | Checked: exact imported source revision and excerpt; stale evidence blocks dispatch | Live source connector, full account coverage and semantic correctness |
+| W03 | Resolve one existing company/list entry without guessed creation | Checked: Rust Attio company/schema parser, bounded full list paging, duplicate and incomplete-read rejection | Live route/permissions and concurrent pagination acceptance |
+| W04 | Prepare an inspectable result, not a prose promise | Checked: private durable before/after proposal and CRM desk review | Broader fields and binary deliverables |
+| W05 | Exact human approval through the designated writer | Checked: authenticated host command, pinned scope/connection, current context checks; no model execution tool | Deploy only through an explicitly approved writer route; no new writer activated |
+| W06 | Read back the intended field and never replay uncertainty | Checked: persisted per-target claim before dispatch, readback-only recovery, restart and new-ID replay rejection | Real provider faults; remote UI edits are not atomic with this adapter |
+| W07 | Reuse one Rust behavior natively and in WASM | Checked: portable state/request parity, native loopback HTTP and guarded scripted inference | Hosted CRM transport/UI and all-provider live acceptance |
+
+The bounded workflow appends relationship notes only. It cannot change stages,
+priorities, tasks, people or membership, create records, merge, delete or send.
+Historical memory remains contextual evidence. CRM completion does not publish
+memory or grant recurring authority. See `docs/CRM.md` for setup and recovery.
 
 ## Non-features to preserve
 
@@ -220,6 +237,7 @@ hosted session creation or the full local review desk. No deployment is implied.
 ## Verification map
 
 | Contracts | Maintained checks |
+| Bounded CRM notes | `apps/local/src/crm/checks.rs`: source/context drift, schema/pagination/account checks, exact review, loopback HTTP, native inference, readback and no replay. `scripts/check-crm-parity`: native/WASM state and request contracts. |
 | --- | --- |
 | Hosted foreground conversation | `apps/cloudflare/bridge/src/chat.rs`, `checks/chat-policy.ts` (native/WASM command parity), `checks/chat.ts`: four-backend workerd HTTP, public partial output, current memory, pending-review drafts, exact scope, stop, timeout, persistent budgets and SIGKILL/no-replay; browser interaction against the same production adapter. |
 | Local foreground conversation | `desk/conversation/checks.rs`, `backend/checks.rs`: real HTTP with all four native backends, private durable input, progress, deduplication, resume, stop, timeout, revocation and pending-review drafts. `tests/contracts.rs`: restart uncertainty and binding/budget checks; portable native/WASM receipt parity and local browser interaction. |
@@ -260,17 +278,18 @@ private services. Coverage of that bundle does not establish implementation here
 | E11 recurring attention | C06–C12: local reminders, suppression, pauses and due task continuation | Model-backed live-source heartbeat, stable coverage checkpoints and recurring host admission |
 | E12 effective restored context | P11/P12/H06–H08: native compaction/recall fixtures | Long hosted compaction, selected attachments and complete-role conversation export |
 | E13 enrichment to a draft | F01/A09/B06 | No complete provider-backed workflow; prepared draft is not sent mail |
-| E14 source-to-CRM correction loop | F01/F02/F04/F08/M05/M07 | No complete source/CRM workflow, live readback or measured usefulness |
+| E14 source-to-CRM correction loop | F01/F02/F04/F08/M05/M07 and W01–W07 | Bounded imported-source to existing relationship notes now works through exact review and intended-field readback against fixtures. Live source collection, full reconciliation and measured usefulness remain open |
 | E15 negative cases/dormant helpers | N01/N02/N05/P13/B18 | Explicit helper interface is absent; no invented universal critic or automatic large-output summarizer |
 | E16 existing user procedure | F02/B17 | Import/discovery with provenance; do not replace the user's runbooks with another generic prompt |
 | E17 conditional modes/private services | T01–T11/B16 | Conditional task mechanics exist; opaque service behavior and ambient capture are not ported |
 | E18 comparative effectiveness | N06/N08/F01/F08 | No matched task comparison establishing equivalent effectiveness |
 
 **Usable-replacement gap:** offline memory, review, tasks and native-loop boundaries
-are substantially implemented. An end user still cannot conduct ordinary foreground
-work entirely in the desk, connect a business account, execute a reviewed message,
-or rely on a deployed proactive cloud service. Those are application integration
-gaps, not evidence that another SDK primitive or memory database is needed.
+are substantially implemented. Local foreground chat and hosted text-chat adapters exist.
+The local CRM workflow now prepares and applies one exact reviewed relationship-notes
+addition through a host-configured adapter. Source snapshots are not live accounts.
+Account onboarding, communication sending and a deployed proactive cloud service
+remain application integration gaps, not reasons for another memory database.
 
 **Preserve intentional differences:** organizational knowledge does not grant private
 history access; model proposals cannot approve themselves; uncertain dispatch is
@@ -282,7 +301,7 @@ on every answer. Historical traces demonstrate particular work, not causal weigh
 ## Implementation order
 
 1. Extend B15 beyond hosted text chat: production identity/provisioning, the reviewed session/rebinding and review UI, explicit backend selection, and bounded transcript pagination. Local and hosted start/progress/stop/continuation use native Rust execution; uncertain work never replays.
-2. Close F02/B01–B07 for one bounded source-to-record workflow: discover and actually read the user's runbook, resolve exact account/schema, retrieve all declared pages, compose the existing hand and save an inspectable artifact. Start with credential-free connector fixtures, then separately authorize live acceptance.
+2. Extend the W01–W07 notes workflow to live source collection and approved writer acceptance. Close the remaining F02/B01–B07 scope: discover and actually read the user's runbook, resolve exact account/schema, retrieve all declared pages, compose the existing hand and save an inspectable artifact. Start with credential-free connector fixtures, then separately authorize live acceptance.
 3. Complete A05/A08/A09: current conversation preview, exact human approval, one real provider adapter, uncertainty reconciliation and intended-field readback. Preserve the distinction between authorized ordinary record changes and communications requiring review.
 4. Close T11/C01/C10 on cloud: native event permits, durable paid budgets, wake receipts, production host authentication and interrupted-work recovery. Keep H02–H05 private-history boundaries and all backend hooks required; no silent downgrade.
 5. Extend H07/M11: bounded role-aware conversation export and periodic review. Keep private evidence separate from explicitly reviewed organizational publication.

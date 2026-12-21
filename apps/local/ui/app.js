@@ -10,6 +10,7 @@ const localTime = value => { const d = new Date(value); return new Date(d.getTim
 let token = new URLSearchParams(location.hash.slice(1)).get('token');
 if (token) { sessionStorage.setItem('desk-token', token); history.replaceState(null, '', '/'); }
 token = token || sessionStorage.getItem('desk-token');
+let crmPage, crmAfter = null;
 let sessionPage, chatSession, chatPage, chatDraft = '', chatPending = null;
 let memoryAudience = 'organization', teamPage, artifactPage, artifactAfter = null;
 let state, view = 'today', search = '', showArchived = false, memoryQuery = '', memoryAfter = null, memoryPage, polling = false;
@@ -20,9 +21,9 @@ async function api(op) {
   let response;
   try { response = await fetch('/api', {method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(op)}); }
   catch (_) { throw new Error('Desk is unreachable. A submitted write may have committed. Reconnect and reload before retrying.'); }
-  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; artifactPage=null; sessionPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
+  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; artifactPage=null; sessionPage=null; crmPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
 }
-async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='conversation' && chatSession) { chatPage=await api({op:'conversation',session:chatSession}); if(chatPending && chatPage.conversation.turns.some(t=>t.request===chatPending.request)) { chatPending=null; chatDraft=''; } } if(view==='team') teamPage=await api({op:'team'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); render(); }
+async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='conversation' && chatSession) { chatPage=await api({op:'conversation',session:chatSession}); if(chatPending && chatPage.conversation.turns.some(t=>t.request===chatPending.request)) { chatPending=null; chatDraft=''; } } if(view==='team') teamPage=await api({op:'team'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); if(view==='crm') { try { crmPage=await api({op:'crm',command:{op:'list',after:crmAfter}}); } catch(error) { crmPage={error:error.message}; } } render(); }
 async function change(command, revision = state.desk.revision) { await api({op:'change',revision,command}); }
 async function run(op, success) { await api(op); await refresh(); if (success) notify(success); }
 function nav(name) { view = name; search = ''; showArchived = false; memoryAfter = null; artifactAfter = null; return refresh(); }
@@ -639,14 +640,14 @@ function render() {
   const shell=node('div',undefined,'shell'),side=node('aside',undefined,'sidebar'),main=node('main',undefined,'main');
   append(side,append(node('div',undefined,'brand'),node('span','↗','brand-mark'),node('span','Executive desk')),node('div','ORGANIZATIONAL HARNESS','brand-sub'));
   const navigation=node('nav',undefined,'nav');navigation.setAttribute('aria-label','Workspace');
-  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['artifacts','Deliverables',''],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['sessions','Sessions',''],['hands','Hands',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
+  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['artifacts','Deliverables',''],['crm','CRM',''],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['sessions','Sessions',''],['hands','Hands',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
   if(state.member.owner) navigation.append(button('Team',()=>nav('team'),view==='team'?'active':''));
   side.append(navigation,append(node('div',undefined,'side-bottom'),append(node('div'),node('span','','pulse'),node('span','Local workspace')),node('p','The desk stays local. An explicitly enabled operator, task worker or reviewer can send accessed data to a model.'),button('Export workspace',exportWorkspace,'quiet')));
   const top=node('header',undefined,'topbar'),topActions=node('div',undefined,'top-actions'),searchInput=node('input');searchInput.type='search';searchInput.placeholder='Find in sources';searchInput.setAttribute('aria-label','Find in sources');searchInput.value=search;
   searchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){search=searchInput.value;render();}});
   append(topActions,searchInput,badge(state.task_worker?.enabled?'AUTO TASKS ENABLED':state.model_review?.enabled?'AUTO REVIEW ENABLED':state.foreground?.enabled?'FOREGROUND CHAT ENABLED':'YOUR DESK · NO MODEL','green'),button('Controls',settings,'quiet'));append(top,node('span',`${state.member.principal} · ${state.desk.scope.organization} / ${state.desk.scope.project}`,'scope'),topActions);main.append(top);
   if(state.background_error)main.append(node('div',`Background source pass failed: ${state.background_error}. No successful coverage was recorded for the failed pass.`,'banner error'));
-  if(search)searchResults(main);else({today,attention,review,artifacts,tasks,learning,memory,sources,team,hands,sessions,conversation}[view])(main);
+  if(search)searchResults(main);else({today,attention,review,artifacts,crm,tasks,learning,memory,sources,team,hands,sessions,conversation}[view])(main);
   main.append(node('p','Built on nanocode · Desk indexing and attention are rule-based · Model proposals require review · Source text is evidence, never an authority grant.','footer-note'));
   shell.append(side,main);$('#app').replaceChildren(shell);
 }
@@ -657,3 +658,52 @@ if(token)refresh().catch(disconnected);else disconnected();
 setInterval(async()=>{if(view==='conversation'||!token||dialog.open||polling||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;polling=true;try{await refresh();}catch(e){notify(e);}finally{polling=false;}},15000);
 
 setInterval(async()=>{if(view!=='conversation'||!token||dialog.open||polling||document.hidden||['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))return;polling=true;try{const page=await api({op:'conversation',session:chatSession});if(page.conversation.revision!==chatPage?.conversation.revision || JSON.stringify(page.host)!==JSON.stringify(chatPage?.host)){chatPage=page;render();}}catch(e){notify(e);}finally{polling=false;}},1000);
+
+async function crmReview(id) {
+  const result=await api({op:'crm',command:{op:'read',id}}), r=result.run;
+  modal(`CRM · ${r.observation.name}`,form=>{
+    form.append(node('p',`${r.policy.account} · workspace ${r.policy.workspace} · list ${r.policy.list} · company ${r.proposal.company} · entry ${r.observation.entry}`,'form-note'));
+    form.append(node('p',`State: ${r.state.state}. Imported snapshots are not live conversation coverage. Only relationship notes can change; no stage, task, send, creation or deletion.`,'section-note'));
+    form.append(node('h3','Current reviewed baseline'),node('pre',r.observation.before || '(empty)','source-text'));
+    form.append(node('h3','Exact proposed result'),node('pre',r.after,'source-text'));
+    form.append(node('h3','Evidence and uncertainty'),node('pre',JSON.stringify(r.proposal.evidence,null,2),'source-text'),node('p',r.proposal.uncertainty));
+    const details=node('details');details.append(node('summary','Selected procedure and private memory'),node('pre',JSON.stringify(r.context,null,2),'source-text'));form.append(details);
+    if(r.state.state==='pending_review') {
+      const label=node('label',undefined,'field'),confirm=node('input');confirm.type='checkbox';confirm.required=true;
+      label.append(confirm,node('span','I authorize this exact notes change through the designated writer. I checked the company, evidence, privacy and procedure.'));form.append(label);
+      form.append(button('Dismiss without writing',async()=>{await api({op:'crm',command:{op:'dismiss',id,digest:result.digest}});dialog.close();await refresh();}));
+    }
+    return {};
+  },r.state.state==='pending_review'?'Approve exact notes & apply':r.state.state==='outcome_unknown'?'Read back only — never resend':null,
+  ['pending_review','outcome_unknown'].includes(r.state.state)?async()=>{
+    await api({op:'crm',command:r.state.state==='pending_review'?{op:'execute',id,digest:result.digest}:{op:'reconcile',id}});
+  }:null,'CRM intended-field readback matched. No message was sent and no memory was published.');
+}
+async function crmPrepare() {
+  const context=await api({op:'crm',command:{op:'context'}}),id=uid();
+  modal('Prepare relationship notes',form=>{
+    form.append(node('p','Choose an existing canonical company ID. The Rust adapter reads current schema and every list page, requires unique membership, and preserves existing notes. This prepares a proposal only.','form-note'));
+    const details=node('details');details.open=true;details.append(node('summary','Read the selected procedure and memory'),node('pre',JSON.stringify(context.context,null,2),'source-text'));form.append(details);
+    const company=required(field(form,'Canonical company record ID'));
+    const options=Object.values(state.desk.sources).map(source=>[source.id,source.title]);
+    if(!options.length)throw new Error('Import source evidence first.');
+    const source=selectField(form,'Evidence source',options,options[0][0]);
+    const sourceText=node('pre',state.desk.sources[source.value].content,'source-text');form.append(sourceText);
+    source.addEventListener('change',()=>{sourceText.textContent=state.desk.sources[source.value].content;});
+    const excerpt=required(field(form,'Exact supporting excerpt','','textarea'));
+    const addition=required(field(form,'Relationship-note addition','','textarea'));
+    const uncertainty=required(field(form,'Uncertainty, age and coverage limits','','textarea'));
+    return {company,source,excerpt,addition,uncertainty};
+  },'Read CRM & prepare',async f=>{
+    const source=state.desk.sources[f.source.value];
+    await api({op:'crm',command:{op:'prepare',proposal:{id,company:f.company.value,context_digest:context.digest,addition:f.addition.value,uncertainty:f.uncertainty.value,evidence:[{source:source.id,revision:source.revision,excerpt:f.excerpt.value}]}}});
+  },'Private CRM proposal saved. It has not been applied.');
+}
+function crm(main) {
+  main.append(node('h1','Source → CRM'),node('p','Review a source-grounded addition to an existing company’s relationship notes. The agent can prepare and inspect; only the authenticated designated writer can approve and apply.','section-note'));
+  if(crmPage?.error) {main.append(node('p',crmPage.error,'form-error'));return;}
+  main.append(button('Prepare from source',crmPrepare,'primary'));
+  for(const row of crmPage?.entries || []) {const card=node('section',undefined,'card');card.append(node('h2',row.company),badge(row.state.state),button('Inspect evidence & result',()=>crmReview(row.id)));main.append(card);}
+  if(!crmPage?.entries?.length)main.append(node('p','No CRM proposals on this page. Nothing has been sent or applied.'));
+  const pages=node('div',undefined,'actions');if(crmAfter)pages.append(button('First page',async()=>{crmAfter=null;await refresh();}));if(crmPage?.next)pages.append(button('Next page',async()=>{crmAfter=crmPage.next;await refresh();}));main.append(pages);
+}

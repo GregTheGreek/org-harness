@@ -1,0 +1,95 @@
+use org_harness_runtime::{
+    Error,
+    crm::{self, attio},
+};
+use serde_json::{Value, json};
+fn evaluate(input: Value) -> Result<Value, Error> {
+    match input["op"].as_str() {
+        Some("digest") => Ok(json!(crm::digest(&input["value"])?)),
+        Some("review") => Ok(json!(
+            serde_json::from_value::<crm::Run>(input["run"].clone())?.review_digest()?
+        )),
+        Some("prepare") => Ok(json!(crm::Run::prepare(
+            serde_json::from_value(input["scope"].clone())?,
+            serde_json::from_value(input["policy"].clone())?,
+            serde_json::from_value(input["proposal"].clone())?,
+            input["context"].clone(),
+            serde_json::from_value(input["observation"].clone())?,
+            input["now"].as_i64().ok_or(Error::InvalidRecord)?
+        )?)),
+        Some("claim") => {
+            let mut run: crm::Run = serde_json::from_value(input["run"].clone())?;
+            run.claim(
+                &serde_json::from_value(input["actor"].clone())?,
+                input["digest"].as_str().ok_or(Error::InvalidRecord)?,
+                input["now"].as_i64().ok_or(Error::InvalidRecord)?,
+            )?;
+            Ok(json!({"run":run,"request":attio::write_request(&run)}))
+        }
+        Some("verify") => {
+            let mut run: crm::Run = serde_json::from_value(input["run"].clone())?;
+            run.verify(
+                &serde_json::from_value(input["observation"].clone())?,
+                input["now"].as_i64().ok_or(Error::InvalidRecord)?,
+            )?;
+            Ok(json!(run))
+        }
+        Some("schema") => {
+            attio::schema(
+                &serde_json::from_value(input["policy"].clone())?,
+                &input["response"],
+            )?;
+            Ok(json!(true))
+        }
+        Some("entry") => Ok(json!(attio::entry(
+            &serde_json::from_value(input["policy"].clone())?,
+            &serde_json::from_value(input["company"].clone())?,
+            &serde_json::from_value(input["object"].clone())?,
+            "Example",
+            &input["data"],
+            1
+        )?)),
+        _ => Err(Error::InvalidInput("unknown portable check".into())),
+    }
+}
+fn answer(bytes: &[u8]) -> Vec<u8> {
+    let result = serde_json::from_slice(bytes)
+        .map_err(Error::from)
+        .and_then(evaluate);
+    serde_json::to_vec(&match result {
+        Ok(value) => json!({"value":value}),
+        Err(error) => json!({"error":error.to_string()}),
+    })
+    .unwrap()
+}
+#[cfg(not(target_family = "wasm"))]
+fn main() {
+    use std::io::{Read, Write};
+    let mut input = Vec::new();
+    std::io::stdin().read_to_end(&mut input).unwrap();
+    std::io::stdout().write_all(&answer(&input)).unwrap();
+}
+#[cfg(target_family = "wasm")]
+thread_local! {static INPUT:std::cell::RefCell<Vec<u8>>=const{std::cell::RefCell::new(Vec::new())};static OUTPUT:std::cell::RefCell<Vec<u8>>=const{std::cell::RefCell::new(Vec::new())};}
+#[cfg(target_family = "wasm")]
+#[unsafe(no_mangle)]
+pub extern "C" fn input(length: usize) -> *mut u8 {
+    INPUT.with_borrow_mut(|v| {
+        v.resize(length, 0);
+        v.as_mut_ptr()
+    })
+}
+#[cfg(target_family = "wasm")]
+#[unsafe(no_mangle)]
+pub extern "C" fn execute() -> *const u8 {
+    let output = INPUT.with_borrow(|v| answer(v));
+    OUTPUT.with_borrow_mut(|v| {
+        *v = output;
+        v.as_ptr()
+    })
+}
+#[cfg(target_family = "wasm")]
+#[unsafe(no_mangle)]
+pub extern "C" fn length() -> usize {
+    OUTPUT.with_borrow(Vec::len)
+}

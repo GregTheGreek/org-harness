@@ -519,6 +519,18 @@ pub(crate) fn execute_open(
         } else {
             None
         };
+        if let Some(config) = crate::crm::Config::from_env()?
+            && let Some(service) = config
+                .service(
+                    sql.clone(),
+                    policy.scope.clone(),
+                    scope.clone(),
+                    policy.workspace_bytes,
+                )
+                .await?
+        {
+            tools.extend(service.tools(binding.clone())?);
+        }
         let history_gates = gates::home_gates(&root.join("operator-runtime")).await?;
         tools.push(brain.history_tool(
             history_gates.clone(),
