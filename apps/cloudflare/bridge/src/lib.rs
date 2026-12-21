@@ -1,3 +1,4 @@
+pub mod chat;
 pub mod hand;
 pub mod history;
 mod service;

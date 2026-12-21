@@ -2,7 +2,7 @@
 
 `apps/cloudflare` hosts the existing Rust organizational brain in a SQLite-backed
 Durable Object. `Session.connect` binds that behavior to nanocode's Rust
-inference loop through nanocode-ts. This package is not a deployed replacement for the local desk.
+inference loop through nanocode-ts. It also supplies an authenticated hosted conversation desk. Production identity, session provisioning and deployment remain host responsibilities.
 
 ## Ownership
 
@@ -183,6 +183,121 @@ explicit human commands own approvals. Unknown external outcomes require reconci
 not automatic execution. Shared memory grants neither tool permission nor permission
 to accept a task. A reviewable task is not runnable until its human-controlled lifecycle
 allows it.
+
+## Hosted conversation desk
+
+`Chat.create` belongs to one **private session Durable Object**, alongside its native
+nanocode gate store. `Desk.create` serves the text-only browser UI and authenticated
+read/send/stop HTTP transport. Neither adapter belongs in the shared organization object.
+The Rust `bridge/src/chat.rs` contract reuses `ConversationLog`, `SessionRegistry`
+and nanocode's native gate store. TS drives the native durable inbox; it does not
+implement a model/tool loop or memory policy.
+
+### Host integration
+
+1. Provision and register an immutable, user-reviewed foreground `SessionBinding`
+   through the trusted organization service. Use a native UUIDv7 session ID for Codex.
+   Route that session to its own private object. Do not take scope, account, model,
+   operating policy or binding from a browser command. Task-attached sessions are refused.
+2. Create and retain **one** `Chat.create` promise for the private object's lifetime.
+   Supply the pinned application and nanocode WASM modules, the object's SQLite storage,
+   authenticated organization stub, registered binding and host-selected provider/model.
+   `configuration` is nanocode's `AgentConfiguration`, with explicit positive
+   `max_tokens`; credentials belong only in the host's `dispatch` implementation.
+3. Supply positive `policy` limits: `max_turns` per session, `requests_per_turn`,
+   `request_bytes` per provider request and `timeout_ms` per admitted turn. The timeout
+   must fit the host's signed 32-bit timer range. Also supply normal engine/SQL limits.
+   They are caller policy, not library defaults. Persisted turns and dispatch counts
+   prevent an object restart or repeated request ID from resetting admission budgets.
+4. Mount `Desk.create` on a host-selected `/desk/<resource>/` route. Pass the three
+   files in `apps/cloudflare/ui` as text assets: `{ html, script, style }`. Bundle them
+   with the application's normal static-asset loader; the UI has no CDN dependency.
+   The host authenticator verifies a bearer and the target resolver selects an exact
+   organization-qualified private session resource. A URL ID alone is not authority.
+
+Private-object composition, with host-owned values:
+
+```ts
+const chat = await Chat.create({
+  module: organizationModule, agentModule, storage: ctx.storage,
+  organization, binding, configuration, policy, limits, sqlValueBytes,
+  dispatch: authenticatedProviderDispatch,
+  waitUntil: work => ctx.waitUntil(work),
+})
+
+// Private RPC only; identity comes from the verified HTTP host, never the body.
+return chat.control(identity, command)
+```
+
+The HTTP composition mirrors the existing hand-control adapter:
+
+```ts
+const desk = Desk.create({
+  assets: { html, script, style },
+  authenticate: authenticateHostBearer,
+  requestBytes: env => env.deskRequestBytes,
+  target: async (principal, request, env) => {
+    const resource = await authorizedPrivateSession(principal, request, env)
+    if (!resource) return null
+    return { control: command => resource.stub.converse(resource.identity, command) }
+  },
+})
+```
+
+The authenticator, resolver, provider dispatch and `converse` RPC are host functions,
+not built-in identity services. The RPC delegates to the retained `chat.control` above.
+Keep configuration, raw organization commands and SQL private. The fixture worker's
+unauthenticated setup routes and synthetic bearers are **not** deployment entrypoints.
+
+A host can pass the existing `connection.history` and `connection.hand` transports;
+hand-backed Code Mode also requires nanocode `cells`. Setup checks the manifest and
+optional attachment without calling a provider. No disconnected/unsupported hand is
+silently replaced with unrestricted local tools. The text-only foreground checks do
+not establish combined hand/chat browser acceptance; the independent hand checks remain.
+
+### Browser behavior and boundaries
+
+Open the trailing-slash desk route, enter the host-issued access credential, and
+connect. The page displays scope, provider/model and budgets. It polls public assistant
+text and meaningful execution phases, not reasoning or raw tool inputs/results. All
+content renders as text, never model-authored HTML. Credentials remain in tab memory;
+there is no browser-storage token or prompt persistence. Reloading requires reconnecting.
+Locking the desk clears the visible conversation but does not cancel an active turn.
+
+The desk requires HTTPS outside loopback development. Its API accepts same-origin
+JSON bearer POSTs with bounded bodies and no cookies.
+It rejects foreign origins, query parameters and browser-supplied authority fields;
+responses are no-store with a restrictive content-security policy. Authentication runs
+on every HTTP request. Rust checks exact binding and current organization membership
+before reads, admission, hooks, tools and provider dispatch/release. Revoking a host
+credential blocks new HTTP access; independently revoke execution authority in the
+organization when an admitted turn must stop. Neither can retract already-disclosed text.
+
+Admission is persisted before native submission. A retry of the same request ID and
+prompt returns its receipt, not another provider call. Changed payloads, stale predecessors
+and overlapping turns fail. Stop marks the Rust permit before native cancellation.
+The next message after cancellation, failure or restart needs explicit acknowledgment
+of the interrupted turn. Cancellation cannot undo dispatched work. Missing native state
+is an error, never a silent fresh session. Existing unmanaged native logs require an
+explicit migration rather than automatic adoption.
+
+Object/process loss leaves the input and available partial output as **uncertain**.
+A new object instance marks the orphaned turn interrupted; it does not resume it or
+schedule an alarm to replay it. Only a separately admitted, acknowledged new message
+opens the native session again, cancels old inbox entries and continues its history.
+`waitUntil` is host scheduling, not an exactly-once completion guarantee. The deadline
+uses cooperative native cancellation, not a CPU-preemption guarantee.
+
+Memory injection and tool decisions still run through the same Rust `HarnessPolicy`.
+A draft remains pending review; this UI neither sends business messages nor approves
+or publishes memory. Foreground transcripts are not automatically learning sources.
+The organization object receives authorized tool intents, never the chat receipt store.
+
+The hosted UI currently opens an already-provisioned private session. It does not yet
+provide the local desk's reviewed role/session picker, a model picker, full review pages,
+attachments or transcript pagination. The complete private projection is byte-bounded;
+overflow is explicit rather than silently truncating it. This is an embeddable hosted
+chat path, not a deployed multi-user login product or a full local-desk port.
 
 ## Private history
 
@@ -439,6 +554,14 @@ external business connector or cloud deployment is supplied here.
 
 ## Verification boundary
 
+`check:chat-policy` exercises portable Rust admission, exact identity, backend selection,
+dispatch budgets, stop, public-event filtering and missing-state refusal. Its trace can
+be compared with the native Rust command entrypoint. `check:chat` runs the actual hosted
+HTTP desk and native WASM loop for all four backends, including partial output before
+completion, cancellation, explicit continuation, pending-review drafts, timeout, durable
+budgets, member revocation and a SIGKILL/restart without replay. Organization SQL is
+inspected for leaked chat text. The fixtures use no outbound network service.
+
 `check:hand-policy` exercises Rust lease, binding, catalog, frame, authenticated identity
 and reviewed control decisions.
 `check:hand` connects the real native CLI to local workerd, computes and reads back
@@ -466,7 +589,7 @@ and confirm no native gate-log table exists there.
 
 This proves the connected deterministic paths, not live-model effectiveness or full
 end-to-end effectiveness. Mid-flight crash recovery for every hook boundary, compaction behavior,
-multiplayer UI acceptance, paid-execution limits, authenticated public controls and
+production identity/UI acceptance, aggregate paid-execution limits and
 cloud autonomous task intake still require acceptance. Production task execution
 also needs the native task-event permit at hook and provider-egress boundaries.
 Reconstructing a new permit after an interrupted dispatch must not authorize replay.

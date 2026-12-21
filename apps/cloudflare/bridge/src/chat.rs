@@ -1,0 +1,452 @@
+use crate::Limits;
+use nanocode::gates::log::{GateStore, Session, SqlGates};
+use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
+use org_harness::{
+    Error, RequestId, Scope, SessionBinding, SessionId, SessionRegistry, SessionStart,
+    conversation::{ConversationLog, Stage, StopReason, TurnState},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{num::NonZeroU32, sync::Arc};
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    Claude,
+    Codex,
+    Antigravity,
+    Pi,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub provider: Provider,
+    pub model: String,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Identity {
+    pub scope: Scope,
+    pub session: SessionId,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub max_turns: NonZeroU32,
+    pub requests_per_turn: NonZeroU32,
+    pub timeout_ms: NonZeroU32,
+    pub request_bytes: NonZeroU32,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Input {
+    Read {},
+    Send {
+        request: RequestId,
+        prompt: String,
+        after: Option<RequestId>,
+        acknowledge: Option<RequestId>,
+    },
+    Stop {
+        request: RequestId,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Bind {
+        binding: Box<SessionBinding>,
+        selection: Selection,
+    },
+    Authorization {
+        identity: Identity,
+    },
+    Control {
+        identity: Identity,
+        process: String,
+        policy: Policy,
+        active: Option<RequestId>,
+        command: Input,
+    },
+    Check {
+        process: String,
+        request: RequestId,
+    },
+    Dispatch {
+        process: String,
+        request: RequestId,
+        bytes: u64,
+    },
+    Events {
+        process: String,
+        request: RequestId,
+        events: Vec<Value>,
+    },
+    Finish {
+        process: String,
+        request: RequestId,
+        report: Option<Value>,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct State {
+    binding: SessionBinding,
+    selection: Selection,
+    execution: Option<Execution>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Execution {
+    request: RequestId,
+    process: String,
+    deadline_ms: u64,
+    requests: u32,
+    requests_limit: u32,
+    request_bytes: u32,
+    stopping: bool,
+    native_started: bool,
+}
+
+pub async fn execute(
+    sql: Arc<dyn Sql + Send + Sync>,
+    limits: Limits,
+    command: Command,
+) -> Result<Value, Error> {
+    sql.run(SqlAccess::Schema, "chat.schema", &[SqlStatement {
+        sql: "CREATE TABLE IF NOT EXISTS org_chat_host (id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL)", params: vec![],
+    }]).await?;
+    let registry = SessionRegistry::open(sql.clone()).await?;
+    if let Command::Bind { binding, selection } = command {
+        binding.authorize(binding.context().scope())?;
+        if selection.model.trim().is_empty() {
+            return Err(Error::InvalidInput("model is required".into()));
+        }
+        if selection.provider == Provider::Codex {
+            let uuid =
+                nanocode_platform::Uuid::parse_str(binding.session().as_str()).map_err(|_| {
+                    Error::InvalidInput("Codex requires a native UUIDv7 session".into())
+                })?;
+            if uuid.get_version_num() != 7 {
+                return Err(Error::InvalidInput(
+                    "Codex requires a native UUIDv7 session".into(),
+                ));
+            }
+        }
+        if let Some(old) = load(&*sql).await? {
+            if old.binding != *binding || old.selection != selection {
+                return Err(Error::BindingConflict);
+            }
+        } else {
+            if tip(sql.clone(), &binding).await? {
+                return Err(Error::InvalidInput(
+                    "existing native state requires an explicit migration, not chat adoption"
+                        .into(),
+                ));
+            }
+            registry.prepare(&binding).await?;
+            save(
+                &*sql,
+                limits,
+                &State {
+                    binding: *binding,
+                    selection,
+                    execution: None,
+                },
+            )
+            .await?;
+        }
+        return Ok(json!({"bound":true}));
+    }
+    let mut state = load(&*sql).await?.ok_or(Error::NotFound)?;
+    let log = ConversationLog::open(sql.clone(), state.binding.clone(), limits.state_bytes).await?;
+    match command {
+        Command::Bind { .. } => unreachable!(),
+        Command::Authorization { identity } => {
+            identity_check(&state, &identity)?;
+            Ok(
+                json!({"op":"session","scope":identity.scope,"session":identity.session,"command":{"op":"conversation_authorize","binding":state.binding}}),
+            )
+        }
+        Command::Control {
+            identity,
+            process,
+            policy,
+            active,
+            command,
+        } => {
+            identity_check(&state, &identity)?;
+            if policy.timeout_ms.get() > i32::MAX as u32 {
+                return Err(Error::InvalidInput(
+                    "deadline exceeds host timer range".into(),
+                ));
+            }
+            if process.is_empty() {
+                return Err(Error::InvalidInput("process is required".into()));
+            }
+            let mut conversation = log.recover(&process).await?;
+            if let Some(turn) = conversation.turns.last()
+                && matches!(turn.state, TurnState::Running { .. })
+                && active.as_ref() != Some(&turn.request)
+            {
+                log.finish(&turn.request, Err(StopReason::Failed)).await?;
+                conversation = log.load().await?;
+            }
+            if state.execution.is_some()
+                && !conversation
+                    .turns
+                    .last()
+                    .is_some_and(|t| matches!(t.state, TurnState::Running { .. }))
+            {
+                state.execution = None;
+                save(&*sql, limits, &state).await?;
+            }
+            let mut dispatch = None;
+            let mut stop = None;
+            match command {
+                Input::Read {} => (),
+                Input::Stop { request } => {
+                    let active = state.execution.as_mut().ok_or(Error::RevisionConflict)?;
+                    if active.request != request
+                        || active.process != process
+                        || !conversation.turns.last().is_some_and(|t| {
+                            t.request == request && matches!(t.state, TurnState::Running { .. })
+                        })
+                    {
+                        return Err(Error::RevisionConflict);
+                    }
+                    active.stopping = true;
+                    save(&*sql, limits, &state).await?;
+                    stop = Some(request);
+                }
+                Input::Send {
+                    request,
+                    prompt,
+                    after,
+                    acknowledge,
+                } => {
+                    if let Some(old) = conversation.turns.iter().find(|t| t.request == request) {
+                        if old.prompt != prompt {
+                            return Err(Error::RequestConflict);
+                        }
+                    } else {
+                        if conversation.turns.len() >= policy.max_turns.get() as usize {
+                            return Err(Error::InvalidInput(
+                                "session turn budget exhausted; host review required".into(),
+                            ));
+                        }
+                        let start = registry
+                            .start_state(&identity.scope, &identity.session)
+                            .await?;
+                        let has_tip = tip(sql.clone(), &state.binding).await?;
+                        if !matches!(
+                            (start, has_tip),
+                            (Some(SessionStart::Prepared), false)
+                                | (Some(SessionStart::Claimed), true)
+                        ) {
+                            return Err(Error::InvalidInput("native session state is missing or unexpected; create a reviewed replacement".into()));
+                        }
+                        let now = nanocode_platform::unix_millis();
+                        let deadline = now
+                            .checked_add(u64::from(policy.timeout_ms.get()))
+                            .ok_or(Error::InvalidRecord)?;
+                        log.admit(
+                            request.clone(),
+                            prompt.clone(),
+                            after.as_ref(),
+                            acknowledge.as_ref(),
+                            &process,
+                            i64::try_from(now).map_err(|_| Error::InvalidRecord)?,
+                        )
+                        .await?;
+                        if start == Some(SessionStart::Prepared) {
+                            registry.claim_start(&state.binding).await?;
+                        }
+                        state.execution = Some(Execution {
+                            request: request.clone(),
+                            process,
+                            deadline_ms: deadline,
+                            requests: 0,
+                            requests_limit: policy.requests_per_turn.get(),
+                            request_bytes: policy.request_bytes.get(),
+                            stopping: false,
+                            native_started: false,
+                        });
+                        save(&*sql, limits, &state).await?;
+                        dispatch =
+                            Some(json!({"request":request,"prompt":prompt,"deadline_ms":deadline}));
+                    }
+                }
+            }
+            Ok(
+                json!({"conversation":log.load().await?,"host":{"selection":state.selection,"max_turns":policy.max_turns,"requests_per_turn":policy.requests_per_turn,"timeout_ms":policy.timeout_ms,"stopping":state.execution.as_ref().is_some_and(|e| e.stopping)},"dispatch":dispatch,"stop":stop}),
+            )
+        }
+        Command::Check { process, request } => {
+            active(&state, &log, &process, &request, true).await?;
+            Ok(json!({"authorized":true}))
+        }
+        Command::Dispatch {
+            process,
+            request,
+            bytes,
+        } => {
+            active(&state, &log, &process, &request, true).await?;
+            let run = state.execution.as_mut().ok_or(Error::InvalidRecord)?;
+            if run.requests >= run.requests_limit || bytes > u64::from(run.request_bytes) {
+                return Err(Error::InvalidInput(
+                    "provider request exceeds admitted host budget".into(),
+                ));
+            }
+            run.requests += 1;
+            save(&*sql, limits, &state).await?;
+            Ok(json!({"authorized":true}))
+        }
+        Command::Events {
+            process,
+            request,
+            events,
+        } => {
+            active(&state, &log, &process, &request, true).await?;
+            let run = state.execution.as_mut().ok_or(Error::InvalidRecord)?;
+            for row in events {
+                if row["event"]["source"] != "agent" {
+                    continue;
+                }
+                let event = &row["event"]["event"];
+                if event["request_id"].as_str() != Some(state.binding.session().as_str()) {
+                    continue;
+                }
+                if event["type"] == "input.accepted"
+                    && event["payload"]["request_id"].as_str() == Some(request.as_str())
+                    && row["request_id"].as_str() == Some(request.as_str())
+                {
+                    run.native_started = true;
+                }
+                if !run.native_started
+                    || (!row["request_id"].is_null()
+                        && row["request_id"].as_str() != Some(request.as_str()))
+                {
+                    continue;
+                }
+                let (stage, text) = match event["type"].as_str() {
+                    Some("assistant.delta") => (
+                        Stage::Thinking,
+                        event["payload"]["text"]
+                            .as_str()
+                            .ok_or(Error::InvalidRecord)?,
+                    ),
+                    Some("tool.call") => (Stage::Tool, ""),
+                    Some("model.compaction.started") => (Stage::Compacting, ""),
+                    Some("model.call.started") => (Stage::Thinking, ""),
+                    _ => continue,
+                };
+                log.progress(&request, stage, text).await?;
+            }
+            save(&*sql, limits, &state).await?;
+            Ok(json!({"recorded":true}))
+        }
+        Command::Finish {
+            process,
+            request,
+            report,
+        } => {
+            let run = active(&state, &log, &process, &request, false).await?;
+            let answer = if run.stopping {
+                Err(StopReason::Cancelled)
+            } else if nanocode_platform::unix_millis() >= run.deadline_ms {
+                Err(StopReason::Failed)
+            } else if let Some(report) = report.filter(|r| {
+                r["request_id"].as_str() == Some(request.as_str()) && r["status"] == "completed"
+            }) {
+                Ok(report["ok"]["message"]
+                    .as_str()
+                    .ok_or(Error::InvalidRecord)?
+                    .to_owned())
+            } else {
+                Err(StopReason::Failed)
+            };
+            log.finish(&request, answer).await?;
+            state.execution = None;
+            save(&*sql, limits, &state).await?;
+            Ok(json!({"finished":true}))
+        }
+    }
+}
+
+fn identity_check(state: &State, identity: &Identity) -> Result<(), Error> {
+    state.binding.authorize(&identity.scope)?;
+    if state.binding.session() != &identity.session {
+        return Err(Error::AccessDenied);
+    }
+    Ok(())
+}
+async fn active<'a>(
+    state: &'a State,
+    log: &ConversationLog,
+    process: &str,
+    request: &RequestId,
+    permit: bool,
+) -> Result<&'a Execution, Error> {
+    let run = state.execution.as_ref().ok_or(Error::AccessDenied)?;
+    if run.process != process
+        || &run.request != request
+        || (permit && (run.stopping || nanocode_platform::unix_millis() >= run.deadline_ms))
+        || !log
+            .load()
+            .await?
+            .turns
+            .last()
+            .is_some_and(|t| &t.request == request && matches!(t.state, TurnState::Running { .. }))
+    {
+        return Err(Error::AccessDenied);
+    }
+    Ok(run)
+}
+async fn tip(sql: Arc<dyn Sql + Send + Sync>, binding: &SessionBinding) -> Result<bool, Error> {
+    Ok(SqlGates::sole(sql)
+        .await?
+        .tip(&Session::new(binding.session().as_str()))
+        .await?
+        .is_some())
+}
+async fn load(sql: &dyn Sql) -> Result<Option<State>, Error> {
+    let rows = sql
+        .run(
+            SqlAccess::Read,
+            "chat.load",
+            &[SqlStatement {
+                sql: "SELECT state FROM org_chat_host WHERE id = 1",
+                params: vec![],
+            }],
+        )
+        .await?;
+    rows.first()
+        .ok_or(Error::InvalidRecord)?
+        .first()
+        .map(|row| {
+            serde_json::from_str(
+                row.first()
+                    .and_then(Option::as_deref)
+                    .ok_or(Error::InvalidRecord)?,
+            )
+            .map_err(Error::from)
+        })
+        .transpose()
+}
+async fn save(sql: &dyn Sql, limits: Limits, state: &State) -> Result<(), Error> {
+    let value = serde_json::to_string(state)?;
+    if value.len() > limits.state_bytes.get() {
+        return Err(Error::BudgetExceeded {
+            required: value.len(),
+            allowed: limits.state_bytes.get(),
+        });
+    }
+    sql.transaction("chat.save", &[SqlStatement { sql: "INSERT INTO org_chat_host (id,state) VALUES (1,$1) ON CONFLICT(id) DO UPDATE SET state=excluded.state", params: vec![&value] }]).await?;
+    Ok(())
+}

@@ -187,3 +187,23 @@ pub extern "C" fn hand_execute() {
     });
     respond(result);
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChatRequest {
+    limits: Limits,
+    command: crate::chat::Command,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn chat_execute() {
+    let request = INPUT.with_borrow(|bytes| serde_json::from_slice::<ChatRequest>(bytes));
+    let result = request.map_err(Error::from).and_then(|request| {
+        poll(crate::chat::execute(
+            Arc::new(HostSql),
+            request.limits,
+            request.command,
+        ))
+    });
+    respond(result);
+}

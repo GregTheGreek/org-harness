@@ -75,6 +75,9 @@ pub enum Command {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
     Manifest {},
+    ConversationAuthorize {
+        binding: Box<SessionBinding>,
+    },
     HandManage {
         binding: Box<SessionBinding>,
     },
@@ -239,6 +242,18 @@ pub async fn execute(
             let remote =
                 RemoteHistory::new(binding.clone(), sql.clone(), directory, limits.result_bytes);
             match *command {
+                SessionCommand::ConversationAuthorize { binding: attached } => {
+                    if *attached != binding {
+                        return Err(Error::BindingConflict);
+                    }
+                    match brain.tasks().read(binding.context().task()).await {
+                        Err(Error::NotFound) => Ok(json!({"authorized":true})),
+                        Ok(_) => Err(Error::InvalidInput(
+                            "task-attached sessions require their task execution path".into(),
+                        )),
+                        Err(error) => Err(error),
+                    }
+                }
                 SessionCommand::HandManage { binding: attached } => {
                     if *attached != binding {
                         return Err(Error::BindingConflict);

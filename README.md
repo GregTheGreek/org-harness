@@ -1,6 +1,6 @@
 # Organizational harness
 
-A reusable executive layer above nanocode, with a **local multiplayer review desk**.
+A reusable executive layer above nanocode, with a **local multiplayer review desk** and an embeddable **hosted conversation desk**.
 Import your own notes, review learned context, manage attention and reminders,
 prepare and approve message copy, and produce versioned reports, plans and data files.
 State survives process restarts.
@@ -133,6 +133,18 @@ host-issued UUIDv7 identifiers, including when the selected backend is Codex.
 First launch is claimed once. Missing native state never authorizes replay.
 Resume requires the original backend/model; mismatches fail before admission.
 The standalone CLI remains available after stopping the desk.
+
+## Hosted conversations
+
+The Cloudflare adapter now provides a text chat UI backed by nanocode's Rust loop.
+It supports authenticated private-session access, polled progress, stop, durable input
+receipts and explicit continuation after interruption. Shared memory and approvals
+retain their Rust boundaries; a conversation is not published as organizational memory.
+
+Compose `Chat.create` in a private session Durable Object and mount `Desk.create`
+behind the host's verified authenticator. See [host integration](docs/CLOUDFLARE.md#hosted-conversation-desk).
+The repository supplies the adapter and UI, not a deployed login service. Hosted
+session creation, full review pages, attachments and pagination remain incomplete.
 
 ## Desk conversations
 
