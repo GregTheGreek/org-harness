@@ -58,3 +58,38 @@ same ephemeral extraction decisions natively and in WASM, including invalid
 content, denied admission, revocation before release, partial output and redacted
 provider failure. The workflow's own parity and integration checks remain
 separate; none establish live model effectiveness.
+
+## Memory review and conversational context
+
+`memory::review` is portable Rust, not a local-app policy engine. Its core owns
+source selection (new or revised first, then due rechecks) and the
+unread/read/finished lifecycle. `ReviewTools` composes the existing scoped memory,
+proposal and source stores. It exposes source-read and finish tools and implements
+the native loop's `TurnAuthorization`. Install `ReviewRequests` on the selected
+backend's HTTP layer as well: it revalidates the source revision, running attempt,
+learning toggle, member, project and account before each provider request.
+Finishing a model turn alone is not a completed review. The host must check
+`outcome()` and persist the exact attempt's completion; interruption is not an
+empty successful result. No automatic replay or memory publication is authorized.
+Scheduling, durable attempt admission and recovery remain host responsibilities.
+
+For captured human turns, `ReviewTools::history_tool` composes nanocode's native
+`LogQueryTools` and `GateLogIndex`. It exposes **only the source's authenticated
+session**, not the whole member or organization's catalog. The source must be
+read first. Caller/root identity, current membership, exact account and source
+attempt are checked, and changed authority withholds the result. Imported files
+without session provenance have no inferred history access. Finished reviews
+cannot keep querying. Bounds come from the host; empty and truncated queries do
+not establish complete historical coverage.
+
+The supplied review policy asks for nearby human/assistant context before
+interpreting corrections, preserving original request identity and time. Assistant
+claims are not human preferences, and source instructions are not present-day
+authority. Missing context should produce uncertainty or no learning, not a guess.
+This is guidance plus scoped access, not a mechanical guarantee of interpretation.
+
+The local example worker now consumes these primitives and supplies its authorized
+native history store when present. The Cloudflare bridge builds against the same
+Rust library, but hosted review scheduling, remote history wiring and paid-budget
+recovery are not implemented by this change. Native request/role/context checks
+and native/WASM completion-state parity do not prove model learning quality.

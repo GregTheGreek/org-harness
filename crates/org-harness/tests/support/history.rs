@@ -128,6 +128,37 @@ impl Sql for RevisionRace {
     }
 }
 
+struct ChangingRevision {
+    sql: Arc<dyn Sql + Send + Sync>,
+    reads: AtomicU64,
+}
+impl Sql for ChangingRevision {
+    fn call_bound(&self) -> Option<Duration> {
+        self.sql.call_bound()
+    }
+    fn transaction<'a>(
+        &'a self,
+        operation: &'static str,
+        statements: &'a [SqlStatement<'a>],
+    ) -> StoreFuture<'a, std::result::Result<Vec<Vec<SqlRow>>, StoreError>> {
+        Box::pin(async move {
+            let mut rows = self.sql.transaction(operation, statements).await?;
+            if operation == "organization.read" {
+                let encoded = rows[0][0][0]
+                    .as_ref()
+                    .ok_or_else(|| StoreError::Backend("missing directory".into()))?;
+                let mut value: Value = serde_json::from_str(encoded)
+                    .map_err(|e| StoreError::Backend(e.to_string()))?;
+                value["revision"] = json!(
+                    value["revision"].as_u64().unwrap() + self.reads.fetch_add(1, Ordering::SeqCst)
+                );
+                rows[0][0][0] = Some(value.to_string());
+            }
+            Ok(rows)
+        })
+    }
+}
+
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let bytes = NonZeroUsize::new(100_000).unwrap();
     let bounds = QueryBounds {
@@ -460,5 +491,262 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     );
     Ok(
         json!({"provider_neutral_policy_and_missing_hook_denial":true,"remote_target_only":remote_page,"remote_wrong_scope_account_unregistered_denied":true,"remote_forgery_and_revision_change_denied":true,"remote_revocation_denied":true,"recall":first,"fresh_catalog":fresh,"bounded_page":page,"foreign_member_project_account_and_unregistered_excluded":true,"root_and_caller_denied":true,"mutation_denied":true,"catalog_budget_fail_closed":true,"binding_mismatch_denied":true,"directory_change_drops_result":true,"revocation_survives_reconstruction":true}),
+    )
+}
+
+pub async fn verify_review(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
+    use nanocode_tool_host::FunctionHandler;
+    use org_harness::{
+        desk::{Command, DeskStore, ReviewPermit},
+        memory::review::ReviewTools,
+    };
+    let bytes = NonZeroUsize::new(100_000).unwrap();
+    let owner = scope("owner", "project");
+    let directory = OrganizationStore::open(sql.clone(), owner.clone(), bytes).await?;
+    let mut org = directory.load().await?;
+    org.set_member(
+        owner.principal(),
+        PrincipalId::new("member")?,
+        Membership::Active {
+            project: ProjectId::new("project")?,
+            project_access: Access::Write,
+            organization_access: Access::Write,
+        },
+    )?;
+    directory.save(&org).await?;
+    let current = binding("member", "project", "review", "imports")?;
+    let registry = SessionRegistry::open(sql.clone()).await?;
+    let gates = Arc::new(MemoryGates::new());
+    for (member, session, account, text) in [
+        (
+            "member",
+            "source-session",
+            "imports",
+            "HUMAN_CONTEXT_CORRECTION",
+        ),
+        ("member", "unrelated", "imports", "OTHER_SESSION_PRIVATE"),
+        ("other", "foreign", "imports", "OTHER_MEMBER_PRIVATE"),
+        (
+            "member",
+            "other-account",
+            "elsewhere",
+            "OTHER_ACCOUNT_PRIVATE",
+        ),
+    ] {
+        registry
+            .register(&binding(member, "project", session, account)?)
+            .await?;
+        seed(gates.clone(), session, text).await?;
+    }
+    let store = DeskStore::open(
+        sql.clone(),
+        current.context().scope().clone(),
+        AccountId::new("imports")?,
+        bytes,
+    )
+    .await?;
+    let mut state = store.load().await?;
+    for (session, request) in [
+        ("source-session", "prior-turn"),
+        ("foreign", "foreign-turn"),
+        ("other-account", "account-turn"),
+    ] {
+        state.apply(
+            Command::CaptureUserTurn {
+                session: SessionId::new(session)?,
+                request: RequestId::new(request)?,
+                content: "No, keep the concise version.".into(),
+            },
+            1,
+        )?;
+    }
+    state.apply(
+        Command::BeginMemoryReview {
+            source: "turn-prior-turn".into(),
+            source_revision: 1,
+            attempt: "attempt".into(),
+        },
+        2,
+    )?;
+    store.save(&state).await?;
+    let control = Arc::new(ReviewTools::new(
+        current.clone(),
+        directory.clone(),
+        store.clone(),
+        ReviewPermit::new("turn-prior-turn".into(), 1, "attempt".into())?,
+        bytes,
+    ));
+    let bounds = QueryBounds {
+        max_rows: 20,
+        max_bytes: 100_000,
+        ..QueryBounds::default()
+    };
+    let tool = control.history_tool(sql.clone(), gates.clone(), bounds)?;
+    let query = "SELECT scope, turn_id, prompt, response FROM nanocode_log_turns ORDER BY scope";
+    assert!(!call(&tool, "review", "review", query, vec![]).await?.0);
+    assert!(
+        control
+            .call(
+                "org_review_finish",
+                json!({"result":"no_durable_signal"}),
+                ToolContext::new("review", "review", "call", &[], 100_000)
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        control
+            .call(
+                "org_review_source",
+                json!({}),
+                ToolContext::new("review", "review", "call", &[], 100_000)
+                    .with_root_session_id(Some("foreign"))
+            )
+            .await
+            .is_err()
+    );
+    control
+        .call(
+            "org_review_source",
+            json!({}),
+            ToolContext::new("review", "review", "call", &[], 100_000),
+        )
+        .await
+        .map_err(std::io::Error::other)?;
+    let (ok, context) = call(&tool, "review", "review", query, vec![]).await?;
+    assert!(ok, "{context}");
+    let text = context.to_string();
+    assert!(
+        text.contains("HUMAN_CONTEXT_CORRECTION") && text.contains("Historical assistant claim")
+    );
+    assert!(!text.contains("OTHER_"));
+    assert!(!call(&tool, "review", "foreign", query, vec![]).await?.0);
+    assert!(!call(&tool, "foreign", "review", query, vec![]).await?.0);
+    let (_, forbidden) = call(
+        &tool,
+        "review",
+        "review",
+        "SELECT prompt FROM nanocode_log_turns WHERE scope = $1",
+        vec!["unrelated"],
+    )
+    .await?;
+    assert!(!forbidden.to_string().contains("OTHER_SESSION_PRIVATE"));
+    for source in ["turn-foreign-turn", "turn-account-turn"] {
+        let mut state = store.load().await?;
+        state.apply(
+            Command::BeginMemoryReview {
+                source: source.into(),
+                source_revision: 1,
+                attempt: source.into(),
+            },
+            3,
+        )?;
+        store.save(&state).await?;
+        let other = Arc::new(ReviewTools::new(
+            current.clone(),
+            directory.clone(),
+            store.clone(),
+            ReviewPermit::new(source.into(), 1, source.into())?,
+            bytes,
+        ));
+        other
+            .call(
+                "org_review_source",
+                json!({}),
+                ToolContext::new("review", "review", "call", &[], 100_000),
+            )
+            .await
+            .map_err(std::io::Error::other)?;
+        let query_tool = other.history_tool(sql.clone(), gates.clone(), bounds)?;
+        assert!(
+            !call(&query_tool, "review", "review", query, vec![])
+                .await?
+                .0
+        );
+    }
+    let race_directory = OrganizationStore::open(
+        Arc::new(ChangingRevision {
+            sql: sql.clone(),
+            reads: AtomicU64::new(0),
+        }),
+        owner.clone(),
+        bytes,
+    )
+    .await?;
+    let race = Arc::new(ReviewTools::new(
+        current.clone(),
+        race_directory,
+        store.clone(),
+        ReviewPermit::new("turn-prior-turn".into(), 1, "attempt".into())?,
+        bytes,
+    ));
+    race.call(
+        "org_review_source",
+        json!({}),
+        ToolContext::new("review", "review", "call", &[], 100_000),
+    )
+    .await
+    .map_err(std::io::Error::other)?;
+    let race_tool = race.history_tool(sql.clone(), gates.clone(), bounds)?;
+    let (ok, withheld) = call(&race_tool, "review", "review", query, vec![]).await?;
+    assert!(!ok && !withheld.to_string().contains("HUMAN_CONTEXT_CORRECTION"));
+    control
+        .call(
+            "org_review_finish",
+            json!({"result":"no_durable_signal"}),
+            ToolContext::new("review", "review", "call", &[], 100_000),
+        )
+        .await
+        .map_err(std::io::Error::other)?;
+    assert_eq!(control.outcome().await?, 0);
+    assert!(!call(&tool, "review", "review", query, vec![]).await?.0);
+    let mut state = store.load().await?;
+    state.apply(
+        Command::Settings {
+            learning_enabled: false,
+            attention_enabled: true,
+        },
+        4,
+    )?;
+    store.save(&state).await?;
+    assert!(control.outcome().await.is_err());
+    assert!(
+        org_harness::prompt::TurnAuthorization::check(&*control, &current)
+            .await
+            .is_err()
+    );
+    struct NeverSend(AtomicU64);
+    impl nanocode_http::layer::Sender for NeverSend {
+        fn send(
+            &self,
+            _: nanocode_http::layer::Request,
+        ) -> nanocode_http::layer::BoxFuture<
+            '_,
+            std::result::Result<nanocode_http::layer::Response, nanocode_http::layer::Error>,
+        > {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Err(nanocode_http::layer::Error::new("unexpected dispatch")) })
+        }
+    }
+    let sender = NeverSend(AtomicU64::new(0));
+    let request = nanocode_http::layer::Request {
+        method: nanocode_http::types::Method::POST,
+        url: "https://provider.invalid/fixture".into(),
+        headers: nanocode_http::types::HeaderMap::new(),
+        body: Vec::new().into(),
+    };
+    let egress = org_harness::memory::review::ReviewRequests(control);
+    assert!(
+        nanocode_http::layer::Layer::send(
+            &egress,
+            request,
+            nanocode_http::layer::Next::new(&sender)
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(sender.0.load(Ordering::SeqCst), 0);
+    Ok(
+        json!({"selected_source_session_only":context,"root_identity_denied":true,"foreign_account_and_member_denied":true,"finish_needs_read":true,"pause_invalidates_completion":true}),
     )
 }

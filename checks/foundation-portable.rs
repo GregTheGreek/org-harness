@@ -10,6 +10,32 @@ use std::{
 };
 
 fn evaluate(input: Value) -> Result<Value, Error> {
+    if input["op"] == "review" {
+        use org_harness_runtime::memory::review::{Finish, Progress};
+        let mut state = Progress::default();
+        let mut results = Vec::new();
+        for step in input["steps"].as_array().ok_or(Error::InvalidRecord)? {
+            let calls = step["calls"].as_u64().unwrap_or(0);
+            let failures = step["failures"].as_u64().unwrap_or(0);
+            let result = match step["op"].as_str() {
+                Some("read") => state.read().map(|_| json!(true)),
+                Some("finish") => state
+                    .finish(
+                        serde_json::from_value::<Finish>(step["result"].clone())?,
+                        calls,
+                        failures,
+                    )
+                    .map(|_| json!(true)),
+                Some("outcome") => state.outcome(calls, failures).map(|n| json!(n)),
+                _ => return Err(Error::InvalidRecord),
+            };
+            results.push(match result {
+                Ok(value) => json!({"value":value}),
+                Err(error) => json!({"error":error.to_string()}),
+            });
+        }
+        return Ok(json!(results));
+    }
     let policy: media::Policy = serde_json::from_value(input["policy"].clone())?;
     policy.validate()?;
     let attachment = media::Attachment::read(&input["attachment"], &policy)?;

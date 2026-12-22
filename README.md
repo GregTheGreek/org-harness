@@ -296,7 +296,9 @@ See [the desk contract](docs/LOCAL-DESK.md) for isolation and retention limits.
 application **and**, for one explicitly selected member, a periodic nanocode
 memory-review worker. The worker reads that member's imported documents and any
 explicitly captured or imported user prompts; it can search memory that
-member is currently authorized to read. It proposes evidence-linked additions or
+member is currently authorized to read. For captured turns, it can retrieve nearby
+human/assistant context from only that authenticated source session using native
+history queries. It proposes evidence-linked additions or
 complete replacements of existing notes, but cannot write canonical memory, prepare
 actions, send messages, or access connected accounts. A member must inspect and
 approve every proposal, including its audience, before it becomes memory.
@@ -576,6 +578,7 @@ not wired. There is no unattended background scheduler or external provider adap
   upstream prompt and adds the organizational policy separately.
 - `crates/integrations/nanocode`: portable guarded composition for any supported native backend.
 - `crates/integrations/workbench`: bounded offline computation and file readback on a hand, using nanocode primitives.
+- `crates/workflows`: optional business workflow contracts and adapters; no foundation dependency on these.
 - `crates/org-harness`: compatibility facade re-exporting those crates.
 - `packs/executive`: supplemental operating guidance. The library accepts other policy packs.
 - `apps/local`: local review desk, bounded provider adapters, task/review workers, SQLite host and scripted checks.

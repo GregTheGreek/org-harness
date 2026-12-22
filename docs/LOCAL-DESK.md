@@ -84,8 +84,16 @@ retained runtime history.
 The reviewer can read one bound source revision and authorized memory, and can
 propose inferred additions or revision-bound full replacements. It cannot commit a
 memory, act externally, or see another member's private desk. Source text is
-untrusted, and an isolated user message may omit necessary context. All memory
-changes require member approval and shared changes require sanitized evidence.
+untrusted. For captured turns with authenticated session provenance, the worker
+can query nearby human and assistant context through nanocode's native history
+interface. Only that exact source session/account is exposed, with current
+membership and review checks before and after the query. The model is instructed
+not to interpret assistant claims as human preferences. Unknown, missing or
+truncated history remains a limitation; it is not an empty successful review.
+This lookup does not copy assistant replies into new review sources or shared
+memory. All memory changes require member approval and shared changes require
+sanitized evidence. The Rust controller and request guard live in the foundation;
+the local app supplies scheduling and transports, not a separate learning policy.
 
 A running checkpoint is persisted before any model call. Completion is recorded only
 when the source was read, the model explicitly reports whether it made proposal

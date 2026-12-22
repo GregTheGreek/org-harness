@@ -28,4 +28,14 @@ Assert.deepEqual(run(textInput),{text:text.toString(),calls:0,checks:2})
 Assert.ok(run({...textInput,deny:2}).withheld)
 Assert.ok(run({...textInput,policy:{...policy,text_bytes:2}}).withheld)
 run({...textInput,attachment:{...textInput.attachment,data:Buffer.from([0]).toString('base64'),bytes:1}},false)
+const read={op:'read'}, empty={op:'finish',result:'no_durable_signal'}, proposals={op:'finish',result:'proposals',calls:1}, outcome={op:'outcome'}
+for(const [steps,ok] of [
+ [[empty,outcome],[false,false]], [[read,empty,outcome],[true,true,true]],
+ [[read,proposals,{...outcome,calls:1}],[true,true,true]],
+ [[read,{...proposals,failures:1},outcome],[true,false,false]],
+ [[read,{...empty,calls:1}],[true,false]], [[read,{...proposals,calls:0}],[true,false]],
+ [[read,empty,read,empty],[true,true,false,false]],
+ [[read,empty,{...outcome,calls:1}],[true,true,false]],
+ [[read,proposals,{...outcome,calls:1,failures:1}],[true,true,false]],
+]) { const result=run({op:'review',steps}); Assert.deepEqual(result.map(r=>'value' in r),ok) }
 Fs.writeFileSync(log,JSON.stringify(trace,null,2)); console.log(`PASS foundation native/WASM parity: ${trace.length} commands`)

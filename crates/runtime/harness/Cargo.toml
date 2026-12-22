@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+nanocode-sync.workspace = true
 org-harness-core.workspace = true
 nanocode-agent.workspace = true
 nanocode-agent-core.workspace = true

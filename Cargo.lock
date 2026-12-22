@@ -1341,6 +1341,7 @@ dependencies = [
  "nanocode-http",
  "nanocode-log-query-runtime",
  "nanocode-platform",
+ "nanocode-sync",
  "nanocode-tool-host",
  "org-harness-core",
  "serde",

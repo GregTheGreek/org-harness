@@ -56,7 +56,7 @@ account, source-day or business-destination requirement.
 | P04 | Preferences are pinned; live memory is separately refreshed. | Rust complete personal preference snapshot and fingerprint; per-turn additions/changes/removals check plus every selected memory revision, independent of index pagination | Checked | Legacy string preferences are explicitly unreviewed; platform voice/procedure refresh remains P05/F02/P10. No erasure of retained prompt/history text |
 | P05 | Writing voice belongs to the right user/platform. | Personal preference memories | Partial | Platform profiles and observable refresh; never share private voice implicitly |
 | P06 | Instructions must match the installed tool mode and schemas. | `core/harness/src/prompt/workflow.rs`, manifest selection | Checked | New connector direct/Code Mode contracts must receive boundary checks |
-| P07 | Pre-tool hooks enforce identity and current authorization. | `HarnessPolicy`, native Rust loop guards and compatible Claude hook bridge | Checked | Every future host capability must participate, including recovery paths |
+| P07 | Pre-tool hooks enforce identity and current authorization. | `HarnessPolicy`, native Rust loop guards and compatible Claude hook bridge | Checked | Portable reviewer now checks source/attempt/membership at tools and every provider request; future host capabilities and recovery paths must participate |
 | P08 | Conditional Stop policy enforces durable task handoff, not universal criticism. | `HarnessPolicy::task`, native blocking stop guard | Checked | Hosted task-event permit and crash-boundary coverage |
 | P09 | Hook failures fail closed; interrupted hooks are not silently repeated. | Nanocode native lifecycle receipts and simulator invariants | Checked | Production recovery of every interrupted hook phase |
 | P10 | Configuration changes need effective refresh, not new wrapper objects. | Exact binding conflict, coherent SDK/artifact pins; reviewed hand-control policy fingerprint and separate current-lease limits | Partial | Live account/schema/model/effort changes beyond hand policy |
@@ -80,10 +80,10 @@ account, source-day or business-destination requirement.
 | M08 | Prefer no learning over weak guesses; review before publication. | Bounded reviewer, `org_learning_propose`, candidate review | Partial | Real-model precision/recall; prompt is not a truth oracle |
 | M09 | Learn narrowly on connection from the exact account. | Imported-source review foundation | Open | Real connection trigger, source capability cut and account-qualified sampling |
 | M10 | Learning and heartbeat activation are independent; opt-out stays disabled. | Independent persistent local learning/attention toggles | Partial | Hosted settings and connection lifecycle integration |
-| M11 | Periodic review consolidates corrections with a lock and incremental cursor. | `apps/local/src/review.rs`, review checkpoints and exclusive host owner | Partial | Hosted scheduler and full conversational-context exporter |
-| M12 | Interrupted review is incomplete, not successfully empty. | Review attempt state, explicit recovery, source revision checkpoints | Checked | Hosted lease/crash tests and durable paid budget |
+| M11 | Periodic review consolidates corrections with a lock and incremental cursor. | `memory::review` portable selection and completion state; `ReviewTools` native-loop authorization; `ReviewRequests` provider egress guard; local host attempt checkpoints | Partial | Hosted scheduler/paid-budget recovery and full conversational-context exporter; native source-session context queries are installed without broad history access |
+| M12 | Interrupted review is incomplete, not successfully empty. | Review attempt state, explicit recovery, source revision checkpoints | Checked | Portable reviewer rechecks completion authority and never retries incomplete attempts; hosted lease/crash tests and durable paid budget remain |
 | M13 | Semantic memory types describe concepts, not the connected app. | Typed preferences/procedures/reference notes and reviewed proposals | Partial | Automatic duplicate-concept selection without overwriting explicit preferences |
-| M14 | Do not learn from fabricated human turns or historical instructions as current authority. | Explicit user-prompt importer and prompt trust rules | Partial | Rich transcript export preserving actor, event identity and provenance |
+| M14 | Do not learn from fabricated human turns or historical instructions as current authority. | Explicit user-prompt importer, source-bound native review-history queries and role-aware review guidance | Partial | Exact source session/account, current membership, root identity and query-release checks covered; full transcript export and real-model interpretation remain open |
 | M15 | Sources may be incomplete, unavailable or checked-empty. | `evidence.rs`, source coverage and pagination checks | Checked | Apply same contract to every live adapter and sweep |
 | M16 | Team references are relevance-scoped and refreshed on use. | Live authorized memory tools instead of reference cache polling | Checked | Hosted read scaling, recovery and relevance selection |
 | M17 | Contact lookup is separate from relationship/context learning. | No contact store | Open | Stable account-qualified identities, ambiguity and safe deduplication |
@@ -116,7 +116,7 @@ Shared organizational policy must not silently disappear when the backend change
 | H04 | Keep transcripts in private session objects, not organization memory. | Cloud `History.ts`, Rust reader over native `SqlGates` | Checked | Production retention, deletion and encrypted storage operations |
 | H05 | Revalidate before read and release; stale membership cannot release new text. | Rust `RemoteHistory::validate`, private RPC transport | Checked | Instant cancellation of already-dispatched model requests is not guaranteed |
 | H06 | Bounded results identify truncation; empty is not complete historical coverage. | SDK query rows/bytes and explicit truncation; missing store errors | Partial | Complete export, scan-time/CPU bound and paginated large catalog |
-| H07 | Periodic history import uses committed event cursors, not file mtime. | `apps/local/src/history_import.rs` | Partial | Cloud import/review scheduling, assistant context, old reference archives and unsupported chunks |
+| H07 | Periodic history import uses committed event cursors, not file mtime. | `apps/local/src/history_import.rs` | Partial | Cloud import/review scheduling, old reference archives and unsupported chunks; portable review now queries nearby native human/assistant context for exactly the admitted source session |
 | H08 | Compaction loss and projection omissions remain visible. | Import gap reporting; query prompt limitations | Partial | End-to-end hosted compaction/export fidelity; no archive-completeness claim |
 
 ## Actions and review
@@ -192,7 +192,7 @@ Shared organizational policy must not silently disappear when the backend change
 | B20 | Keep optional workflows outside the foundation. | Checked: separate `workflows/crm-core` and `workflows/crm` crates; generic `evidence::media` and `evidence::extract`; dependency gate and native/WASM extraction parity | Additional host adapters must enforce their own source coverage, exact-model capabilities and publication approvals |
 | B19 | Recovery remains usable when agent startup or a connector fails. | Local setup errors and hand controls, no connector recovery session | Partial | Exact failing account/config version, redacted diagnostics, reviewed repair and post-repair health; recovery cannot expand the original grant |
 
-## Bounded CRM workflow
+## Optional workflow example: bounded CRM
 
 | ID | Capability | Implementation / status | Remaining gate |
 | --- | --- | --- | --- |
@@ -285,13 +285,13 @@ private services. Coverage of that bundle does not establish implementation here
 | E6 continuity/waits/repair | H01/C02/C05/P15: native resume and durable task questions | Foreground human/browser handoff, idle-vs-total timeout policy and connector repair |
 | E7 effective refresh | P04/P10/P14: immutable profiles, live memory, exact hand-policy review | Procedure/account/schema/effort refresh through the actual installed tools |
 | E8 usable workbench/product | F04/F06/B08/B10–B14/B19: bounded file computation and deliverables | Persistent scratch, Python/binary/office files, browser/account isolation and connector recovery |
-| E9 distinct memory and learning | M01–M18: scoped stores, reviewable learning, correction and incremental local review | Connection learning, contacts, voice and connector-guide learning; full conversation export |
+| E9 distinct memory and learning | M01–M18: scoped stores, portable review controls, correction, exact-session conversational recall and incremental review | Hosted review scheduling, connection learning, contacts, voice and connector-guide learning; full conversation export |
 | E10 external event levels | C01/C03/T05–T11: task inbox, durable answers and attempt records | Real provider events, cloud permits and recovery; enqueue remains distinct from effect |
 | E11 recurring attention | C06–C12: local reminders, suppression, pauses and due task continuation | Model-backed live-source heartbeat, stable coverage checkpoints and recurring host admission |
 | E12 effective restored context | P11/P12/H06–H08: native compaction/recall fixtures | Long hosted compaction, selected attachments and complete-role conversation export |
 | E13 enrichment to a draft | F01/A09/B06 | No complete provider-backed workflow; prepared draft is not sent mail |
 | E14 source-to-CRM correction loop | F01/F02/F04/F08/M05/M07 and W01–W13 | Imported sources, visible-message metadata and validated ephemeral semantic summaries feed exact reviewed notes and intended-field readback against fixtures. Raw messages never enter the foreground conversation or shared memory; model helper storage is memory-only. Confirmed available-history complete-day evidence and summary-only existing-plan handoff are checked offline; reader deployment, full reconciliation, hosted attachment and measured real-model usefulness remain open |
-| E15 negative cases/dormant helpers | N01/N02/N05/P13/B18 | Explicit helper interface is absent; no invented universal critic or automatic large-output summarizer |
+| E15 negative cases/dormant helpers | N01/N02/N05/P13/B18 | Connector-neutral ephemeral extraction and explicit model futures exist; a general advisor interface remains open. No invented universal critic or automatic large-output summarizer |
 | E16 existing user procedure | F02/B17 | Import/discovery with provenance; do not replace the user's runbooks with another generic prompt |
 | E17 conditional modes/private services | T01–T11/B16 | Conditional task mechanics exist; opaque service behavior and ambient capture are not ported |
 | E18 comparative effectiveness | N06/N08/F01/F08 | No matched task comparison establishing equivalent effectiveness |
@@ -312,11 +312,15 @@ on every answer. Historical traces demonstrate particular work, not causal weigh
 
 ## Implementation order
 
-1. Extend B15 beyond hosted text chat: production identity/provisioning, the reviewed session/rebinding and review UI, explicit backend selection, and bounded transcript pagination. Local and hosted start/progress/stop/continuation use native Rust execution; uncertain work never replays.
-2. Extend the W01–W13 workflow to live reader/provider and approved writer acceptance; confirmed available-day traversal and exact summary-plan handoff already exist offline. Close the remaining F02/B01–B07 scope: discover and actually read the user's runbook, resolve exact account/schema, retrieve all declared pages, compose the existing hand and save an inspectable artifact. Start with credential-free connector fixtures, then separately authorize live acceptance.
-3. Complete A05/A08/A09: current conversation preview, exact human approval, one real provider adapter, uncertainty reconciliation and intended-field readback. Preserve the distinction between authorized ordinary record changes and communications requiring review.
-4. Close T11/C01/C10 on cloud: native event permits, durable paid budgets, wake receipts, production host authentication and interrupted-work recovery. Keep H02–H05 private-history boundaries and all backend hooks required; no silent downgrade.
-5. Extend H07/M11: bounded role-aware conversation export and periodic review. Keep private evidence separate from explicitly reviewed organizational publication.
-6. Add M09/C06–C09 using those working sources: account-scoped connection learning, model-backed attention, live coverage checkpoints, canonical action history and suppression. Do not substitute repeated prompt text for missing source access.
-7. Evaluate F01/F08/N08 on the bounded source-to-record and enrichment-to-draft tasks. Preserve every attempted row, uncertainty, intervention and incomplete result; distinguish scripted mechanics from model effectiveness.
-8. Add B18 and secondary B10–B19/C12 as concrete tasks require them. Keep voice, browser, mobile, migration, helper and recovery gaps visible rather than counting SDK availability as application integration.
+The target is the reusable organizational foundation, not expansion of any
+particular connector, personal procedure or CRM workflow. The W rows are retained
+as optional adapter evidence and regression coverage, not the roadmap's driver.
+
+1. Extend M11/H07 from portable review controls and exact-source native context to bounded role-aware export, hosted review admission/scheduling and durable paid budgets. Preserve member-private history, incomplete-review recovery and explicit publication review. Do not import assistant claims as human instructions.
+2. Close P03/P05/P10/P11/M18: host-supplied account/self/capability catalogs, relevant procedure and guide discovery, effective version refresh and compaction restoration. Keep explicit preferences pinned and private voice separate from organizational knowledge; compose existing Rust loop hooks rather than changing native prompts.
+3. Close T11/C01/C10 on cloud: native event permits, wake receipts, cancellation and interrupted-work recovery. Require current authority on hook and model egress. Never replay dispatched or uncertain work.
+4. Add M09 through generic authenticated source admission: exact-account connection events, bounded sampling, existing-concept lookup, source-grounded proposals and truthful no-signal/incomplete results. No connector-specific defaults, automatic organizational publication or automatic recurring-work authority.
+5. Extend C06–C09 with model-backed attention, source coverage checkpoints, canonical task/action reconciliation and suppression of unchanged backlog. Keep learning and attention activation independent; unavailable evidence is not checked-empty.
+6. Complete A05/A08/A09 with portable preview/review/dispatch/readback contracts and host-owned resource grants. Account adapters remain optional. Copy approval is not send authority, provider acceptance is not the business outcome, and no role-to-tool policy engine is implied.
+7. Extend B15's host UI for session/rebinding review, backend capability selection, bounded history pagination and hosted memory review. Add F04/F06/B08/B10–B19/C12 only through explicit host capabilities for computation, artifacts, isolated browser work, voice, migration and recovery.
+8. Evaluate F01/F08/N08 across representative organizational work using the same foundation with different optional adapters. Count every attempted task, failure, intervention and incomplete result. Credential-free checks establish mechanics; live provider acceptance and matched model effectiveness need separately authorized runs.
