@@ -62,19 +62,27 @@ pub enum Operation {
         session: SessionId,
         request: RequestId,
     },
+    Roles {},
+    RoleRead {
+        id: RoleId,
+        revision: Option<u64>,
+    },
+    RoleSave {
+        role: org_harness::roles::RoleDraft,
+    },
     SessionNew {
-        role: crate::operator::Role,
+        role: RoleId,
         previous: Option<SessionId>,
     },
     Sessions {},
     SessionReview {
         session: SessionId,
-        role: crate::operator::Role,
+        role: RoleId,
         previous: Option<SessionId>,
     },
     SessionCreate {
         session: SessionId,
-        role: crate::operator::Role,
+        role: RoleId,
         previous: Option<SessionId>,
         digest: String,
     },
@@ -297,6 +305,9 @@ impl Backend {
             | Operation::Conversation { .. }
             | Operation::ConversationSend { .. }
             | Operation::ConversationStop { .. }
+            | Operation::Roles {}
+            | Operation::RoleRead { .. }
+            | Operation::RoleSave { .. }
             | Operation::Sessions {}
             | Operation::SessionNew { .. }
             | Operation::SessionReview { .. }

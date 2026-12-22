@@ -485,7 +485,6 @@ fn deliverable_api_edits_exact_revisions_without_approval_or_memory_publication(
 #[test]
 fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
     runtime()?.block_on(async {
-        use crate::operator::Role;
         let sql = sql()?;
         let policy = Policy::local()?;
         let mut team = team::Team::open(sql.clone(), policy.clone(), "owner-token".into()).await?;
@@ -517,14 +516,15 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 owner,
                 Operation::SessionReview {
                     session: session.clone(),
-                    role: Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: None,
                 },
             )
             .await?;
+        let executive = org_harness::RoleId::new("executive")?;
         let create = |digest: String| Operation::SessionCreate {
             session: session.clone(),
-            role: Role::Executive,
+            role: executive.clone(),
             previous: None,
             digest,
         };
@@ -551,7 +551,7 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 owner,
                 Operation::SessionReview {
                     session: session.clone(),
-                    role: Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: None,
                 },
             )
@@ -571,7 +571,7 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 owner,
                 Operation::SessionReview {
                     session: new_id.clone(),
-                    role: Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: Some(session.clone()),
                 },
             )
@@ -580,7 +580,7 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
             owner,
             Operation::SessionCreate {
                 session: new_id.clone(),
-                role: Role::Executive,
+                role: org_harness::RoleId::new("executive")?,
                 previous: Some(session.clone()),
                 digest: new["digest"].as_str().unwrap().into(),
             },
@@ -648,7 +648,7 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 &foreign,
                 Operation::SessionReview {
                     session: SessionId::new("00000000-0000-4000-8000-000000000003")?,
-                    role: Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: Some(session.clone())
                 }
             )

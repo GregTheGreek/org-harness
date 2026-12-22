@@ -1,8 +1,5 @@
 use super::Policy;
-use crate::{
-    Result,
-    operator::{PromptVersion, Role},
-};
+use crate::{Result, roles};
 use nanocode_durability_core::Sql;
 use org_harness::{memory::*, organization::OrganizationStore, *};
 use serde_json::{Value, json};
@@ -33,15 +30,16 @@ pub async fn list(
 ) -> Result<Value> {
     let (scope, records, _) = profile(sql.clone(), policy, principal).await?;
     let current = preferences::fingerprint(&scope, &records)?;
+    let catalog = roles::open(sql.clone(), policy).await?;
     let registry = SessionRegistry::open(sql).await?;
     let mut entries = Vec::new();
     for session in registry.sessions(&scope, policy.workspace_bytes).await? {
         let binding = registry.load(&scope, &session).await?;
-        if !crate::operator::is_operator_binding(&binding)? {
+        if !roles::is_operator_binding(&catalog, &binding).await? {
             continue;
         }
         let pinned = binding.context().preference_profile();
-        entries.push(json!({"session":session,"role":Role::for_binding(&binding)?,"digest":binding.context_digest()?,"preference_drift":pinned.map(|p| p != current),"preference_count":binding.context().memories().len(),"start":registry.start_state(&scope, &session).await?,"prompt_revision":binding.context().revision()}));
+        entries.push(json!({"session":session,"role":roles::for_binding(&catalog, &binding).await?.id,"digest":binding.context_digest()?,"preference_drift":pinned.map(|p| p != current),"preference_count":binding.context().memories().len(),"start":registry.start_state(&scope, &session).await?,"prompt_revision":binding.context().revision()}));
     }
     bounded(
         json!({"entries":entries,"preferences":records,"profile":current}),
@@ -55,7 +53,7 @@ pub async fn review(
     policy: &Policy,
     principal: &PrincipalId,
     session: SessionId,
-    role: Role,
+    role: RoleId,
     previous: Option<SessionId>,
     expected: Option<String>,
 ) -> Result<Value> {
@@ -66,12 +64,13 @@ pub async fn review(
     }
     let (scope, records, revision) = profile(sql.clone(), policy, principal).await?;
     let registry = SessionRegistry::open(sql.clone()).await?;
+    let catalog = roles::open(sql.clone(), policy).await?;
     if let Some(previous) = &previous {
         if previous == &session {
             return Err("A replacement must have a new session ID".into());
         }
         let old = registry.load(&scope, previous).await?;
-        if !crate::operator::is_operator_binding(&old)? {
+        if !roles::is_operator_binding(&catalog, &old).await? {
             return Err("Task sessions cannot be rebound as foreground sessions".into());
         }
     }
@@ -79,7 +78,7 @@ pub async fn review(
         match registry.load(&scope, &session).await {
             Ok(existing) => {
                 if existing.context_digest()? != *expected
-                    || Role::for_binding(&existing)? != role
+                    || roles::for_binding(&catalog, &existing).await?.id != role
                     || registry.start_state(&scope, &session).await?.is_none()
                 {
                     return Err(Error::BindingConflict.into());
@@ -90,22 +89,23 @@ pub async fn review(
             Err(error) => return Err(error.into()),
         }
     }
+    let pinned = roles::latest(&catalog, &role).await?;
     let binding = SessionBinding::new(
         session.clone(),
         ContextSnapshot::new(
             scope.clone(),
             TaskId::new(session.as_str())?,
             AccountId::new("local-imports")?,
-            Revision::new("desk-v3")?,
+            pinned.revision.clone(),
             vec![],
-            role.policy(PromptVersion::V3),
+            pinned.policy,
         )?
         .with_preference_profile(records.clone(), policy.request_bytes)?,
     );
     let digest = binding.context_digest()?;
     if let Some(expected) = expected {
         if expected != digest {
-            return Err("Preferences changed after review. Close this dialog and review a new session; nothing was rebound.".into());
+            return Err("Preferences or the role changed after review. Close this dialog and review a new session; nothing was rebound.".into());
         }
         let latest = OrganizationStore::open(sql, policy.scope.clone(), policy.workspace_bytes)
             .await?
@@ -119,7 +119,7 @@ pub async fn review(
         Ok(json!({"created":true,"session":session,"digest":digest}))
     } else {
         bounded(
-            json!({"session":session,"previous":previous,"role":role,"digest":digest,"preferences":records,"scope":scope,"account":"local-imports","prompt_revision":"desk-v3"}),
+            json!({"session":session,"previous":previous,"role":role,"digest":digest,"preferences":records,"scope":scope,"account":"local-imports","prompt_revision":pinned.revision}),
             policy,
         )
     }

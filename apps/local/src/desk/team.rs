@@ -163,6 +163,19 @@ impl Team {
             | Operation::ConversationStop { .. } => {
                 Err("Conversation operations require the foreground host".into())
             }
+            Operation::Roles {} => {
+                let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+                Ok(json!({"roles":roles.list().await?,"editable":owner}))
+            }
+            Operation::RoleRead { id, revision } => {
+                let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+                Ok(serde_json::to_value(roles.read(&id, revision).await?)?)
+            }
+            Operation::RoleSave { role } => {
+                let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+                let saved = roles.publish(&org, principal, role, super::now()?).await?;
+                Ok(serde_json::to_value(saved)?)
+            }
             Operation::SessionNew { role, previous } => {
                 super::sessions::review(
                     self.sql.clone(),

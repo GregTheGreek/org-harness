@@ -13,6 +13,7 @@ mod model;
 mod operator;
 mod operator_demo;
 mod review;
+mod roles;
 mod run;
 mod task;
 mod task_worker;

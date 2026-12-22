@@ -1,7 +1,8 @@
 use crate::{
     Result,
     desk::{self, Policy},
-    operator::{self, PromptVersion, Role},
+    operator,
+    roles::{self, BoundRole},
 };
 use nanocode::session_host::{
     Attach, Driven, InboxHost, LoggedEvent, SessionLog, TurnInbox, TurnState,
@@ -27,7 +28,7 @@ mod checks;
 pub(crate) enum Command {
     Create {
         id: TaskId,
-        role: String,
+        role: RoleId,
         details: TaskDetails,
     },
     List {},
@@ -47,7 +48,7 @@ pub(crate) enum Command {
 
 pub(crate) struct BindingFactory {
     pub(crate) scope: Scope,
-    pub(crate) role: Role,
+    pub(crate) role: BoundRole,
 }
 impl TaskBindingFactory for BindingFactory {
     fn bind(&self, task: TaskId, session: SessionId) -> std::result::Result<SessionBinding, Error> {
@@ -57,9 +58,9 @@ impl TaskBindingFactory for BindingFactory {
                 self.scope.clone(),
                 task,
                 AccountId::new("local-imports")?,
-                Revision::new("task-v1")?,
+                self.role.revision.clone(),
                 vec![],
-                self.role.policy(PromptVersion::V2),
+                self.role.policy.clone(),
             )?,
         ))
     }
@@ -129,7 +130,7 @@ pub(crate) async fn apply(
         ScopedTasks::open(sql.clone(), access.scope().clone(), policy.workspace_bytes).await?;
     let value = match command {
         Command::Create { id, role, details } => {
-            let role = Role::parse(&role)?;
+            let role = roles::latest(&roles::open(sql.clone(), policy).await?, &role).await?;
             let binding = BindingFactory {
                 scope: access.scope().clone(),
                 role,

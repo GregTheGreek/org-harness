@@ -127,7 +127,8 @@ fn client(calls: Arc<AtomicU64>, inspect: bool) -> Result<ClaudeClient> {
 fn native_catalog_records_revises_and_reopens_without_starting_or_changing_department() -> Result<()>
 {
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
-        for role in [Role::Executive, Role::BusinessDevelopment] {
+        for (name, legacy) in [("executive", crate::roles::LegacyRole::Executive), ("business-development", crate::roles::LegacyRole::BusinessDevelopment)] {
+            let role = org_harness::RoleId::new(name)?;
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../output/catalog-native").join(nanocode_platform::uuid_v4().to_string());
             nanocode_executor::fs::create_dir_all(&root).await?;
             let policy = Policy::local()?;
@@ -147,7 +148,7 @@ fn native_catalog_records_revises_and_reopens_without_starting_or_changing_depar
             let mut session = None;
             for inspect in [false, true] {
                 let calls = Arc::new(AtomicU64::new(0));
-                turn(&root, policy.clone(), policy.scope.principal().clone(), session.clone(), role, if inspect { "Inspect the same preserved task" } else { "Record this follow-up, revise the title, and abandon only the first item; do not start work" }.into(), client(calls.clone(), inspect)?, ClaudeModel::Haiku55, NonZeroU32::new(128).unwrap(), run::policy(15_000, policy.request_bytes.get())?, false).await?;
+                turn(&root, policy.clone(), policy.scope.principal().clone(), session.clone(), role.clone(), if inspect { "Inspect the same preserved task" } else { "Record this follow-up, revise the title, and abandon only the first item; do not start work" }.into(), client(calls.clone(), inspect)?, ClaudeModel::Haiku55, NonZeroU32::new(128).unwrap(), run::policy(15_000, policy.request_bytes.get())?, false).await?;
                 assert_eq!(calls.load(Ordering::SeqCst), 2);
                 let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
                 let registry = SessionRegistry::open(sql.clone()).await?;
@@ -161,7 +162,7 @@ fn native_catalog_records_revises_and_reopens_without_starting_or_changing_depar
                 assert!(records.iter().any(|task| matches!(task.state(), TaskState::Recorded {})));
                 for task in records {
                     assert!(tasks.pending_events(task.binding()).await?.is_empty());
-                    assert_eq!(task.binding().context(), &ContextSnapshot::new(policy.scope.clone(), task.binding().context().task().clone(), AccountId::new("local-imports")?, Revision::new("task-v1")?, vec![], role.policy(PromptVersion::V2))?);
+                    assert_eq!(task.binding().context(), &ContextSnapshot::new(policy.scope.clone(), task.binding().context().task().clone(), AccountId::new("local-imports")?, Revision::new(format!("role.1.{name}"))?, vec![], legacy.policy(crate::roles::PromptVersion::V2))?);
                     assert_ne!(task.binding().session(), &sessions[0]);
                 }
                 assert!(TaskAttempts::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?.list().await?.is_empty());

@@ -172,7 +172,8 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                                 AccountId::new("local-imports")?,
                                 org_harness::Revision::new("desk-v3")?,
                                 vec![],
-                                operator::Role::Executive.policy(operator::PromptVersion::V3),
+                                crate::roles::LegacyRole::Executive
+                                    .policy(crate::roles::PromptVersion::V3),
                             )?
                             .with_preference_profile(
                                 org_harness::preferences::load(&memory, policy.request_bytes)
@@ -192,7 +193,7 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                         policy.clone(),
                         policy.scope.principal().clone(),
                         session.clone(),
-                        operator::Role::Executive,
+                        org_harness::RoleId::new("executive")?,
                         "Inspect context without taking external actions".into(),
                         client(kind, &model, script.clone())?,
                         model.clone(),
@@ -234,7 +235,7 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                         policy.clone(),
                         policy.scope.principal().clone(),
                         session,
-                        operator::Role::Executive,
+                        org_harness::RoleId::new("executive")?,
                         "Do not switch backends".into(),
                         client(kind, &model, script.clone())?,
                         other,
@@ -272,7 +273,7 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                         policy.clone(),
                         policy.scope.principal().clone(),
                         Some(interrupted_id),
-                        operator::Role::Executive,
+                        org_harness::RoleId::new("executive")?,
                         "Do not replay interrupted startup".into(),
                         client(kind, &model, script.clone())?,
                         model.clone(),
@@ -627,7 +628,7 @@ fn every_native_backend_computes_on_the_hand_and_saves_a_private_deliverable() -
                 client.sender = Some(script.clone());
                 client
             };
-            operator::turn(&root, policy.clone(), policy.scope.principal().clone(), None, operator::Role::Executive, "Compute the supplied total and save a private deliverable; do not send or publish memory.".into(), client, model, NonZeroU32::new(1024).unwrap(), run::policy(15_000, policy.request_bytes.get())?, false).await?;
+            operator::turn(&root, policy.clone(), policy.scope.principal().clone(), None, org_harness::RoleId::new("executive")?, "Compute the supplied total and save a private deliverable; do not send or publish memory.".into(), client, model, NonZeroU32::new(1024).unwrap(), run::policy(15_000, policy.request_bytes.get())?, false).await?;
             assert_eq!(script.calls.load(Ordering::SeqCst), if matches!(kind, "antigravity" | "pi") {4} else {2});
             assert!(!root.join("source.json").exists());
             assert!(!root.join("total.json").exists());

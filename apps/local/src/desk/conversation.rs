@@ -175,7 +175,8 @@ impl Chat {
             .await?
             .load(access.scope(), session)
             .await?;
-        if !operator::is_operator_binding(&binding)? {
+        let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+        if !crate::roles::is_operator_binding(&roles, &binding).await? {
             return Err("task sessions cannot run foreground messages".into());
         }
         let log = ConversationLog::open(
@@ -302,7 +303,7 @@ impl Chat {
                 });
                 let input = operator::Execution::Conversation {
                     session: Some(binding.session().clone()),
-                    role: operator::Role::for_binding(&binding)?,
+                    role: crate::roles::for_binding(&roles, &binding).await?.id,
                     prompt,
                     request: request.as_str().into(),
                     output: output.clone(),

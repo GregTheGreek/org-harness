@@ -244,7 +244,8 @@ adapter exists and passes local workerd checks, but is not deployed. A separate 
    authorization and key when finished.
 3. Start a new session. The member must already be active in the desk; the local
    machine's operator can choose any member, so this is **not hosted member
-   authentication**. `executive` and `business-development` are the current roles:
+   authentication**. Roles are organization data: every desk starts with `executive` and
+   `business-development`, and the owner can add or edit roles on the desk's **Roles** page:
 
    ```sh
    printf '%s' 'Review the imported notes and prepare a follow-up draft.' | \
@@ -262,8 +263,9 @@ adapter exists and passes local workerd checks, but is not deployed. A separate 
    bodies require tool reads. These snapshots and accessed tool results remain in
    runtime history. See [prompt lifetimes](docs/PROMPTS.md).
    Action metadata omits draft bodies and does not authorize an edit or send.
-   Read the canonical record before revising or withdrawing it. New sessions use
-   `desk-v3` preference snapshot; existing `desk-v1` and `desk-v2` sessions keep their original pinned policy.
+   Read the canonical record before revising or withdrawing it. New sessions pin the
+   role's latest revision (`role.<revision>.<id>`) and a preference snapshot. Existing
+   `desk-v1`, `desk-v2` and `desk-v3` sessions keep their original pinned policy.
    To additionally retain **new explicit user prompts** as private review sources,
    set `OPERATOR_RECORD_USER_TURNS=review-explicit-user-prompts` before the operator.
    Each prompt is captured before dispatch even if the turn later fails; paused
