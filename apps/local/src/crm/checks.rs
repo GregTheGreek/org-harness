@@ -859,27 +859,42 @@ impl crm::source::Transport for SourceProvider {
                 ["msg", "read", "-10042", "--limit", "2", "--offset-id"]
             );
             let offset = args[6].as_str();
-            let mut a = json!({"id":9,"date":172810,"out":false,"text":"PRIVATE_MESSAGE_BODY_NEVER_PERSIST","senderName":"PRIVATE_NAME","phone":"PRIVATE_PHONE"});
+            let mut a = json!({"id":9,"date":172810,"out":false,"text":"PRIVATE_MESSAGE_BODY_NEVER_PERSIST","hasMedia":false,"senderName":"PRIVATE_NAME","phone":"PRIVATE_PHONE"});
             if mode == "no_text" {
                 a.as_object_mut().unwrap().remove("text");
             }
             if mode == "media" {
                 a["hasMedia"] = true.into();
             }
-            let b = json!({"id":8,"date":172800,"out":true,"text":"PRIVATE_MESSAGE_BODY_NEVER_PERSIST"});
+            if mode == "unknown_media" {
+                a.as_object_mut().unwrap().remove("hasMedia");
+            }
+            if mode == "service" {
+                a["action"] = "MessageActionChatAddUser".into();
+            }
+            let b = json!({"id":8,"date":172800,"out":true,"text":"PRIVATE_MESSAGE_BODY_NEVER_PERSIST","hasMedia":false});
             let c = json!({"id":7,"date":172799,"out":false});
             if mode == "revoke" {
                 self.revoked.store(true, Ordering::SeqCst);
             }
-            match mode.as_str() {
+            if mode == "drift" && self.calls.load(Ordering::SeqCst) > 4 {
+                a["text"] = "CHANGED_PRIVATE_BODY".into();
+            }
+            let mut result = match mode.as_str() {
                 "empty" => Ok(json!({"messages":[]})),
                 "missing" => Ok(json!({})),
                 "error" => Err(Error::InvalidInput("read unavailable".into())),
                 "repeat" => Ok(json!({"messages":[a,b]})),
                 "short" if offset == "0" => Ok(json!({"messages":[a]})),
                 _ if offset == "0" => Ok(json!({"messages":[a,b]})),
+                "exhausted" => Ok(json!({"messages":[]})),
                 _ => Ok(json!({"messages":[c]})),
+            }?;
+            if args.last().is_some_and(|a| a == "--coverage") && mode != "old_reader" {
+                let count = result["messages"].as_array().map_or(0, Vec::len);
+                result["coverage"] = json!({"format":1,"method":"messages.getHistory","peer":"-10042","offset_id":offset.parse::<u32>().unwrap(),"limit":2,"raw_count":count,"filtered_count":if mode=="filtered" {1} else {0},"unavailable_count":0,"exhausted":count==0});
             }
+            Ok(result)
         })
     }
 }
@@ -1239,6 +1254,80 @@ fn semantic_failures_never_save_raw_output_or_expand_source_authority() -> Resul
             assert_eq!(model.calls.load(Ordering::SeqCst), 0);
             assert_eq!(service.source_list("").await?["entries"], json!([]));
             sql.close().await?;
+        }
+        Ok(())
+    })
+}
+
+#[test]
+fn complete_day_summary_handoff_is_bound_body_free_and_never_dispatches() -> Result {
+    runtime()?.block_on(async {
+        for mode in ["", "exhausted"] {
+            let (sql, service, provider) = setup().await?;
+            let reader = Arc::new(SourceProvider::new()); reader.mode.set(mode.into());
+            let model = Arc::new(SemanticModel::new());
+            let service = service.with_sources(source_policy(), reader.clone())?.with_semantic(semantic_policy(),model.clone())?;
+            let request = collection(&service,"day").await?;
+            let value = service.collect_day(request.clone()).await?;
+            assert_eq!(value["complete_day"],true);
+            assert!(!value.to_string().contains("PRIVATE_"));
+            let saved = service.store.semantic(&request.id).await?;
+            saved.day.as_ref().unwrap().validate(&saved.observation)?;
+            assert_eq!(service.collect_day(request.clone()).await?, value);
+            assert!(service.collect_semantic(request.clone()).await.is_err());
+            assert_eq!(model.calls.load(Ordering::SeqCst),1);
+            let now = nanocode_platform::utc_date_time(std::time::SystemTime::now()).replace(' ',"T")+".000Z";
+            let plan = json!({"schemaVersion":1,"mode":"dry-run","generatedAt":now,"errors":[],"chats":[{"chatId":"42","type":"supergroup","folder":"Approved","target":{"status":"associated","object":"companies","recordId":"company"},"cursor":{"before":0,"after":9}}],"asks":[],"proposals":[],"autoWrites":[{"kind":"interaction.upsert","policy":"auto","externalId":"tg:42:1970-01-03","chatId":"42","date":"1970-01-03","timestamp":"1970-01-03T00:00:10.000Z","direction":"Inbound","inbound":1,"outbound":1,"linked":{"object":"companies","recordId":"company"},"companyId":"company","participants":[],"maxId":9}]});
+            let digest = crm::digest(&plan)?;
+            let filled = service.fill_summary_plan(&request.id,plan.clone(),&digest).await?;
+            assert_eq!(filled["pending_summaries"],0);
+            let mut expected = plan.clone(); expected["autoWrites"][0]["summary"] = saved.summary.text.clone().into();
+            assert_eq!(filled["plan"],expected);
+            assert!(!filled.to_string().contains("PRIVATE_"));
+            assert!(service.fill_summary_plan(&request.id,plan.clone(),"changed").await.is_err());
+            assert!(service.fill_summary_plan(&request.id,expected.clone(),&crm::digest(&expected)?).await.is_err());
+            reader.revoked.store(true,Ordering::SeqCst);
+            assert!(service.fill_summary_plan(&request.id,plan.clone(),&digest).await.is_err());
+            assert_eq!(provider.writes.load(Ordering::SeqCst),0);
+            use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
+            let rows = sql.run(SqlAccess::Read,"day-privacy",&[SqlStatement{sql:"SELECT record FROM org_crm_semantic",params:vec![]}]).await?;
+            assert!(!serde_json::to_string(&rows)?.contains("PRIVATE_"));
+            assert!(service.store.source(&request.id).await.is_err());
+        }
+        Ok(())
+    })
+}
+#[test]
+fn incomplete_or_changed_days_never_reach_the_model() -> Result {
+    runtime()?.block_on(async {
+        for mode in [
+            "old_reader",
+            "filtered",
+            "drift",
+            "empty",
+            "missing",
+            "error",
+            "repeat",
+            "no_text",
+            "media",
+            "unknown_media",
+            "service",
+            "revoke",
+            "folder",
+        ] {
+            let (_, service, provider) = setup().await?;
+            let reader = Arc::new(SourceProvider::new());
+            reader.mode.set(mode.into());
+            let model = Arc::new(SemanticModel::new());
+            let service = service
+                .with_sources(source_policy(), reader)?
+                .with_semantic(semantic_policy(), model.clone())?;
+            let request = collection(&service, "incomplete").await?;
+            let error = service.collect_day(request.clone()).await.unwrap_err();
+            assert!(!error.to_string().contains("PRIVATE_"));
+            assert!(service.store.semantic(&request.id).await.is_err(), "{mode}");
+            assert_eq!(model.calls.load(Ordering::SeqCst), 0, "{mode}");
+            assert_eq!(provider.writes.load(Ordering::SeqCst), 0);
         }
         Ok(())
     })

@@ -1,0 +1,122 @@
+use super::{Error, collection};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub const COVERAGE: &str = "Complete traversal of the selected completed UTC chat-day in the attached account's available history, confirmed by two matching reads before summarization. No filtered or unavailable rows were accepted. Text-only evidence; deleted/hidden history and changes after collection cannot be recovered or ruled out. Not account-wide, Calendar/member-DM reconciliation, replies-owed, silence or stage evidence. Human confidentiality and accuracy review and the existing writer's separate approval are required.";
+
+pub fn rejected() -> Error {
+    Error::InvalidInput("complete-day coverage withheld: the reader must support coverage pages; gaps, filters, unavailable content, changed reads and exhausted budgets are not complete coverage. No summary was saved or sent to the model; review the attachment and collect under a new ID".into())
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Header {
+    pub format: u32,
+    pub method: String,
+    pub peer: String,
+    pub offset_id: u32,
+    pub limit: u32,
+    pub raw_count: u32,
+    pub filtered_count: u32,
+    pub unavailable_count: u32,
+    pub exhausted: bool,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub header: Header,
+    pub messages: Vec<collection::Message>,
+}
+impl Page {
+    pub fn read(response: &Value) -> Result<Self, Error> {
+        let header =
+            serde_json::from_value(response["coverage"].clone()).map_err(|_| rejected())?;
+        let messages = response["messages"]
+            .as_array()
+            .ok_or_else(rejected)?
+            .iter()
+            .map(|m| {
+                serde_json::from_value(json!({"id":m["id"],"date":m["date"],"out":m["out"]}))
+                    .map_err(|_| rejected())
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self { header, messages })
+    }
+    pub fn apply(
+        &self,
+        scan: &mut collection::Scan,
+        policy: &collection::Policy,
+    ) -> Result<(), Error> {
+        args(scan, policy)?;
+        let collection::Progress::Reading {
+            offset_id,
+            last_date,
+        } = scan.progress
+        else {
+            return Err(rejected());
+        };
+        let h = &self.header;
+        if h.format != 1
+            || h.method != "messages.getHistory"
+            || h.peer != policy.target(&scan.request.target)?.chat()?
+            || h.offset_id != offset_id
+            || h.limit != policy.page_items.get()
+            || h.raw_count as usize != self.messages.len()
+            || h.raw_count > h.limit
+            || h.filtered_count != 0
+            || h.unavailable_count != 0
+            || h.exhausted != self.messages.is_empty()
+        {
+            return Err(rejected());
+        }
+        if h.exhausted {
+            scan.pages = scan.pages.checked_add(1).ok_or_else(rejected)?;
+            scan.progress = collection::Progress::HistoryExhausted {
+                offset_id,
+                last_date,
+            };
+        } else {
+            scan.page(policy, json!({"messages":self.messages}))
+                .map_err(|_| rejected())?;
+        }
+        Ok(())
+    }
+}
+pub fn args(scan: &collection::Scan, policy: &collection::Policy) -> Result<Vec<String>, Error> {
+    if policy.page_items.get() > 100 {
+        return Err(rejected());
+    }
+    let mut args = scan.args(policy)?;
+    args.push("--coverage".into());
+    Ok(args)
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Proof {
+    pub pages: Vec<Page>,
+    pub confirmation: Vec<Page>,
+}
+impl Proof {
+    pub fn validate(&self, receipt: &collection::Receipt) -> Result<(), Error> {
+        if self.pages != self.confirmation
+            || self.pages.is_empty()
+            || self.pages.len() > receipt.policy.max_pages.get() as usize
+            || receipt
+                .scan
+                .request
+                .until
+                .checked_sub(receipt.scan.request.since)
+                != Some(86400)
+        {
+            return Err(rejected());
+        }
+        let mut scan =
+            collection::Scan::new(receipt.scan.request.clone(), receipt.collected_at_ms)?;
+        for page in &self.pages {
+            page.apply(&mut scan, &receipt.policy)?;
+        }
+        if scan != receipt.scan || matches!(scan.progress, collection::Progress::Reading { .. }) {
+            return Err(rejected());
+        }
+        Ok(())
+    }
+}

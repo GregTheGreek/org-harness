@@ -50,7 +50,7 @@ impl Reader {
     fn args(&self, args: &[String]) -> std::result::Result<(), Error> {
         let allowed = self.settings.policy.targets.iter().any(|target| {
             args == ["chats", "folder", target.folder.as_str()]
-                || (args.len() == 7
+                || ((args.len() == 7 || (args.len() == 8 && args[7] == "--coverage"))
                     && args[0] == "msg"
                     && args[1] == "read"
                     && target.chat().is_ok_and(|chat| chat == args[2])

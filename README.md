@@ -87,7 +87,7 @@ Readback verifies the intended field; uncertain writes never replay.
 This bounded workflow accepts imported snapshots and optional live visible-message
 metadata from an existing authenticated Tellatio reader. The desk can collect and
 inspect private receipts; no message bodies reach storage, model history or shared
-memory. Semantic conversation summaries and complete account coverage remain open.
+memory. Optional ephemeral summaries and confirmed available-chat-day plan handoff are described below; complete account coverage and live acceptance remain open.
 It is disabled until a host explicitly configures a reviewed connector route.
 See [CRM setup, private context import and recovery](docs/CRM.md).
 
@@ -661,4 +661,4 @@ same Rust client. The host supplies authentication and deployment; no production
 login is bundled. See [cloud controls](docs/CLOUDFLARE.md#authenticated-desk-grant-controls)
 and [why the SDK pins currently use forks](docs/SDK.md).
 
-The local desk can collect [ephemeral observed-text CRM summaries](docs/CRM.md#ephemeral-observed-text-summaries) through the enabled Rust backend. Raw messages stay outside durable conversation and memory stores; validated drafts still require exact human CRM review. This does not establish complete chat-day coverage.
+The local desk can collect [ephemeral observed-text CRM summaries](docs/CRM.md#ephemeral-observed-text-summaries) through the enabled Rust backend. Raw messages stay outside durable conversation and memory stores; validated drafts still require exact human CRM review. Observed-only receipts cannot fill a routine plan. The separate [complete-day mode](docs/CRM.md#confirmed-complete-day-summaries-and-writer-handoff) requires two matching raw-history traversals and can fill only an exact pending summary in an existing approved-workflow plan; it never applies that plan. Live reader/provider/writer acceptance remains open.

@@ -679,11 +679,11 @@ async function crmReview(id) {
     await api({op:'crm',command:r.state.state==='pending_review'?{op:'execute',id,digest:result.digest}:{op:'reconcile',id}});
   }:null,'CRM intended-field readback matched. No message was sent and no memory was published.');
 }
-async function crmCollect(semantic=false) {
+async function crmCollect(semantic=false,complete=false) {
   const context=await api({op:'crm',command:{op:'context'}}), targets=await api({op:'crm',command:{op:'source_targets'}}), id=uid();
   if(semantic && !targets.semantic)throw new Error('Ephemeral semantic collection is not configured. The host must authorize the exact backend/model and message disclosure separately.');
-  modal(semantic?'Collect ephemeral summary':'Collect live source metadata',form=>{
-    form.append(node('p',semantic?targets.semantic.coverage:targets.coverage,'form-note'));
+  modal(complete?'Collect complete-day summary':semantic?'Collect ephemeral summary':'Collect live source metadata',form=>{
+    form.append(node('p',complete?targets.semantic.complete_day_coverage:semantic?targets.semantic.coverage:targets.coverage,'form-note'));
     if(semantic)form.append(node('p',`Selected model: ${targets.semantic.policy.backend} / ${targets.semantic.policy.model}. Raw messages are sent to this provider; its retention policy is separate from local ephemeral storage. One completed UTC day only.`,'form-note'));
     const details=node('details');details.open=true;details.append(node('summary','Current procedure and private memory'),node('pre',JSON.stringify(context.context,null,2),'source-text'));form.append(details);
     const request=field(form,'Collection request ID',id);request.readOnly=true;
@@ -696,7 +696,7 @@ async function crmCollect(semantic=false) {
     if(semantic) {const label=node('label',undefined,'field');consent=node('input');consent.type='checkbox';consent.required=true;label.append(consent,node('span','I authorize this selected day’s message text to the displayed model and understand that only a draft summary is retained.'));form.append(label);}
     return {target,since,until,consent};
   },'Collect read-only',async f=>{
-    await api({op:'crm',command:{op:semantic?'collect_semantic':'collect',request:{id,target:f.target.value,since:Date.parse(`${f.since.value}T00:00:00Z`)/1000,until:Date.parse(`${f.until.value}T00:00:00Z`)/1000,context_digest:context.digest}}});
+    await api({op:'crm',command:{op:complete?'collect_day':semantic?'collect_semantic':'collect',request:{id,target:f.target.value,since:Date.parse(`${f.since.value}T00:00:00Z`)/1000,until:Date.parse(`${f.until.value}T00:00:00Z`)/1000,context_digest:context.digest}}});
     crmSourcesAfter=null;
   },'Source receipt saved privately. No CRM write or memory publication.');
 }
@@ -705,8 +705,27 @@ async function crmInspectSource(id,semantic=false) {
   modal('Collected source receipt',form=>{
     form.append(node('p',source.coverage,'form-note'));
     if(source.summary) {form.append(node('h3','Draft summary'),node('p',source.summary.text));const details=node('details');details.append(node('summary','Observation and policy receipt'),node('pre',source.content,'source-text'));form.append(details);} else form.append(node('pre',source.content,'source-text'));
+    if(source.complete_day)form.append(button('Fill approved workflow plan',()=>{dialog.close();return crmFillPlan(source);},'primary'));
     form.append(button('Prepare notes from this receipt',()=>{dialog.close();return crmPrepare(source);},'primary'));
   },null,null);
+}
+async function crmFillPlan(source) {
+  modal('Fill approved workflow plan',form=>{
+    form.append(node('p',source.coverage,'form-note'),node('h3','Exact summary'),node('p',source.summary.text),node('p','Choose the exact dry-run plan from your existing writer. Rust changes only the matching pending summary; company, day, count, latest message and plan freshness must match. This does not validate or approve other actions in the plan.','form-note'));
+    const file=required(field(form,'Exact dry-run plan file','','file'));file.accept='.json,application/json';
+    const label=node('label',undefined,'field'),consent=node('input');consent.type='checkbox';consent.required=true;
+    label.append(consent,node('span','I reviewed this summary for accuracy and confidentiality. Downloading a plan is not approval to apply it.'));form.append(label);
+    return {file,consent};
+  },'Download summary-enriched plan',async f=>{
+    if(!f.consent.checked)throw new Error('Review the summary before exporting.');
+    if(f.file.files[0].size > state.max_bytes)throw new Error('Plan exceeds workspace budget; no plan was submitted.');
+    const plan=JSON.parse(await f.file.files[0].text());
+    const {digest}=await api({op:'crm',command:{op:'summary_plan_digest',plan}});
+    const result=await api({op:'crm',command:{op:'fill_summary_plan',id:source.id.slice('semantic:'.length),plan,digest}});
+    const url=URL.createObjectURL(new Blob([JSON.stringify(result.plan,null,2)+'\n'],{type:'application/json'}));
+    const a=node('a');a.href=url;a.download='summary-enriched-plan.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),0);
+    if(result.pending_summaries)throw new Error(`Plan downloaded with ${result.pending_summaries} summaries still pending; do not apply it. Continue with the exact downloaded plan.`);
+  },'Summary handoff downloaded. No CRM writes or cursor updates.');
 }
 async function crmPrepare(live) {
   const context=await api({op:'crm',command:{op:'context'}}),id=uid();
@@ -737,8 +756,8 @@ async function crmPrepare(live) {
 function crm(main) {
   main.append(node('h1','Source → CRM'),node('p','Review a source-grounded addition to an existing company’s relationship notes. The agent can prepare and inspect; only the authenticated designated writer can approve and apply.','section-note'));
   if(crmPage?.error) {main.append(node('p',crmPage.error,'form-error'));return;}
-  main.append(button('Prepare from source',crmPrepare,'primary'),button('Collect live metadata',()=>crmCollect(false)),button('Collect ephemeral summary',()=>crmCollect(true)));
-  const collected=node('section',undefined,'card');collected.append(node('h2','Private source receipts'),node('p','Metadata and validated draft summaries; neither proves complete coverage. Stale receipts require a new collection.'));
+  main.append(button('Prepare from source',crmPrepare,'primary'),button('Collect live metadata',()=>crmCollect(false)),button('Collect complete-day summary',()=>crmCollect(true,true)),button('Collect observed-only summary',()=>crmCollect(true)));
+  const collected=node('section',undefined,'card');collected.append(node('h2','Private source receipts'),node('p','Private metadata and summaries. Only confirmed complete-day receipts can fill a workflow plan; observed-only summaries cannot. Stale receipts require a new collection.'));
   for(const row of crmSourcesPage?.entries || [])collected.append(button(`${row.target} · ${date(row.collected_at_ms)} · ${row.id}`,()=>crmInspectSource(row.id,row.kind==='semantic')));
   if(crmSourcesAfter)collected.append(button('First receipts',async()=>{crmSourcesAfter=null;await refresh();}));
   if(crmSourcesPage?.next)collected.append(button('More receipts',async()=>{crmSourcesAfter=crmSourcesPage.next;await refresh();}));

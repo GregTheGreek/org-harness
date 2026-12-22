@@ -78,4 +78,43 @@ for(const observation of [{...receipt,format:2},{...receipt,scan:{...receipt.sca
 run({...semanticInput,output:JSON.stringify({...summary,text:'The technical director requested a discussion.'})})
 run({...semanticInput,output:JSON.stringify({...summary,text:'Terms were finalized.'})},false)
 run({...semanticInput,output:JSON.stringify({...summary,text:'...'})},false)
+
+const header=(offset_id,raw_count)=>({format:1,method:'messages.getHistory',peer:'-10042',offset_id,limit:2,raw_count,filtered_count:0,unavailable_count:0,exhausted:raw_count===0})
+const dayInput={...scanInput,op:'day_scan',pages:[{coverage:header(0,2),messages:[a,b]},{coverage:header(8,1),messages:[c]}]}
+const dayScan=run(dayInput)
+Assert.ok(!JSON.stringify(dayScan).includes('DO_NOT_PERSIST_BODY'))
+const dayReceipt={...semanticReceipt,format:2,day:{pages:dayScan.pages,confirmation:dayScan.pages}}
+Assert.equal(run({op:'semantic_receipt',receipt:dayReceipt}).complete_day,true)
+for(const change of [{format:2},{method:'search'},{peer:'-10043'},{offset_id:1},{limit:1},{raw_count:1},{filtered_count:1},{unavailable_count:1},{exhausted:true}])run({...dayInput,pages:[{...dayInput.pages[0],coverage:{...header(0,2),...change}}]},false)
+run({...dayInput,pages:[{messages:[a,b]}]},false)
+run({...dayInput,pages:[dayInput.pages[0],dayInput.pages[0]]},false)
+run({...dayInput,policy:{...sourcePolicy,max_pages:1}},false)
+run({...dayInput,policy:{...sourcePolicy,page_items:101}},false)
+const shortDay=run({...dayInput,pages:[{coverage:header(0,1),messages:[a]}]})
+Assert.equal(shortDay.scan.progress.state,'reading')
+run({op:'semantic_receipt',receipt:{...dayReceipt,day:{pages:shortDay.pages,confirmation:shortDay.pages},observation:{...receipt,scan:shortDay.scan}}},false)
+const exhausted=run({...dayInput,pages:[dayInput.pages[0],{coverage:header(8,0),messages:[]}]})
+Assert.equal(exhausted.scan.progress.state,'history_exhausted')
+run({op:'semantic_receipt',receipt:{...dayReceipt,day:{pages:exhausted.pages,confirmation:exhausted.pages},observation:{...receipt,scan:exhausted.scan}}})
+const empty=run({...dayInput,pages:[{coverage:header(0,0),messages:[]}]})
+Assert.equal(empty.scan.messages.length,0)
+run({op:'semantic_receipt',receipt:{...dayReceipt,day:{pages:empty.pages,confirmation:empty.pages},observation:{...receipt,scan:empty.scan}}},false)
+run({op:'semantic_receipt',receipt:{...dayReceipt,day:{pages:dayScan.pages,confirmation:dayScan.pages.slice(0,1)}}},false)
+run({op:'semantic_receipt',receipt:{...dayReceipt,day:null}},false)
+const dryPlan={schemaVersion:1,mode:'dry-run',generatedAt:'1970-01-04T00:00:00.000Z',errors:[],chats:[{chatId:'42',type:'supergroup',folder:'Approved',target:{status:'associated',object:'companies',recordId:'company'},cursor:{before:0,after:9}}],asks:[],proposals:[],autoWrites:[{kind:'interaction.upsert',policy:'auto',externalId:'tg:42:1970-01-03',chatId:'42',date:'1970-01-03',timestamp:'1970-01-03T00:00:10.000Z',direction:'Inbound',inbound:1,outbound:1,linked:{object:'companies',recordId:'company'},companyId:'company',participants:[],maxId:9}]}
+const planInput={op:'fill_plan',receipt:dayReceipt,plan:dryPlan,digest:run({op:'digest',value:dryPlan}),now:259200001}
+const filled=run(planInput)
+Assert.deepEqual(filled.plan,{...dryPlan,autoWrites:[{...dryPlan.autoWrites[0],summary:summary.text}]})
+Assert.equal(filled.pending_summaries,0)
+run({...planInput,digest:'wrong'},false)
+run({...planInput,receipt:semanticReceipt},false)
+run({...planInput,now:259201000},false)
+const badPlan=plan=>run({...planInput,plan,digest:run({op:'digest',value:plan})},false)
+for(const patch of [{schemaVersion:2},{mode:'apply'},{errors:['read failed']},{generatedAt:'1970-01-04T00:00:00.002Z'},{generatedAt:'1970-01-03T20:59:59.000Z'},{generatedAt:'1970-02-30T00:00:00.000Z'},{asks:null},{chats:[...dryPlan.chats,...dryPlan.chats]}])badPlan({...dryPlan,...patch})
+for(const patch of [{summary:'already reviewed'},{kind:'company.delete'},{policy:'ask'},{chatId:'43'},{externalId:'tg:43:1970-01-03'},{linked:{object:'people',recordId:'company'}},{companyId:'other'},{inbound:2},{maxId:8},{timestamp:'1970-01-03T00:00:11.000Z'},{date:'1970-01-04'},{participants:null},{direction:'Unknown'}])badPlan({...dryPlan,autoWrites:[{...dryPlan.autoWrites[0],...patch}]})
+badPlan({...dryPlan,autoWrites:[...dryPlan.autoWrites,...dryPlan.autoWrites]})
+for(const patch of [{type:'user'},{folder:'Other'},{target:{status:'suggested',object:'companies',recordId:'company'}},{cursor:{before:8,after:9}},{cursor:{before:0,after:8}}])badPlan({...dryPlan,chats:[{...dryPlan.chats[0],...patch}]})
+const otherInteraction={...dryPlan.autoWrites[0],externalId:'tg:42:1970-01-02',date:'1970-01-02',timestamp:'1970-01-02T00:00:10.000Z'}
+const pendingPlan={...dryPlan,autoWrites:[...dryPlan.autoWrites,otherInteraction]}
+Assert.equal(run({...planInput,plan:pendingPlan,digest:run({op:'digest',value:pendingPlan})}).pending_summaries,1)
 Fs.writeFileSync(log,JSON.stringify(trace,null,2));console.log(`PASS CRM native/WASM parity: ${trace.length} commands, including rejected boundaries`)

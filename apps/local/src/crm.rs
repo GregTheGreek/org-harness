@@ -224,6 +224,17 @@ impl Transport for Http {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    CollectDay {
+        request: crm::collection::Request,
+    },
+    FillSummaryPlan {
+        id: org_harness::RequestId,
+        plan: Value,
+        digest: String,
+    },
+    SummaryPlanDigest {
+        plan: Value,
+    },
     CollectSemantic {
         request: crm::collection::Request,
     },
@@ -268,6 +279,11 @@ pub async fn command(
     command: Command,
 ) -> Result<Value> {
     Ok(match command {
+        Command::CollectDay { request } => service.collect_day(request).await?,
+        Command::FillSummaryPlan { id, plan, digest } => {
+            service.fill_summary_plan(&id, plan, &digest).await?
+        }
+        Command::SummaryPlanDigest { plan } => json!({"digest":crm::digest(&plan)?}),
         Command::CollectSemantic { request } => service.collect_semantic(request).await?,
         Command::SemanticSource { id } => service.semantic_read(&id).await?,
         Command::Sources { after } => service.source_list(after.as_deref().unwrap_or("")).await?,

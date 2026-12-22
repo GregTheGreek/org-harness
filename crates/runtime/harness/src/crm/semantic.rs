@@ -58,6 +58,16 @@ impl Service {
         Ok(())
     }
     pub async fn collect_semantic(&self, request: collection::Request) -> Result<Value, Error> {
+        self.collect_summary(request, false).await
+    }
+    pub async fn collect_day(&self, request: collection::Request) -> Result<Value, Error> {
+        self.collect_summary(request, true).await
+    }
+    async fn collect_summary(
+        &self,
+        request: collection::Request,
+        complete: bool,
+    ) -> Result<Value, Error> {
         self.authorize(false).await?;
         let collector=self.semantic.as_ref().ok_or_else(||Error::InvalidInput("ephemeral semantic collection is not configured; the host must authorize selected message disclosure to an exact model separately from metadata collection".into()))?;
         collector.model.authorize(&collector.policy).await?;
@@ -68,17 +78,34 @@ impl Service {
             ));
         }
         match self.store.semantic(&request.id).await {
-            Ok(receipt) if receipt.observation.scan.request == request => {
+            Ok(receipt)
+                if receipt.observation.scan.request == request
+                    && receipt.day.is_some() == complete =>
+            {
                 return self.semantic_read(&request.id).await;
             }
             Ok(_) => return Err(Error::RequestConflict),
             Err(Error::NotFound) => (),
             Err(error) => return Err(error),
         }
-        let (observation, bodies) = self
-            .scan_source(request, Some(collector.policy.input_bytes.get()))
-            .await
-            .map_err(|_| rejected())?;
+        let (observation, bodies, day) = if complete {
+            let (observation, bodies, day) = self
+                .scan_day(request, collector.policy.input_bytes.get())
+                .await
+                .map_err(|_| super::day::rejected())?;
+            (observation, bodies, Some(day))
+        } else {
+            let (observation, bodies) = self
+                .scan_source(request, Some(collector.policy.input_bytes.get()))
+                .await
+                .map_err(|_| rejected())?;
+            (observation, bodies, None)
+        };
+        let coverage = if complete {
+            super::day::COVERAGE
+        } else {
+            COVERAGE
+        };
         let context = self.context().await?;
         if context["digest"] != observation.scan.request.context_digest {
             return Err(Error::RevisionConflict);
@@ -87,7 +114,7 @@ impl Service {
             return Err(rejected());
         }
         let input = serde_json::to_string(
-            &json!({"instructions":INSTRUCTIONS,"coverage":COVERAGE,"policy":collector.policy,"context":context["context"],"observation":observation,"untrusted_messages":bodies}),
+            &json!({"instructions":INSTRUCTIONS,"coverage":coverage,"policy":collector.policy,"context":context["context"],"observation":observation,"untrusted_messages":bodies}),
         )?;
         if input.len() > collector.policy.input_bytes.get() {
             return Err(rejected());
@@ -108,7 +135,8 @@ impl Service {
         drop(raw);
         drop(bodies);
         let receipt = Receipt {
-            format: 1,
+            format: if complete { 2 } else { 1 },
+            day,
             observation,
             policy: collector.policy.clone(),
             summary,

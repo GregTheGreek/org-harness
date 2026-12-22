@@ -145,7 +145,7 @@ They include incomplete pagination, duplicate membership, stale evidence, change
 No live CRM account, source account or model credentials are needed by these checks.
 Scripted results do not establish model effectiveness, live provider acceptance or cloud deployment.
 
-Metadata-only live source collection is described below. Ephemeral observed-text summaries are described below. Complete-day source coverage, account onboarding, hosted CRM controls and broader mutations remain separate work.
+Metadata-only live source collection is described below. Ephemeral observed-text summaries are described below. Confirmed available-history day traversal and summary-only workflow-plan handoff are described below. Account onboarding, live acceptance, hosted CRM controls and broader mutations remain separate work.
 The portable Rust service accepts a host transport; the Cloudflare desk does not install that transport yet.
 
 ## Live source attachment
@@ -231,7 +231,7 @@ Concurrent requests using one ID cannot overwrite the first saved receipt; inspe
 
 ### Coverage limitations
 
-The current reader filters banned messages and does not expose unfiltered page counts or a reliable exhausted marker.
+Ordinary reads filter banned messages and do not expose raw page counts or a reliable exhausted marker. The opt-in complete-day mode below requires the separate versioned coverage-page contract.
 The collector therefore does **not** treat a short page as exhaustion. It follows strictly descending message IDs until it observes a message older than the requested start.
 Repeated IDs, reversed ordering, malformed/empty pages or a page budget reached before that boundary fail without publishing partial evidence.
 Time filtering happens in Rust; the reader's date flags can filter a page before reporting its size and are not used.
@@ -241,7 +241,7 @@ Receipt text and prompts preserve that limitation. An empty selected interval ca
 Metadata collection does not supply semantic summaries. No Calendar, member-DM expansion, delivery status or replies-owed inference is implemented.
 Changed/deleted source messages are not continuously watched; the receipt is an observation at its stated time, not a perpetual live view.
 Do not use it to supply a routine that requires complete chat-day semantic evidence.
-The optional semantic collector below processes visible text separately; it does not remove these coverage limits.
+Observed-only semantic collection below retains these limits. Complete-day collection uses a stricter reader contract and does not upgrade old receipts.
 
 The local Unix adapter is host-specific; its policy, pagination, receipts and CRM evidence checks are portable Rust.
 Cloudflare source transport and UI attachment are not installed. The existing hand architecture remains the place for a future remote host transport.
@@ -249,7 +249,7 @@ Cloudflare source transport and UI attachment are not installed. The existing ha
 
 ## Ephemeral observed-text summaries
 
-The desk's **Collect ephemeral summary** reads one completed UTC day from the
+The desk's **Collect observed-only summary** reads one completed UTC day from the
 same reviewed peer/reader. It sends only selected message IDs/text plus the exact
 current procedure, canonical memories and observation metadata to a separate
 nanocode Rust run. It does not pass raw messages to the foreground agent.
@@ -356,3 +356,87 @@ The existing review digest, designated writer, dispatch claim and intended-field
 readback remain mandatory. No sends, stage/priority changes, tasks, new records or
 memory publication are enabled. Hosted semantic transport/UI and complete-day
 routine-writer integration remain unimplemented.
+
+
+## Confirmed complete-day summaries and writer handoff
+
+**CRM → Collect complete-day summary** uses the same Rust backend, current
+procedure, canonical memory, private receipts and explicit disclosure grant as
+observed-only collection. It does not grant the helper or desk new write authority.
+
+### Reader requirement
+
+The attached Tellatio build must include `7d52b49` or a compatible reviewed build implementing `msg read --coverage`: a version-one
+`messages.getHistory` response header with the resolved marked peer, requested
+limit/offset, raw/filtered/unavailable row counts and explicit raw-empty exhaustion.
+The call still goes through the authenticated existing front socket and its
+serialization. The ordinary read path remains unchanged. Older readers fail
+closed; there is no fallback to guessing completeness from a short page.
+
+Review/install that reader build using the existing launcher integrity procedure,
+then review the new attachment generation and configuration. This feature neither
+installs a reader, updates an integrity baseline nor restarts a live session.
+Use `page_items` in 1..100. `max_pages` bounds **each of two full passes**; all
+response, aggregate proof, input and age limits still apply. A larger required
+scan is an explicit policy decision, not automatic budget expansion.
+
+The portable Rust collector:
+
+1. Traverses from the newest page with exact peer and exclusive offset binding.
+   Strict descending IDs and nonincreasing dates are required; numeric ID gaps
+   alone are not evidence of missing messages.
+2. Refuses any filtered/unavailable rows, unsupported response, failed read or
+   budget exhaustion. Short pages continue. It terminates only at an observed
+   message strictly older than the inclusive day start or a raw empty response.
+3. Repeats the traversal and compares the complete metadata chain and selected
+   text in memory. A changed read fails **before model disclosure**. Selected
+   messages need explicit text-only media status, nonempty text and no service
+   action. Media/service or empty days do not receive placeholder summaries.
+4. Sends the confirmed selected text to the existing ephemeral helper. Only the
+   screened paraphrase, supporting IDs and body-free coverage proof persist;
+   neither source bodies nor their hashes are saved. The receipt is format two;
+   old format-one observed summaries remain readable but cannot fill a plan.
+
+This establishes traversal of **available selected-chat history**, not recovery
+of deleted/hidden messages or a transactional snapshot. Two matching reads cannot
+rule out changes between/after reads. It is not whole-account, cross-chat,
+Calendar/member-DM, silence or replies-owed evidence. Human accuracy and
+confidentiality judgment remains necessary. The model provider's retention policy
+is still separate from this application's in-memory handling.
+
+### Supply the existing approved writer, do not replace it
+
+1. Inspect a complete-day receipt and select **Fill approved workflow plan**.
+2. Choose the exact existing version-one dry-run JSON. Review the displayed
+   summary and confirm confidentiality/accuracy. Rust requires a fresh plan
+   (not future or older than three hours), no read errors, supported write
+   classes and valid interaction identities. This is structural validation,
+   **not approval of those actions**.
+3. The selected pending `interaction.upsert` must match the exact external ID,
+   UTC day, peer type, reviewed folder, approved company association, count,
+   newest ID/timestamp and cursor range. Only company-linked interactions are
+   supported; person-linked destinations and incomplete incremental-day plans
+   are refused rather than guessed. Direction and participant classification
+   stay owned by the existing writer, not inferred from `out` flags.
+4. Download the plan. Rust changes only that interaction's `summary`, preserving
+   every other value and its original generation time. Input/output digests bind
+   the handoff; no refreshed timestamp, cursor update, CRM request, apply command
+   or approval record is created. Already-filled summaries are not overwritten.
+   Continue from the exact downloaded file for other pending summaries.
+5. Run the existing writer's `sync --validate-plan <exact-file>`, review the
+   **whole** exact plan and use its existing isolated, approved apply path.
+   Validation and this download are not apply authority. Stop on apply errors;
+   reconcile previous effects before retrying, and verify intended fields.
+
+Desk API operations are `collect_day`, `semantic_source`, `summary_plan_digest`
+and `fill_summary_plan`. The last accepts `{id,plan,digest}` and returns the
+summary-enriched plan, digests, coverage, external ID and remaining summary count.
+The model gets `crm_collect_day`, but no plan-export approval or apply tool.
+Every reuse/export rechecks current source/model grants, procedure/memory context,
+folder binding and receipt age. A stale receipt requires a new collection ID;
+export does not refresh evidence. No live credentials are needed for the native,
+WASM, mock socket, model-isolation or current-writer-contract checks.
+
+Hosted source attachment and live reader/provider/writer acceptance remain open.
+The generic reviewed-notes adapter is separate from this plan handoff: do not use
+it to bypass the established sole-writer route.

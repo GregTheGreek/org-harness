@@ -1,4 +1,6 @@
 pub mod collection;
+pub mod day;
+pub mod plan;
 pub mod semantic;
 mod store;
 pub use store::Store;

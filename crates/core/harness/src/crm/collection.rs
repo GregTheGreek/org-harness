@@ -133,6 +133,10 @@ pub enum Progress {
         offset_id: u32,
         last_date: Option<i64>,
     },
+    HistoryExhausted {
+        offset_id: u32,
+        last_date: Option<i64>,
+    },
     BoundaryReached {
         id: u32,
         date: i64,
@@ -265,18 +269,24 @@ impl Receipt {
         }
         self.scan.request.validate(self.collected_at_ms)?;
         policy.target(&self.scan.request.target)?;
-        let Progress::BoundaryReached {
-            id: boundary_id,
-            date: boundary_date,
-        } = self.scan.progress
-        else {
-            return Err(Error::InvalidRecord);
+        let (boundary_id, boundary_date) = match self.scan.progress {
+            Progress::BoundaryReached { id, date }
+                if id > 0 && date > 0 && date < self.scan.request.since =>
+            {
+                (id, Some(date))
+            }
+            Progress::HistoryExhausted {
+                offset_id,
+                last_date,
+            } if (offset_id == 0) == last_date.is_none()
+                && last_date.is_none_or(|date| date > 0) =>
+            {
+                (offset_id, None)
+            }
+            _ => return Err(Error::InvalidRecord),
         };
         if self.scan.pages == 0
             || self.scan.pages > policy.max_pages.get()
-            || boundary_id == 0
-            || boundary_date <= 0
-            || boundary_date >= self.scan.request.since
             || self.scan.messages.len() as u64
                 > u64::from(self.scan.pages) * u64::from(policy.page_items.get())
         {
@@ -284,7 +294,9 @@ impl Receipt {
         }
         let mut previous: Option<&Message> = None;
         for message in &self.scan.messages {
-            if message.id <= boundary_id
+            if message.id == 0
+                || message.id < boundary_id
+                || (boundary_date.is_some() && message.id == boundary_id)
                 || message.date < self.scan.request.since
                 || message.date >= self.scan.request.until
                 || previous.is_some_and(|last| last.id <= message.id || last.date < message.date)

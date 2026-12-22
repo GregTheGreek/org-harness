@@ -38,11 +38,11 @@ impl Service {
         self.authorize(false).await?;
         let collector = self.collector()?;
         collector.transport.authorize(&collector.policy).await?;
-        let value = json!({"policy":collector.policy,"coverage":COVERAGE,"semantic":self.semantic.as_ref().map(|c|serde_json::json!({"policy":c.policy,"coverage":super::semantic::COVERAGE}))});
+        let value = json!({"policy":collector.policy,"coverage":COVERAGE,"semantic":self.semantic.as_ref().map(|c|serde_json::json!({"policy":c.policy,"coverage":super::semantic::COVERAGE,"complete_day_coverage":super::day::COVERAGE}))});
         self.budget(&value)?;
         Ok(value)
     }
-    async fn source_request(&self, args: Vec<String>) -> Result<Value, Error> {
+    pub(super) async fn source_request(&self, args: Vec<String>) -> Result<Value, Error> {
         self.authorize(false).await?;
         let collector = self.collector()?;
         collector.transport.authorize(&collector.policy).await?;

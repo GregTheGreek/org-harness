@@ -5,6 +5,27 @@ use org_harness_runtime::{
 use serde_json::{Value, json};
 fn evaluate(input: Value) -> Result<Value, Error> {
     match input["op"].as_str() {
+        Some("day_scan") => {
+            let policy: crm::collection::Policy = serde_json::from_value(input["policy"].clone())?;
+            let mut scan = crm::collection::Scan::new(
+                serde_json::from_value(input["request"].clone())?,
+                input["now"].as_i64().ok_or(Error::InvalidRecord)?,
+            )?;
+            let mut pages = Vec::new();
+            for response in input["pages"].as_array().ok_or(Error::InvalidRecord)? {
+                let page = crm::day::Page::read(response)?;
+                page.apply(&mut scan, &policy)?;
+                pages.push(page);
+            }
+            Ok(json!({"scan":scan,"pages":pages}))
+        }
+        Some("fill_plan") => crm::plan::fill(
+            &serde_json::from_value(input["receipt"].clone())?,
+            input["plan"].clone(),
+            input["digest"].as_str().ok_or(Error::InvalidRecord)?,
+            input["now"].as_i64().ok_or(Error::InvalidRecord)?,
+        ),
+
         Some("semantic_receipt") => {
             serde_json::from_value::<crm::semantic::Receipt>(input["receipt"].clone())?.source()
         }

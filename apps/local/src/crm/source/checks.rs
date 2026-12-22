@@ -68,7 +68,20 @@ impl Fixture {
                         assert_eq!(request["write"], false);
                         assert_eq!(
                             request["args"],
-                            json!(["msg", "read", "-10042", "--limit", "2", "--offset-id", "0"])
+                            if mode == "coverage" {
+                                json!([
+                                    "msg",
+                                    "read",
+                                    "-10042",
+                                    "--limit",
+                                    "2",
+                                    "--offset-id",
+                                    "0",
+                                    "--coverage"
+                                ])
+                            } else {
+                                json!(["msg", "read", "-10042", "--limit", "2", "--offset-id", "0"])
+                            }
                         );
                         if mode == "failure" {
                             json!({"ok":false,"error":"PRIVATE_REMOTE_ERROR"})
@@ -177,4 +190,19 @@ fn reader_refuses_non_private_socket_and_changed_binding_before_call() -> Result
     });
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
     Ok(())
+}
+
+#[test]
+fn authenticated_reader_forwards_only_the_explicit_coverage_flag() -> Result<()> {
+    let fixture = Fixture::start("coverage")?;
+    runtime()?.block_on(async {
+        let mut selected = args();
+        selected.push("--coverage".into());
+        fixture.reader.request(selected).await?;
+        let mut unknown = args();
+        unknown.push("--unknown".into());
+        assert!(fixture.reader.request(unknown).await.is_err());
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+        Ok(())
+    })
 }
