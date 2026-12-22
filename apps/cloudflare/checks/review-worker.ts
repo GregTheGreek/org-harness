@@ -1,6 +1,9 @@
 import agent from './agent.wasm'
 import module from './organization.wasm'
 import * as Review from '../src/Review.ts'
+import html from '../ui/review/index.html'
+import script from '../ui/review/review.js.txt'
+import style from '../ui/review/style.css'
 import * as Desk from '../src/Desk.ts'
 import type * as Chat from '../src/Chat.ts'
 import type * as Session from '../src/Session.ts'
@@ -13,6 +16,7 @@ type Script = { steps: ({ name: string; input: unknown } | null)[]; slow?: boole
 export class ReviewObject extends ChatObject {
   private review: ReturnType<typeof Review.create> | undefined
   private failAlarm = false
+  private publicationFailure: 'before' | 'after' | undefined
   private async reviewer() {
     if (this.review) return this.review
     const input = await this.ctx.storage.get<{ binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider'] }>('fixtureSetup')
@@ -30,7 +34,15 @@ export class ReviewObject extends ChatObject {
       const value = Reflect.get(target, key)
       return typeof value === 'function' ? value.bind(target) : value
     } })
-    return this.review = Review.create({ module, agentModule: agent, storage, organization, binding: input.binding,
+    return this.review = Review.create({ module, agentModule: agent, storage, organization: { execute: async command => {
+      const input = command as { command?: { op?: string; operation?: { op?: string } } }
+      const failure = input.command?.op === 'review_publication' && input.command.operation?.op === 'commit' ? this.publicationFailure : undefined
+      if (failure) this.publicationFailure = undefined
+      if (failure === 'before') throw new Error('Injected failure before publication dispatch')
+      const result = await organization.execute(command)
+      if (failure === 'after') { (result as Partial<Disposable> | null)?.[Symbol.dispose]?.(); throw new Error('Injected lost publication receipt') }
+      return result
+    } }, binding: input.binding,
       limits: { page_items: 10, request_bytes: 2097152, result_bytes: 2097152, state_bytes: 2097152, tool_output_tokens: 4096 }, sqlValueBytes: 2097152,
       configuration: { scope: input.binding.session, session_id: input.binding.session, provider: input.provider,
         model: input.provider === 'claude' ? 'claude-haiku-5-5' : input.provider === 'antigravity' ? 'gemini-4-neon' : 'gpt-6.2-astra',
@@ -56,11 +68,12 @@ export class ReviewObject extends ChatObject {
   async reviewExport(who: Chat.Identity, after: number, gates: number) { return (await this.reviewer()).export(who, after, gates) }
   async reviewScript(value: Script) { await this.ctx.storage.put('reviewScript', value); return true }
   async reviewRequests() { return await this.ctx.storage.get('reviewRequests') ?? [] }
+  fixturePublicationFailure(mode: 'before' | 'after') { this.publicationFailure = mode; return true }
   fixtureFailAlarm() { this.failAlarm = true; return true }
   override async alarm() { await (await this.reviewer()).alarm() }
   async fixtureAlarm() { this.ctx.waitUntil(this.alarm()); return true }
 }
-const http = Desk.create<Env, string, Review.Command | { op: 'export'; after: number; gates: number }>({ assets: { html: '', script: '', style: '' }, requestBytes: () => 100000,
+const http = Desk.create<Env, string, Review.Command | { op: 'export'; after: number; gates: number }>({ assets: { html, script, style }, requestBytes: () => 100000,
   authenticate(request) { const token = request.headers.get('authorization'); return token === 'Bearer fixture-owner' ? 'owner' : token === 'Bearer fixture-engineer' ? 'engineer' : null },
   target(principal, request, env) {
     const session = new URL(request.url).pathname.split('/')[2]!
@@ -75,7 +88,7 @@ export default { async fetch(request: Request, env: Env) {
   if (path === '/review-fixture') {
     const input = await request.json() as { session: string; op: string; value: Script }
     const stub = env.CHATS.get(env.CHATS.idFromName(input.session)) as unknown as ReviewObject
-    return Response.json({ value: input.op === 'script' ? await stub.reviewScript(input.value) : input.op === 'alarm' ? await stub.fixtureAlarm() : input.op === 'fail-alarm' ? await stub.fixtureFailAlarm() : await stub.reviewRequests() })
+    return Response.json({ value: input.op === 'script' ? await stub.reviewScript(input.value) : input.op === 'alarm' ? await stub.fixtureAlarm() : input.op === 'fail-alarm' ? await stub.fixtureFailAlarm() : input.op === 'fail-before' ? await stub.fixturePublicationFailure('before') : input.op === 'fail-after' ? await stub.fixturePublicationFailure('after') : await stub.reviewRequests() })
   }
   return chat.fetch(request, env)
 } }

@@ -294,9 +294,274 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         command(&sql, json!({"op":"alarm","process":"host-two"})).await?["dispatch"],
         Value::Null
     );
+    let rows = sql
+        .run(
+            nanocode_durability_core::SqlAccess::Read,
+            "fixture.legacy.read",
+            &[nanocode_durability_core::SqlStatement {
+                sql: "SELECT state FROM org_review_host WHERE id = 1",
+                params: vec![],
+            }],
+        )
+        .await?;
+    let mut legacy: Value = serde_json::from_str(rows[0][0][0].as_ref().unwrap())?;
+    legacy["format"] = json!("claude");
+    for p in legacy["pending"].as_array_mut().unwrap() {
+        p.as_object_mut().unwrap().remove("publication");
+    }
+    let legacy = serde_json::to_string_pretty(&legacy)?;
+    sql.run(
+        nanocode_durability_core::SqlAccess::Write,
+        "fixture.legacy.write",
+        &[nanocode_durability_core::SqlStatement {
+            sql: "UPDATE org_review_host SET state = $1 WHERE id = 1",
+            params: vec![&legacy],
+        }],
+    )
+    .await?;
+    publication_contract(&sql, &who).await?;
+    let rows = sql
+        .run(
+            nanocode_durability_core::SqlAccess::Read,
+            "fixture.migrated",
+            &[nanocode_durability_core::SqlStatement {
+                sql: "SELECT state FROM org_review_host WHERE id = 1",
+                params: vec![],
+            }],
+        )
+        .await?;
+    assert_eq!(
+        serde_json::from_str::<Value>(rows[0][0][0].as_ref().unwrap())?["format"],
+        "claude:review-v2"
+    );
+    let paused = command(
+        &sql,
+        json!({"op":"control","identity":who,"command":{"op":"read"}}),
+    )
+    .await?;
     let dismissed=command(&sql,json!({"op":"control","identity":who,"command":{"op":"dismiss","revision":paused["state"]["revision"],"id":finished["state"]["pending"][0]["id"]}})).await?;
     assert!(dismissed["state"]["pending"].as_array().unwrap().is_empty());
     Ok(
-        json!({"roles_and_provenance":true,"native_provider_privacy":true,"chunked_prompt_and_byte_bounds":true,"unsupported_context_not_empty":true,"reasoning_and_tools_excluded":true,"private_scope":true,"unfinished_window_visible":true,"explicit_opt_in":true,"no_duplicate_dispatch":true,"guards_and_source_required":true,"human_grounded_proposals":true,"read_memory_first":true,"completion_receipt":true,"durable_request_budget":true,"pause_and_review_cas":true}),
+        json!({"roles_and_provenance":true,"native_provider_privacy":true,"chunked_prompt_and_byte_bounds":true,"unsupported_context_not_empty":true,"reasoning_and_tools_excluded":true,"private_scope":true,"unfinished_window_visible":true,"explicit_opt_in":true,"no_duplicate_dispatch":true,"guards_and_source_required":true,"human_grounded_proposals":true,"read_memory_first":true,"completion_receipt":true,"durable_request_budget":true,"pause_and_review_cas":true,"explicit_audience_copy":true,"correction_conflict_rereview":true,"publication_receipt_recovery":true,"idempotent_explicit_retry":true,"shared_index_readback":true,"legacy_review_migration":true}),
     )
+}
+
+async fn publication_contract(sql: &Arc<dyn Sql + Send + Sync>, who: &Value) -> Result<()> {
+    use org_harness::memory::{self, hosted::publication::*};
+    let scope = serde_json::from_value(who["scope"].clone())?;
+    let access = memory::MemoryAccess::personal(scope)
+        .with_organization(memory::Access::Write)
+        .with_project(memory::Access::Write);
+    let memory = memory::MemoryStore::open(sql.clone()).await?.scoped(access);
+    let limits = memory::MemoryLimits {
+        page_items: 10.try_into()?,
+        result_bytes: BYTES.try_into()?,
+    };
+    let read = || json!({"op":"control","identity":who,"command":{"op":"read"}});
+    let state = command(sql, read()).await?["state"].clone();
+    let id = state["pending"][0]["id"].clone();
+    let control = |revision: Value, op: &str, extra: Value| {
+        let mut input = json!({"op":op,"revision":revision,"id":id});
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        json!({"op":"control","identity":who,"command":input})
+    };
+    assert!(
+        command(
+            sql,
+            control(state["revision"].clone(), "approve", json!({}))
+        )
+        .await
+        .is_err()
+    );
+    let mut copy = json!({"audience":"organization","target":null,"kind":"preference","title":"Safe title","summary":"Safe summary","document":"Use concise evidence.","evidence":"Explicit member instruction; no private quotation","uncertainty":"Single observation"});
+    let typed: ReviewedCopy = serde_json::from_value(copy.clone())?;
+    let initial = typed.mutation(memory.access().scope())?;
+    let initial_receipt = memory.commit(&initial).await?;
+    copy["target"] = json!({"id":initial.id,"revision":initial_receipt.revision});
+    let edit = command(
+        sql,
+        control(state["revision"].clone(), "edit", json!({"copy":copy})),
+    )
+    .await?;
+    assert!(
+        command(
+            sql,
+            control(state["revision"].clone(), "approve", json!({}))
+        )
+        .await
+        .is_err()
+    );
+    let approved = command(
+        sql,
+        control(edit["state"]["revision"].clone(), "approve", json!({})),
+    )
+    .await?;
+    assert!(
+        !serde_json::to_string(&approved["memory_request"])?.contains("HUMAN_PREFERS_EVIDENCE")
+    );
+    assert!(!serde_json::to_string(&approved["memory_request"])?.contains("original-request"));
+    for op in ["edit", "dismiss", "approve"] {
+        let extra = if op == "edit" {
+            json!({"copy":copy})
+        } else {
+            json!({})
+        };
+        assert!(
+            command(
+                sql,
+                control(approved["state"]["revision"].clone(), op, extra)
+            )
+            .await
+            .is_err()
+        );
+    }
+    let done = |reply: &Value, outcome: Value| json!({"op":"publication_done","identity":who,"id":id,"request":reply["publication_done"]["request"],"outcome":outcome});
+    let reconcile = command(
+        sql,
+        control(
+            approved["state"]["revision"].clone(),
+            "reconcile",
+            json!({}),
+        ),
+    )
+    .await?;
+    let unknown = execute(
+        &memory,
+        limits,
+        serde_json::from_value(reconcile["memory_request"]["command"]["operation"].clone())?,
+    )
+    .await?;
+    assert_eq!(unknown["status"], "unknown");
+    command(sql, done(&reconcile, unknown)).await?;
+    let mut competing = initial.clone();
+    competing.expected = Some(initial_receipt.revision);
+    competing.request = org_harness::RequestId::new("competing")?;
+    memory.commit(&competing).await?;
+    let conflict = execute(
+        &memory,
+        limits,
+        serde_json::from_value(approved["memory_request"]["command"]["operation"].clone())?,
+    )
+    .await?;
+    assert_eq!(conflict["status"], "conflict");
+    let conflicted = command(sql, done(&approved, conflict)).await?;
+    assert_eq!(
+        conflicted["state"]["pending"][0]["publication"]["conflict"],
+        true
+    );
+    assert!(
+        command(
+            sql,
+            control(
+                conflicted["state"]["revision"].clone(),
+                "approve",
+                json!({})
+            )
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        conflicted["state"]["pending"][0]["publication"]["copy"],
+        copy
+    );
+    let current = memory.read(&initial.space, &initial.id).await?;
+    copy["target"]["revision"] = json!(current.revision);
+    copy["summary"] = json!("Corrected index");
+    let edited = command(
+        sql,
+        control(
+            conflicted["state"]["revision"].clone(),
+            "edit",
+            json!({"copy":copy}),
+        ),
+    )
+    .await?;
+    let approved = command(
+        sql,
+        control(edited["state"]["revision"].clone(), "approve", json!({})),
+    )
+    .await?;
+    let operation = approved["memory_request"]["command"]["operation"].clone();
+    let saved = execute(&memory, limits, serde_json::from_value(operation.clone())?).await?;
+    assert_eq!(saved["current"]["revision"], 3);
+    assert_eq!(
+        saved["current"]["state"]["note"]["summary"],
+        "Corrected index"
+    );
+    let mut forged = saved.clone();
+    forged["receipt"]["mutation_digest"] = json!("forged");
+    assert!(command(sql, done(&approved, forged)).await.is_err());
+    let retry = command(
+        sql,
+        control(
+            approved["state"]["revision"].clone(),
+            "retry_publication",
+            json!({}),
+        ),
+    )
+    .await?;
+    assert_eq!(retry["memory_request"]["command"]["operation"], operation);
+    assert_eq!(
+        execute(&memory, limits, serde_json::from_value(operation)?).await?,
+        saved
+    );
+    let reconcile = command(
+        sql,
+        control(retry["state"]["revision"].clone(), "reconcile", json!({})),
+    )
+    .await?;
+    let recovered = execute(
+        &memory,
+        limits,
+        serde_json::from_value(reconcile["memory_request"]["command"]["operation"].clone())?,
+    )
+    .await?;
+    assert_eq!(recovered, saved);
+    let result = command(sql, done(&reconcile, recovered)).await?;
+    assert_eq!(
+        result["state"]["pending"][0]["publication"]["status"],
+        "saved"
+    );
+    assert_eq!(
+        memory
+            .search(&initial.space, "Corrected index", None, limits)
+            .await?
+            .entries
+            .len(),
+        1
+    );
+    let peer =
+        memory::MemoryStore::open(sql.clone())
+            .await?
+            .scoped(memory::MemoryAccess::personal(serde_json::from_value(
+                json!({"organization":"fixture-org","principal":"peer","project":"project"}),
+            )?));
+    let mutation = serde_json::from_value(
+        approved["memory_request"]["command"]["operation"]["mutation"].clone(),
+    )?;
+    assert!(peer.receipt(&mutation).await.is_err());
+    for audience in ["personal", "project", "organization"] {
+        copy["audience"] = json!(audience);
+        copy["target"] = Value::Null;
+        let typed: ReviewedCopy = serde_json::from_value(copy.clone())?;
+        let mutation = typed.mutation(memory.access().scope())?;
+        assert_eq!(
+            serde_json::to_value(&mutation.space)?["visibility"],
+            audience
+        );
+        let saved = execute(
+            &memory,
+            limits,
+            Operation::Commit {
+                mutation: Box::new(mutation),
+            },
+        )
+        .await?;
+        assert_eq!(saved["current"]["revision"], 1);
+    }
+    Ok(())
 }

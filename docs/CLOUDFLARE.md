@@ -266,8 +266,8 @@ gate SQL. Supply the same organization binding and source backend configuration 
 foreground chat; the export format is pinned when the reviewer is bound. The
 reviewer creates a fresh Rust UUIDv7 native session per attempt, so it never learns
 recursively from its own transcript. Raw source text, exported context, model
-responses and proposals stay private. Only authorized memory reads reach the
-organization object.
+responses and proposals stay private. Only authorized memory reads and explicitly
+approved audience-specific copies reach the organization object.
 
 ```ts
 const review = Review.create({
@@ -289,7 +289,58 @@ same-origin, no-cookie, bounded-body and no-store HTTP boundary to review comman
 Export can be a separately authenticated host route invoking `review.export`.
 The host must route these calls to the correct organization-qualified private
 object; exposing raw organization commands or fixture setup endpoints is unsafe.
-This provides control/export APIs, **not a hosted proposal-publication UI**.
+Mount the review assets from `apps/cloudflare/ui/review/` at a trailing-slash route
+with `Desk.create<Env, Principal, Review.Command>`. Supply `index.html` as `html`,
+`review.js` as `script` (served as `app.js`) and `style.css` as `style`. The host's
+`target` returns `{ control: command => privateSession.reviewControl(identity, command) }`;
+that private RPC delegates to `review.control(identity, command)`. Select `identity`
+and the organization-qualified object from authenticated host state, never from
+browser-supplied scope. `checks/review-worker.ts` shows the composition with fixtures;
+its unauthenticated setup routes are test-only and must not be deployed.
+
+### Hosted proposal review
+
+1. Connect with a host credential. Inspect the private human excerpt, source session,
+   request, timestamp (or unknown), proposed interpretation and uncertainty.
+2. Choose personal, current-project or organization audience. Shared fields start
+   blank; changing audience clears them. Write a concise, audience-safe title,
+   index summary, complete note, evidence/reason and uncertainty. The UI renders
+   every field as text, not HTML, and never persists credentials in browser storage.
+3. Search that audience's current memory first. Inspect the full note before choosing
+   **Correct this note**. The editor carries the exact target revision and requires
+   a full replacement. Preserve the rule, why and how to apply, rather than only a diff.
+4. **Save private edit** persists the copy in the private session object. It does not
+   publish. **Approve and publish** requires separate explicit confirmation of the
+   saved copy and audience. Rust creates the immutable mutation and request ID;
+   the existing memory store enforces current grants and revision CAS. The model's
+   review toolset has no publication capability.
+5. The saved state includes the exact receipt and verified canonical readback.
+   Concurrent correction conflicts preserve the edited copy but require rereading
+   the current target, saving and approving again. Dismissal removes the private
+   review item; it never deletes canonical memory.
+
+`edit`, `approve`, `dismiss`, `reconcile` and `retry_publication` carry the current
+private review revision and proposal ID. `inspect` and paged `search` take only an
+audience plus ID/query; Rust derives the actual space from the bound identity.
+The approved note's `MemberReview` provenance contains the reviewer and the
+**reviewed** evidence/uncertainty, not private source identifiers or automatic
+quotations. Sanitization is a human review duty, not a DLP guarantee. Memory
+approval does not grant external-action or hand authority.
+
+Publication intent persists before organization RPC. A lost response, restart or
+revocation leaves it **writing/uncertain**, not editable, dismissed or approved
+again. **Check receipt** is read-only. If no receipt is found, the intent remains
+uncertain; only **Retry exact approved write** resends the same immutable mutation.
+Its request-bound receipt prevents duplicate application, even if a prior call
+arrives late. No alarm or refresh retries publication. Revocation cannot undo an
+already-committed note. A recovered receipt remains valid if the note was later
+changed; the UI distinguishes that current revision from this approval's revision.
+
+The hosted review state is now provider-qualified `review-v2`. Existing unversioned
+review records are read without losing pending drafts and upgraded on the next
+write using their exact stored CAS bytes. Earlier readers reject the new marker;
+do not roll back to a build that cannot read approval intents. Nanocode gate and
+organization memory formats are unchanged.
 
 Review starts paused. `enable` requires the current revision and an explicit policy:
 `interval_ms`, `timeout_ms`, lifetime `attempts` and provider `requests`,
@@ -318,9 +369,9 @@ Every model request is charged durably **before** transport. Authorization is
 checked around model/tool egress and export release. Pause/revocation cannot recall
 bytes already delivered to a provider, but prevent subsequent authorized work.
 
-`read` returns private pending drafts, provenance, uncertainty and schedule status;
+`read` returns private proposals, saved edits, publication receipts and schedule status;
 `dismiss` removes a draft with revision checking. There is no model-accessible
-publication, send, approval, hand or subagent tool. Proposals do not update existing
+publication, send, approval, hand or subagent tool. Unapproved proposals do not update existing
 notes. Publishing a sanitized copy or applying a revision-targeted correction still
 requires a separate explicit human approval path.
 
@@ -380,7 +431,7 @@ or publishes memory. Foreground transcripts are not automatically learning sourc
 The organization object receives authorized tool intents, never the chat receipt store.
 
 The hosted UI currently opens an already-provisioned private session. It does not yet
-provide the local desk's reviewed role/session picker, a model picker, full review pages,
+provide the local desk's reviewed role/session picker, a model picker, a unified chat/review navigation shell,
 attachments or transcript pagination. The complete private projection is byte-bounded;
 overflow is explicit rather than silently truncating it. This is an embeddable hosted
 chat path, not a deployed multi-user login product or a full local-desk port.

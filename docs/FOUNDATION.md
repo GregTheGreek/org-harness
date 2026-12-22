@@ -97,8 +97,14 @@ parser or memory policy is implemented in TypeScript.
 
 Cloudflare `Review.ts` composes the Rust controller with nanocode-ts SQL and
 `AgentRuntime`. Review state, proposals and native review transcripts remain in
-the private session object. Only scoped memory reads reach the organization.
-No hand, action, publication or subagent capability is installed. State/alarm
+the private session object. Rust `memory::hosted::publication` owns saved edits,
+audience-derived spaces, approval intent and receipt validation. The hosted review
+page can search and reread correction targets, then explicitly publish a sanitized
+copy through the existing scoped memory CAS. Private excerpts never enter that
+mutation automatically. Lost write responses require receipt reconciliation or
+explicit retry of the identical approved mutation; no background replay occurs.
+Only authorized memory reads and approved copies reach the organization. No hand,
+action, publication or subagent capability is installed in the model reviewer. State/alarm
 updates are transactional; interrupted work requires explicit retry acknowledgment.
 Read `docs/CLOUDFLARE.md` for host composition and remaining export limitations.
 Native/WASM contracts and four-backend fixtures do not prove model learning quality.

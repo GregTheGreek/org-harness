@@ -74,6 +74,10 @@ pub enum Command {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
+    ReviewPublication {
+        binding: Box<SessionBinding>,
+        operation: org_harness::memory::hosted::publication::Operation,
+    },
     ReviewMemory {
         binding: Box<SessionBinding>,
         name: String,
@@ -244,9 +248,44 @@ pub async fn execute(
                 Err(error) => return Err(error),
             }
             let prompt = ClaudePrompt::from(policy.clone());
-            let remote =
-                RemoteHistory::new(binding.clone(), sql.clone(), directory, limits.result_bytes);
+            let remote = RemoteHistory::new(
+                binding.clone(),
+                sql.clone(),
+                directory.clone(),
+                limits.result_bytes,
+            );
             match *command {
+                SessionCommand::ReviewPublication {
+                    binding: attached,
+                    operation,
+                } => {
+                    if *attached != binding {
+                        return Err(Error::BindingConflict);
+                    }
+                    match brain.tasks().read(binding.context().task()).await {
+                        Err(Error::NotFound) => {}
+                        Ok(_) => return Err(Error::AccessDenied),
+                        Err(error) => return Err(error),
+                    }
+                    let access = directory.load().await?.authorize_scope(&scope)?;
+                    let memory = MemoryStore::open(sql).await?.scoped(access);
+                    let bytes = serde_json::to_vec(&operation)?.len();
+                    if bytes > limits.state_bytes.get() {
+                        return Err(Error::BudgetExceeded {
+                            required: bytes,
+                            allowed: limits.state_bytes.get(),
+                        });
+                    }
+                    org_harness::memory::hosted::publication::execute(
+                        &memory,
+                        MemoryLimits {
+                            page_items: limits.page_items,
+                            result_bytes: limits.result_bytes,
+                        },
+                        operation,
+                    )
+                    .await
+                }
                 SessionCommand::ReviewMemory {
                     binding: attached,
                     name,

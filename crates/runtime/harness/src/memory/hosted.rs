@@ -1,3 +1,4 @@
+pub mod publication;
 use crate::{
     Error, Scope, SessionBinding, SessionId,
     history::export::{self, MessageContent, Page},
@@ -6,6 +7,7 @@ use crate::{
 use nanocode_agent_core::loop_guard::{GuardEvent, GuardInvocation};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use nanocode_gatelog::SqlGates;
+use publication::{Audience, Operation, Outcome, Publication, ReviewedCopy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -38,6 +40,32 @@ pub struct Identity {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Control {
     Read,
+    Inspect {
+        audience: Audience,
+        id: crate::MemoryId,
+    },
+    Search {
+        audience: Audience,
+        query: String,
+        after: Option<crate::MemoryId>,
+    },
+    Edit {
+        revision: u64,
+        id: String,
+        copy: ReviewedCopy,
+    },
+    Approve {
+        revision: u64,
+        id: String,
+    },
+    Reconcile {
+        revision: u64,
+        id: String,
+    },
+    RetryPublication {
+        revision: u64,
+        id: String,
+    },
     Enable {
         revision: u64,
         policy: Policy,
@@ -59,6 +87,12 @@ pub enum Control {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    PublicationDone {
+        identity: Identity,
+        id: String,
+        request: crate::RequestId,
+        outcome: Outcome,
+    },
     Bind {
         binding: Box<SessionBinding>,
     },
@@ -168,6 +202,8 @@ struct Proposal {
     request: String,
     at_ms: Option<u64>,
     draft: Draft,
+    #[serde(default)]
+    publication: Publication,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -240,7 +276,7 @@ fn status(state: &State) -> Value {
             None,
         ),
     };
-    json!({"revision":state.revision,"cursor":state.cursor,"attempts":state.attempts,"requests":state.requests,"phase":phase,"pending":state.pending,"alarm_ms":alarm})
+    json!({"scope":state.binding.context().scope(),"session":state.binding.session(),"revision":state.revision,"cursor":state.cursor,"attempts":state.attempts,"requests":state.requests,"phase":phase,"pending":state.pending,"alarm_ms":alarm})
 }
 
 pub async fn execute(
@@ -252,16 +288,19 @@ pub async fn execute(
     command: Command,
 ) -> Result<Value, Error> {
     sql.run(SqlAccess::Schema, "review.schema", &[SqlStatement { sql:"CREATE TABLE IF NOT EXISTS org_review_host (id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL)", params:vec![] }]).await?;
+    let current_format = format!("{format}:review-v2");
     let mut state = load(&*sql).await?;
     if let Command::Bind { binding } = command {
         binding.authorize(binding.context().scope())?;
-        if let Some(state) = &state {
-            if state.binding != *binding || state.format != format {
+        if let Some((state, _)) = &state {
+            if state.binding != *binding
+                || (state.format != format && state.format != current_format)
+            {
                 return Err(Error::BindingConflict);
             }
         } else {
             let value = State {
-                format: format.into(),
+                format: current_format.clone(),
                 binding: *binding,
                 revision: 0,
                 cursor: 0,
@@ -274,15 +313,40 @@ pub async fn execute(
         }
         return Ok(json!({"bound":true}));
     }
-    let state = state.as_mut().ok_or(Error::NotFound)?;
-    if state.format != format {
+    let (state, base) = state.as_mut().ok_or(Error::NotFound)?;
+    if state.format != format && state.format != current_format {
         return Err(Error::BindingConflict);
     }
-    let base = serde_json::to_string(state)?;
+    state.format = current_format;
     let now = nanocode_platform::unix_millis();
+    let read_only = matches!(
+        &command,
+        Command::Control {
+            command: Control::Inspect { .. } | Control::Search { .. },
+            ..
+        }
+    );
     let mut dispatch = None;
+    let mut memory_request = None;
+    let mut publication_done = None;
     let value = match command {
         Command::Bind { .. } => unreachable!(),
+        Command::PublicationDone {
+            identity: who,
+            id,
+            request,
+            outcome,
+        } => {
+            identity(state, &who)?;
+            state
+                .pending
+                .iter_mut()
+                .find(|p| p.id == id)
+                .ok_or(Error::NotFound)?
+                .publication
+                .finish(&request, outcome)?;
+            None
+        }
         Command::Authorization { identity: who } => {
             identity(state, &who)?;
             return Ok(authorization(state));
@@ -310,8 +374,101 @@ pub async fn execute(
             command,
         } => {
             identity(state, &who)?;
+            let retry_publication = matches!(&command, Control::RetryPublication { .. });
             match command {
                 Control::Read => return Ok(json!({"state":status(state),"dispatch":null})),
+                Control::Inspect { audience, id } => {
+                    memory_request = Some(publication_request(
+                        state,
+                        Operation::Inspect {
+                            space: audience.space(state.binding.context().scope()),
+                            id,
+                        },
+                    ));
+                }
+                Control::Search {
+                    audience,
+                    query,
+                    after,
+                } => {
+                    memory_request = Some(publication_request(
+                        state,
+                        Operation::Search {
+                            space: audience.space(state.binding.context().scope()),
+                            query,
+                            after,
+                        },
+                    ));
+                }
+                Control::Edit { revision, id, copy } => {
+                    if revision != state.revision {
+                        return Err(Error::RevisionConflict);
+                    }
+                    copy.mutation(state.binding.context().scope())?;
+                    let proposal = state
+                        .pending
+                        .iter_mut()
+                        .find(|p| p.id == id)
+                        .ok_or(Error::NotFound)?;
+                    if !matches!(proposal.publication, Publication::Editing { .. }) {
+                        return Err(Error::RevisionConflict);
+                    }
+                    proposal.publication = Publication::Editing {
+                        copy: Some(copy),
+                        conflict: false,
+                    };
+                }
+                Control::Approve { revision, id } => {
+                    if revision != state.revision {
+                        return Err(Error::RevisionConflict);
+                    }
+                    let proposal = state
+                        .pending
+                        .iter_mut()
+                        .find(|p| p.id == id)
+                        .ok_or(Error::NotFound)?;
+                    let Publication::Editing {
+                        copy: Some(copy),
+                        conflict: false,
+                    } = &proposal.publication
+                    else {
+                        return Err(invalid("save an audience-specific copy before approving"));
+                    };
+                    let mutation = copy.mutation(state.binding.context().scope())?;
+                    publication_done = Some(json!({"id":id,"request":mutation.request}));
+                    proposal.publication = Publication::Writing {
+                        copy: copy.clone(),
+                        mutation: mutation.clone(),
+                    };
+                    memory_request = Some(publication_request(
+                        state,
+                        Operation::Commit {
+                            mutation: Box::new(mutation),
+                        },
+                    ));
+                }
+                Control::Reconcile { revision, id }
+                | Control::RetryPublication { revision, id } => {
+                    if revision != state.revision {
+                        return Err(Error::RevisionConflict);
+                    }
+                    let proposal = state
+                        .pending
+                        .iter()
+                        .find(|p| p.id == id)
+                        .ok_or(Error::NotFound)?;
+                    let Publication::Writing { mutation, .. } = &proposal.publication else {
+                        return Err(Error::RevisionConflict);
+                    };
+                    publication_done = Some(json!({"id":id,"request":mutation.request}));
+                    let mutation = Box::new(mutation.clone());
+                    let operation = if retry_publication {
+                        Operation::Commit { mutation }
+                    } else {
+                        Operation::Reconcile { mutation }
+                    };
+                    memory_request = Some(publication_request(state, operation));
+                }
                 Control::Enable { revision, policy } => {
                     if revision != state.revision {
                         return Err(Error::RevisionConflict);
@@ -371,6 +528,11 @@ pub async fn execute(
                         .iter()
                         .position(|p| p.id == id)
                         .ok_or(Error::NotFound)?;
+                    if matches!(state.pending[at].publication, Publication::Writing { .. }) {
+                        return Err(invalid(
+                            "reconcile the uncertain publication before dismissing",
+                        ));
+                    }
                     state.pending.remove(at);
                 }
             }
@@ -561,6 +723,7 @@ pub async fn execute(
                         request: request.clone(),
                         at_ms: source.at_ms,
                         draft,
+                        publication: Publication::default(),
                     };
                     let id = proposal.id.clone();
                     run.proposals.push(proposal);
@@ -619,8 +782,10 @@ pub async fn execute(
             None
         }
     };
-    state.revision = state.revision.checked_add(1).ok_or(Error::InvalidRecord)?;
-    let reply = value.unwrap_or_else(|| json!({"state":status(state),"dispatch":dispatch}));
+    if !read_only {
+        state.revision = state.revision.checked_add(1).ok_or(Error::InvalidRecord)?;
+    }
+    let reply = value.unwrap_or_else(|| json!({"state":status(state),"dispatch":dispatch,"memory_request":memory_request,"publication_done":publication_done}));
     let required = serde_json::to_vec(&reply)?.len();
     if required > result_bytes.get() {
         return Err(Error::BudgetExceeded {
@@ -628,8 +793,14 @@ pub async fn execute(
             allowed: result_bytes.get(),
         });
     }
-    save(&*sql, state_bytes, state, Some(&base)).await?;
+    if !read_only {
+        save(&*sql, state_bytes, state, Some(base.as_str())).await?;
+    }
     Ok(reply)
+}
+
+fn publication_request(state: &State, operation: Operation) -> Value {
+    json!({"op":"session","scope":state.binding.context().scope(),"session":state.binding.session(),"command":{"op":"review_publication","binding":state.binding,"operation":operation}})
 }
 
 #[derive(Deserialize)]
@@ -663,7 +834,7 @@ fn definitions(binding: &SessionBinding) -> Vec<Value> {
         json!({"name":"org_review_finish","description":"Finish the review only after source and memory reads. Match the result to successfully created proposals.","parameters":{"type":"object","properties":{"result":{"type":"string","enum":["no_durable_signal","proposals"]}},"required":["result"],"additionalProperties":false}}),
     ]
 }
-async fn load(sql: &dyn Sql) -> Result<Option<State>, Error> {
+async fn load(sql: &dyn Sql) -> Result<Option<(State, String)>, Error> {
     let rows = sql
         .run(
             SqlAccess::Read,
@@ -678,12 +849,11 @@ async fn load(sql: &dyn Sql) -> Result<Option<State>, Error> {
         .ok_or(Error::InvalidRecord)?
         .first()
         .map(|row| {
-            serde_json::from_str(
-                row.first()
-                    .and_then(Option::as_deref)
-                    .ok_or(Error::InvalidRecord)?,
-            )
-            .map_err(Error::from)
+            let raw = row
+                .first()
+                .and_then(Option::as_deref)
+                .ok_or(Error::InvalidRecord)?;
+            Ok((serde_json::from_str(raw)?, raw.to_owned()))
         })
         .transpose()
 }

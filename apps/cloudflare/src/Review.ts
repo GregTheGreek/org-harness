@@ -5,10 +5,13 @@ import * as Engine from './Engine.ts'
 import type * as Chat from './Chat.ts'
 
 export type Policy = { interval_ms: number; timeout_ms: number; attempts: number; requests: number; requests_per_attempt: number; request_bytes: number; page_gates: number; page_bytes: number; proposals: number }
-export type Command = { op: 'read' } | { op: 'enable'; revision: number; policy: Policy } | { op: 'pause'; revision: number } | { op: 'retry'; revision: number; acknowledge: string; policy: Policy } | { op: 'dismiss'; revision: number; id: string }
+export type Audience = 'personal' | 'project' | 'organization'
+export type Copy = { audience: Audience; target: { id: string; revision: number } | null; kind: 'preference' | 'feedback' | 'procedure' | 'reference' | 'observation' | 'unspecified'; title: string; summary: string; document: string; evidence: string; uncertainty: string }
+export type Command = { op: 'inspect'; audience: Audience; id: string } | { op: 'search'; audience: Audience; query: string; after: string | null } | { op: 'edit'; revision: number; id: string; copy: Copy } | { op: 'approve' | 'reconcile' | 'retry_publication'; revision: number; id: string } | { op: 'read' } | { op: 'enable'; revision: number; policy: Policy } | { op: 'pause'; revision: number } | { op: 'retry'; revision: number; acknowledge: string; policy: Policy } | { op: 'dismiss'; revision: number; id: string }
 type State = { revision: number; cursor: number; attempts: number; requests: number; phase: { status: string; attempt?: string }; pending: unknown[]; alarm_ms: number | null }
+type ControlResult<C extends Command> = C extends { op: 'inspect' | 'search' } ? unknown : State
 type Dispatch = { attempt: string; session: string; deadline_ms: number; instructions: string; prompt: string; tools: Contracts.HostTool[] }
-type Reply = { state: State; dispatch: Dispatch | null }
+type Reply = { state: State; dispatch: Dispatch | null; memory_request?: unknown; publication_done?: { id: string; request: string } | null }
 type Active = { session: string; attempt: string; abort: AbortController; done: Promise<void>; runtime?: AgentRuntime.AgentRuntime }
 
 export function create(options: create.Options) {
@@ -24,11 +27,16 @@ export function create(options: create.Options) {
       return options.storage.transactionSync(() => current.execute(command))
     } catch (error) { engine = undefined; throw error }
   }
+  const organization = async (command: unknown): Promise<unknown> => {
+    const result = await options.organization.execute(command)
+    try { return structuredClone(result) }
+    finally { (result as Partial<Disposable> | null)?.[Symbol.dispose]?.() }
+  }
   const process = crypto.randomUUID()
   const identity = { scope: options.binding.context.scope, session: options.binding.session }
   execute({ op: 'bind', binding: options.binding })
   const authorize = async (who = identity) => {
-    const result = await options.organization.execute(execute({ op: 'authorization', identity: who })) as { authorized?: boolean }
+    const result = await organization(execute({ op: 'authorization', identity: who })) as { authorized?: boolean }
     if (result.authorized !== true) throw new Error('Review authority was not confirmed')
   }
   const read = (): Reply => execute({ op: 'control', identity, command: { op: 'read' } }) as Reply
@@ -68,7 +76,7 @@ export function create(options: create.Options) {
           await check()
           const result = command('tool', { session: context.session_id, name, input }) as { output?: unknown; memory_request?: unknown }
           if (result.memory_request) {
-            const response = await options.organization.execute(result.memory_request) as { success: boolean; output: unknown }
+            const response = await organization(result.memory_request) as { success: boolean; output: unknown }
             await check()
             if (!response.success) throw new Error('Authorized memory read failed')
             command('memory_done')
@@ -112,17 +120,24 @@ export function create(options: create.Options) {
     }
   }
   return {
-    async control(who: Chat.Identity, command: Command) {
+    async control<C extends Command>(who: Chat.Identity, command: C): Promise<ControlResult<C>> {
       await authorize(who)
       if (active && (command.op === 'enable' || command.op === 'retry')) throw new Error('Previous review is still settling')
-      const reply = await settle({ op: 'control', identity: who, command })
+      let reply = await settle({ op: 'control', identity: who, command })
       if (active && reply.state.phase.status !== 'running') {
         active.abort.abort()
         await active.runtime?.cancel(active.session, active.attempt, {}).catch(() => {})
       }
       await settle()
       await authorize(who)
-      return reply.state
+      if (reply.memory_request) {
+        const result = await organization(reply.memory_request)
+        await authorize(who)
+        if (!reply.publication_done) return result as ControlResult<C>
+        reply = await settle({ op: 'publication_done', identity: who, ...reply.publication_done, outcome: result })
+        await authorize(who)
+      }
+      return reply.state as ControlResult<C>
     },
     async export(who: Chat.Identity, after: number, gates: number) {
       await authorize(who)

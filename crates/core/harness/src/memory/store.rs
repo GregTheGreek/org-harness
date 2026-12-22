@@ -170,6 +170,34 @@ impl ScopedMemory {
         })
     }
 
+    pub async fn receipt(&self, mutation: &MemoryMutation) -> Result<Option<MemoryReceipt>, Error> {
+        self.access.check(&mutation.space, false)?;
+        let space = serde_json::to_string(&mutation.space)?;
+        let rows = self
+            .store
+            .sql
+            .run(
+                SqlAccess::Read,
+                "memory.receipt",
+                &[SqlStatement {
+                    sql: RECEIPT,
+                    params: vec![&space, mutation.request.as_str()],
+                }],
+            )
+            .await?;
+        let Some(row) = rows.first().ok_or(Error::InvalidRecord)?.first() else {
+            return Ok(None);
+        };
+        let expected = mutation.receipt()?;
+        if text(row, 0)? != expected.mutation_digest
+            || text(row, 1)? != expected.id.as_str()
+            || text(row, 2)? != expected.revision.get().to_string()
+        {
+            return Err(Error::RequestConflict);
+        }
+        Ok(Some(expected))
+    }
+
     pub async fn read(&self, space: &MemorySpace, id: &MemoryId) -> Result<MemoryRecord, Error> {
         let record = self.inspect(space, id).await?;
         record.note()?;

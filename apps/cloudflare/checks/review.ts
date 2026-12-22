@@ -20,7 +20,7 @@ await Esbuild.build({
   bundle: true,
   entryPoints: ['checks/review-worker.ts'],
   loader: { '.html': 'text', '.css': 'text' },
-  plugins: [{ name:'desk-script', setup(build) { build.onResolve({filter:/app\.js\.txt$/}, () => ({path:Path.join(root,'apps/cloudflare/ui/app.js'),namespace:'desk-text'})); build.onLoad({filter:/.*/,namespace:'desk-text'}, async args => ({contents:await Fs.readFile(args.path,'utf8'),loader:'text'})); } }],
+  plugins: [{ name:'desk-script', setup(build) { build.onResolve({filter:/review\.js\.txt$/}, () => ({path:Path.join(root,'apps/cloudflare/ui/review/review.js'),namespace:'desk-text'})); build.onResolve({filter:/app\.js\.txt$/}, () => ({path:Path.join(root,'apps/cloudflare/ui/app.js'),namespace:'desk-text'})); build.onLoad({filter:/.*/,namespace:'desk-text'}, async args => ({contents:await Fs.readFile(args.path,'utf8'),loader:'text'})); } }],
   external: ['cloudflare:workers', './organization.wasm', './agent.wasm'],
   format: 'esm',
   outfile: Path.join(dir, 'worker.js'),
@@ -146,6 +146,51 @@ try {
  await review({op:'pause',revision:initial.revision},id,'fixture-owner',409)
  await review({op:'pause',revision:first.revision})
  await reviewFixture(id,'alarm');Assert.equal((await reviewFixture(id,'requests')).length,5)
+  if (process.env.REVIEW_UI_HOLD === '1') { console.log('REVIEW_UI_URL='+running.base+'/review/'+id+'/'); await new Promise(() => {}) }
+ const ui = await fetch(running.base+'/review/'+id+'/')
+ Assert.equal(ui.status,200);Assert.equal(ui.headers.get('cache-control'),'no-store');Assert.match(ui.headers.get('content-security-policy')!,/default-src 'none'/)
+ Assert.match(await ui.text(),/Approve and publish/)
+ const script = await (await fetch(running.base+'/review/'+id+'/app.js')).text()
+ Assert.match(script,/retry_publication/);Assert.doesNotMatch(script,/localStorage|sessionStorage|innerHTML|indexedDB/)
+ let rs = await review({op:'read'})
+ const proposalId = rs.pending[0].id
+ const decide = async (op:string,extra:Record<string,unknown>={},status=200) => review({op,revision:rs.revision,id:proposalId,...extra},id,'fixture-owner',status)
+ await decide('approve',{},409)
+ const space = {visibility:'organization',organization:'org'}
+ const seed = {space,id:'review-target',expected:null,request:'review-seed',at_ms:1,replacement:{state:'active',note:{title:'Existing concept',summary:'Existing summary',kind:'preference',document:'Earlier guidance',provenance:{kind:'unknown'}}}}
+ await admin({op:'memory_correction',scope:owner,mutation:seed})
+ const matches = await review({op:'search',audience:'organization',query:'Existing',after:null})
+ Assert.equal(matches.entries[0].id,'review-target')
+ const target = await review({op:'inspect',audience:'organization',id:'review-target'})
+ Assert.equal(target.revision,1)
+ const copy = {audience:'organization',target:{id:target.id,revision:target.revision},kind:'preference',title:'Reviewed guidance',summary:'Concise evidence',document:'Use concise evidence in answers.',evidence:'Explicit reviewed preference, without private quotation.',uncertainty:'Historical instruction; confirm when context changes.'}
+ await decide('edit',{copy:{...copy,evidence:''}},409)
+ await review({op:'edit',revision:rs.revision,id:proposalId,copy},id,'fixture-engineer',409)
+ rs = await decide('edit',{copy})
+ Assert.equal(rs.pending[0].publication.status,'editing')
+ await admin({op:'memory_correction',scope:owner,mutation:{...seed,expected:1,request:'concurrent-edit'}})
+ rs = await decide('approve')
+ Assert.equal(rs.pending[0].publication.status,'editing');Assert.equal(rs.pending[0].publication.conflict,true)
+ Assert.equal((await review({op:'inspect',audience:'organization',id:target.id})).revision,2)
+ copy.target.revision = 2
+ rs = await decide('edit',{copy})
+ await reviewFixture(id,'fail-before');await decide('approve',{},409)
+ rs = await review({op:'read'});Assert.equal(rs.pending[0].publication.status,'writing')
+ const intent = rs.pending[0].publication.mutation
+ await decide('edit',{copy},409);await decide('dismiss',{},409)
+ await running.stop();running=await launch()
+ rs = await review({op:'read'});Assert.deepEqual(rs.pending[0].publication.mutation,intent)
+ rs = await decide('reconcile');Assert.equal(rs.pending[0].publication.status,'writing')
+ await reviewFixture(id,'fail-after');await decide('retry_publication',{},409)
+ rs = await review({op:'read'});Assert.deepEqual(rs.pending[0].publication.mutation,intent)
+ Assert.equal((await review({op:'inspect',audience:'organization',id:target.id})).revision,3)
+ rs = await decide('reconcile');Assert.equal(rs.pending[0].publication.status,'saved')
+ Assert.equal(rs.pending[0].publication.current.state.note.document,copy.document)
+ Assert.equal(rs.pending[0].publication.receipt.request,intent.request)
+ const shared = await review({op:'inspect',audience:'organization',id:target.id},peer,'fixture-engineer')
+ Assert.equal(shared.state.note.document,copy.document);Assert.doesNotMatch(JSON.stringify(shared),/PRIVATE_REVIEW_PREFERENCE|original-request|private review required|Answer style/)
+ Assert.equal((await review({op:'search',audience:'organization',query:'Concise evidence',after:null})).entries[0].revision,3)
+ console.log('PASS hosted publication '+provider+': editable copies, correction CAS, durable intent, explicit idempotent retry, lost receipt recovery, scoped readback')
  await fixture(id,'script',{steps:[null],slow:true});await api(send('second','A second private preference','first'))
  await until(v=>v.conversation.turns.at(-1)?.state.status==='running'&&v.conversation.turns.at(-1)?.state.partial==='ok')
  const beforeWait=await review({op:'read'})

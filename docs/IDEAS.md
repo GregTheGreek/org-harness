@@ -72,15 +72,15 @@ account, source-day or business-destination requirement.
 | --- | --- | --- | --- | --- |
 | M01 | Keep transcripts, sources, semantic memory, preferences, actions and attention distinct. | Separate Rust stores and private session gate logs | Checked | Retention/deletion across backups and future connectors |
 | M02 | Shared organizational knowledge with narrower project/personal boundaries. | `core/harness/src/organization`, scoped memory access | Checked | Production identity; multiple project memberships per principal |
-| M03 | Default reusable knowledge to organization scope only with publication authority. | Local review, audience selection and sanitized reviewed copy | Checked | Authenticated hosted review UI; no automatic raw transcript publication |
+| M03 | Default reusable knowledge to organization scope only with publication authority. | Local and authenticated hosted review UI; explicit audience selection, separate edited copy and Rust approval | Checked | Human sanitization and live deployment remain unverified; no automatic raw transcript publication |
 | M04 | Index first, retrieve relevant bodies, avoid universal note injection. | Memory index pages, `memory_search`, `memory_read` | Checked | Retrieval relevance and semantic recall on real tasks |
 | M05 | Mutable facts require fresh source verification. | Observation/save age, source tools, workflow guidance | Partial | Live account reads and current source checks |
 | M06 | Preserve provenance and distinguish inference from observation. | Note provenance, exact source revisions, uncertainty | Checked | Semantic extraction quality and external source identity |
-| M07 | Correct existing concepts, keep index consistent, verify persisted result. | Revision-targeted proposals, CAS mutation, readback | Checked | Real consolidation and contradictory evidence handling |
+| M07 | Correct existing concepts, keep index consistent, verify persisted result. | Revision-targeted proposals; hosted full-target inspection, saved edits, CAS correction, index/readback and receipt reconciliation | Checked | Real consolidation, automatic target selection and contradictory evidence handling |
 | M08 | Prefer no learning over weak guesses; review before publication. | Bounded reviewer, `org_learning_propose`, candidate review | Partial | Real-model precision/recall; prompt is not a truth oracle |
 | M09 | Learn narrowly on connection from the exact account. | Imported-source review foundation | Open | Real connection trigger, source capability cut and account-qualified sampling |
-| M10 | Learning and heartbeat activation are independent; opt-out stays disabled. | Independent local toggles; hosted private-session review is paused by default with revision-checked enable/pause controls | Partial | Hosted settings UI and connection lifecycle integration |
-| M11 | Periodic review consolidates corrections with a lock and incremental cursor. | Portable review controls; Rust `memory::hosted` durable admission, request/attempt budgets and committed-gate cursor; private Cloudflare alarm adapter drives native inference and atomic state/alarm updates | Partial | Hosted publication/correction review UI, multi-session orchestration, old compressed/reference history, long-window consolidation and real-model quality; pending proposals are not saved memories |
+| M10 | Learning and heartbeat activation are independent; opt-out stays disabled. | Independent local toggles; hosted private-session review is paused by default with revision-checked enable/pause controls | Partial | Hosted review settings are explicit and opt-in; connection lifecycle integration remains open |
+| M11 | Periodic review consolidates corrections with a lock and incremental cursor. | Portable review controls; Rust `memory::hosted` durable admission, request/attempt budgets and committed-gate cursor; private Cloudflare alarm adapter drives native inference and atomic state/alarm updates | Partial | Hosted publication/correction UI is checked offline with private edits and immutable approval intents; multi-session orchestration, old compressed/reference history, long-window consolidation and real-model quality remain open |
 | M12 | Interrupted review is incomplete, not successfully empty. | Portable and hosted attempt states; explicit acknowledged retry; cursor advances only after successful native receipt and source/memory/finish discipline | Checked | Four-provider offline alarm, budget, pause, timeout/restart and revocation checks; production faults and monetary billing reconciliation remain unverified |
 | M13 | Semantic memory types describe concepts, not the connected app. | Typed preferences/procedures/reference notes and reviewed proposals | Partial | Automatic duplicate-concept selection without overwriting explicit preferences |
 | M14 | Do not learn from fabricated human turns or historical instructions as current authority. | Native role-aware export, exact human request/sequence/excerpt grounding, provider-native public-text projection and source-bound review guidance | Partial | Reasoning/tool bodies are excluded; unknown timestamps and omitted context remain explicit. Steers/edits, older archives and real-model interpretation remain open |
@@ -311,17 +311,40 @@ critic, mandatory swarm, or inherited permission bypass. Bounded helper calls an
 point-of-use guidance are useful independent features, not proof of a quality gate
 on every answer. Historical traces demonstrate particular work, not causal weights.
 
+### Hosted review reconciliation
+
+The consolidation workflow and context/memory deep dive emphasize orienting in
+existing memory, updating a concept rather than duplicating it, preserving the why
+behind corrections, keeping uncertain interpretations visible, and verifying the
+saved note and index. These map to M03/M07/M11: the hosted page searches and reads
+current notes, edits a full audience-specific replacement, retains private evidence
+and uncertainty, and verifies the canonical note/index through Rust CAS receipts.
+The shared-memory approval boundary is an intentional organizational adaptation,
+not a claim that the original file-writing workflow required this exact UI.
+
+`checks/review-contract.rs` checks native/WASM approval, conflict rereview, preserved
+edits, immutable retries, private provenance separation and old-state migration.
+`apps/cloudflare/checks/review-ui.ts` guards unique controls, private-copy editing,
+separate approval and lock cleanup. Browser checks exercise new-note publication,
+reload/reconnect durability and correction readback against local workerd.
+`apps/cloudflare/checks/review.ts` checks the real Cloudflare object/RPC path with
+all four fixture backends, including process loss and a lost publication response.
+The UI is separate from the foreground chat page; automatic concept matching,
+contradiction resolution, multi-session consolidation and real learning quality
+remain distinct gaps. Reconcile each next change against its source mechanism and
+these IDs; fixture success is not evidence of one-to-one model effectiveness.
+
 ## Implementation order
 
 The target is the reusable organizational foundation, not expansion of any
 particular connector, personal procedure or CRM workflow. The W rows are retained
 as optional adapter evidence and regression coverage, not the roadmap's driver.
 
-1. Complete M03/M07/M11 hosted proposal review: show private evidence and uncertainty, choose a sanitized audience-specific copy, reread correction targets and publish only after explicit approval. Hosted scheduling and role-aware export now exist; cross-session orchestration and old archive fidelity remain separate gaps.
+1. Extend M11/M14 beyond the checked hosted review UI: authorized cross-session orchestration, bounded long-window consolidation and explicit legacy-history gaps. Preserve private human evidence, audience-specific edits, current-target CAS and receipt-verified approval; validate duplicate/contradiction handling with real-model tasks before claiming effectiveness.
 2. Close P03/P05/P10/P11/M18: host-supplied account/self/capability catalogs, relevant procedure and guide discovery, effective version refresh and compaction restoration. Keep explicit preferences pinned and private voice separate from organizational knowledge; compose existing Rust loop hooks rather than changing native prompts.
 3. Close T11/C01/C10 on cloud: native event permits, wake receipts, cancellation and interrupted-work recovery. Require current authority on hook and model egress. Never replay dispatched or uncertain work.
 4. Add M09 through generic authenticated source admission: exact-account connection events, bounded sampling, existing-concept lookup, source-grounded proposals and truthful no-signal/incomplete results. No connector-specific defaults, automatic organizational publication or automatic recurring-work authority.
 5. Extend C06–C09 with model-backed attention, source coverage checkpoints, canonical task/action reconciliation and suppression of unchanged backlog. Keep learning and attention activation independent; unavailable evidence is not checked-empty.
 6. Complete A05/A08/A09 with portable preview/review/dispatch/readback contracts and host-owned resource grants. Account adapters remain optional. Copy approval is not send authority, provider acceptance is not the business outcome, and no role-to-tool policy engine is implied.
-7. Extend B15's host UI for session/rebinding review, backend capability selection, bounded history pagination and hosted memory review. Add F04/F06/B08/B10–B19/C12 only through explicit host capabilities for computation, artifacts, isolated browser work, voice, migration and recovery.
+7. Extend B15's host UI for session/rebinding review, backend capability selection, bounded history pagination and unified chat/review navigation. The separate hosted review page already supports evidence, edits, corrections, approvals and schedule controls. Add F04/F06/B08/B10–B19/C12 only through explicit host capabilities for computation, artifacts, isolated browser work, voice, migration and recovery.
 8. Evaluate F01/F08/N08 across representative organizational work using the same foundation with different optional adapters. Count every attempted task, failure, intervention and incomplete result. Credential-free checks establish mechanics; live provider acceptance and matched model effectiveness need separately authorized runs.
