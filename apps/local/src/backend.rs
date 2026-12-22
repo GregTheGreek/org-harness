@@ -58,19 +58,59 @@ fn secret(name: &str) -> Result<String> {
     Ok(value)
 }
 
+fn chatgpt_auth_file() -> Result<std::path::PathBuf> {
+    match std::env::var_os("OPERATOR_AUTH_FILE") {
+        Some(path) => Ok(path.into()),
+        None => Ok(nanocode::oai::auth::chatgpt_auth_file()?),
+    }
+}
+
+/// Signs in to a ChatGPT subscription for the codex backend. The SDK owns the
+/// OAuth exchange, the loopback redirect listener and the credential file.
+pub(crate) fn login() -> Result<()> {
+    use std::io::Write;
+    let file = chatgpt_auth_file()?;
+    nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let login =
+                nanocode::oai::auth::ChatGptLogin::start_with_paste_fallback(file.clone()).await?;
+            writeln!(std::io::stdout(), "{}", login.authorization_url())?;
+            writeln!(
+                std::io::stderr(),
+                "Open the URL above in a browser and sign in. {}",
+                if login.requires_paste() {
+                    "Localhost ports 1455 and 1457 are busy, so paste the final http://localhost:1455/auth/callback URL here."
+                } else {
+                    "This command receives the localhost redirect. If the browser is on another machine, paste the final callback URL here instead."
+                }
+            )?;
+            let (send, pasted) = nanocode_sync::oneshot::channel();
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                let _ = std::io::stdin().read_line(&mut line);
+                let _ = send.send(line.trim().to_owned());
+            });
+            let pasted = async { pasted.await.ok().filter(|url| !url.is_empty()) };
+            let status = login.complete_with_paste(pasted).await?;
+            writeln!(
+                std::io::stderr(),
+                "Signed in ({} plan). Credentials: {}\nUse OPERATOR_BACKEND=codex OPERATOR_AUTH=chatgpt.",
+                status.plan.as_deref().unwrap_or("unknown"),
+                file.display()
+            )?;
+            Ok(())
+        })
+}
+
 impl Credentials {
     pub(crate) fn from_env() -> Result<Self> {
         Ok(match selected()? {
             "claude" => Self::Claude(secret("ANTHROPIC_API_KEY")?),
             "codex" => {
                 let auth = match std::env::var("OPERATOR_AUTH").as_deref() {
-                    Ok("chatgpt") => {
-                        let path = std::env::var_os("OPERATOR_AUTH_FILE")
-                            .map(std::path::PathBuf::from)
-                            .map(Ok)
-                            .unwrap_or_else(nanocode::oai::auth::chatgpt_auth_file)?;
-                        nanocode::oai::auth::load_chatgpt_auth(path)?
-                    }
+                    Ok("chatgpt") => nanocode::oai::auth::load_chatgpt_auth(chatgpt_auth_file()?)?,
                     Ok("api-key") => OpenAiAuth::api_key(secret("OPENAI_API_KEY")?),
                     _ => return Err("codex requires OPERATOR_AUTH=chatgpt or api-key; OPERATOR_AUTH_FILE can select an existing Codex auth.json, with no account fallback".into()),
                 };

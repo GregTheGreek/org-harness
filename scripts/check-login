@@ -1,0 +1,28 @@
+#!/bin/sh
+# Smoke: login prints an authorization URL, rejects a forged redirect and
+# writes no credential. A real sign-in needs a browser and is not covered.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+cargo build --locked --offline -p org-harness-local
+mkdir -p output
+parent=$(mktemp -d "$root/output/check-login-XXXXXX")
+(sleep 30 | OPERATOR_AUTH_FILE="$parent/auth.json" target/debug/org-harness-local login > "$parent/url" 2> "$parent/log") &
+tries=0
+until [ -s "$parent/log" ]; do
+    tries=$((tries + 1))
+    [ "$tries" -le 50 ] || { echo 'login did not start' >&2; exit 1; }
+    sleep 0.1
+done
+grep -q '^https://auth.openai.com/oauth/authorize?' "$parent/url"
+port=$(sed -n 's/.*redirect_uri=http%3A%2F%2Flocalhost%3A\([0-9]*\)%2F.*/\1/p' "$parent/url")
+if grep -q 'ports 1455 and 1457 are busy' "$parent/log"; then
+    echo 'SKIP forged redirect: callback ports are busy'
+    exit 0
+fi
+status=$(curl -s -m 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/auth/callback?code=forged&state=wrong")
+wait || true
+[ "$status" = 400 ]
+grep -q 'did not match this login attempt' "$parent/log"
+test ! -e "$parent/auth.json"
+echo 'PASS login: authorization URL, forged redirect rejected, no credential written'

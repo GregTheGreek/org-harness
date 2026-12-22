@@ -65,6 +65,13 @@ There is no automatic provider or account fallback.
 For Codex subscription authentication, set `OPERATOR_AUTH_FILE` to an existing Codex `auth.json`.
 Without this override, nanocode uses its own authentication file location.
 The SDK loads and refreshes credentials. The harness does not copy tokens or implement OAuth.
+
+To sign in without the Codex CLI, run `target/debug/org-harness-local login`.
+It prints the ChatGPT authorization URL on stdout and waits up to five minutes.
+The SDK listens for the redirect on `localhost:1455` or `1457` and writes the credential file.
+If the browser runs on another machine, paste the final callback URL into the command.
+The command writes to `OPERATOR_AUTH_FILE` when set, otherwise to nanocode's own file.
+It makes no model request and does not enable a backend or authorize disclosure.
 API-key mode requires `OPENAI_API_KEY` instead.
 
 ```sh
