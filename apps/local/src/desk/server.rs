@@ -279,6 +279,10 @@ impl Web {
                     "text/javascript; charset=utf-8",
                     include_str!("../../ui-next/app.js"),
                 ),
+                "/next/morning.js" => (
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../ui-next/morning.js"),
+                ),
                 "/next/style.css" => (
                     "text/css; charset=utf-8",
                     include_str!("../../ui-next/style.css"),

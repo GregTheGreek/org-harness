@@ -122,6 +122,9 @@ pub enum Operation {
     Tasks {
         command: crate::task::Command,
     },
+    Morning {
+        command: super::morning::Command,
+    },
     Team {},
     TeamSet {
         revision: u64,
@@ -331,6 +334,7 @@ impl Backend {
             | Operation::HandAttach { .. }
             | Operation::HandDisconnect { .. }
             | Operation::Tasks { .. }
+            | Operation::Morning { .. }
             | Operation::Team {}
             | Operation::TeamSet { .. }
             | Operation::TeamInvite { .. } => Err(Error::AccessDenied.into()),

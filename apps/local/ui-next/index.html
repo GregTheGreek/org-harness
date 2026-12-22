@@ -6,6 +6,7 @@
 <title>Today · Organizational harness</title>
 <link rel="stylesheet" href="/next/style.css">
 <script src="/next/app.js" defer></script>
+<script src="/next/morning.js" defer></script>
 </head>
 <body>
 <div class="window">
@@ -34,8 +35,10 @@
           <div class="eyebrow" id="hero-eyebrow">Today</div>
           <h1 id="today-date"></h1>
           <div class="clock" id="clock"></div>
+          <div class="three" id="three"></div>
         </div>
         <div class="date-picker">
+          <button class="replan" type="button" id="replan" hidden>Replan</button>
           <button class="round-btn" type="button" aria-label="Previous day" data-icon="left"></button>
           <span class="date-pill"><span id="date-short"></span><span data-icon="calendar"></span></span>
           <button class="round-btn faint" type="button" aria-label="Next day" data-icon="right"></button>
@@ -110,6 +113,7 @@
     </div>
   </form>
 </dialog>
+<div class="lock" id="lock" hidden></div>
 <div id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

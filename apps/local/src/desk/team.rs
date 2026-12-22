@@ -348,6 +348,33 @@ impl Team {
                 )
                 .await
             }
+            Operation::Morning { command } => {
+                let scope = org.access(principal)?.scope().clone();
+                let tasks = org_harness::tasks::ScopedTasks::open(
+                    self.sql.clone(),
+                    scope.clone(),
+                    self.policy.workspace_bytes,
+                )
+                .await?
+                .list()
+                .await?;
+                let store = org_harness::planning::PlanningStore::open(
+                    self.sql.clone(),
+                    &scope,
+                    self.policy.workspace_bytes,
+                )
+                .await?;
+                let desk = self.desk(principal, &org).await?;
+                let state = desk.desk.load().await?;
+                let actions = desk.actions.list(desk.max_bytes).await?;
+                let inputs = super::morning::Inputs {
+                    tasks: &tasks,
+                    desk: &state,
+                    actions: &actions,
+                    now_ms: super::now()?,
+                };
+                super::morning::apply(&store, &inputs, command).await
+            }
             Operation::Team {} => {
                 if !owner {
                     return Err(Error::AccessDenied.into());

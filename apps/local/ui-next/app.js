@@ -221,7 +221,7 @@ function toast(message, action, onAction) {
 
 function tick() {
   const now = new Date();
-  $('#today-date').textContent = now.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'});
+  if (!$('#today-date').classList.contains('focus')) $('#today-date').textContent = now.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'});
   $('#clock').textContent = now.toLocaleTimeString();
   $('#date-short').textContent = now.toLocaleDateString();
 }
