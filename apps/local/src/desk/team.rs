@@ -191,6 +191,11 @@ impl Team {
             | Operation::ConversationStop { .. } => {
                 Err("Conversation operations require the foreground host".into())
             }
+            Operation::Settings {}
+            | Operation::SettingsSignIn {}
+            | Operation::SettingsSignOut {} => {
+                Err("Settings operations require the desk host".into())
+            }
             Operation::SessionNew { role, previous } => {
                 super::sessions::review(
                     self.sql.clone(),

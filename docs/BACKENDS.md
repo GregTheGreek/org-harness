@@ -65,6 +65,22 @@ There is no automatic provider or account fallback.
 For Codex subscription authentication, set `OPERATOR_AUTH_FILE` to an existing Codex `auth.json`.
 Without this override, nanocode uses its own authentication file location.
 The SDK loads and refreshes credentials. The harness does not copy tokens or implement OAuth.
+
+To sign in without the Codex CLI, run `target/debug/org-harness-local login`.
+It prints the ChatGPT authorization URL on stdout and waits up to five minutes.
+The SDK listens for the redirect on `localhost:1455` or `1457` and writes the credential file.
+If the browser runs on another machine, paste the final callback URL into the command.
+The command writes to `OPERATOR_AUTH_FILE` when set, otherwise to nanocode's own file.
+It makes no model request and does not enable a backend or authorize disclosure.
+
+The desk owner can also sign in from the Settings tab. It uses the same SDK flow and file.
+A desk whose chat is configured for a ChatGPT subscription starts without chat when the file is absent.
+Chat then starts after the Settings sign-in, without a restart, under the configured authorization and limits.
+Re-authenticate replaces the credential and chat loads it. Sign out removes the file and turns that chat off.
+Sign out is refused while a foreground turn runs.
+A pending sign-in must finish or expire before sign-out; a running foreground turn must finish or stop before changing credentials. Settings names the credential file: re-authentication replaces it and sign-out removes it for every client sharing that file. Other already running processes may retain their loaded credential. Missing credentials never bypass model, member, disclosure or budget configuration checks.
+
+Other members cannot read Settings or start a sign-in. `scripts/check-settings` covers the rejected-redirect path.
 API-key mode requires `OPENAI_API_KEY` instead.
 
 ```sh

@@ -10,6 +10,7 @@ pub(crate) use server::run as serve_for_check;
 #[cfg(test)]
 pub(crate) use server::run_with_chat as serve_chat_for_check;
 mod sessions;
+mod settings;
 mod team;
 
 use crate::Result;
@@ -83,7 +84,7 @@ pub fn run(
     tasks: Option<crate::task_worker::Launch>,
 ) -> Result<()> {
     let chat = match std::env::var("DESK_CHAT_AUTHORIZE") {
-        Ok(_) => Some(conversation::Launch::from_env()?),
+        Ok(_) => conversation::Launch::from_env_or_sign_in()?,
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };

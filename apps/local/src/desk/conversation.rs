@@ -22,18 +22,37 @@ pub(crate) struct Launch {
 }
 impl Launch {
     pub(crate) fn from_env() -> Result<Self> {
+        Self::load(false)?.ok_or_else(|| "foreground credentials are required".into())
+    }
+
+    fn load(wait_for_sign_in: bool) -> Result<Option<Self>> {
         crate::backend::authorize("DESK_CHAT_AUTHORIZE", false)?;
-        let model = operator::Config::from_env()?;
-        std::time::Instant::now()
-            .checked_add(Duration::from_millis(model.timeout_ms.get()))
-            .ok_or("chat timeout exceeds host clock range")?;
+        let member = PrincipalId::new(std::env::var("DESK_CHAT_MEMBER")?)?;
+        let turns = std::env::var("DESK_CHAT_MAX_TURNS_PER_PROCESS")?.parse()?;
+        let Some(model) = operator::Config::load(wait_for_sign_in)? else {
+            return Ok(None);
+        };
         let client = model.clone();
-        Ok(Self {
+        Ok(Some(Self {
             model,
-            member: PrincipalId::new(std::env::var("DESK_CHAT_MEMBER")?)?,
-            turns: std::env::var("DESK_CHAT_MAX_TURNS_PER_PROCESS")?.parse()?,
+            member,
+            turns,
             client: Arc::new(move || client.client_base()),
-        })
+        }))
+    }
+
+    pub(crate) fn from_env_or_sign_in() -> Result<Option<Self>> {
+        let launch = Self::load(true)?;
+        if launch.is_none() {
+            eprintln!("desk: foreground chat waits for a ChatGPT sign-in in Settings");
+        }
+        Ok(launch)
+    }
+
+    pub(crate) fn awaits_sign_in() -> bool {
+        std::env::var_os("DESK_CHAT_AUTHORIZE").is_some()
+            && crate::backend::chatgpt_selected()
+            && crate::backend::chatgpt_auth_file().is_ok_and(|file| !file.exists())
     }
 }
 
@@ -145,6 +164,32 @@ impl Chat {
             attempted: 0,
             active: None,
         })
+    }
+    pub(crate) async fn enable(&mut self, launch: Launch) -> Result<()> {
+        OrganizationStore::open(
+            self.sql.clone(),
+            self.policy.scope.clone(),
+            self.policy.workspace_bytes,
+        )
+        .await?
+        .load()
+        .await?
+        .access(&launch.member)?;
+        self.launch = Some(launch);
+        Ok(())
+    }
+    /// Turns chat off after a sign-out. A running turn keeps its credential,
+    /// so the owner must stop it first.
+    pub(crate) fn disable(&mut self) -> Result<()> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| !active.finished.load(Ordering::SeqCst))
+        {
+            return Err("Stop the running foreground turn before you sign out.".into());
+        }
+        self.launch = None;
+        Ok(())
     }
     pub(crate) fn snapshot(&self, principal: &PrincipalId) -> Value {
         let Some(config) = self

@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+"""Exercise the SDK loopback redirect with no provider request or real credential."""
+import http.client
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import urllib.parse
+
+root = Path(__file__).resolve().parents[1]
+subprocess.run(['cargo', 'build', '--locked', '--offline', '-p', 'org-harness-local'], cwd=root, check=True)
+(root / 'output').mkdir(exist_ok=True)
+state = Path(tempfile.mkdtemp(prefix='check-login-', dir=root / 'output'))
+env = dict(os.environ, OPERATOR_AUTH_FILE=str(state / 'auth.json'))
+with (state / 'url').open('w') as out, (state / 'log').open('w') as err:
+    process = subprocess.Popen([str(root / 'target/debug/org-harness-local'), 'login'], stdin=subprocess.PIPE, stdout=out, stderr=err, env=env)
+    try:
+        deadline = time.monotonic() + 10
+        while not (state / 'log').read_text():
+            assert process.poll() is None and time.monotonic() < deadline, 'login did not start'
+            time.sleep(.05)
+        target = (state / 'url').read_text().strip()
+        assert target.startswith('https://auth.openai.com/oauth/authorize?')
+        assert 'ports 1455 and 1457 are busy' not in (state / 'log').read_text(), 'callback ports are busy; check not run'
+        redirect = urllib.parse.urlparse(urllib.parse.parse_qs(urllib.parse.urlparse(target).query)['redirect_uri'][0])
+        connection = http.client.HTTPConnection('127.0.0.1', redirect.port, timeout=10)
+        connection.request('GET', redirect.path + '?code=fixture&state=wrong')
+        response = connection.getresponse()
+        assert response.status == 400
+        response.read()
+        connection.close()
+        assert process.wait(timeout=10) != 0
+        assert 'did not match this login attempt' in (state / 'log').read_text()
+        assert not (state / 'auth.json').exists()
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=10)
+        process.stdin.close()
+print('PASS login: authorization URL, forged redirect rejected, no credential written')

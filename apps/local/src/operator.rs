@@ -42,22 +42,40 @@ pub(crate) struct Config {
 
 impl Config {
     pub(crate) fn from_env() -> Result<Self> {
+        Self::load(false)?.ok_or_else(|| "operator credentials are required".into())
+    }
+
+    pub(crate) fn load(wait_for_sign_in: bool) -> Result<Option<Self>> {
         crate::backend::authorize("OPERATOR_AUTHORIZE", false)?;
-        let credentials = crate::backend::Credentials::from_env()?;
         let model = nanocode::ModelSelection::new(
             nanocode::BackendId::new(crate::backend::selected()?),
             std::env::var("OPERATOR_MODEL")?,
         );
         model.validate()?;
+        let requests = std::env::var("OPERATOR_MAX_REQUESTS")?.parse()?;
+        let output_tokens = std::env::var("OPERATOR_MAX_OUTPUT_TOKENS")?.parse()?;
+        let request_bytes = std::env::var("OPERATOR_MAX_REQUEST_BYTES")?.parse()?;
+        let timeout_ms: NonZeroU64 = std::env::var("OPERATOR_TIMEOUT_MS")?.parse()?;
+        std::time::Instant::now()
+            .checked_add(Duration::from_millis(timeout_ms.get()))
+            .ok_or("operator timeout exceeds host clock range")?;
+        if wait_for_sign_in && crate::backend::chatgpt_selected() {
+            match std::fs::metadata(crate::backend::chatgpt_auth_file()?) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error.into()),
+                Ok(_) => {}
+            }
+        }
+        let credentials = crate::backend::Credentials::from_env()?;
         credentials.wire(&model)?;
-        Ok(Self {
+        Ok(Some(Self {
             model,
-            requests: std::env::var("OPERATOR_MAX_REQUESTS")?.parse()?,
-            output_tokens: std::env::var("OPERATOR_MAX_OUTPUT_TOKENS")?.parse()?,
-            request_bytes: std::env::var("OPERATOR_MAX_REQUEST_BYTES")?.parse()?,
-            timeout_ms: std::env::var("OPERATOR_TIMEOUT_MS")?.parse()?,
+            requests,
+            output_tokens,
+            request_bytes,
+            timeout_ms,
             credentials,
-        })
+        }))
     }
 
     pub(crate) fn client_base(&self) -> Result<crate::backend::Client> {
