@@ -47,6 +47,7 @@ pub struct PolicyHooks {
 #[derive(Clone)]
 pub struct HarnessPolicy {
     binding: SessionBinding,
+    catalog: Option<crate::catalog::Catalog>,
     instructions: String,
     tool_guidance: String,
     authorization: Option<Arc<dyn TurnAuthorization>>,
@@ -58,6 +59,7 @@ impl HarnessPolicy {
     pub fn new(binding: &SessionBinding) -> Result<Self, Error> {
         Ok(Self {
             binding: binding.clone(),
+            catalog: None,
             instructions: binding.context().instructions()?,
             tool_guidance: String::new(),
             context: None,
@@ -68,9 +70,11 @@ impl HarnessPolicy {
 
     pub fn from_brain(brain: Arc<crate::brain::Brain>) -> Result<Self, Error> {
         let limit = brain.limits().memory.result_bytes;
-        Ok(Self::new(brain.binding())?
+        let mut policy = Self::new(brain.binding())?
             .authorization(brain.clone())
-            .turn_context(brain, limit))
+            .turn_context(brain.clone(), limit);
+        policy.catalog = brain.catalog().map(|record| record.catalog.clone());
+        Ok(policy)
     }
 
     pub fn turn_context(
@@ -83,7 +87,10 @@ impl HarnessPolicy {
     }
 
     pub fn authorization(mut self, authorization: Arc<dyn TurnAuthorization>) -> Self {
-        self.authorization = Some(authorization);
+        self.authorization = Some(match self.authorization.take() {
+            Some(existing) => Arc::new(CombinedAuthorization(existing, authorization)),
+            None => authorization,
+        });
         self
     }
 
@@ -91,6 +98,18 @@ impl HarnessPolicy {
         self.binding.authorize(tasks.scope())?;
         self.task = Some((tasks, max_bytes));
         Ok(self)
+    }
+
+    pub fn check_installation(
+        &self,
+        provider: &str,
+        model: &str,
+        tools: &[crate::catalog::ToolContract],
+    ) -> Result<(), Error> {
+        if let Some(catalog) = &self.catalog {
+            catalog.installation(provider, model, tools)?;
+        }
+        Ok(())
     }
 
     pub fn check_tools(&self, names: &[&str]) -> Result<(), Error> {
@@ -305,6 +324,16 @@ impl nanocode_agent_core::loop_guard::LoopGuard for HarnessPolicy {
                 },
                 PolicyDecision::Block(reason) => GuardDecision::Block { reason },
             })
+        })
+    }
+}
+
+struct CombinedAuthorization(Arc<dyn TurnAuthorization>, Arc<dyn TurnAuthorization>);
+impl TurnAuthorization for CombinedAuthorization {
+    fn check<'a>(&'a self, binding: &'a SessionBinding) -> HostFuture<'a, Result<(), Error>> {
+        Box::pin(async move {
+            self.0.check(binding).await?;
+            self.1.check(binding).await
         })
     }
 }

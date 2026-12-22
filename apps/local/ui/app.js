@@ -541,7 +541,8 @@ async function newSession(previous = null, role = 'executive') {
     form.append(node('p','This creates a separate session with these exact personal preferences. The old session stays unchanged. No transcript, task, approval, hand grant, or backend credential is copied. Organization knowledge remains available through authorized memory tools.','form-note'));
     if (!reviewed.preferences.length) form.append(node('p','No personal preferences are selected.'));
     for (const record of reviewed.preferences) form.append(node('h3',record.state.note.title),node('p',`Revision ${record.revision}`,'meta'),node('pre',record.state.note.document,'source-text'));
-    form.append(node('p','Creating a session does not call a model. Open its conversation to send a message when foreground chat is enabled for this member. The host pins the backend and model on first execution.','section-note'));
+    if(reviewed.catalog) form.append(node('h3','Reviewed effective catalog'),node('pre',JSON.stringify(reviewed.catalog,null,2),'source-text'),node('p','These exact account labels, tool contracts, selected procedures and personal writing references are pinned. Catalog changes require a new reviewed session; they never approve actions.','section-note'));
+    form.append(node('p',reviewed.catalog?'Creating a session does not call a model. Foreground chat must use the backend and model in this reviewed catalog; mismatched configuration is refused.':'Creating a session does not call a model. Open its conversation to send a message when foreground chat is enabled for this member. The host pins the backend and model on first execution.','section-note'));
     return {};
   },'Create separate session',()=>api({op:'session_create',session,role,previous,digest:reviewed.digest}),'Session prepared. Open its conversation; no model has been called.');
 }
@@ -565,6 +566,7 @@ function sessions(main) {
     const card=node('article',undefined,'card');
     card.append(badge(entry.start==='prepared'?'PREPARED':entry.start==='claimed'?'START CLAIMED':'EXISTING'),node('h3',entry.session),node('p',`${entry.role} · ${entry.prompt_revision} · ${entry.preference_count} pinned preferences`,'meta'));
     card.append(node('p',entry.preference_drift===true?'Preferences changed. Start a separate session to apply the current profile.':entry.preference_drift===false?'Pinned preferences match the current profile.':'Legacy session: no complete preference snapshot. Start a new session to pin the current profile.',entry.preference_drift===true?'form-error':'section-note'));
+    if(entry.catalog_drift) card.append(node('p','Account, procedure or capability catalog changed. Review a replacement session before further execution.','form-error'));
     card.append(append(node('div',undefined,'actions'),button('Open conversation',()=>openConversation(entry.session),'primary'),button('CLI instructions',()=>sessionLaunch(entry)),button('Review replacement',()=>newSession(entry.session,entry.role)))); main.append(card);
   }
 }

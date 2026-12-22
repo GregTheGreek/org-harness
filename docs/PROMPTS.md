@@ -18,13 +18,25 @@ The application policy is supplied through each backend's supplemental instructi
 Claude project instructions, Codex additional instructions, Antigravity runtime instructions
 and Pi instructions. It does not replace the upstream system prompt. Changing the department
 policy requires a new local operator session. The public session binding and
-persisted formats are unchanged.
+SDK persisted formats are unchanged; optional catalog pins are application context fields.
 
-New local operator sessions use `desk-v2` department policy. Existing `desk-v1`
+New local operator sessions use `desk-v3` preference profiles with the `desk-v2` department policy. Existing `desk-v1`
 sessions retain their original policy and remain eligible for authorized history
 import. The live compatibility templates reside in `packs/legacy/`. Neither
 resuming a session nor importing its history rewrites its pinned policy.
 Unknown versions and same-version policy drift fail validation.
+
+## Effective catalogs
+
+A configured host catalog pins exact accounts, connection revisions, procedures,
+capability schemas/descriptions and provider/model in the immutable binding.
+`Brain` adds current reviewed account metadata and discovery handles at turn start.
+Only selected procedure bodies are pinned; other bodies require exact-revision
+reads. Catalog changes block the old session at guards and provider dispatch;
+review a replacement rather than mutating an existing conversation. Additional
+host/task authorization composes with, rather than replacing, these checks.
+See [catalog admission and refresh](CATALOG.md). This is not tool installation,
+secret management, a role-to-tool matrix or approval for any external action.
 
 ## Operating behavior
 

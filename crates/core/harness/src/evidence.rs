@@ -192,3 +192,89 @@ impl<T: Clone> SourceReader<T> {
         }
     }
 }
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Detail {
+    Available {
+        capability: crate::CapabilityId,
+        source_id: String,
+    },
+    Unavailable {
+        reason: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompactRecord {
+    pub id: String,
+    pub summary: String,
+    pub provenance: Vec<String>,
+    pub omissions: Vec<String>,
+    pub detail: Detail,
+}
+
+pub fn validate_compact_page(
+    catalog: &crate::catalog::Catalog,
+    page: &SourcePage<CompactRecord>,
+) -> Result<(), Error> {
+    catalog.validate()?;
+    let account = catalog
+        .accounts
+        .iter()
+        .find(|a| a.id == page.account)
+        .ok_or(Error::AccessDenied)?;
+    if account.configuration != page.binding_revision || page.observed_at_ms < 0 {
+        return Err(Error::RevisionConflict);
+    }
+    match &page.result {
+        PageResult::Unavailable { repair, .. } => {
+            if repair.trim().is_empty() {
+                return Err(Error::InvalidRecord);
+            }
+        }
+        PageResult::Available { records, next } => {
+            if account.health != crate::catalog::Health::Available
+                || next.as_ref().is_some_and(|s| s.trim().is_empty())
+            {
+                return Err(Error::InvalidRecord);
+            }
+            let mut ids = BTreeSet::new();
+            for record in records {
+                if record.id.trim().is_empty()
+                    || record.summary.trim().is_empty()
+                    || !ids.insert(&record.id)
+                    || record.provenance.is_empty()
+                    || record
+                        .provenance
+                        .iter()
+                        .chain(&record.omissions)
+                        .any(|s| s.trim().is_empty())
+                {
+                    return Err(Error::InvalidRecord);
+                }
+                match &record.detail {
+                    Detail::Available {
+                        capability,
+                        source_id,
+                    } => {
+                        if source_id != &record.id
+                            || !catalog
+                                .capabilities
+                                .iter()
+                                .any(|c| c.id == *capability && c.account == page.account)
+                        {
+                            return Err(Error::AccessDenied);
+                        }
+                    }
+                    Detail::Unavailable { reason } if reason.trim().is_empty() => {
+                        return Err(Error::InvalidRecord);
+                    }
+                    _ => (),
+                }
+            }
+        }
+    }
+    Ok(())
+}

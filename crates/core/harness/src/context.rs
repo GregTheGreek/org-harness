@@ -47,6 +47,8 @@ pub struct ContextSnapshot {
     operating_policy: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preference_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    catalog: Option<crate::catalog::CatalogPin>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     memories: Vec<MemoryRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -64,6 +66,8 @@ struct UnvalidatedContext {
     operating_policy: String,
     #[serde(default)]
     preference_profile: Option<String>,
+    #[serde(default)]
+    catalog: Option<crate::catalog::CatalogPin>,
     #[serde(default)]
     memories: Vec<MemoryRecord>,
     #[serde(default)]
@@ -83,6 +87,7 @@ impl TryFrom<UnvalidatedContext> for ContextSnapshot {
             value.operating_policy,
         )?;
         snapshot.preference_profile = value.preference_profile;
+        snapshot.catalog = value.catalog;
         snapshot.memories = value.memories;
         snapshot.procedures = value.procedures;
         snapshot.validate()?;
@@ -113,11 +118,39 @@ impl ContextSnapshot {
             preferences,
             operating_policy,
             preference_profile: None,
+            catalog: None,
             memories: Vec::new(),
             procedures: Vec::new(),
         })
     }
 
+    pub fn catalog(&self) -> Option<&crate::catalog::CatalogPin> {
+        self.catalog.as_ref()
+    }
+    pub fn with_catalog(
+        mut self,
+        record: &crate::catalog::CatalogRecord,
+        max_bytes: std::num::NonZeroUsize,
+    ) -> Result<Self, Error> {
+        if self.scope != record.scope || self.read_account != record.account {
+            return Err(Error::AccessDenied);
+        }
+        if self.catalog.is_some() || !self.procedures.is_empty() {
+            return Err(Error::BindingConflict);
+        }
+        let pin = record.pin()?;
+        record.catalog.check_preferences(&self)?;
+        self.procedures = record.catalog.selected_procedures()?;
+        self.catalog = Some(pin);
+        let required = self.instructions()?.len();
+        if required > max_bytes.get() {
+            return Err(Error::BudgetExceeded {
+                required,
+                allowed: max_bytes.get(),
+            });
+        }
+        Ok(self)
+    }
     pub fn scope(&self) -> &Scope {
         &self.scope
     }
@@ -181,6 +214,13 @@ impl ContextSnapshot {
     }
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
+        if self.catalog.as_ref().is_some_and(|c| {
+            c.revision == 0
+                || c.digest.len() != 64
+                || !c.digest.bytes().all(|b| b.is_ascii_hexdigit())
+        }) {
+            return Err(Error::InvalidRecord);
+        }
         if self.operating_policy.trim().is_empty() {
             return Err(Error::EmptyPolicy);
         }

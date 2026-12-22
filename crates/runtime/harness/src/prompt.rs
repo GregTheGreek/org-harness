@@ -3,7 +3,7 @@ pub use policy::{
     HarnessPolicy, PolicyDecision, PolicyEvent, PolicyHooks, PolicyInvocation, PolicyOutcome,
 };
 mod requests;
-pub use requests::AuthorizedRequests;
+pub use requests::{AuthorizedRequests, authorize_requests};
 mod workspace;
 use nanocode_tool_host::embedded::HostFuture;
 use org_harness_core::{

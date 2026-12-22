@@ -142,6 +142,34 @@ impl Team {
         org.access(principal)?;
         let owner = principal == &org.owner;
         match op {
+            Operation::CatalogRead {} => {
+                let scope = org.access(principal)?.scope().clone();
+                Ok(serde_json::to_value(
+                    catalog::CatalogStore::open(
+                        self.sql.clone(),
+                        scope,
+                        AccountId::new("local-imports")?,
+                        self.policy.workspace_bytes,
+                    )
+                    .await?
+                    .read()
+                    .await?,
+                )?)
+            }
+            Operation::CatalogReplace { expected, catalog } => {
+                let scope = org.access(principal)?.scope().clone();
+                let store = catalog::CatalogStore::open(
+                    self.sql.clone(),
+                    scope,
+                    AccountId::new("local-imports")?,
+                    self.policy.workspace_bytes,
+                )
+                .await?;
+                Ok(serde_json::to_value(
+                    store.replace(expected, *catalog).await?,
+                )?)
+            }
+
             Operation::Crm { command } => {
                 let config=self.crm.as_ref().ok_or("CRM is not configured. Select a reviewed account, procedure, memories and writer route on the host.")?;
                 let scope = org.access(principal)?.scope().clone();

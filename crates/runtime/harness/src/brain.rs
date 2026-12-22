@@ -20,6 +20,8 @@ pub struct BrainLimits {
 
 pub struct Brain {
     sql: Arc<dyn Sql + Send + Sync>,
+    catalog: crate::catalog::CatalogStore,
+    installed_catalog: Option<crate::catalog::CatalogRecord>,
     binding: SessionBinding,
     directory: OrganizationStore,
     desk: DeskStore,
@@ -64,7 +66,17 @@ impl Brain {
             .await?
             .register(&binding)
             .await?;
+        let catalog = crate::catalog::CatalogStore::open(
+            sql.clone(),
+            binding.context().scope().clone(),
+            binding.context().read_account().clone(),
+            limits.state_bytes,
+        )
+        .await?;
+        let installed_catalog = catalog.read().await?;
         Ok(Self {
+            catalog,
+            installed_catalog,
             sql,
             binding,
             directory,
@@ -75,6 +87,10 @@ impl Brain {
             tasks,
             limits,
         })
+    }
+
+    pub fn catalog(&self) -> Option<&crate::catalog::CatalogRecord> {
+        self.installed_catalog.as_ref()
     }
 
     pub fn binding(&self) -> &SessionBinding {
@@ -94,6 +110,7 @@ impl Brain {
     }
 
     pub async fn authorize(&self) -> Result<(), Error> {
+        self.catalog.check(&self.binding).await?;
         self.directory
             .load()
             .await?
@@ -161,6 +178,15 @@ impl Brain {
             .with_membership(self.directory.clone())
             .into_tools(),
         );
+        tools.extend(
+            crate::catalog::CatalogTools::new(
+                binding.clone(),
+                self.catalog.clone(),
+                self.directory.clone(),
+                limits,
+            )
+            .into_tools(),
+        );
         Ok(tools)
     }
 }
@@ -175,7 +201,7 @@ impl TurnContextSource for Brain {
                 return Err(Error::BindingConflict);
             }
             self.authorize().await?;
-            WorkspaceContextSource::new(
+            let context = WorkspaceContextSource::new(
                 self.directory.clone(),
                 self.desk.clone(),
                 self.memory.clone(),
@@ -186,7 +212,9 @@ impl TurnContextSource for Brain {
                 self.limits.state_bytes,
             )
             .load(binding)
-            .await
+            .await?;
+            let record = self.catalog.check(binding).await?;
+            context.with_catalog(binding, record.as_ref())
         })
     }
 }

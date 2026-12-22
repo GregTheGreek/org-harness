@@ -691,3 +691,171 @@ fn desk_foreground_http_supports_every_other_enabled_native_backend() -> Result<
         Ok(())
     }))
 }
+
+#[test]
+fn catalog_refresh_reaches_native_desks_and_stale_sessions_cannot_dispatch() -> Result<()> {
+    use org_harness::{catalog::*, *};
+    nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            for kind in ["codex", "antigravity", "pi"] {
+                let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../output/catalog-native")
+                    .join(nanocode_platform::uuid_v7().to_string());
+                std::fs::create_dir_all(&root)?;
+                let policy = Policy::local()?;
+                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                let model = ModelSelection::new(
+                    nanocode::BackendId::new(kind),
+                    if kind == "antigravity" {
+                        "gemini-4-neon"
+                    } else {
+                        "gpt-6.2-astra"
+                    },
+                );
+                let memory = MemoryStore::open(sql.clone())
+                    .await?
+                    .scoped(MemoryAccess::personal(policy.scope.clone()));
+                memory
+                    .commit(&MemoryMutation {
+                        space: MemorySpace::personal(&policy.scope),
+                        id: MemoryId::new("voice")?,
+                        expected: None,
+                        request: RequestId::new("voice")?,
+                        at_ms: 1,
+                        replacement: NoteState::Active {
+                            note: Note {
+                                title: "current-memory-0".into(),
+                                summary: "Current preference".into(),
+                                document: "PERSONAL_VOICE".into(),
+                                kind: MemoryKind::Preference,
+                                provenance: Provenance::Unknown,
+                            },
+                        },
+                    })
+                    .await?;
+                let store = CatalogStore::open(
+                    sql.clone(),
+                    policy.scope.clone(),
+                    AccountId::new("local-imports")?,
+                    policy.workspace_bytes,
+                )
+                .await?;
+                let mut catalog = Catalog {
+                    execution: ExecutionProfile {
+                        provider: kind.into(),
+                        model: model.as_str().into(),
+                    },
+                    accounts: vec![Account {
+                        id: AccountId::new("source")?,
+                        service: "fixture".into(),
+                        label: "Account One".into(),
+                        self_identity: "CATALOG_SELF_ONE".into(),
+                        configuration: Revision::new("one")?,
+                        health: Health::Available,
+                    }],
+                    capabilities: vec![],
+                    procedures: vec![procedures::Procedure {
+                        id: ProcedureId::new("prepare")?,
+                        revision: Revision::new("one")?,
+                        title: "Prepare".into(),
+                        description: "Prepare evidence".into(),
+                        required: vec![],
+                        instructions: "PROCEDURE_INSTALLED_ONE".into(),
+                    }],
+                    selected: vec![ProcedureId::new("prepare")?],
+                    writing: Some(WritingProfile {
+                        platform: "email".into(),
+                        preferences: vec![MemoryId::new("voice")?],
+                    }),
+                };
+                store.replace(None, catalog.clone()).await?;
+                sql.close().await?;
+                let script = Arc::new(Script {
+                    kind: kind.into(),
+                    round: AtomicU64::new(0),
+                    observed: nanocode_sync::Atom::new(Vec::new()),
+                });
+                operator::turn(
+                    &root,
+                    policy.clone(),
+                    policy.scope.principal().clone(),
+                    None,
+                    operator::Role::Executive,
+                    "Inspect reviewed procedure".into(),
+                    client(kind, &model, script.clone())?,
+                    model.clone(),
+                    NonZeroU32::new(1024).unwrap(),
+                    run::policy(15_000, policy.request_bytes.get())?,
+                    false,
+                )
+                .await?;
+                assert!(
+                    script
+                        .observed
+                        .read(|r| r[0].contains("PROCEDURE_INSTALLED_ONE")
+                            && r[0].contains("CATALOG_SELF_ONE"))
+                );
+                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                let registry = SessionRegistry::open(sql.clone()).await?;
+                let id = registry
+                    .sessions(&policy.scope, policy.workspace_bytes)
+                    .await?[0]
+                    .clone();
+                catalog.accounts[0].self_identity = "CATALOG_SELF_TWO".into();
+                catalog.accounts[0].configuration = Revision::new("two")?;
+                catalog.procedures[0].revision = Revision::new("two")?;
+                catalog.procedures[0].instructions = "PROCEDURE_INSTALLED_TWO".into();
+                CatalogStore::open(
+                    sql.clone(),
+                    policy.scope.clone(),
+                    AccountId::new("local-imports")?,
+                    policy.workspace_bytes,
+                )
+                .await?
+                .replace(Some(1), catalog)
+                .await?;
+                sql.close().await?;
+                let result = operator::turn(
+                    &root,
+                    policy.clone(),
+                    policy.scope.principal().clone(),
+                    Some(id),
+                    operator::Role::Executive,
+                    "Do not use stale procedure".into(),
+                    client(kind, &model, script.clone())?,
+                    model.clone(),
+                    NonZeroU32::new(1024).unwrap(),
+                    run::policy(15_000, policy.request_bytes.get())?,
+                    false,
+                )
+                .await;
+                assert!(result.is_err());
+                assert_eq!(script.round.load(Ordering::SeqCst), 2);
+                operator::turn(
+                    &root,
+                    policy.clone(),
+                    policy.scope.principal().clone(),
+                    None,
+                    operator::Role::Executive,
+                    "Use reviewed replacement".into(),
+                    client(kind, &model, script.clone())?,
+                    model,
+                    NonZeroU32::new(1024).unwrap(),
+                    run::policy(15_000, policy.request_bytes.get())?,
+                    false,
+                )
+                .await?;
+                assert_eq!(script.round.load(Ordering::SeqCst), 4);
+                assert!(
+                    script
+                        .observed
+                        .read(|r| r[2].contains("PROCEDURE_INSTALLED_TWO")
+                            && r[2].contains("CATALOG_SELF_TWO")
+                            && !r[2].contains("PROCEDURE_INSTALLED_ONE"))
+                );
+            }
+            Ok(())
+        })
+}

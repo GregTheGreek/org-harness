@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import subprocess
+import shutil
+import tempfile
+import tomllib
+root = Path(__file__).resolve().parents[1]
+out = root / 'output/catalog-portable'
+out.mkdir(parents=True, exist_ok=True)
+workspace = tomllib.loads((root / 'Cargo.toml').read_text())
+source = json.dumps(str(root / 'checks/catalog-portable.rs'))
+manifest = ['[workspace]', '[package]', 'name="catalog-portable"', 'version="0.0.0"', 'edition="2024"', '[lib]', 'crate-type=["cdylib"]', f'path={source}', '[[bin]]', 'name="catalog-portable"', f'path={source}', '[dependencies]', 'serde_json="1"']
+for name in ['org-harness', 'nanocode', 'nanocode-durability-core', 'nanocode-tool-host']:
+    manifest.append(f'{name}={{path={json.dumps(str(root/workspace["workspace"]["dependencies"][name]["path"]))}}}')
+manifest.append("[target.'cfg(not(target_family = \"wasm\"))'.dependencies]")
+for name in ['nanocode-executor', 'nanocode-store-sqlite']:
+    manifest.append(f'{name}={{path={json.dumps(str(root/workspace["workspace"]["dependencies"][name]["path"]))}}}')
+manifest.extend(['[profile.dev]', 'debug=0', 'strip=false', 'split-debuginfo="unpacked"', '[patch.crates-io]'])
+for name, dependency in workspace['patch']['crates-io'].items():
+    manifest.append(f'{name}={{path={json.dumps(str(root/dependency["path"]))}}}')
+(out/'Cargo.toml').write_text('\n'.join(manifest)+'\n')
+env = dict(os.environ, SHIPPY_REMOTE_BUILD='0', CARGO_TARGET_DIR=str(root/'target'))
+shutil.copyfile(root/'Cargo.lock', out/'Cargo.lock')
+subprocess.run(['cargo', 'metadata', '--offline', '--format-version', '1', '--manifest-path', str(out/'Cargo.toml')], cwd=root, env=env, stdout=subprocess.DEVNULL, check=True)
+for args in [['build', '--locked', '--bin', 'catalog-portable'], ['build', '--locked', '--lib', '--target', 'wasm32-unknown-unknown']]:
+    subprocess.run(['cargo', *args, '--offline', '--manifest-path', str(out/'Cargo.toml')], cwd=root, env=env, check=True)
+result = Path(tempfile.mkdtemp(prefix='check-', dir=out)) / 'parity'
+subprocess.run(['node', str(root/'checks/catalog-portable.mjs'), str(root/'target/debug/catalog-portable'), str(root/'target/wasm32-unknown-unknown/debug/catalog_portable.wasm'), str(result)], cwd=root, check=True)

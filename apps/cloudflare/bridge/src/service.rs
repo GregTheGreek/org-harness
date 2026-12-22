@@ -41,6 +41,20 @@ impl From<Limits> for BrainLimits {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    CatalogRead {
+        scope: Scope,
+        account: org_harness::AccountId,
+    },
+    CatalogReplace {
+        scope: Scope,
+        account: org_harness::AccountId,
+        expected: Option<u64>,
+        catalog: Box<org_harness::catalog::Catalog>,
+    },
+    ContextReview {
+        scope: Scope,
+        context: Box<org_harness::ContextSnapshot>,
+    },
     MemoryCorrection {
         scope: Scope,
         mutation: Box<MemoryMutation>,
@@ -74,6 +88,11 @@ pub enum Command {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
+    Installation {
+        provider: String,
+        model: String,
+        tools: Vec<org_harness::catalog::ToolContract>,
+    },
     ReviewPublication {
         binding: Box<SessionBinding>,
         operation: org_harness::memory::hosted::publication::Operation,
@@ -171,6 +190,42 @@ pub async fn execute(
     let owner = load_owner(&*sql).await?;
     let directory = OrganizationStore::open(sql.clone(), owner.clone(), limits.state_bytes).await?;
     match command {
+        Command::CatalogRead { scope, account } => {
+            directory.load().await?.authorize_scope(&scope)?;
+            Ok(serde_json::to_value(
+                org_harness::catalog::CatalogStore::open(sql, scope, account, limits.state_bytes)
+                    .await?
+                    .read()
+                    .await?,
+            )?)
+        }
+        Command::CatalogReplace {
+            scope,
+            account,
+            expected,
+            catalog,
+        } => {
+            directory.load().await?.authorize_scope(&scope)?;
+            Ok(serde_json::to_value(
+                org_harness::catalog::CatalogStore::open(sql, scope, account, limits.state_bytes)
+                    .await?
+                    .replace(expected, *catalog)
+                    .await?,
+            )?)
+        }
+        Command::ContextReview { scope, context } => {
+            directory.load().await?.authorize_scope(&scope)?;
+            let store = org_harness::catalog::CatalogStore::open(
+                sql,
+                scope,
+                context.read_account().clone(),
+                limits.state_bytes,
+            )
+            .await?;
+            Ok(serde_json::to_value(
+                store.prepare(*context, limits.result_bytes).await?,
+            )?)
+        }
         Command::MemoryCorrection { scope, mutation } => {
             let access = directory.load().await?.authorize_scope(&scope)?;
             let memory = MemoryStore::open(sql).await?.scoped(access);
@@ -255,6 +310,15 @@ pub async fn execute(
                 limits.result_bytes,
             );
             match *command {
+                SessionCommand::Installation {
+                    provider,
+                    model,
+                    tools,
+                } => {
+                    brain.authorize().await?;
+                    policy.check_installation(&provider, &model, &tools)?;
+                    Ok(json!({"authorized":true}))
+                }
                 SessionCommand::ReviewPublication {
                     binding: attached,
                     operation,
@@ -317,6 +381,7 @@ pub async fn execute(
                     Ok(json!({"success":output.success,"output":output.output.structured_result()}))
                 }
                 SessionCommand::ConversationAuthorize { binding: attached } => {
+                    brain.authorize().await?;
                     if *attached != binding {
                         return Err(Error::BindingConflict);
                     }
@@ -390,6 +455,7 @@ pub async fn execute(
                     Ok(json!({"authorized":true}))
                 }
                 SessionCommand::Manifest {} => {
+                    brain.authorize().await?;
                     let mut names = tools
                         .iter()
                         .map(|tool| tool.definition().name().to_owned())
@@ -422,7 +488,7 @@ pub async fn execute(
                     .map(|event| event.name())
                     .collect::<Vec<_>>();
                     Ok(
-                        json!({"binding":binding,"tools":definitions,"project_instructions":project_instructions,"lifecycle_events":lifecycle_events,"policy_hooks":policy.required_hooks()}),
+                        json!({"binding":binding,"tools":definitions,"project_instructions":project_instructions,"lifecycle_events":lifecycle_events,"policy_hooks":policy.required_hooks(),"catalog_execution":brain.catalog().map(|r| &r.catalog.execution)}),
                     )
                 }
                 SessionCommand::Lifecycle {

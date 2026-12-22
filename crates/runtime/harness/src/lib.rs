@@ -1,4 +1,5 @@
 pub mod brain;
+pub mod catalog;
 pub mod continuation;
 pub mod evidence;
 pub mod history;

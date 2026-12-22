@@ -33,6 +33,16 @@ pub async fn list(
 ) -> Result<Value> {
     let (scope, records, _) = profile(sql.clone(), policy, principal).await?;
     let current = preferences::fingerprint(&scope, &records)?;
+    let catalog = catalog::CatalogStore::open(
+        sql.clone(),
+        scope.clone(),
+        AccountId::new("local-imports")?,
+        policy.workspace_bytes,
+    )
+    .await?
+    .read()
+    .await?;
+    let current_catalog = catalog.as_ref().map(|r| r.pin()).transpose()?;
     let registry = SessionRegistry::open(sql).await?;
     let mut entries = Vec::new();
     for session in registry.sessions(&scope, policy.workspace_bytes).await? {
@@ -41,7 +51,7 @@ pub async fn list(
             continue;
         }
         let pinned = binding.context().preference_profile();
-        entries.push(json!({"session":session,"role":Role::for_binding(&binding)?,"digest":binding.context_digest()?,"preference_drift":pinned.map(|p| p != current),"preference_count":binding.context().memories().len(),"start":registry.start_state(&scope, &session).await?,"prompt_revision":binding.context().revision()}));
+        entries.push(json!({"session":session,"role":Role::for_binding(&binding)?,"digest":binding.context_digest()?,"preference_drift":pinned.map(|p| p != current),"catalog_drift":binding.context().catalog() != current_catalog.as_ref(),"preference_count":binding.context().memories().len(),"start":registry.start_state(&scope, &session).await?,"prompt_revision":binding.context().revision()}));
     }
     bounded(
         json!({"entries":entries,"preferences":records,"profile":current}),
@@ -90,22 +100,34 @@ pub async fn review(
             Err(error) => return Err(error.into()),
         }
     }
+    let catalog = catalog::CatalogStore::open(
+        sql.clone(),
+        scope.clone(),
+        AccountId::new("local-imports")?,
+        policy.workspace_bytes,
+    )
+    .await?;
     let binding = SessionBinding::new(
         session.clone(),
-        ContextSnapshot::new(
-            scope.clone(),
-            TaskId::new(session.as_str())?,
-            AccountId::new("local-imports")?,
-            Revision::new("desk-v3")?,
-            vec![],
-            role.policy(PromptVersion::V3),
-        )?
-        .with_preference_profile(records.clone(), policy.request_bytes)?,
+        catalog
+            .prepare(
+                ContextSnapshot::new(
+                    scope.clone(),
+                    TaskId::new(session.as_str())?,
+                    AccountId::new("local-imports")?,
+                    Revision::new("desk-v3")?,
+                    vec![],
+                    role.policy(PromptVersion::V3),
+                )?
+                .with_preference_profile(records.clone(), policy.request_bytes)?,
+                policy.request_bytes,
+            )
+            .await?,
     );
     let digest = binding.context_digest()?;
     if let Some(expected) = expected {
         if expected != digest {
-            return Err("Preferences changed after review. Close this dialog and review a new session; nothing was rebound.".into());
+            return Err("Preferences or effective catalog changed after review. Close this dialog and review a new session; nothing was rebound.".into());
         }
         let latest = OrganizationStore::open(sql, policy.scope.clone(), policy.workspace_bytes)
             .await?
@@ -115,11 +137,12 @@ pub async fn review(
         if latest.revision != revision {
             return Err(Error::RevisionConflict.into());
         }
+        catalog.check(&binding).await?;
         registry.prepare(&binding).await?;
         Ok(json!({"created":true,"session":session,"digest":digest}))
     } else {
         bounded(
-            json!({"session":session,"previous":previous,"role":role,"digest":digest,"preferences":records,"scope":scope,"account":"local-imports","prompt_revision":"desk-v3"}),
+            json!({"session":session,"previous":previous,"role":role,"digest":digest,"preferences":records,"catalog":catalog.read().await?,"scope":scope,"account":"local-imports","prompt_revision":"desk-v3"}),
             policy,
         )
     }

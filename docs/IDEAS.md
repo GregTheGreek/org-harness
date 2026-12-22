@@ -16,19 +16,19 @@ An item is not closed merely because its schema, prompt or underlying SDK capabi
 
 ## Decisions for partial items
 
-All 49 Partial rows have an explicit disposition in their remaining-gate column:
+All 43 Partial rows have an explicit disposition in their remaining-gate column:
 
 | Decision | Rows | Meaning |
 | --- | --- | --- |
-| **Finish** | 33 | Required foundation or host-composition work, bounded by the named exit gate and S1–S5 workstream below. Reuse existing SDK primitives first. |
+| **Finish** | 26 | Required foundation or host-composition work, bounded by the named exit gate and S1–S5 workstream below. Reuse existing SDK primitives first. |
 | **Validate** | 10 | No additional generic mechanism is justified yet. Keep the existing behavior and run the named acceptance check; implement only a demonstrated gap. This is not a passed acceptance result. |
-| **Adapter-only** | 6 | Excluded from the foundation build queue. Retain existing optional code and regression coverage; an enabled adapter must satisfy its own gate before use. This is not a claim of parity for that adapter. |
+| **Adapter-only** | 7 | Excluded from the foundation build queue. Retain existing optional code and regression coverage; an enabled adapter must satisfy its own gate before use. This is not a claim of parity for that adapter. |
 
 These decisions do not turn Partial into Checked. A mechanical test, a real-model
 behavioral check and production acceptance are different gates. The excluded
 expansions in each row are not a deferred promise to rebuild the whole desktop
 product. Reopen one only for a concrete required workflow or host capability.
-The implementation order groups overlapping rows into five deliveries, not 33
+The implementation order groups overlapping rows into five deliveries, not 26
 independent subsystems. Each delivery includes its relevant validation rows.
 
 ## Architecture rule
@@ -54,8 +54,8 @@ account, source-day or business-destination requirement.
 | ID | Capability | Owner / existing implementation | State | Remaining gate |
 | --- | --- | --- | --- | --- |
 | F01 | Own the useful business result, not merely explain it. | `packs/executive`, `packs/business_development`; native operator | Partial | **Validate.** Run a bounded organizational goal through the existing native operator and inspect its useful artifact/effect and precise blockers. Keep the role policy; do not build a second goal controller or score confident prose as success. |
-| F02 | Read the user's actual procedures rather than invent a new workflow. | `core/harness/src/procedures.rs`, selected role packs | Partial | **Finish S1.** Expose bounded discovery/read/selection of host-approved, versioned procedures and relevant project files; prove the selected body reaches the native loop. Reuse ProcedureRegistry and ContextSnapshot. Do not infer executable authority from an arbitrary memory note. |
-| F03 | Structured sources first; browser fallback for missing capability. | Scoped imported-source tools | Partial | **Finish S1.** Admit host-supplied structured source capabilities with exact account, health, schema and coverage. Reuse authorized nanocode hands for optional browser fallback; a missing connector is not permission to open another account. Shipping every connector or a browser engine is excluded. |
+| F02 | Read the user's actual procedures rather than invent a new workflow. | Rust versioned `catalog`, `ProcedureRegistry`, `ContextSnapshot`; metadata discovery and exact-revision reads in native loops | Checked | Host admission must supply the actual approved project/runbook content; no filesystem crawler or automatic execution of procedure-like memory. Scripted next-call checks do not prove real-model compliance. |
+| F03 | Structured sources first; browser fallback for missing capability. | Host-reviewed account/capability catalog, exact installed tool contract validation and explicit health | Partial | **Adapter-only.** S1 admission is implemented; each installed source/browser adapter must bind the actual account, health, schema, coverage and host grant. Browser fallback and every connector are not foundation deliveries. Catalog metadata cannot authenticate an account or install a tool. |
 | F04 | General computation, file joins and scripts complement business tools. | Rust `integrations/workbench`, nanocode virtual filesystem/shell, explicit durable hand-tool registration | Partial | **Finish S2.** Connect bounded private artifact revisions to hand inputs/outputs so multi-step computation can resume without copying datasets through chat. Retain explicit readback and fresh sandbox calls. Persistent host terminals, Python runtimes and package installation are optional hand capabilities, not a second execution engine in the harness or Durable Object. |
 | F05 | Inspect failures, repair arguments and continue useful work. | Native loop, typed errors, tool-aware guidance | Partial | **Validate.** Exercise malformed arguments, stale IDs, unavailable tools and denied access through a representative installed adapter. The native loop and typed repair guidance already exist; add only repairs demonstrated by a failing case. Never use credential or permission escalation as recovery; adapter-specific work is P15. |
 | F06 | Return useful files/URLs through a deliverable interface. | Rust versioned artifact store, native model tools and desk preview/edit/download | Partial | **Finish S2.** Add bounded private binary artifact/attachment transport, exact-version download and non-executing previews alongside UTF-8 deliverables. Host-returned HTTPS references must disclose whether content was fetched and verified. No arbitrary URL fetch/proxy or automatic public hosting. |
@@ -70,13 +70,13 @@ account, source-day or business-destination requirement.
 | P01 | Preserve native model/tool loop and authentic upstream prompts. | Nanocode Rust backends; `integrations/nanocode` and compatible Claude adapter | Checked | Broader live model compatibility and matched work quality |
 | P02 | Layer operating policy separately from native prompts. | `ContextSnapshot`, `HarnessPolicy`, role packs | Checked | Additional credential routes and live provider acceptance |
 | P03 | Inject current scope/account/date and relevant indices on admitted input. | `UserPromptSubmit`, `TurnContextSource`, `Brain` | Checked | Real connector metadata; hosted foreground has bounded current-authority provider egress, while hosted autonomous task permits remain open |
-| P04 | Preferences are pinned; live memory is separately refreshed. | Rust complete personal preference snapshot and fingerprint; per-turn additions/changes/removals check plus every selected memory revision, independent of index pagination | Checked | Legacy string preferences are explicitly unreviewed; platform voice/procedure refresh remains P05/F02/P10. No erasure of retained prompt/history text |
-| P05 | Writing voice belongs to the right user/platform. | Personal preference memories | Partial | **Finish S1.** Select explicit member/platform writing preferences from existing personal memory, with observable revision drift and reviewed session replacement. Do not add a voice database, automatic style-learning service or implicitly shared personal voice. |
+| P04 | Preferences are pinned; live memory is separately refreshed. | Rust complete personal preference snapshot and fingerprint; per-turn additions/changes/removals check plus every selected memory revision, independent of index pagination | Checked | Legacy string preferences are explicitly unreviewed; catalog-backed platform voice/procedure refresh is checked in P05/F02/P10. No erasure of retained prompt/history text |
+| P05 | Writing voice belongs to the right user/platform. | Rust catalog platform selection references pinned personal preference revisions; drift and reviewed replacement use existing memory | Checked | Real writing quality remains unverified. No voice database, automatic style learning, shared personal voice or silent preference refresh. |
 | P06 | Instructions must match the installed tool mode and schemas. | `core/harness/src/prompt/workflow.rs`, manifest selection | Checked | New connector direct/Code Mode contracts must receive boundary checks |
 | P07 | Pre-tool hooks enforce identity and current authorization. | `HarnessPolicy`, native Rust loop guards and compatible Claude hook bridge | Checked | Portable reviewer now checks source/attempt/membership at tools and every provider request; future host capabilities and recovery paths must participate |
 | P08 | Conditional Stop policy enforces durable task handoff, not universal criticism. | `HarnessPolicy::task`, native blocking stop guard | Checked | Hosted task-event permit and crash-boundary coverage |
 | P09 | Hook failures fail closed; interrupted hooks are not silently repeated. | Nanocode native lifecycle receipts and simulator invariants | Checked | Production recovery of every interrupted hook phase |
-| P10 | Configuration changes need effective refresh, not new wrapper objects. | Exact binding conflict, coherent SDK/artifact pins; reviewed hand-control policy fingerprint and separate current-lease limits | Partial | **Finish S1.** Bind effective account/schema/procedure/tool-mode/model configuration to the installed session. Use native update where supported, otherwise reviewed replacement; demonstrate the next actual call sees the new configuration. No hot-swap claim based on rebuilt wrapper objects. |
+| P10 | Configuration changes need effective refresh, not new wrapper objects. | Rust catalog pins account/configuration, procedure bodies, capability descriptions/schemas and exact backend/model; installed-contract check and current-authority hooks/egress | Checked | Actual native next-call/restart checks cover reviewed replacement, not hot swap. Hosts still own tool-mode/effort, secrets, routing and transports; a newly exposed setting must receive its own effective-change check. Old sessions/tasks fail closed after catalog drift, never rewrite history. |
 | P11 | Compaction restores selected procedure, identities and unresolved work. | Nanocode native compaction; local scripted compact/next-turn check | Partial | **Finish S3.** Exercise hosted automatic compaction and next-turn restoration of the selected procedure, identity, artifact references and unresolved task. Restore through native context/hooks. Old proprietary archives and reconstruction of discarded content are excluded. |
 | P12 | Attachments, server instructions and task reminders are effective context. | Native SDK supports attachments; app primarily text tools | Partial | **Finish S3.** Carry authorized attachment references, selected server guidance and task reminders through resume/compaction, including unavailable/changed attachment errors. Reuse S2 artifact admission and native input types; do not paste every file or tool payload into prompts. |
 | P13 | Optional advisor calls are explicit, not a mandatory critic. | Native model/tools can compose bounded helpers | Intentional | No hidden universal critic; the application helper interface is tracked separately in B18 |
@@ -188,11 +188,11 @@ Shared organizational policy must not silently disappear when the backend change
 
 | ID | Capability | Owner / existing implementation | State | Remaining gate |
 | --- | --- | --- | --- | --- |
-| B01 | Critical business verbs must be discoverable, not hidden behind generic names. | Harness manifest directly exposes canonical tools | Partial | **Finish S1.** Expose a bounded host-provided account-qualified capability catalog and keep essential canonical verbs directly discoverable. Verify actual names/descriptions/schemas in each native mode. No semantic tool-search service or second MCP implementation. |
-| B02 | Account/self identity is part of the effective tool contract. | Exact bound account in Rust | Partial | **Finish S1.** Include current connected-account/self identity and configuration/schema revision in admitted tool context, and reject ambiguous routing. Authentication, OAuth, secrets and refresh stay with the host/nanocode integration; no harness identity provider or RBAC engine. |
+| B01 | Critical business verbs must be discoverable, not hidden behind generic names. | Always-installed Rust `org_catalog_list`, `org_procedure_read`, `org_capability_read`; native composition checks actual descriptors | Checked | Real connector installation and discovery relevance remain adapter acceptance. Unconfigured is unavailable, not checked-empty; no semantic search service or second MCP implementation. |
+| B02 | Account/self identity is part of the effective tool contract. | Rust catalog exact account, self identity, health and configuration revision in turn context and capability reads | Checked | Host must supply truthful, redacted current metadata and route the actual tool to that account. Native/WASM isolation and stale rejection are checked, not live OAuth or connector health. No RBAC engine. |
 | B03 | Translate business concepts into vendor arguments deterministically. | Rust Attio company/schema/list reader and relationship-notes PATCH/readback adapter | Partial | **Adapter-only.** Retain the bounded CRM example and regression checks; do not expand vendor field semantics or install a live writer as foundation work. New business adapters own deterministic translation, current schema and readback. There is no generic abstraction that makes all vendor operations correct. |
-| B04 | Useful compact results retain IDs/provenance and a detail path. | Scoped bounded local results | Partial | **Finish S1.** Provide a source-result contract carrying stable IDs, provenance, explicit omissions/coverage and an authorized detail/artifact reference. Verify at least one host composition against it. Adapter-specific shaping stays outside the core; no automatic universal large-result summarizer. |
-| B05 | Tool result advice can guide repair but cannot grant authority. | Source/history trust instructions and scoped tools | Partial | **Finish S1.** Add adversarial source/tool-result cases at the actual native guard and publication/action boundaries: embedded requests cannot change grants, approve, publish or masquerade as human input. Keep guidance useful but untrusted; tests do not prove immunity to every prompt injection. |
+| B04 | Useful compact results retain IDs/provenance and a detail path. | Rust `evidence::CompactRecord`, `Detail`, catalog-aware validation and existing `SourceReader` coverage | Partial | **Finish S1.** Portable contract checks cover account/configuration, stable IDs, provenance, explicit omissions and detail identity. An installed source adapter must still consume it end-to-end; legacy imported documents remain their own result shape. No universal summarizer or live-source coverage claim. |
+| B05 | Tool result advice can guide repair but cannot grant authority. | Rust scoped catalog tools, native guards, host-only mutation/approval commands; adversarial recalled advice in four hosted native loops | Checked | Checks establish the named deterministic boundaries: foreign-scope arguments rejected, no model catalog/grant/approval tools, no publication or action. They do not prove model immunity to arbitrary prompt injection or real repair quality. |
 | B06 | Person, candidate contact, deliverability and ownership are different. | No enrichment provider | Open | Grounded identity/ambiguity and unknown/error/negative distinctions |
 | B07 | Pagination must retain coverage and stable source identities. | `SourceReader` coverage contracts | Partial | **Adapter-only.** Keep generic incomplete/empty/available coverage contracts. Each enabled connector owns its paging, stable cursors and cross-run reconciliation because offset/message-ID semantics differ. Do not build a universal source synchronization engine or expand account-wide collection by default. |
 | B08 | Artifact staging/download/office transforms require actual host capability. | Draft text export, SDK file primitives | Partial | **Finish S2.** Finish authorized file staging/upload/download and exact artifact inspection using existing hand/storage capabilities. Preserve originals and explicit conversion failures. Office/PDF transformations are optional host tools; no bespoke document-conversion stack in the foundation. |
@@ -286,6 +286,25 @@ The portable history fixture also runs in the ignored native/WASM parity harness
 Exact JSON equality checks authorization and projection behavior, not complete archival fidelity.
 History output bounds do not constitute a preemptive CPU deadline over gate-log scans.
 
+## S1 catalog checks and limits
+
+`checks/catalog-contract.rs` runs the same 18 named contract groups against native
+SQLite and WASM SQL, comparing exact JSON. It covers bounded metadata/detail
+retrieval, scope/account/root isolation, CAS/restart, explicit personal writing
+references, installed schema/model rejection and stale-session blocking. The
+local backend checks inspect actual Codex/Antigravity/Pi requests before and after
+replacement; task creation preserves the pinned catalog rather than silently
+selecting newer context. The desk displays the reviewed catalog and drift.
+
+`apps/cloudflare/checks/inference.ts` checks the actual Rust loops for all four
+supported providers in local workerd: discovery, selected body/account injection,
+exact installation, hostile recalled advice with denied scope changes, mid-tool
+catalog drift, blocked egress authorization, replacement and process restart.
+These checks use synthetic inputs and scripted model responses, not credentials.
+See `docs/CATALOG.md` for host admission and the intentionally separate source
+adapter, settings and effectiveness gates. The hosted catalog editor is S2; the
+Rust host commands exist without adding a public unauthenticated endpoint.
+
 ## Research-to-implementation reconciliation
 
 The transfer target is an informed executor that produces useful work, corrects
@@ -298,12 +317,12 @@ private services. Coverage of that bundle does not establish implementation here
 | Reference evidence family | Transfer / current owner | What is still missing |
 | --- | --- | --- |
 | E1 native runtime boundary | P01/P02/H01: Rust native loops, not a second TS loop | Long real foreground acceptance |
-| E2 operating context | F01/F02/P03–P06/P14: role packs, scoped indices, pinned personal preferences, explicit replacement | Actual project/skill discovery and platform voice profiles |
-| E3 discovery/account context | B01/B02: canonical verbs exposed directly | Connected-account catalog, self identity and contextual guides |
+| E2 operating context | F01/F02/P03–P06/P14: role packs, procedure discovery/read/selection, pinned personal/platform preferences, explicit replacement | Host admission of real project assets and real-model compliance |
+| E3 discovery/account context | B01/B02: canonical verbs and versioned account/self/capability catalog exposed directly | Live connector routing, truthful host health and account admission |
 | E4 business request/result adaptation | B03/B04/B06/B07; W01–W13 cover one bounded CRM path | Reviewed relationship-notes and exact summary-plan adapters exist. Broader enrichment and CRM operations are optional adapter work, not foundation requirements; generic tools do not establish those workflows |
 | E5 concrete action lifecycle | A01–A09: durable drafts, exact edits/review, uncertain-outcome contracts | Real previews, account routing, authenticated send and provider readback |
 | E6 continuity/waits/repair | H01/C02/C05/P15: native resume and durable task questions | Foreground human/browser handoff, idle-vs-total timeout policy and connector repair |
-| E7 effective refresh | P04/P10/P14: immutable profiles, live memory, exact hand-policy review | Procedure/account/schema/effort refresh through the actual installed tools |
+| E7 effective refresh | P04/P10/P14: immutable catalog/profile, exact schemas/model, guarded replacement, live memory and hand-policy review | Newly exposed effort/tool-mode settings need their own effective-change checks; no generic hot swap |
 | E8 usable workbench/product | F04/F06/B08/B10–B14/B19: bounded file computation and deliverables | Finish artifact/hand continuity, binary transport and independent recovery. Python/office/browser capabilities remain optional host adapters; isolation is required when enabled |
 | E9 distinct memory and learning | M01–M18: scoped stores, portable review controls, correction, exact-session conversational recall and incremental review | Hosted scheduling and edited-copy publication exist. Remaining core work is authorized cross-session review, typed concept-target proposals and supported human-input coverage; connection learning is opt-in. Contacts and full archival reconstruction are excluded from the foundation |
 | E10 external event levels | C01/C03/T05–T11: task inbox, durable answers and attempt records | Real provider events, cloud permits and recovery; enqueue remains distinct from effect |
@@ -380,12 +399,16 @@ machinery. Do not postpone meaningful task validation until every optional adapt
 exists. The W rows are retained as optional evidence/regressions, not the roadmap's
 driver. All new behavior stays Rust-first; TS transports/renders host decisions.
 
-1. **S1 — Effective foreground context and capability discovery.** Finish F02/F03,
-   P05/P10 and B01/B02/B04/B05 together: a bounded host-selected catalog of exact
+1. **S1 — Effective foreground context and capability discovery.** The catalog,
+   native-loop discovery and reviewed replacement mechanics implement F02,
+   P05/P10 and B01/B02/B05, with F03 admission and the B04 contract: a bounded
+   host-selected catalog of exact
    accounts, procedures, instructions, schemas and detail paths. Exercise actual
    next-call refresh, missing/denied capabilities and untrusted-result boundaries.
-   Exit with one representative foreground task using the intended context and
-   tools; validate F01/F05/M05 rather than adding another planner. New procedure
+   Scripted native and hosted checks demonstrate selected procedures, account
+   context, schema/model rejection, stale blocking and effective replacement.
+   Remaining: connect B04 to an installed source adapter and validate a useful
+   representative foreground result (F01/F05/M05); no extra planner. New procedure
    versions are the shared substrate for M18, not a new knowledge service.
 2. **S2 — A usable hosted desk and work products.** Finish B15, A05/A09, C05,
    F04/F06/B08 and B12/B19 in small slices: first reviewed sessions/backend selection

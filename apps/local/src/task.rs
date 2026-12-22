@@ -65,6 +65,13 @@ impl TaskBindingFactory for BindingFactory {
     }
 }
 
+pub(crate) struct PinnedBindingFactory(pub(crate) ContextSnapshot);
+impl TaskBindingFactory for PinnedBindingFactory {
+    fn bind(&self, task: TaskId, session: SessionId) -> std::result::Result<SessionBinding, Error> {
+        Ok(SessionBinding::new(session, self.0.clone().with_task(task)))
+    }
+}
+
 pub(crate) fn run(root: &Path, member: &str) -> Result<()> {
     let policy: Policy = serde_json::from_slice(&std::fs::read(root.join("desk-config.json"))?)?;
     let mut input = String::new();
@@ -130,14 +137,36 @@ pub(crate) async fn apply(
     let value = match command {
         Command::Create { id, role, details } => {
             let role = Role::parse(&role)?;
-            let binding = BindingFactory {
-                scope: access.scope().clone(),
-                role,
-            }
-            .bind(
-                id,
-                SessionId::new(nanocode_platform::uuid_v7().to_string())?,
-            )?;
+            let scope = access.scope().clone();
+            let catalog = catalog::CatalogStore::open(
+                sql.clone(),
+                scope.clone(),
+                AccountId::new("local-imports")?,
+                policy.workspace_bytes,
+            )
+            .await?;
+            let session = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
+            let binding = if let Some(record) = catalog.read().await? {
+                let memory = memory::MemoryStore::open(sql.clone())
+                    .await?
+                    .scoped(access.clone());
+                let context = ContextSnapshot::new(
+                    scope,
+                    id,
+                    AccountId::new("local-imports")?,
+                    Revision::new("desk-v3")?,
+                    vec![],
+                    role.policy(PromptVersion::V3),
+                )?
+                .with_preference_profile(
+                    preferences::load(&memory, policy.request_bytes).await?,
+                    policy.request_bytes,
+                )?
+                .with_catalog(&record, policy.request_bytes)?;
+                SessionBinding::new(session, context)
+            } else {
+                BindingFactory { scope, role }.bind(id, session)?
+            };
             serde_json::to_value(tasks.create(binding, details).await?)?
         }
         Command::List {} => serde_json::to_value(tasks.list().await?)?,

@@ -217,7 +217,7 @@ impl Role {
                 if context.preference_profile().is_some()
                     && context.operating_policy() == role.policy(version)
                     && context.preferences().is_empty()
-                    && context.procedures().is_empty()
+                    && (context.procedures().is_empty() || context.catalog().is_some())
                     && context.read_account().as_str() == "local-imports"
                 {
                     return Ok(role);
@@ -421,10 +421,13 @@ pub(crate) fn execute_open(
             &input,
             Execution::Task { .. } | Execution::AutomaticTask { .. }
         );
-        let (binding, fresh) = match &input {
+        let (mut binding, fresh) = match &input {
             Execution::Task { binding } | Execution::AutomaticTask { binding, .. } => {
                 binding.authorize(&scope)?;
-                if binding.context().revision().as_str() != "task-v1" {
+                if binding.context().revision().as_str() != "task-v1"
+                    && !(binding.context().revision().as_str() == "desk-v3"
+                        && binding.context().catalog().is_some())
+                {
                     return Err("unsupported task policy version".into());
                 }
                 org_harness::tasks::ScopedTasks::open(
@@ -476,6 +479,21 @@ pub(crate) fn execute_open(
                 (binding, fresh)
             }
         };
+        if fresh {
+            let catalog = org_harness::catalog::CatalogStore::open(
+                sql.clone(),
+                scope.clone(),
+                binding.context().read_account().clone(),
+                policy.workspace_bytes,
+            )
+            .await?;
+            binding = SessionBinding::new(
+                binding.session().clone(),
+                catalog
+                    .prepare(binding.context().clone(), policy.request_bytes)
+                    .await?,
+            );
+        }
         let brain = Arc::new(
             org_harness::brain::Brain::open(
                 sql.clone(),
@@ -499,10 +517,17 @@ pub(crate) fn execute_open(
             authorization.check(&binding).await?;
             prompt_context = prompt_context.authorization(authorization.clone());
         }
-        let mut tools = brain.tools(Arc::new(crate::task::BindingFactory {
-            scope: scope.clone(),
-            role: Role::for_binding(&binding)?,
-        }))?;
+        let role = Role::for_binding(&binding)?;
+        let factory: Arc<dyn org_harness::tasks::TaskBindingFactory> =
+            if binding.context().catalog().is_some() {
+                Arc::new(crate::task::PinnedBindingFactory(binding.context().clone()))
+            } else {
+                Arc::new(crate::task::BindingFactory {
+                    scope: scope.clone(),
+                    role,
+                })
+            };
+        let mut tools = brain.tools(factory)?;
         let tasks = brain.tasks().clone();
         let task_log = if task_mode {
             let log =
@@ -582,6 +607,10 @@ pub(crate) fn execute_open(
         let hand = hand::connect_tools(root, socket, vec![workbench.into_tool()?]).await?;
         let hand_task = crate::run::AbortOnDrop(hand.task);
         let runtime = client
+            .with_http_layer(org_harness::prompt::authorize_requests(
+                binding.clone(),
+                brain.clone(),
+            ))
             .compose(
                 prompt_context,
                 model.clone(),

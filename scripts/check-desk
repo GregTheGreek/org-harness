@@ -158,7 +158,31 @@ try:
     assert s['desk']['attention'][attention]['state']['status']=='dismissed'
     assert len(s['visible_attention'])==2
     assert request({'op':'memory_read','id':mid})['state']['state']=='forgotten'
-    (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_local_http_and_durable_state','credentials':False,'provider_calls':0,'checks':['origin_auth_path_body_limits','incremental_source_learning','canonical_memory_provenance','stale_revision','dismissal_dedup','snooze_wakeup','exact_copy_approval','edit_invalidates_review','dispatch_unavailable','restart_rotates_token','pause_survives_restart_import','forget_not_resurrected','reviewed_session_binding','preference_drift','rebind_separates_approval','session_restart']},indent=2)+'\n')
+    assert request({'op':'catalog_read'}) is None
+    request({'op':'catalog_read','principal':'other'},status=400)
+    catalog={'execution':{'provider':'codex','model':'gpt-6.2-astra'},'accounts':[],'capabilities':[],'procedures':[{'id':'prepare','revision':'one','title':'Prepare','description':'Review evidence','required':[],'instructions':'Read evidence and prepare a private result; never send automatically.'}],'selected':['prepare'],'writing':{'platform':'email','preferences':['style']}}
+    request({'op':'catalog_replace','expected':None,'catalog':catalog},headers={'Authorization':'Bearer wrong'},status=401)
+    record=request({'op':'catalog_replace','expected':None,'catalog':catalog})
+    assert record['revision']==1 and request({'op':'catalog_read'})==record
+    assert all(entry['catalog_drift'] for entry in request({'op':'sessions'})['entries'])
+    review=request({'op':'session_new','role':'executive'})
+    assert review['catalog']==record and review['preferences'][0]['id']=='style'
+    catalog['procedures'][0]['revision']='two'
+    catalog['procedures'][0]['instructions']='Inspect the latest source; preserve explicit approvals.'
+    record=request({'op':'catalog_replace','expected':1,'catalog':catalog})
+    request({'op':'catalog_replace','expected':1,'catalog':catalog},status=409)
+    create={'op':'session_create','session':review['session'],'role':'executive','digest':review['digest']}
+    request(create,status=409)
+    review=request({'op':'session_review','session':review['session'],'role':'executive'})
+    create['digest']=review['digest']
+    request(create)
+    assert next(e for e in request({'op':'sessions'})['entries'] if e['session']==review['session'])['catalog_drift'] is False
+    assert snapshot()['actions'][0]['state']['status']=='pending_review'
+    stop()
+    start()
+    assert request({'op':'catalog_read'})==record
+    assert next(e for e in request({'op':'sessions'})['entries'] if e['session']==review['session'])['catalog_drift'] is False
+    (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_local_http_and_durable_state','credentials':False,'provider_calls':0,'checks':['origin_auth_path_body_limits','incremental_source_learning','canonical_memory_provenance','stale_revision','dismissal_dedup','snooze_wakeup','exact_copy_approval','edit_invalidates_review','dispatch_unavailable','restart_rotates_token','pause_survives_restart_import','forget_not_resurrected','reviewed_session_binding','preference_drift','rebind_separates_approval','session_restart','authenticated_catalog_control','catalog_drift','stale_catalog_review_denied','catalog_replacement_restart_no_approval']},indent=2)+'\n')
     print(f'PASS: usable desk API, pause/suppression, memory, review, restart, and local HTTP boundaries. Evidence: {state}')
 finally:
     stop()

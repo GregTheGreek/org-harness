@@ -45,6 +45,11 @@ pub struct SharedReview {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    CatalogRead {},
+    CatalogReplace {
+        expected: Option<u64>,
+        catalog: Box<catalog::Catalog>,
+    },
     Crm {
         command: crate::crm::Command,
     },
@@ -297,6 +302,8 @@ impl Backend {
             | Operation::Conversation { .. }
             | Operation::ConversationSend { .. }
             | Operation::ConversationStop { .. }
+            | Operation::CatalogRead {}
+            | Operation::CatalogReplace { .. }
             | Operation::Sessions {}
             | Operation::SessionNew { .. }
             | Operation::SessionReview { .. }

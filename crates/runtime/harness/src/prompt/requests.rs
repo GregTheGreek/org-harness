@@ -35,3 +35,20 @@ impl<L: Layer> Layer for AuthorizedRequests<L> {
         })
     }
 }
+
+pub fn authorize_requests(
+    binding: SessionBinding,
+    authorization: Arc<dyn TurnAuthorization>,
+) -> impl Layer {
+    AuthorizedRequests::new(binding, authorization, Forward)
+}
+struct Forward;
+impl Layer for Forward {
+    fn send<'a>(
+        &'a self,
+        request: Request,
+        next: Next<'a>,
+    ) -> BoxFuture<'a, Result<Response, Error>> {
+        next.send(request)
+    }
+}

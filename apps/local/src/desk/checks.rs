@@ -677,3 +677,155 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
         Ok(())
     })
 }
+
+#[test]
+fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publication() -> Result<()> {
+    use org_harness::catalog::*;
+    runtime()?.block_on(async {
+        let sql = sql()?;
+        let p = Policy::local()?;
+        let principal = p.scope.principal().clone();
+        let mut team =
+            super::team::Team::open(sql.clone(), p.clone(), "fixture-token".into()).await?;
+        let catalog = Catalog {
+            execution: ExecutionProfile {
+                provider: "codex".into(),
+                model: "gpt-6.2-astra".into(),
+            },
+            accounts: vec![],
+            capabilities: vec![],
+            procedures: vec![procedures::Procedure {
+                id: ProcedureId::new("procedure")?,
+                revision: Revision::new("one")?,
+                title: "Procedure".into(),
+                description: "Reviewed procedure".into(),
+                required: vec![],
+                instructions: "Use existing approvals".into(),
+            }],
+            selected: vec![ProcedureId::new("procedure")?],
+            writing: None,
+        };
+        let record = team
+            .handle(
+                &principal,
+                Operation::CatalogReplace {
+                    expected: None,
+                    catalog: Box::new(catalog.clone()),
+                },
+            )
+            .await?;
+        assert_eq!(record["revision"], 1);
+        assert_eq!(
+            team.handle(&principal, Operation::CatalogRead {}).await?,
+            record
+        );
+        let review = team
+            .handle(
+                &principal,
+                Operation::SessionNew {
+                    role: crate::operator::Role::Executive,
+                    previous: None,
+                },
+            )
+            .await?;
+        assert_eq!(review["catalog"], record);
+        let session = SessionId::new(review["session"].as_str().unwrap())?;
+        let digest = review["digest"].as_str().unwrap().to_string();
+        team.handle(
+            &principal,
+            Operation::CatalogReplace {
+                expected: Some(1),
+                catalog: Box::new(catalog),
+            },
+        )
+        .await?;
+        assert!(
+            team.handle(
+                &principal,
+                Operation::SessionCreate {
+                    session: session.clone(),
+                    role: crate::operator::Role::Executive,
+                    previous: None,
+                    digest
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            SessionRegistry::open(sql.clone())
+                .await?
+                .load(&p.scope, &session)
+                .await
+                .is_err()
+        );
+        let review = team
+            .handle(
+                &principal,
+                Operation::SessionReview {
+                    session: session.clone(),
+                    role: crate::operator::Role::Executive,
+                    previous: None,
+                },
+            )
+            .await?;
+        team.handle(
+            &principal,
+            Operation::SessionCreate {
+                session: session.clone(),
+                role: crate::operator::Role::Executive,
+                previous: None,
+                digest: review["digest"].as_str().unwrap().into(),
+            },
+        )
+        .await?;
+        let binding = SessionRegistry::open(sql.clone())
+            .await?
+            .load(&p.scope, &session)
+            .await?;
+        assert_eq!(binding.context().catalog().unwrap().revision, 2);
+        let tasks =
+            org_harness::tasks::ScopedTasks::open(sql.clone(), p.scope.clone(), p.workspace_bytes)
+                .await?;
+        crate::task::apply(
+            &p,
+            sql.clone(),
+            &principal,
+            crate::task::Command::Create {
+                id: TaskId::new("catalog-task")?,
+                role: "executive".into(),
+                details: org_harness::tasks::TaskDetails {
+                    title: "Inspect sources".into(),
+                    rationale: "Explicit user task".into(),
+                    description: "Draft only".into(),
+                },
+            },
+            1,
+        )
+        .await?;
+        let task = tasks.read(&TaskId::new("catalog-task")?).await?;
+        assert_eq!(
+            task.binding().context().catalog(),
+            binding.context().catalog()
+        );
+        assert_eq!(
+            crate::operator::Role::for_binding(task.binding())?,
+            crate::operator::Role::Executive
+        );
+        assert!(!crate::operator::is_operator_binding(task.binding())?);
+        let derived = org_harness::tasks::TaskBindingFactory::bind(
+            &crate::task::PinnedBindingFactory(binding.context().clone()),
+            TaskId::new("follow-up")?,
+            SessionId::new("derived")?,
+        )?;
+        assert_eq!(derived.context().catalog(), binding.context().catalog());
+        assert_eq!(
+            derived.context().procedures(),
+            binding.context().procedures()
+        );
+
+        let listing = team.handle(&principal, Operation::Sessions {}).await?;
+        assert_eq!(listing["entries"][0]["catalog_drift"], false);
+        Ok(())
+    })
+}

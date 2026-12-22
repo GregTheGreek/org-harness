@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod artifacts;
+pub mod catalog;
 mod context;
 pub mod conversation;
 pub mod desk;

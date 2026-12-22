@@ -13,6 +13,7 @@ export type Organization = { execute(command: unknown): Promise<unknown> }
 type Manifest = {
   binding: { session: string; context: { scope: Scope } }
   policy_hooks: { turn_start: boolean; before_tool: boolean; turn_stop: boolean }
+  catalog_execution?: { provider: string; model: string } | null
   project_instructions: string
   tools: Contracts.HostTool[]
 }
@@ -45,6 +46,11 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   if (remote?.tools.some(tool => manifest.tools.some(existing => existing.name === tool.name)))
     throw new Error('brain and hand tool names must be distinct')
 
+  if (manifest.catalog_execution) {
+    const result = await execute({ op: 'installation', provider: options.provider ?? '', model: options.model ?? '', tools: [...manifest.tools, ...(remote?.tools ?? [])] }, options.signal) as { authorized?: boolean }
+    if (result.authorized !== true) throw new Error('Installed catalog authority was not confirmed')
+  }
+
   return {
     configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? [])], ...(remote?.configuration ?? {}) },
     options: {
@@ -75,6 +81,7 @@ export declare namespace connect {
   type Options = {
     organization: Organization
     provider?: string
+    model?: string
     hand?: Pick<Hand.create.ReturnType, 'bind' | 'remote'>
     history?: {
       bind(binding: unknown): Promise<void>

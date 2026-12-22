@@ -14,7 +14,7 @@ import commands from './worker.ts'
 export { OrganizationObject, SmallObject } from './worker.ts'
 
 type Env = { LOADER: WorkerLoader; ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; AGENTS: DurableObjectNamespace }
-type Run = { revokeAfterHandPoll?: { scope: Session.Scope; revision: number; principal: string }; hand?: boolean; provider?: 'claude' | 'codex' | 'antigravity' | 'pi'; scope: Session.Scope; session: string; id: string; prompt: string; steps: ({ name: string; input: unknown } | null)[]; revokeAfterHistoryRead?: { scope: Session.Scope; revision: number; principal: string }; revokeBeforeTool?: { scope: Session.Scope; revision: number; principal: string } }
+type Run = { replaceCatalogBeforeTool?: unknown; revokeAfterHandPoll?: { scope: Session.Scope; revision: number; principal: string }; hand?: boolean; provider?: 'claude' | 'codex' | 'antigravity' | 'pi'; scope: Session.Scope; session: string; id: string; prompt: string; steps: ({ name: string; input: unknown } | null)[]; revokeAfterHistoryRead?: { scope: Session.Scope; revision: number; principal: string }; revokeBeforeTool?: { scope: Session.Scope; revision: number; principal: string } }
 
 export class AgentObject extends DurableObject<Env> {
   private attachment?: Hand.create.ReturnType
@@ -63,7 +63,7 @@ export class AgentObject extends DurableObject<Env> {
   async run(input: Run) {
     const organization = this.env.ORGANIZATIONS.get(this.env.ORGANIZATIONS.idFromName('/inference-org')) as unknown as Session.Organization
     const local = this.history()
-    const connection = await Session.connect({ organization, provider: input.provider ?? 'claude', scope: input.scope, session: input.session, ...(input.hand ? { hand: { bind: this.hand().bind, remote: async (provider: string) => {
+    const connection = await Session.connect({ organization, provider: input.provider ?? 'claude', model: input.provider === 'antigravity' ? 'gemini-4-neon' : (input.provider ?? 'claude') === 'claude' ? 'claude-haiku-5-5' : 'gpt-6.2-astra', scope: input.scope, session: input.session, ...(input.hand ? { hand: { bind: this.hand().bind, remote: async (provider: string) => {
       const remote = await this.hand().remote(provider)
       return { ...remote, execute: async (request, id) => {
         if (request.op === 'remote_poll' && input.revokeAfterHandPoll && requests.length > 0) {
@@ -112,6 +112,7 @@ export class AgentObject extends DurableObject<Env> {
       ...connection.options,
       ...(input.hand ? { cells: HostCells.create({ evaluate: LoaderCells.create({ loader: this.env.LOADER }) }) } : {}),
       loopGuard: async (invocation, signal) => {
+        if (invocation.event.event === 'before_tool' && input.replaceCatalogBeforeTool) { await organization.execute(input.replaceCatalogBeforeTool); delete input.replaceCatalogBeforeTool }
         if (invocation.event.event === 'before_tool' && input.revokeBeforeTool) {
           await organization.execute({ op: 'member', ...input.revokeBeforeTool, membership: { status: 'revoked' } })
           delete input.revokeBeforeTool

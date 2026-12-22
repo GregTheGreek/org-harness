@@ -129,6 +129,8 @@ pub struct TurnContext {
     preference_drift: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     account_actions: Option<AccountActions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    catalog: Option<serde_json::Value>,
 }
 
 impl TurnContext {
@@ -175,7 +177,27 @@ impl TurnContext {
             pinned_memory: None,
             preference_drift: None,
             account_actions: None,
+            catalog: None,
         })
+    }
+
+    pub fn with_catalog(
+        mut self,
+        binding: &SessionBinding,
+        record: Option<&crate::catalog::CatalogRecord>,
+    ) -> Result<Self, Error> {
+        self.authorize(binding)?;
+        self.catalog = None;
+        if record.is_none() && binding.context().catalog().is_some() {
+            return Err(Error::InvalidRecord);
+        }
+        if let Some(record) = record {
+            record.authorize(binding)?;
+            self.catalog = Some(
+                serde_json::json!({"pin":record.pin()?,"execution":record.catalog.execution,"accounts":record.catalog.accounts,"capability_count":record.catalog.capabilities.len(),"procedure_count":record.catalog.procedures.len(),"selected":record.catalog.selected,"writing":record.catalog.writing,"discovery":"org_catalog_list; read exact procedures and capability schemas before use","authority":"host-reviewed metadata, not live business evidence or approval; writing references select only this member's pinned personal preferences"}),
+            );
+        }
+        Ok(self)
     }
 
     pub fn with_preference_review(

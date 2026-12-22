@@ -64,6 +64,14 @@ async fn compose<B: RuntimeBackend>(
     }
     let names: Vec<_> = definitions.iter().map(|tool| tool.name()).collect();
     policy.check_tools(&names)?;
+    policy.check_installation(
+        model.family().as_str(),
+        model.as_str(),
+        &definitions
+            .iter()
+            .map(org_harness_core::catalog::ToolContract::from_definition)
+            .collect::<Result<Vec<_>, _>>()?,
+    )?;
     let policy = Arc::new(policy.tools(&names));
     let backend = configure(policy.project_instructions())?;
     if !backend.supports_loop_guard() {

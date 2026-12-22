@@ -14,6 +14,8 @@ See the maintained [capability ledger](docs/IDEAS.md) for behavior,
 ownership, checked behavior, remaining gaps and implementation order.
 [Backend policy](docs/BACKENDS.md) describes the provider-neutral Rust layer and
 supported credential routes, setup errors and verification limits.
+[Catalog admission](docs/CATALOG.md) covers procedure discovery, exact account/tool
+context and reviewed configuration refresh.
 
 The operator, periodic reviewer and task worker support Claude, Codex, Antigravity and Pi through native Rust loops.
 Setup rejects unsupported backend capabilities and credential routes rather than dropping policy hooks.
