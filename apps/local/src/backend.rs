@@ -58,7 +58,13 @@ fn secret(name: &str) -> Result<String> {
     Ok(value)
 }
 
-fn chatgpt_auth_file() -> Result<std::path::PathBuf> {
+/// True when the codex backend is set to a ChatGPT subscription.
+pub(crate) fn chatgpt_selected() -> bool {
+    selected().is_ok_and(|backend| backend == "codex")
+        && std::env::var("OPERATOR_AUTH").as_deref() == Ok("chatgpt")
+}
+
+pub(crate) fn chatgpt_auth_file() -> Result<std::path::PathBuf> {
     match std::env::var_os("OPERATOR_AUTH_FILE") {
         Some(path) => Ok(path.into()),
         None => Ok(nanocode::oai::auth::chatgpt_auth_file()?),

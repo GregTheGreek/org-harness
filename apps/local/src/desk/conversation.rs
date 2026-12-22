@@ -37,6 +37,27 @@ impl Launch {
     }
 }
 
+impl Launch {
+    /// `None` when the only missing part is the ChatGPT credential file. The
+    /// desk then starts without chat, and the owner signs in from Settings.
+    pub(crate) fn from_env_or_sign_in() -> Result<Option<Self>> {
+        match Self::from_env() {
+            Ok(launch) => Ok(Some(launch)),
+            Err(_) if Self::awaits_sign_in() => {
+                eprintln!("desk: foreground chat waits for a ChatGPT sign-in in Settings");
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn awaits_sign_in() -> bool {
+        std::env::var_os("DESK_CHAT_AUTHORIZE").is_some()
+            && crate::backend::chatgpt_selected()
+            && crate::backend::chatgpt_auth_file().is_ok_and(|file| !file.exists())
+    }
+}
+
 struct Permit {
     directory: OrganizationStore,
     binding: SessionBinding,
@@ -145,6 +166,19 @@ impl Chat {
             attempted: 0,
             active: None,
         })
+    }
+    pub(crate) async fn enable(&mut self, launch: Launch) -> Result<()> {
+        OrganizationStore::open(
+            self.sql.clone(),
+            self.policy.scope.clone(),
+            self.policy.workspace_bytes,
+        )
+        .await?
+        .load()
+        .await?
+        .access(&launch.member)?;
+        self.launch = Some(launch);
+        Ok(())
     }
     pub(crate) fn snapshot(&self, principal: &PrincipalId) -> Value {
         let Some(config) = self

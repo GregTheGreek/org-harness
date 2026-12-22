@@ -120,6 +120,8 @@ pub enum Operation {
         principal: PrincipalId,
     },
     Snapshot {},
+    Settings {},
+    SettingsSignIn {},
     Sweep {},
     Change {
         revision: u64,
@@ -294,6 +296,8 @@ impl Backend {
                 )?)
             }
             Operation::Crm { .. }
+            | Operation::Settings {}
+            | Operation::SettingsSignIn {}
             | Operation::Conversation { .. }
             | Operation::ConversationSend { .. }
             | Operation::ConversationStop { .. }

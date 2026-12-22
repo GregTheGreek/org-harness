@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Smoke: desk Settings sign-in. Starts a desk whose chat waits for a ChatGPT
+credential, starts a sign-in through the API, and sends a forged redirect.
+A real sign-in needs a browser and is not covered."""
+import http.client, json, os, subprocess, tempfile, time, urllib.parse
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+output = root / 'output'
+output.mkdir(exist_ok=True)
+state = Path(tempfile.mkdtemp(prefix='settings-check-', dir=output))
+auth = state.parent / (state.name + '-auth.json')
+env = {k: v for k, v in os.environ.items() if not k.startswith(('DESK_CHAT_', 'OPERATOR_'))}
+env.update(OPERATOR_BACKEND='codex', OPERATOR_AUTH='chatgpt', OPERATOR_AUTH_FILE=str(auth),
+           OPERATOR_AUTHORIZE='workspace-data-to-openai', DESK_CHAT_AUTHORIZE='workspace-data-to-openai',
+           DESK_CHAT_MEMBER='owner', DESK_CHAT_MAX_TURNS_PER_PROCESS='1')
+log = (output / (state.name + '-server.log')).open('a')
+process = subprocess.Popen([str(root / 'target/debug/org-harness-local'), 'desk', str(state / 'desk')], stdout=log, stderr=log, env=env)
+try:
+    marker = state / 'desk' / 'desk-url.txt'
+    deadline = time.monotonic() + 30
+    while not marker.exists():
+        assert process.poll() is None and time.monotonic() < deadline, 'desk did not start without a credential'
+        time.sleep(0.05)
+    url = urllib.parse.urlparse(marker.read_text().strip())
+    token = urllib.parse.parse_qs(url.fragment)['token'][0]
+
+    def api(op, bearer=token):
+        connection = http.client.HTTPConnection(url.netloc, timeout=10)
+        connection.request('POST', '/api', json.dumps(op), {'Authorization': 'Bearer ' + bearer, 'Content-Type': 'application/json'})
+        response = connection.getresponse()
+        return response.status, json.loads(response.read())
+
+    status, page = api({'op': 'settings'})
+    assert status == 200 and page['chat_waiting'] and not page['chatgpt']['signed_in'] and page['sign_in'] == {'state': 'idle'}, page
+    assert api({'op': 'settings'}, 'not-a-member')[0] == 401
+    assert api({'op': 'snapshot'})[1]['foreground'] == {'enabled': False}
+    status, page = api({'op': 'settings_sign_in'})
+    if status == 409 and '1455' in page['error']:
+        print('SKIP settings sign-in: callback ports are busy')
+        raise SystemExit(0)
+    target = page['sign_in']['authorization_url']
+    assert status == 200 and page['sign_in']['state'] == 'pending' and target.startswith('https://auth.openai.com/oauth/authorize?'), page
+    assert api({'op': 'settings_sign_in'})[1]['sign_in']['authorization_url'] == target, 'a pending attempt must be reused'
+    redirect = urllib.parse.urlparse(urllib.parse.parse_qs(urllib.parse.urlparse(target).query)['redirect_uri'][0])
+    forged = http.client.HTTPConnection('127.0.0.1', redirect.port, timeout=10)
+    forged.request('GET', redirect.path + '?code=forged&state=wrong')
+    assert forged.getresponse().status == 400
+    deadline = time.monotonic() + 10
+    while (page := api({'op': 'settings'})[1])['sign_in']['state'] == 'pending':
+        assert time.monotonic() < deadline, page
+        time.sleep(0.1)
+    assert page['sign_in']['state'] == 'failed' and page['chat_waiting'] and not page['chatgpt']['signed_in'], page
+    assert not auth.exists()
+    print('PASS settings: desk starts without credential, owner sign-in URL, forged redirect rejected, chat stays off')
+finally:
+    process.terminate()
+    process.wait()

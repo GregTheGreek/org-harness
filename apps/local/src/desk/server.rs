@@ -62,6 +62,10 @@ pub(crate) async fn run_with_chat(
     )?);
     let token = token();
     let mut team = Team::open(sql.clone(), policy.clone(), token.clone()).await?;
+    let mut settings = super::settings::Settings::new(
+        !foreground_enabled && super::conversation::Launch::awaits_sign_in(),
+    );
+    let owner = policy.scope.principal().clone();
     let mut chat = super::conversation::Chat::open(root, policy.clone(), sql.clone(), chat).await?;
     let listener =
         nanocode_executor::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, policy.port)).await?;
@@ -91,9 +95,23 @@ pub(crate) async fn run_with_chat(
             {
                 Ok(Some((token, op, answer))) => {
                     let snapshot = matches!(op, Operation::Snapshot {});
+                    if settings.take_chat_ready() {
+                        let enabled = match super::conversation::Launch::from_env() {
+                            Ok(launch) => chat.enable(launch).await,
+                            Err(error) => Err(error),
+                        };
+                        if let Err(error) = enabled {
+                            settings.chat_failed(error.to_string());
+                        }
+                    }
                     let result = match team.authenticate(&token).await {
                         Ok(principal) => {
                             let result = if matches!(
+                                op,
+                                Operation::Settings {} | Operation::SettingsSignIn {}
+                            ) {
+                                settings.handle(principal == owner, op).await
+                            } else if matches!(
                                 op,
                                 Operation::Conversation { .. }
                                     | Operation::ConversationSend { .. }

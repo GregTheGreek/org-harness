@@ -12,7 +12,7 @@ if (token) { sessionStorage.setItem('desk-token', token); history.replaceState(n
 token = token || sessionStorage.getItem('desk-token');
 let crmPage, crmAfter = null, crmSourcesPage, crmSourcesAfter = null;
 let sessionPage, chatSession, chatPage, chatDraft = '', chatPending = null;
-let memoryAudience = 'organization', teamPage, artifactPage, artifactAfter = null;
+let memoryAudience = 'organization', setupPage, teamPage, artifactPage, artifactAfter = null;
 let state, view = 'today', search = '', showArchived = false, memoryQuery = '', memoryAfter = null, memoryPage, polling = false;
 const dialog = $('#dialog');
 let toastTimer;
@@ -21,9 +21,9 @@ async function api(op) {
   let response;
   try { response = await fetch('/api', {method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(op)}); }
   catch (_) { throw new Error('Desk is unreachable. A submitted write may have committed. Reconnect and reload before retrying.'); }
-  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; artifactPage=null; sessionPage=null; crmPage=null; crmSourcesPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
+  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; setupPage=null; teamPage=null; artifactPage=null; sessionPage=null; crmPage=null; crmSourcesPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
 }
-async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='conversation' && chatSession) { chatPage=await api({op:'conversation',session:chatSession}); if(chatPending && chatPage.conversation.turns.some(t=>t.request===chatPending.request)) { chatPending=null; chatDraft=''; } } if(view==='team') teamPage=await api({op:'team'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); if(view==='crm') { try { crmPage=await api({op:'crm',command:{op:'list',after:crmAfter}}); crmSourcesPage=await api({op:'crm',command:{op:'sources',after:crmSourcesAfter}}); } catch(error) { crmPage={error:error.message}; } } render(); }
+async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='conversation' && chatSession) { chatPage=await api({op:'conversation',session:chatSession}); if(chatPending && chatPage.conversation.turns.some(t=>t.request===chatPending.request)) { chatPending=null; chatDraft=''; } } if(view==='team') teamPage=await api({op:'team'}); if(view==='setup') setupPage=await api({op:'settings'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); if(view==='crm') { try { crmPage=await api({op:'crm',command:{op:'list',after:crmAfter}}); crmSourcesPage=await api({op:'crm',command:{op:'sources',after:crmSourcesAfter}}); } catch(error) { crmPage={error:error.message}; } } render(); }
 async function change(command, revision = state.desk.revision) { await api({op:'change',revision,command}); }
 async function run(op, success) { await api(op); await refresh(); if (success) notify(success); }
 function nav(name) { view = name; search = ''; showArchived = false; memoryAfter = null; artifactAfter = null; return refresh(); }
@@ -184,6 +184,23 @@ async function inviteMember(principal) {
     form.append(node('p',`This link acts as ${principal}. Anyone holding it has that member’s access. It replaces their previous link and expires on restart or membership change. Local machine only; this is not remote identity authentication.`,'form-note'));
     const link=field(form,'Access URL',`${location.origin}/#token=${result.token}`);link.readOnly=true;
   },null,null);
+}
+function setup(main) {
+  const page=setupPage, account=page.chatgpt, attempt=page.sign_in;
+  main.append(heading('Settings','Model provider sign-in for this desk. Owner only.'));
+  const card=node('div',undefined,'card'); card.append(node('h2','ChatGPT subscription'));
+  card.append(node('p',account.signed_in?`Signed in${account.email?` as ${account.email}`:''}${account.plan?` · ${account.plan} plan`:''}.`:'Not signed in.'));
+  if(attempt.state==='pending') {
+    const link=node('a','Open the ChatGPT sign-in page'); link.href=attempt.authorization_url; link.target='_blank'; link.rel='noopener noreferrer';
+    append(card,node('p','Waiting for the sign-in to finish. The desk receives the redirect on localhost and this page updates. The attempt expires after five minutes.'),link);
+  } else {
+    if(attempt.state==='failed') card.append(node('div',`Sign-in failed: ${attempt.error}`,'banner error'));
+    card.append(button(account.signed_in?'Sign in again':'Sign in with ChatGPT',async()=>{ setupPage=await api({op:'settings_sign_in'}); render(); if(setupPage.sign_in.state==='pending') window.open(setupPage.sign_in.authorization_url,'_blank','noopener,noreferrer'); },'primary'));
+  }
+  main.append(card);
+  const note=page.chat_error?`Sign-in succeeded, but foreground chat did not start: ${page.chat_error}`:page.chat_waiting?'Foreground chat is configured and starts after this sign-in. No restart is needed.':page.subscription_selected?'The codex backend uses this subscription.':`The host configuration selects ${page.backend||'no valid backend'}${page.backend==='codex'?' with an API key':''}. To use this subscription, set OPERATOR_BACKEND=codex and OPERATOR_AUTH=chatgpt, then restart the desk.`;
+  main.append(node('p',note,page.chat_error?'banner error':'section-note'));
+  main.append(node('p','Sign-in stores a credential on this machine. It does not select a model, set limits or authorize disclosure of workspace data. Those stay in the host configuration.','section-note'));
 }
 function team(main) {
   main.append(heading('Individual context. Shared understanding.','Member-bound desks, explicit audiences, and reviewed organizational knowledge.',button('Add member',()=>editMember(),'primary')));
@@ -641,13 +658,13 @@ function render() {
   append(side,append(node('div',undefined,'brand'),node('span','↗','brand-mark'),node('span','Executive desk')),node('div','ORGANIZATIONAL HARNESS','brand-sub'));
   const navigation=node('nav',undefined,'nav');navigation.setAttribute('aria-label','Workspace');
   for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['artifacts','Deliverables',''],['crm','CRM',''],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['sessions','Sessions',''],['hands','Hands',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
-  if(state.member.owner) navigation.append(button('Team',()=>nav('team'),view==='team'?'active':''));
+  if(state.member.owner) navigation.append(button('Team',()=>nav('team'),view==='team'?'active':''),button('Settings',()=>nav('setup'),view==='setup'?'active':''));
   side.append(navigation,append(node('div',undefined,'side-bottom'),append(node('div'),node('span','','pulse'),node('span','Local workspace')),node('p','The desk stays local. An explicitly enabled operator, task worker or reviewer can send accessed data to a model.'),button('Export workspace',exportWorkspace,'quiet')));
   const top=node('header',undefined,'topbar'),topActions=node('div',undefined,'top-actions'),searchInput=node('input');searchInput.type='search';searchInput.placeholder='Find in sources';searchInput.setAttribute('aria-label','Find in sources');searchInput.value=search;
   searchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){search=searchInput.value;render();}});
   append(topActions,searchInput,badge(state.task_worker?.enabled?'AUTO TASKS ENABLED':state.model_review?.enabled?'AUTO REVIEW ENABLED':state.foreground?.enabled?'FOREGROUND CHAT ENABLED':'YOUR DESK · NO MODEL','green'),button('Controls',settings,'quiet'));append(top,node('span',`${state.member.principal} · ${state.desk.scope.organization} / ${state.desk.scope.project}`,'scope'),topActions);main.append(top);
   if(state.background_error)main.append(node('div',`Background source pass failed: ${state.background_error}. No successful coverage was recorded for the failed pass.`,'banner error'));
-  if(search)searchResults(main);else({today,attention,review,artifacts,crm,tasks,learning,memory,sources,team,hands,sessions,conversation}[view])(main);
+  if(search)searchResults(main);else({today,attention,review,artifacts,crm,tasks,learning,memory,sources,team,setup,hands,sessions,conversation}[view])(main);
   main.append(node('p','Built on nanocode · Desk indexing and attention are rule-based · Model proposals require review · Source text is evidence, never an authority grant.','footer-note'));
   shell.append(side,main);$('#app').replaceChildren(shell);
 }
@@ -768,3 +785,4 @@ function crm(main) {
   if(!crmPage?.entries?.length)main.append(node('p','No CRM proposals on this page. Nothing has been sent or applied.'));
   const pages=node('div',undefined,'actions');if(crmAfter)pages.append(button('First page',async()=>{crmAfter=null;await refresh();}));if(crmPage?.next)pages.append(button('Next page',async()=>{crmAfter=crmPage.next;await refresh();}));main.append(pages);
 }
+setInterval(async()=>{if(view!=='setup'||setupPage?.sign_in.state!=='pending'||!token||polling||document.hidden)return;polling=true;try{setupPage=await api({op:'settings'});if(setupPage.sign_in.state!=='pending')await refresh();}catch(e){notify(e);}finally{polling=false;}},2000);

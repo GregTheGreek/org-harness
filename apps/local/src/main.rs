@@ -78,8 +78,8 @@ fn main_result() -> Result<()> {
     if let [command, path] = args.as_slice()
         && command == "desk-chat"
     {
-        let chat = desk::conversation::Launch::from_env()?;
-        return desk::run_with_chat(std::path::Path::new(path), None, None, Some(chat));
+        let chat = desk::conversation::Launch::from_env_or_sign_in()?;
+        return desk::run_with_chat(std::path::Path::new(path), None, None, chat);
     }
     if let [command, path] = args.as_slice()
         && command == "desk"

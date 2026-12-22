@@ -72,6 +72,11 @@ The SDK listens for the redirect on `localhost:1455` or `1457` and writes the cr
 If the browser runs on another machine, paste the final callback URL into the command.
 The command writes to `OPERATOR_AUTH_FILE` when set, otherwise to nanocode's own file.
 It makes no model request and does not enable a backend or authorize disclosure.
+
+The desk owner can also sign in from the Settings tab. It uses the same SDK flow and file.
+A desk whose chat is configured for a ChatGPT subscription starts without chat when the file is absent.
+Chat then starts after the Settings sign-in, without a restart, under the configured authorization and limits.
+Other members cannot read Settings or start a sign-in. `scripts/check-settings` covers the rejected-redirect path.
 API-key mode requires `OPENAI_API_KEY` instead.
 
 ```sh
