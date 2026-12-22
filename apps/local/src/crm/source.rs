@@ -6,13 +6,23 @@ use std::{
     time::Instant,
 };
 
+#[derive(Clone, Copy, Default, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Protocol {
+    #[default]
+    McpChild,
+    LocalDaemon,
+}
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     pub policy: source::Policy,
     socket: PathBuf,
     daemon_pid: u32,
-    child_pid: u32,
+    #[serde(default)]
+    child_pid: Option<std::num::NonZeroU32>,
+    #[serde(default)]
+    protocol: Protocol,
     since: String,
     owner: String,
     expires_at_ms: i64,
@@ -28,12 +38,13 @@ impl Reader {
         settings.policy.validate()?;
         if !settings.socket.is_absolute()
             || settings.daemon_pid == 0
-            || settings.child_pid == 0
+            || (settings.protocol == Protocol::McpChild) != settings.child_pid.is_some()
             || settings.since.trim().is_empty()
             || settings.owner.trim().is_empty()
-            || !(1000..=600000).contains(&settings.timeout_ms.get())
+            || (settings.protocol == Protocol::McpChild
+                && !(1000..=600000).contains(&settings.timeout_ms.get()))
         {
-            return Err("source attachment requires an absolute authenticated front socket, exact daemon generation/owner, and the reader protocol timeout range 1000..600000 ms".into());
+            return Err("source attachment requires an absolute private socket and exact daemon generation/owner; mcp_child requires a child PID and timeout 1000..600000 ms, local_daemon must omit child_pid".into());
         }
         let reader = Self { settings };
         reader.current()?;
@@ -69,7 +80,10 @@ impl Reader {
             || status["up"] != true
             || status["allowed"] != true
             || status["pid"] != self.settings.daemon_pid
-            || status["childPid"] != self.settings.child_pid
+            || match self.settings.child_pid {
+                Some(pid) => status["childPid"] != pid.get(),
+                None => !status["childPid"].is_null(),
+            }
             || status["since"] != self.settings.since
             || status["owner"] != self.settings.owner
         {
@@ -146,18 +160,56 @@ impl Reader {
             .checked_add(Duration::from_millis(self.settings.timeout_ms.get()))
             .ok_or("source deadline overflow")?;
         self.status(self.exchange(json!({"op":"status"}), deadline)?)?;
-        let response = self.exchange(
-            json!({"op":"call","args":args,"write":false,"timeoutMs":self.settings.timeout_ms}),
-            deadline,
-        )?;
+        let request = match self.settings.protocol {
+            Protocol::McpChild => {
+                json!({"op":"call","args":args,"write":false,"timeoutMs":self.settings.timeout_ms})
+            }
+            Protocol::LocalDaemon => {
+                let mut wire = args[..2].to_vec();
+                if args.len() > 3 {
+                    wire.extend([
+                        "--limit".into(),
+                        args[4].clone(),
+                        "--offsetId".into(),
+                        args[6].clone(),
+                    ]);
+                    if args.len() == 8 {
+                        wire.push("--coverage".into());
+                    }
+                }
+                wire.extend([
+                    "--format".into(),
+                    "json".into(),
+                    format!(
+                        "--{}={}",
+                        if args[0] == "msg" { "peer" } else { "folder" },
+                        args[2]
+                    ),
+                ]);
+                json!({"op":"call","args":wire})
+            }
+        };
+        let response = self.exchange(request, deadline)?;
         if response["ok"] != true {
             return Err("source reader failed; coverage is unknown. No retry, fallback or session restart was attempted".into());
         }
         self.status(self.exchange(json!({"op":"status"}), deadline)?)?;
-        response
-            .get("json")
-            .cloned()
-            .ok_or_else(|| "source response omitted its data".into())
+        match self.settings.protocol {
+            Protocol::McpChild => response
+                .get("json")
+                .cloned()
+                .ok_or_else(|| "source response omitted its data".into()),
+            Protocol::LocalDaemon => {
+                if response["exitCode"] != 0 {
+                    return Err("source command did not succeed".into());
+                }
+                Ok(serde_json::from_str(
+                    response["stdout"]
+                        .as_str()
+                        .ok_or("source response omitted JSON stdout")?,
+                )?)
+            }
+        }
     }
 }
 impl source::Transport for Reader {

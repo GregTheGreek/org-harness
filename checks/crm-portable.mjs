@@ -117,4 +117,45 @@ for(const patch of [{type:'user'},{folder:'Other'},{target:{status:'suggested',o
 const otherInteraction={...dryPlan.autoWrites[0],externalId:'tg:42:1970-01-02',date:'1970-01-02',timestamp:'1970-01-02T00:00:10.000Z'}
 const pendingPlan={...dryPlan,autoWrites:[...dryPlan.autoWrites,otherInteraction]}
 Assert.equal(run({...planInput,plan:pendingPlan,digest:run({op:'digest',value:pendingPlan})}).pending_summaries,1)
+
+const textRow={...a,text:bodies[0].text,hasMedia:false}
+const secondRow={...b,text:bodies[1].text,hasMedia:false}
+const contentInput={op:'day_content',scan:scan.scan,response:{messages:[textRow,secondRow]},policy:semanticPolicy,output:JSON.stringify(summary)}
+Assert.deepEqual(run(contentInput).content,[{id:9,kind:'text'},{id:8,kind:'text'}])
+const link={format:1,kind:'link_ready',id:'88',hash:1,url:'https://example.invalid/private',display_url:'example.invalid',title:'PRIVATE_TITLE_CANARY',description:'PRIVATE_DESCRIPTION_CANARY',site:'PRIVATE_SITE',author:'PRIVATE_AUTHOR',auxiliary_media:true,attributes:false}
+const linkRow={...textRow,hasMedia:true,mediaType:'MessageMediaWebPage',mediaEvidence:link}
+const poll={format:1,kind:'poll',id:'99',question:'Which engineering session works best?',answers:[{option:'01',text:'Morning'},{option:'02',text:'Afternoon'}],closed:false,multiple_choice:false,quiz:false,public_voters:true,close_period:null,close_date:null,minimal:false,total_voters:1,results:[{option:'01',voters:1,chosen:false,correct:false}],solution:''}
+const pollRow={...textRow,text:'',hasMedia:true,mediaType:'MessageMediaPoll',mediaEvidence:poll}
+const checkContent=(row,ok=true,extra={})=>run({...contentInput,response:{messages:[row,secondRow]},...extra},ok)
+Assert.equal(checkContent(linkRow).content[0].kind,'link_preview')
+Assert.equal(checkContent({...linkRow,mediaEvidence:{format:1,kind:'link_empty',id:'88',url:''}}).content[0].kind,'link_preview')
+Assert.equal(checkContent(pollRow).content[0].kind,'poll')
+for(const patch of [{hasMedia:true},{hasMedia:null},{hasMedia:false,mediaType:'MessageMediaPhoto'},{action:'MessageActionPinMessage'},{hasMedia:false,mediaEvidence:link},{action:'MessageActionChatAddUser'}])checkContent({...textRow,...patch},false)
+for(const mediaType of ['MessageMediaPhoto','MessageMediaDocument','MessageMediaContact','MessageMediaGeo','MessageMediaPaidMedia','MessageMediaUnknown'])checkContent({...linkRow,mediaType},false)
+for(const patch of [{format:2},{kind:'link_pending'},{id:'0'},{id:'088'},{attributes:true},{extra:'PRIVATE_FIELD'}])checkContent({...linkRow,mediaEvidence:{...link,...patch}},false)
+checkContent({...linkRow,text:''},false)
+for(const patch of [{minimal:true},{quiz:true},{total_voters:null},{total_voters:-1},{total_voters:2},{answers:[]},{question:''},{results:[]},{close_period:0},{close_date:0},{extra:'PRIVATE_FIELD'},
+ {answers:[poll.answers[0],poll.answers[0]]},{results:[poll.results[0],poll.results[0]]},{results:[{...poll.results[0],option:'03'}]},{results:[{...poll.results[0],correct:true}]},{results:[{...poll.results[0],voters:2}]}])checkContent({...pollRow,mediaEvidence:{...poll,...patch}},false)
+checkContent({...pollRow,mediaEvidence:{...poll,total_voters:0,results:[]}})
+checkContent({...pollRow,mediaEvidence:{...poll,multiple_choice:true,results:[...poll.results,{option:'02',voters:1,chosen:false,correct:false}]}})
+checkContent({...pollRow,mediaEvidence:{...poll,multiple_choice:true,total_voters:2}},false)
+checkContent(linkRow,false,{output:JSON.stringify({...summary,text:'PRIVATE TITLE CANARY'})})
+checkContent(pollRow,false,{output:JSON.stringify({...summary,text:'Morning'})})
+const serviceRow={...secondRow,text:'',action:'MessageActionChatAddUser',actionData:'PRIVATE_SERVICE_CANARY'}
+for(const action of ['MessageActionChatAddUser','MessageActionChatDeleteUser','MessageActionChatJoinedByLink','MessageActionChatJoinedByRequest']){
+ const result=run({...contentInput,response:{messages:[textRow,{...serviceRow,action}]},output:JSON.stringify({...summary,message_ids:[9]})})
+ Assert.deepEqual(result.body_ids,[9]);Assert.equal(result.content.length,2);Assert.ok(!JSON.stringify(result).includes('PRIVATE_'))
+}
+for(const action of ['MessageActionHistoryClear','MessageActionPinMessage','MessageActionPaymentSent','MessageActionPhoneCall','MessageActionChatEditTitle','MessageActionChatMigrateTo','MessageActionUnsupported'])run({...contentInput,response:{messages:[textRow,{...serviceRow,action}]}},false)
+run({...contentInput,response:{messages:[textRow,serviceRow]}},false)
+run({...contentInput,response:{messages:[{...serviceRow,id:9},serviceRow]}},false)
+const mixedReceipt={...dayReceipt,format:3,summary:{...summary,message_ids:[9]},day:{...dayReceipt.day,content:[{id:9,kind:'link_preview'},{id:8,kind:'member_added'}]}}
+const mixed=run({op:'semantic_receipt',receipt:mixedReceipt})
+Assert.ok(mixed.coverage.includes('not business activity'));Assert.ok(!mixed.coverage.includes('Text-only'))
+for(const content of [[],[{id:9,kind:'text'}],[{id:8,kind:'text'},{id:9,kind:'member_added'}],[{id:9,kind:'unsupported'},{id:8,kind:'text'}],[{id:9,kind:'member_removed'},{id:8,kind:'member_added'}],[{id:9,kind:'text',raw:'PRIVATE_FIELD'},{id:8,kind:'member_added'}]])run({op:'semantic_receipt',receipt:{...mixedReceipt,day:{...mixedReceipt.day,content}}},false)
+run({op:'semantic_receipt',receipt:{...mixedReceipt,summary}},false)
+run({op:'semantic_receipt',receipt:{...mixedReceipt,format:2}},false)
+run({op:'semantic_receipt',receipt:{...mixedReceipt,day:dayReceipt.day}},false)
+Assert.deepEqual(run({...planInput,receipt:mixedReceipt}).plan,{...dryPlan,autoWrites:[{...dryPlan.autoWrites[0],summary:summary.text}]})
+
 Fs.writeFileSync(log,JSON.stringify(trace,null,2));console.log(`PASS CRM native/WASM parity: ${trace.length} commands, including rejected boundaries`)

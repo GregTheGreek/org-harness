@@ -5,6 +5,28 @@ use org_harness_runtime::{
 use serde_json::{Value, json};
 fn evaluate(input: Value) -> Result<Value, Error> {
     match input["op"].as_str() {
+        Some("day_content") => {
+            let scan: crm::collection::Scan = serde_json::from_value(input["scan"].clone())?;
+            let evidence = crm::day::content::Evidence::read(&scan, &input["response"])?;
+            let proof = crm::day::Proof {
+                pages: vec![],
+                confirmation: vec![],
+                content: Some(evidence.records.clone()),
+            };
+            let conversation = proof.conversation(&scan)?;
+            let summary = match input["output"].as_str() {
+                Some(raw) => Some(crm::semantic::Summary::parse(
+                    raw,
+                    &serde_json::from_value(input["policy"].clone())?,
+                    &conversation,
+                    &evidence.bodies,
+                )?),
+                None => None,
+            };
+            Ok(
+                json!({"content":evidence.records,"body_ids":evidence.bodies.iter().map(|b|b.id).collect::<Vec<_>>(),"summary":summary}),
+            )
+        }
         Some("day_scan") => {
             let policy: crm::collection::Policy = serde_json::from_value(input["policy"].clone())?;
             let mut scan = crm::collection::Scan::new(
@@ -41,6 +63,7 @@ fn evaluate(input: Value) -> Result<Value, Error> {
                         id: u32::try_from(b["id"].as_u64().ok_or(Error::InvalidRecord)?)
                             .map_err(|_| Error::InvalidRecord)?,
                         text: b["text"].as_str().ok_or(Error::InvalidRecord)?.into(),
+                        fragments: vec![],
                     })
                 })
                 .collect::<Result<Vec<_>, Error>>()?;

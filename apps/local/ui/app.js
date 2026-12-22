@@ -693,7 +693,7 @@ async function crmCollect(semantic=false,complete=false) {
     until.max=new Date().toISOString().slice(0,10);
     form.append(node('p','Reads the existing authorized session only. No new client, source writes or CRM writes. Capped/empty reads do not save partial evidence. Message text is discarded, not imported into memory.','form-note'));
     let consent=null;
-    if(semantic) {const label=node('label',undefined,'field');consent=node('input');consent.type='checkbox';consent.required=true;label.append(consent,node('span','I authorize this selected day’s message text to the displayed model and understand that only a draft summary is retained.'));form.append(label);}
+    if(semantic) {const label=node('label',undefined,'field');consent=node('input');consent.type='checkbox';consent.required=true;label.append(consent,node('span','I authorize this selected day’s message text, link-preview text and poll data to the displayed model and understand that only a draft summary is retained.'));form.append(label);}
     return {target,since,until,consent};
   },'Collect read-only',async f=>{
     await api({op:'crm',command:{op:complete?'collect_day':semantic?'collect_semantic':'collect',request:{id,target:f.target.value,since:Date.parse(`${f.since.value}T00:00:00Z`)/1000,until:Date.parse(`${f.until.value}T00:00:00Z`)/1000,context_digest:context.digest}}});
@@ -705,6 +705,7 @@ async function crmInspectSource(id,semantic=false) {
   modal('Collected source receipt',form=>{
     form.append(node('p',source.coverage,'form-note'));
     if(source.summary) {form.append(node('h3','Draft summary'),node('p',source.summary.text));const details=node('details');details.append(node('summary','Observation and policy receipt'),node('pre',source.content,'source-text'));form.append(details);} else form.append(node('pre',source.content,'source-text'));
+    if(source.content_coverage?.length) {const types=node('details');types.open=true;types.append(node('summary','Evidence types (no message bodies)'));for(const entry of source.content_coverage)types.append(node('p',`${entry.id} · ${entry.kind.replaceAll('_',' ')}`,'muted'));types.append(node('p','Membership events count toward traversal, not business activity or summary citations. Link targets and preview images were not opened.','form-note'));form.append(types);}
     if(source.complete_day)form.append(button('Fill approved workflow plan',()=>{dialog.close();return crmFillPlan(source);},'primary'));
     form.append(button('Prepare notes from this receipt',()=>{dialog.close();return crmPrepare(source);},'primary'));
   },null,null);

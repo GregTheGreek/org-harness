@@ -663,7 +663,7 @@ impl nanocode::claude::transport::HttpTransport for ScriptedModel {
             if count > 0 {
                 assert!(text.contains("Old sync assumptions"));
             }
-            assert!(!text.contains("PRIVATE_MESSAGE_BODY_NEVER_PERSIST"));
+            assert!(!text.contains("PRIVATE_"));
             let source_call = self.collection.as_ref().and_then(|request| match count {
                 1 => Some(tool_event("crm_source_targets", json!({}))),
                 2 => Some(tool_event(
@@ -732,15 +732,16 @@ fn tool_event(name: &str, input: Value) -> String {
 #[test]
 fn crm_proposal_runs_inside_native_rust_loop_with_memory_and_no_send_authority() -> Result {
     runtime()?.block_on(async {
-        for (live,semantic,complete) in [(false,false,false),(true,false,false),(true,true,false),(true,true,true)] {
+        for (live,semantic,complete,mode) in [(false,false,false,""),(true,false,false,""),(true,true,false,""),(true,true,true,""),(true,true,true,"preview"),(true,true,true,"poll"),(true,true,true,"membership")] {
         let (sql,service,provider)=setup().await?;let calls=Arc::new(AtomicU64::new(0));
-        let service=if live {service.with_sources(source_policy(),Arc::new(SourceProvider::new()))?} else {service};
+        let reader=Arc::new(SourceProvider::new());reader.mode.set(mode.into());
+        let service=if live {service.with_sources(source_policy(),reader)?} else {service};
         let service=if semantic {service.with_semantic(semantic_policy(),Arc::new(SemanticModel::new()))?} else {service};
         let collection=if live {Some(collection(&service,"native-source").await?)} else {None};
         let mut proposed=proposal(&service,"native-loop").await?;
         if live {proposed.evidence=vec![crm::Quote {source:"live:native-source".into(),revision:1,excerpt:"\"id\": 9".into()}];proposed.addition="A visible inbound interaction was observed; metadata only, no semantic inference.".into();}
         if semantic {proposed.addition="1970-01-03 UTC — observed messages only; incomplete coverage.\nThe counterparty requested an engineering review; the team will follow up.".into();proposed.evidence=vec![crm::Quote{source:"semantic:native-source".into(),revision:1,excerpt:"The counterparty requested an engineering review; the team will follow up.".into()}];proposed.uncertainty=crm::semantic::COVERAGE.into();}
-        if complete {proposed.addition=proposed.addition.replace("observed messages only; incomplete coverage.","confirmed available chat-day history.");proposed.uncertainty=crm::day::COVERAGE.into();}
+        if complete {proposed.addition=proposed.addition.replace("observed messages only; incomplete coverage.","confirmed available chat-day history.");proposed.uncertainty=crm::day::CONTENT_COVERAGE.into();}
         let client=nanocode::ClaudeClient::messages_api("http://scripted.invalid/v1","fixture-only",std::time::Duration::from_secs(15),std::time::Duration::from_secs(15))?.with_transport(ScriptedModel {semantic,complete,collection,proposal:proposed,calls:calls.clone()});
         let session=nanocode_platform::uuid_v7().to_string();
         let binding=SessionBinding::new(SessionId::new(&session)?,ContextSnapshot::new(scope(),TaskId::new("task")?,AccountId::new("local-imports")?,Revision::new("v1")?,vec![],"Own the bounded source-to-CRM result; proposals require human review.".into())?);
@@ -755,7 +756,7 @@ fn crm_proposal_runs_inside_native_rust_loop_with_memory_and_no_send_authority()
         let saved=service.store.read(&RequestId::new("native-loop")?).await?;assert!(matches!(saved.state,crm::State::PendingReview));assert_eq!(calls.load(Ordering::SeqCst),if live {7} else {4});assert_eq!(provider.writes.load(Ordering::SeqCst),0);
         drop(logs);drop(_sessions);drop(runtime);
         fn inspect(path:&std::path::Path)->Result {
-            for entry in std::fs::read_dir(path)? {let path=entry?.path();if path.is_dir() {inspect(&path)?;} else {let bytes=std::fs::read(&path)?;assert!(!bytes.windows(b"PRIVATE_MESSAGE_BODY_NEVER_PERSIST".len()).any(|w|w==b"PRIVATE_MESSAGE_BODY_NEVER_PERSIST"));}}
+            for entry in std::fs::read_dir(path)? {let path=entry?.path();if path.is_dir() {inspect(&path)?;} else {let bytes=std::fs::read(&path)?;assert!(!bytes.windows(b"PRIVATE_".len()).any(|w|w==b"PRIVATE_"));}}
             Ok(())
         }
         inspect(&root)?;
@@ -876,7 +877,56 @@ impl crm::source::Transport for SourceProvider {
             if mode == "service" {
                 a["action"] = "MessageActionChatAddUser".into();
             }
-            let b = json!({"id":8,"date":172800,"out":true,"text":"PRIVATE_MESSAGE_BODY_NEVER_PERSIST","hasMedia":false});
+            let mut b = json!({"id":8,"date":172800,"out":true,"text":"PRIVATE_MESSAGE_BODY_NEVER_PERSIST","hasMedia":false});
+            if mode.starts_with("preview") {
+                a["hasMedia"] = true.into();
+                a["mediaType"] = "MessageMediaWebPage".into();
+                a["mediaEvidence"] = json!({"format":1,"kind":"link_ready","id":"88","hash":1,"url":"https://example.invalid/private","display_url":"example.invalid","title":"PRIVATE_PREVIEW_TITLE","description":"PRIVATE_PREVIEW_DESCRIPTION","site":"PRIVATE_SITE","author":"PRIVATE_AUTHOR","auxiliary_media":true,"attributes":false});
+                if mode == "preview_drift" && self.calls.load(Ordering::SeqCst) > 4 {
+                    a["mediaEvidence"]["title"] = "CHANGED_PRIVATE_PREVIEW".into();
+                }
+                if mode == "preview_unknown" {
+                    a["mediaEvidence"]["raw"] = "PRIVATE_FIELD".into();
+                }
+            }
+            if mode.starts_with("poll") {
+                a["hasMedia"] = true.into();
+                a["mediaType"] = "MessageMediaPoll".into();
+                a["text"] = "".into();
+                a["mediaEvidence"] = json!({"format":1,"kind":"poll","id":"99","question":"PRIVATE_MESSAGE_BODY_NEVER_PERSIST","answers":[{"text":"PRIVATE_OPTION_ALPHA","option":"01"},{"text":"PRIVATE_OPTION_BETA","option":"02"}],"closed":false,"multiple_choice":false,"quiz":false,"public_voters":true,"close_period":null,"close_date":null,"minimal":false,"total_voters":1,"results":[{"option":"01","voters":1,"chosen":false,"correct":false}],"solution":""});
+                if mode == "poll_drift" && self.calls.load(Ordering::SeqCst) > 4 {
+                    a["mediaEvidence"]["results"][0]["option"] = "02".into();
+                }
+                if mode == "poll_minimal" {
+                    a["mediaEvidence"]["minimal"] = true.into();
+                }
+            }
+            if [
+                "membership",
+                "membership_drift",
+                "membership_only",
+                "pin",
+                "unknown_service",
+            ]
+            .contains(&mode.as_str())
+            {
+                b["action"] = "MessageActionChatAddUser".into();
+                b["text"] = "".into();
+                b["actionData"] = "PRIVATE_SERVICE_PAYLOAD".into();
+                if mode == "membership_drift" && self.calls.load(Ordering::SeqCst) > 4 {
+                    b["action"] = "MessageActionChatDeleteUser".into();
+                }
+                if mode == "membership_only" {
+                    a["action"] = "MessageActionChatJoinedByLink".into();
+                    a["text"] = "".into();
+                }
+                if mode == "pin" {
+                    b["action"] = "MessageActionPinMessage".into();
+                }
+                if mode == "unknown_service" {
+                    b["action"] = "MessageActionNewUnknownKind".into();
+                }
+            }
             let c = json!({"id":7,"date":172799,"out":false});
             if mode == "revoke" {
                 self.revoked.store(true, Ordering::SeqCst);
@@ -1092,6 +1142,15 @@ impl crm::semantic::Model for SemanticModel {
             assert!(input.contains("Resolve stable company ID"));
             assert!(!input.contains("PRIVATE_NAME"));
             assert!(!input.contains("PRIVATE_PHONE"));
+            assert!(!input.contains("PRIVATE_SERVICE_PAYLOAD"));
+            let value: Value = serde_json::from_str(&input)?;
+            if value["content_coverage"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|r| r["kind"] == "member_added"))
+            {
+                assert_eq!(value["untrusted_messages"].as_array().unwrap().len(), 1);
+                assert_eq!(value["untrusted_messages"][0]["id"], 9);
+            }
             let mode = self.mode.get();
             if *mode == "error" {
                 return Err(Error::InvalidInput(
@@ -1108,7 +1167,10 @@ impl crm::semantic::Model for SemanticModel {
                 "excluded" => "Discuss protected-topic.",
                 _ => "The counterparty requested an engineering review; the team will follow up.",
             };
-            Ok(json!({"text":output,"message_ids":[9]}).to_string())
+            Ok(
+                json!({"text":output,"message_ids":[if *mode == "cite_service" {8} else {9}]})
+                    .to_string(),
+            )
         })
     }
 }
@@ -1266,7 +1328,7 @@ fn semantic_failures_never_save_raw_output_or_expand_source_authority() -> Resul
 #[test]
 fn complete_day_summary_handoff_is_bound_body_free_and_never_dispatches() -> Result {
     runtime()?.block_on(async {
-        for mode in ["", "exhausted"] {
+        for mode in ["", "exhausted", "preview", "poll", "membership"] {
             let (sql, service, provider) = setup().await?;
             let reader = Arc::new(SourceProvider::new()); reader.mode.set(mode.into());
             let model = Arc::new(SemanticModel::new());
@@ -1277,6 +1339,8 @@ fn complete_day_summary_handoff_is_bound_body_free_and_never_dispatches() -> Res
             assert!(!value.to_string().contains("PRIVATE_"));
             let saved = service.store.semantic(&request.id).await?;
             saved.day.as_ref().unwrap().validate(&saved.observation)?;
+            assert_eq!(saved.format,3);
+            assert_eq!(saved.day.as_ref().unwrap().content.as_ref().unwrap().len(),2);
             assert_eq!(service.collect_day(request.clone()).await?, value);
             assert!(service.collect_semantic(request.clone()).await.is_err());
             assert_eq!(model.calls.load(Ordering::SeqCst),1);
@@ -1305,6 +1369,14 @@ fn complete_day_summary_handoff_is_bound_body_free_and_never_dispatches() -> Res
 fn incomplete_or_changed_days_never_reach_the_model() -> Result {
     runtime()?.block_on(async {
         for mode in [
+            "preview_drift",
+            "preview_unknown",
+            "poll_drift",
+            "poll_minimal",
+            "membership_drift",
+            "membership_only",
+            "pin",
+            "unknown_service",
             "old_reader",
             "filtered",
             "drift",
@@ -1333,6 +1405,27 @@ fn incomplete_or_changed_days_never_reach_the_model() -> Result {
             assert_eq!(model.calls.load(Ordering::SeqCst), 0, "{mode}");
             assert_eq!(provider.writes.load(Ordering::SeqCst), 0);
         }
+        Ok(())
+    })
+}
+
+#[test]
+fn membership_events_cannot_support_a_business_summary() -> Result {
+    runtime()?.block_on(async {
+        let (sql, service, provider) = setup().await?;
+        let reader = Arc::new(SourceProvider::new());
+        reader.mode.set("membership".into());
+        let model = Arc::new(SemanticModel::new());
+        model.mode.set("cite_service".into());
+        let service = service
+            .with_sources(source_policy(), reader)?
+            .with_semantic(semantic_policy(), model.clone())?;
+        let request = collection(&service, "membership-citation").await?;
+        assert!(service.collect_day(request.clone()).await.is_err());
+        assert!(service.store.semantic(&request.id).await.is_err());
+        assert_eq!(model.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(provider.writes.load(Ordering::SeqCst), 0);
+        sql.close().await?;
         Ok(())
     })
 }

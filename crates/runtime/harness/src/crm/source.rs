@@ -38,7 +38,7 @@ impl Service {
         self.authorize(false).await?;
         let collector = self.collector()?;
         collector.transport.authorize(&collector.policy).await?;
-        let value = json!({"policy":collector.policy,"coverage":COVERAGE,"semantic":self.semantic.as_ref().map(|c|serde_json::json!({"policy":c.policy,"coverage":super::semantic::COVERAGE,"complete_day_coverage":super::day::COVERAGE}))});
+        let value = json!({"policy":collector.policy,"coverage":COVERAGE,"semantic":self.semantic.as_ref().map(|c|serde_json::json!({"policy":c.policy,"coverage":super::semantic::COVERAGE,"complete_day_coverage":super::day::CONTENT_COVERAGE}))});
         self.budget(&value)?;
         Ok(value)
     }

@@ -1,11 +1,14 @@
+pub mod content;
 use super::{Error, collection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const COVERAGE: &str = "Complete traversal of the selected completed UTC chat-day in the attached account's available history, confirmed by two matching reads before summarization. No filtered or unavailable rows were accepted. Text-only evidence; deleted/hidden history and changes after collection cannot be recovered or ruled out. Not account-wide, Calendar/member-DM reconciliation, replies-owed, silence or stage evidence. Human confidentiality and accuracy review and the existing writer's separate approval are required.";
 
+pub const CONTENT_COVERAGE: &str = "Complete traversal of the selected completed UTC chat-day in the attached account's available history, confirmed by two matching reads of supported content. Text, link-preview text and full regular-poll aggregates are evidence; URLs, preview images and linked pages were not opened. Routine membership events are counted in traversal but are not business activity or summary evidence. Unsupported attachments, content-bearing service events and partial polls block summarization. Deleted/hidden history and changes after collection cannot be ruled out. Not account-wide, Calendar/member-DM, replies-owed, silence or stage evidence. Human confidentiality and accuracy review and the existing writer's separate approval are required.";
+
 pub fn rejected() -> Error {
-    Error::InvalidInput("complete-day coverage withheld: the reader must support coverage pages; gaps, filters, unavailable content, changed reads and exhausted budgets are not complete coverage. No summary was saved or sent to the model; review the attachment and collect under a new ID".into())
+    Error::InvalidInput("complete-day coverage withheld: the reader must support coverage pages; gaps, filters, unavailable or unsupported media/service content, changed reads and exhausted budgets are not complete coverage. Captions do not establish attachment contents; membership-only or empty days have no conversational summary. No complete-day summary is available from this attempt; review the attachment and collect under a new ID".into())
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,8 +97,32 @@ pub fn args(scan: &collection::Scan, policy: &collection::Policy) -> Result<Vec<
 pub struct Proof {
     pub pages: Vec<Page>,
     pub confirmation: Vec<Page>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<Vec<content::Record>>,
 }
 impl Proof {
+    pub fn conversation(&self, scan: &collection::Scan) -> Result<collection::Scan, Error> {
+        let mut conversation = scan.clone();
+        if let Some(content) = &self.content {
+            if content.len() != scan.messages.len()
+                || content
+                    .iter()
+                    .zip(&scan.messages)
+                    .any(|(c, m)| c.id != m.id)
+            {
+                return Err(rejected());
+            }
+            conversation.messages.retain(|m| {
+                content
+                    .iter()
+                    .any(|c| c.id == m.id && c.kind.conversational())
+            });
+            if conversation.messages.is_empty() {
+                return Err(rejected());
+            }
+        }
+        Ok(conversation)
+    }
     pub fn validate(&self, receipt: &collection::Receipt) -> Result<(), Error> {
         if self.pages != self.confirmation
             || self.pages.is_empty()
@@ -114,6 +141,7 @@ impl Proof {
         for page in &self.pages {
             page.apply(&mut scan, &receipt.policy)?;
         }
+        self.conversation(&scan)?;
         if scan != receipt.scan || matches!(scan.progress, collection::Progress::Reading { .. }) {
             return Err(rejected());
         }

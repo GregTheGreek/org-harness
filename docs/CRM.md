@@ -177,8 +177,8 @@ Add an optional `sources` object to the private CRM host configuration:
     "max_age_ms": 300000
   },
   "socket": "/absolute/private/reader/daemon.sock",
+  "protocol": "local_daemon",
   "daemon_pid": 0,
-  "child_pid": 0,
   "since": "EXACT_STATUS_GENERATION",
   "owner": "EXACT_STATUS_OWNER",
   "expires_at_ms": 0,
@@ -188,13 +188,23 @@ Add an optional `sources` object to the private CRM host configuration:
 ```
 
 This is the value of `sources`, not a standalone replacement CRM configuration.
-Use the existing reviewed reader's status for `pid` → `daemon_pid`, `childPid` → `child_pid`, `since` and `owner`.
+Use the existing reviewed reader's status for `pid` → `daemon_pid`, `since` and `owner`.
 Replace the zero placeholders and expiry before starting the desk. Review the reader's account independently:
 the socket protocol identifies its owning application/session generation, not the Telegram account itself.
 The account label and connection revision record the host's reviewed binding, not independently discovered identity.
 The socket and immediate parent must be owner-only and not symlinks.
 The host checks the exact generation and current admission before and after every read.
 An unsupported host, changed session, expired attachment or read failure must be resolved explicitly; no automatic rebind occurs.
+
+`local_daemon` attaches the in-process Tellatio daemon: no `child_pid`, fixed
+`--format json`, explicit `--peer`/`--folder` selectors (including negative IDs), successful exit code and exactly one JSON stdout value. Rust
+checks admission and the exact PID/generation/owner again before releasing data.
+The older MCP-child front remains supported as `protocol: "mcp_child"` (the
+backward-compatible default); it additionally requires the reviewed nonzero
+`child_pid`, its `json` response field and timeout range 1000..600000 ms. The
+protocol is host-selected, never auto-detected, downgraded or retried. Mixed
+bindings are refused. Changing protocol/build requires review and reattachment;
+no launcher installation, integrity re-baselining or daemon restart is automatic.
 
 Targets are an explicit allowlist of reviewed peer-to-company mappings, not an identity-discovery engine.
 `entity_id` is the positive raw peer ID returned by the reader; `peer` is `user`, `chat`, `supergroup` or `channel`.
@@ -318,7 +328,8 @@ fails closed; there is no truncation, fallback or automatic retry.
 - The Rust contract accepts only `{text,message_ids}`: nonempty paraphrase, at
   most the configured limit (never above 400 characters), unique observed IDs,
   no extra fields. Prompts request one to three sentences describing observed
-  asks, commitments and next steps. Missing text, media-bearing or service-event evidence is withheld.
+  asks, commitments and next steps. Observed-only collection withholds media and
+  service evidence; complete-day collection uses the explicit content rules below.
 - Rejects numbers, contact/link/quote markers, configured exclusions, selected
   sensitive-topic markers, whole-message copying and normalized shared word runs
   of the caller-selected `verbatim_words` length. Malformed/unsafe/empty output
@@ -389,13 +400,49 @@ The portable Rust collector:
    budget exhaustion. Short pages continue. It terminates only at an observed
    message strictly older than the inclusive day start or a raw empty response.
 3. Repeats the traversal and compares the complete metadata chain and selected
-   text in memory. A changed read fails **before model disclosure**. Selected
-   messages need explicit text-only media status, nonempty text and no service
-   action. Media/service or empty days do not receive placeholder summaries.
+   text and supported media fields in memory. A changed read (including preview,
+   poll or content type) fails **before model disclosure**. Every selected row must
+   have an explicit content classification; unsupported rows block the entire day.
 4. Sends the confirmed selected text to the existing ephemeral helper. Only the
    screened paraphrase, supporting IDs and body-free coverage proof persist;
-   neither source bodies nor their hashes are saved. The receipt is format two;
-   old format-one observed summaries remain readable but cannot fill a plan.
+   neither source bodies nor their hashes are saved. New receipts are format three
+   with a body-free message-ID/content-kind manifest, visible in the desk. Old
+   format-two text-only receipts retain their old coverage contract; format-one
+   observed summaries remain readable but cannot fill a plan. Current policy and
+   context checks still block stale handoffs.
+
+### Supported content and withheld days
+
+The reader only serializes Telegram fields. Rust owns interpretation, completeness,
+privacy screening, citations and summary eligibility. No attachment download,
+URL fetch, new client or model-specific vision/transcription path is enabled.
+
+- **Text:** nonempty visible message text.
+- **Link previews:** message text plus an explicit empty preview or the ready
+  preview's title, description, URL, site and author. All stay in memory. Pending,
+  not-modified and richer attributed previews are withheld. Linked pages, preview
+  images, embeds and cached articles are **not read**; summaries cannot claim they
+  were. This is preview evidence, not analysis of the linked document.
+- **Regular polls:** question, options and full non-minimal aggregate results,
+  including state and deadlines. Missing totals, invalid option/count mappings
+  and quizzes are withheld. Recent-voter identities are excluded by the reader;
+  aggregates cannot establish who committed to anything.
+- **Membership events:** add/remove member and joins by link/request are recorded
+  by kind, without participant IDs or service payload. They remain in traversal
+  counts for exact writer-plan matching, but never enter model message evidence
+  or support summary citations. They are not verified business activity.
+- **Still withheld:** photos, voice/video, files, stickers, contacts, locations,
+  payments, pinned-message references, migrations, history clears, title changes
+  and unknown service/media kinds. A caption does not prove attachment contents.
+  No placeholder summary for empty or membership-only days. These need a separate
+  reviewed content-extraction/interpretation path, not a weakened coverage gate.
+
+The selected-message disclosure consent also covers preview and poll text. Each
+textual field is screened separately for verbatim reuse (including short poll
+options), in addition to the existing exclusions. Unsupported content and changed
+reads are rejected before model disclosure. Model output citing only a service
+row is rejected before saving. The foreground loop, durable logs, shared memory
+and exported plan receive no raw text, poll options, preview URLs or voter IDs.
 
 This establishes traversal of **available selected-chat history**, not recovery
 of deleted/hidden messages or a transactional snapshot. Two matching reads cannot

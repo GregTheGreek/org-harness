@@ -8,28 +8,29 @@ impl Service {
         request: collection::Request,
         limit: usize,
     ) -> Result<(collection::Receipt, Vec<semantic::Body>, day::Proof), Error> {
-        let (observation, bodies, pages) = self.day_pass(request.clone(), limit).await?;
-        let (confirmation, confirmed_bodies, confirmed_pages) =
+        let (observation, evidence, pages) = self.day_pass(request.clone(), limit).await?;
+        let (confirmation, confirmed_evidence, confirmed_pages) =
             self.day_pass(request, limit).await?;
         if observation.scan != confirmation.scan
             || pages != confirmed_pages
-            || bodies != confirmed_bodies
+            || evidence != confirmed_evidence
         {
             return Err(day::rejected());
         }
         let proof = day::Proof {
             pages,
             confirmation: confirmed_pages,
+            content: Some(evidence.records),
         };
         proof.validate(&confirmation)?;
         self.budget(&proof)?;
-        Ok((confirmation, bodies, proof))
+        Ok((confirmation, evidence.bodies, proof))
     }
     async fn day_pass(
         &self,
         request: collection::Request,
         limit: usize,
-    ) -> Result<(collection::Receipt, Vec<semantic::Body>, Vec<day::Page>), Error> {
+    ) -> Result<(collection::Receipt, day::content::Evidence, Vec<day::Page>), Error> {
         let collector = self.collector()?;
         let target = collector.policy.target(&request.target)?;
         let context = self.context().await?;
@@ -38,7 +39,10 @@ impl Service {
         }
         self.source_folder(target).await?;
         let mut scan = collection::Scan::new(request, now()?)?;
-        let mut bodies = Vec::new();
+        let mut evidence = day::content::Evidence {
+            records: Vec::new(),
+            bodies: Vec::new(),
+        };
         let mut pages = Vec::new();
         while matches!(scan.progress, collection::Progress::Reading { .. }) {
             let response = self
@@ -46,25 +50,14 @@ impl Service {
                 .await?;
             let page = day::Page::read(&response)?;
             page.apply(&mut scan, &collector.policy)?;
-            if response["messages"]
-                .as_array()
-                .ok_or_else(day::rejected)?
-                .iter()
-                .any(|m| {
-                    m["id"].as_u64().is_some_and(|id| {
-                        scan.messages
-                            .iter()
-                            .any(|selected| u64::from(selected.id) == id)
-                    }) && m["hasMedia"] != false
-                })
-            {
-                return Err(day::rejected());
-            }
-            bodies.extend(semantic::bodies(&scan, &response)?);
+            let selected = day::content::Evidence::read(&scan, &response)?;
+            evidence.records.extend(selected.records);
+            evidence.bodies.extend(selected.bodies);
             pages.push(page);
             self.budget(&scan)?;
             self.budget(&pages)?;
-            if serde_json::to_vec(&bodies)?.len() > limit {
+            self.budget(&evidence.records)?;
+            if serde_json::to_vec(&evidence.bodies)?.len() > limit {
                 return Err(day::rejected());
             }
         }
@@ -82,7 +75,7 @@ impl Service {
                 scan,
                 collected_at_ms: now()?,
             },
-            bodies,
+            evidence,
             pages,
         ))
     }

@@ -30,6 +30,11 @@ impl Fixture {
         let settings: Settings = serde_json::from_value(
             json!({"policy":{"account":"messages","connection_revision":"reader-1","targets":[{"id":"peer","peer":"supergroup","entity_id":"42","company":"company","folder":"Approved"}],"page_items":2,"max_pages":4,"max_age_ms":60000},"socket":socket,"daemon_pid":41,"child_pid":42,"since":"generation-1","owner":"Fixture","expires_at_ms":i64::try_from(nanocode_platform::unix_millis())?+60000,"timeout_ms":2000,"response_bytes":2048}),
         )?;
+        let mut settings = settings;
+        if mode.starts_with("local_") {
+            settings.protocol = Protocol::LocalDaemon;
+            settings.child_pid = None;
+        }
         let reader = Reader::new(settings)?;
         let calls = Arc::new(AtomicU64::new(0));
         let count = calls.clone();
@@ -61,10 +66,48 @@ impl Fixture {
                 let reply = match request["op"].as_str() {
                     Some("status") => {
                         statuses += 1;
-                        json!({"ok":true,"up":true,"allowed":mode!="denied","owner":"Fixture","pid":41,"childPid":if mode=="rebind" && statuses>1 {43} else {42},"since":"generation-1"})
+                        if mode.starts_with("local_") {
+                            json!({"ok":true,"up":true,"allowed":mode!="local_denied","owner":if mode=="local_owner" && statuses>1 {"Other"} else {"Fixture"},"pid":if mode=="local_rebind" && statuses>1 {43} else {41},"since":if mode=="local_generation" && statuses>1 {"generation-2"} else {"generation-1"},"served":1})
+                        } else {
+                            json!({"ok":true,"up":true,"allowed":mode!="denied","owner":"Fixture","pid":41,"childPid":if mode=="rebind" && statuses>1 {43} else {42},"since":"generation-1"})
+                        }
                     }
                     Some("call") => {
                         count.fetch_add(1, Ordering::SeqCst);
+                        if mode.starts_with("local_") {
+                            assert!(request["write"].is_null());
+                            assert!(request["timeoutMs"].is_null());
+                            let mut expected = json!([
+                                "msg",
+                                "read",
+                                "--limit",
+                                "2",
+                                "--offsetId",
+                                "0",
+                                "--coverage",
+                                "--format",
+                                "json",
+                                "--peer=-10042"
+                            ]);
+                            if mode == "local_folder" {
+                                expected = json!([
+                                    "chats",
+                                    "folder",
+                                    "--format",
+                                    "json",
+                                    "--folder=Approved"
+                                ]);
+                            }
+                            assert_eq!(request["args"], expected);
+                            let data = json!({"messages":[{"id":9,"date":172810,"out":false,"text":"PRIVATE_BODY","mediaEvidence":{"kind":"link_empty","format":1,"id":"88","url":""}}]});
+                            let reply = if mode == "local_wrong_protocol" {
+                                json!({"ok":true,"json":data})
+                            } else {
+                                json!({"ok":true,"exitCode":if mode=="local_exit" {1} else {0},"stdout":if mode=="local_bad_json" {"PRIVATE_BAD_STDOUT".into()} else {data.to_string()}})
+                            };
+                            let _ = writeln!(stream, "{reply}");
+                            continue;
+                        }
                         assert_eq!(request["write"], false);
                         assert_eq!(
                             request["args"],
@@ -205,4 +248,53 @@ fn authenticated_reader_forwards_only_the_explicit_coverage_flag() -> Result<()>
         assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
         Ok(())
     })
+}
+
+#[test]
+fn local_daemon_is_explicit_json_only_and_rechecks_authority() -> Result<()> {
+    for mode in [
+        "local_ok",
+        "local_folder",
+        "local_denied",
+        "local_rebind",
+        "local_generation",
+        "local_owner",
+        "local_exit",
+        "local_bad_json",
+        "local_wrong_protocol",
+    ] {
+        let fixture = Fixture::start(mode)?;
+        runtime()?.block_on(async {
+            let mut selected = args();
+            selected.push("--coverage".into());
+            if mode == "local_folder" {
+                selected = vec!["chats".into(), "folder".into(), "Approved".into()];
+            }
+            let result = fixture.reader.request(selected).await;
+            if mode == "local_ok" || mode == "local_folder" {
+                assert_eq!(
+                    result?["messages"][0]["mediaEvidence"]["kind"],
+                    "link_empty"
+                );
+            } else {
+                assert!(!result.unwrap_err().to_string().contains("PRIVATE"));
+            }
+            assert_eq!(
+                fixture.calls.load(Ordering::SeqCst),
+                u64::from(mode != "local_denied")
+            );
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        })?;
+        let mut mixed = fixture.reader.settings.clone();
+        mixed.child_pid = std::num::NonZeroU32::new(42);
+        assert!(Reader::new(mixed).is_err());
+        let mut mixed = fixture.reader.settings.clone();
+        mixed.protocol = Protocol::McpChild;
+        assert!(Reader::new(mixed).is_err());
+    }
+    let fixture = Fixture::start("ok")?;
+    let mut missing = fixture.reader.settings.clone();
+    missing.child_pid = None;
+    assert!(Reader::new(missing).is_err());
+    Ok(())
 }

@@ -102,7 +102,7 @@ impl Service {
             (observation, bodies, None)
         };
         let coverage = if complete {
-            super::day::COVERAGE
+            super::day::CONTENT_COVERAGE
         } else {
             COVERAGE
         };
@@ -114,7 +114,7 @@ impl Service {
             return Err(rejected());
         }
         let input = serde_json::to_string(
-            &json!({"instructions":INSTRUCTIONS,"coverage":coverage,"policy":collector.policy,"context":context["context"],"observation":observation,"untrusted_messages":bodies}),
+            &json!({"instructions":INSTRUCTIONS,"coverage":coverage,"policy":collector.policy,"context":context["context"],"observation":observation,"untrusted_messages":bodies,"content_coverage":day.as_ref().and_then(|proof|proof.content.as_ref())}),
         )?;
         if input.len() > collector.policy.input_bytes.get() {
             return Err(rejected());
@@ -131,11 +131,15 @@ impl Service {
             .await
             .map_err(|_| rejected())?;
         collector.model.authorize(&collector.policy).await?;
-        let summary = Summary::parse(&raw, &collector.policy, &observation.scan, &bodies)?;
+        let conversation = match &day {
+            Some(proof) => proof.conversation(&observation.scan)?,
+            None => observation.scan.clone(),
+        };
+        let summary = Summary::parse(&raw, &collector.policy, &conversation, &bodies)?;
         drop(raw);
         drop(bodies);
         let receipt = Receipt {
-            format: if complete { 2 } else { 1 },
+            format: if complete { 3 } else { 1 },
             day,
             observation,
             policy: collector.policy.clone(),
