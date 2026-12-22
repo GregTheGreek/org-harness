@@ -195,10 +195,12 @@ function setup(main) {
     append(card,node('p','Waiting for the sign-in to finish. The desk receives the redirect on localhost and this page updates. The attempt expires after five minutes.'),link);
   } else {
     if(attempt.state==='failed') card.append(node('div',`Sign-in failed: ${attempt.error}`,'banner error'));
-    card.append(button(account.signed_in?'Sign in again':'Sign in with ChatGPT',async()=>{ setupPage=await api({op:'settings_sign_in'}); render(); if(setupPage.sign_in.state==='pending') window.open(setupPage.sign_in.authorization_url,'_blank','noopener,noreferrer'); },'primary'));
+    const signIn=async()=>{ setupPage=await api({op:'settings_sign_in'}); render(); if(setupPage.sign_in.state==='pending') window.open(setupPage.sign_in.authorization_url,'_blank','noopener,noreferrer'); };
+    if(account.signed_in) card.append(append(node('div',undefined,'dialog-actions'),button('Re-authenticate',signIn,'primary'),button('Sign out',async()=>{ setupPage=await api({op:'settings_sign_out'}); await refresh(); notify('Signed out. The credential file was removed from this machine.'); })));
+    else card.append(button('Sign in with ChatGPT',signIn,'primary'));
   }
   main.append(card);
-  const note=page.chat_error?`Sign-in succeeded, but foreground chat did not start: ${page.chat_error}`:page.chat_waiting?'Foreground chat is configured and starts after this sign-in. No restart is needed.':page.subscription_selected?'The codex backend uses this subscription.':`The host configuration selects ${page.backend||'no valid backend'}${page.backend==='codex'?' with an API key':''}. To use this subscription, set OPERATOR_BACKEND=codex and OPERATOR_AUTH=chatgpt, then restart the desk.`;
+  const note=page.chat_error?`Sign-in succeeded, but foreground chat did not start: ${page.chat_error}`:page.chat_waiting?'Foreground chat is configured and starts after you sign in. No restart is needed.':page.subscription_selected?'The codex backend uses this subscription.':`The host configuration selects ${page.backend||'no valid backend'}${page.backend==='codex'?' with an API key':''}. To use this subscription, set OPERATOR_BACKEND=codex and OPERATOR_AUTH=chatgpt, then restart the desk.`;
   main.append(node('p',note,page.chat_error?'banner error':'section-note'));
   main.append(node('p','Sign-in stores a credential on this machine. It does not select a model, set limits or authorize disclosure of workspace data. Those stay in the host configuration.','section-note'));
 }

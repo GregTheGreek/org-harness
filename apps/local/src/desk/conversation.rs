@@ -180,6 +180,19 @@ impl Chat {
         self.launch = Some(launch);
         Ok(())
     }
+    /// Turns chat off after a sign-out. A running turn keeps its credential,
+    /// so the owner must stop it first.
+    pub(crate) fn disable(&mut self) -> Result<()> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| !active.finished.load(Ordering::SeqCst))
+        {
+            return Err("Stop the running foreground turn before you sign out.".into());
+        }
+        self.launch = None;
+        Ok(())
+    }
     pub(crate) fn snapshot(&self, principal: &PrincipalId) -> Value {
         let Some(config) = self
             .launch

@@ -62,8 +62,10 @@ pub(crate) async fn run_with_chat(
     )?);
     let token = token();
     let mut team = Team::open(sql.clone(), policy.clone(), token.clone()).await?;
+    let chat_waiting = !foreground_enabled && super::conversation::Launch::awaits_sign_in();
     let mut settings = super::settings::Settings::new(
-        !foreground_enabled && super::conversation::Launch::awaits_sign_in(),
+        chat_waiting || (foreground_enabled && crate::backend::chatgpt_selected()),
+        chat_waiting,
     );
     let owner = policy.scope.principal().clone();
     let mut chat = super::conversation::Chat::open(root, policy.clone(), sql.clone(), chat).await?;
@@ -108,9 +110,17 @@ pub(crate) async fn run_with_chat(
                         Ok(principal) => {
                             let result = if matches!(
                                 op,
-                                Operation::Settings {} | Operation::SettingsSignIn {}
+                                Operation::Settings {}
+                                    | Operation::SettingsSignIn {}
+                                    | Operation::SettingsSignOut {}
                             ) {
-                                settings.handle(principal == owner, op).await
+                                let signed_out = matches!(op, Operation::SettingsSignOut {})
+                                    && principal == owner
+                                    && settings.chat_subscription();
+                                match if signed_out { chat.disable() } else { Ok(()) } {
+                                    Ok(()) => settings.handle(principal == owner, op).await,
+                                    Err(error) => Err(error),
+                                }
                             } else if matches!(
                                 op,
                                 Operation::Conversation { .. }

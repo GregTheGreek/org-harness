@@ -2,7 +2,7 @@
 //! the loopback redirect listener and the credential file.
 use super::backend::Operation;
 use crate::Result;
-use nanocode::oai::auth::{ChatGptLogin, chatgpt_auth_status};
+use nanocode::oai::auth::{ChatGptLogin, chatgpt_auth_status, logout_chatgpt};
 use nanocode_sync::Atom;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -17,24 +17,36 @@ enum Attempt {
 
 pub(crate) struct Settings {
     attempt: Arc<Atom<Attempt>>,
-    /// Chat was authorized at start but its ChatGPT credential did not exist.
+    /// This desk's chat is configured for the ChatGPT subscription.
+    chat_subscription: bool,
+    /// That chat is off until the owner signs in.
     chat_waiting: bool,
     chat_error: Option<String>,
 }
 
 impl Settings {
-    pub(crate) fn new(chat_waiting: bool) -> Self {
+    pub(crate) fn new(chat_subscription: bool, chat_waiting: bool) -> Self {
         Self {
             attempt: Arc::new(Atom::new(Attempt::Idle)),
+            chat_subscription,
             chat_waiting,
             chat_error: None,
         }
     }
 
-    /// True once, after a sign-in that the configured chat was waiting for.
+    pub(crate) const fn chat_subscription(&self) -> bool {
+        self.chat_subscription
+    }
+
+    /// True once after each sign-in, when chat must load the new credential.
     pub(crate) fn take_chat_ready(&mut self) -> bool {
-        let ready = self.chat_waiting && matches!(self.attempt.read(Clone::clone), Attempt::Done);
-        self.chat_waiting &= !ready;
+        let ready =
+            self.chat_subscription && matches!(self.attempt.read(Clone::clone), Attempt::Done);
+        if ready {
+            self.attempt.set(Attempt::Idle);
+            self.chat_waiting = false;
+            self.chat_error = None;
+        }
         ready
     }
 
@@ -47,6 +59,11 @@ impl Settings {
             return Err(org_harness::Error::AccessDenied.into());
         }
         let file = crate::backend::chatgpt_auth_file()?;
+        if matches!(op, Operation::SettingsSignOut {}) {
+            logout_chatgpt(&file)?;
+            self.chat_waiting = self.chat_subscription;
+            self.chat_error = None;
+        }
         if matches!(op, Operation::SettingsSignIn {})
             && !matches!(self.attempt.read(Clone::clone), Attempt::Pending(_))
         {

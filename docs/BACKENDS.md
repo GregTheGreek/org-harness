@@ -76,6 +76,8 @@ It makes no model request and does not enable a backend or authorize disclosure.
 The desk owner can also sign in from the Settings tab. It uses the same SDK flow and file.
 A desk whose chat is configured for a ChatGPT subscription starts without chat when the file is absent.
 Chat then starts after the Settings sign-in, without a restart, under the configured authorization and limits.
+Re-authenticate replaces the credential and chat loads it. Sign out removes the file and turns that chat off.
+Sign out is refused while a foreground turn runs.
 Other members cannot read Settings or start a sign-in. `scripts/check-settings` covers the rejected-redirect path.
 API-key mode requires `OPENAI_API_KEY` instead.
 
