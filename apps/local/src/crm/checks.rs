@@ -632,6 +632,7 @@ fn crm_native_http_adapter_applies_only_notes_and_reads_actual_response_bytes() 
 
 struct ScriptedModel {
     semantic: bool,
+    complete: bool,
     collection: Option<crm::collection::Request>,
     proposal: crm::Proposal,
     calls: Arc<AtomicU64>,
@@ -666,7 +667,9 @@ impl nanocode::claude::transport::HttpTransport for ScriptedModel {
             let source_call = self.collection.as_ref().and_then(|request| match count {
                 1 => Some(tool_event("crm_source_targets", json!({}))),
                 2 => Some(tool_event(
-                    if self.semantic {
+                    if self.complete {
+                        "crm_collect_day"
+                    } else if self.semantic {
                         "crm_collect_semantic"
                     } else {
                         "crm_collect"
@@ -729,7 +732,7 @@ fn tool_event(name: &str, input: Value) -> String {
 #[test]
 fn crm_proposal_runs_inside_native_rust_loop_with_memory_and_no_send_authority() -> Result {
     runtime()?.block_on(async {
-        for (live,semantic) in [(false,false),(true,false),(true,true)] {
+        for (live,semantic,complete) in [(false,false,false),(true,false,false),(true,true,false),(true,true,true)] {
         let (sql,service,provider)=setup().await?;let calls=Arc::new(AtomicU64::new(0));
         let service=if live {service.with_sources(source_policy(),Arc::new(SourceProvider::new()))?} else {service};
         let service=if semantic {service.with_semantic(semantic_policy(),Arc::new(SemanticModel::new()))?} else {service};
@@ -737,7 +740,8 @@ fn crm_proposal_runs_inside_native_rust_loop_with_memory_and_no_send_authority()
         let mut proposed=proposal(&service,"native-loop").await?;
         if live {proposed.evidence=vec![crm::Quote {source:"live:native-source".into(),revision:1,excerpt:"\"id\": 9".into()}];proposed.addition="A visible inbound interaction was observed; metadata only, no semantic inference.".into();}
         if semantic {proposed.addition="1970-01-03 UTC — observed messages only; incomplete coverage.\nThe counterparty requested an engineering review; the team will follow up.".into();proposed.evidence=vec![crm::Quote{source:"semantic:native-source".into(),revision:1,excerpt:"The counterparty requested an engineering review; the team will follow up.".into()}];proposed.uncertainty=crm::semantic::COVERAGE.into();}
-        let client=nanocode::ClaudeClient::messages_api("http://scripted.invalid/v1","fixture-only",std::time::Duration::from_secs(15),std::time::Duration::from_secs(15))?.with_transport(ScriptedModel {semantic,collection,proposal:proposed,calls:calls.clone()});
+        if complete {proposed.addition=proposed.addition.replace("observed messages only; incomplete coverage.","confirmed available chat-day history.");proposed.uncertainty=crm::day::COVERAGE.into();}
+        let client=nanocode::ClaudeClient::messages_api("http://scripted.invalid/v1","fixture-only",std::time::Duration::from_secs(15),std::time::Duration::from_secs(15))?.with_transport(ScriptedModel {semantic,complete,collection,proposal:proposed,calls:calls.clone()});
         let session=nanocode_platform::uuid_v7().to_string();
         let binding=SessionBinding::new(SessionId::new(&session)?,ContextSnapshot::new(scope(),TaskId::new("task")?,AccountId::new("local-imports")?,Revision::new("v1")?,vec![],"Own the bounded source-to-CRM result; proposals require human review.".into())?);
         let brain=Arc::new(brain::Brain::open(sql.clone(),scope(),binding.clone(),brain::BrainLimits {state_bytes:1_000_000.try_into()?,memory:MemoryLimits {page_items:10.try_into()?,result_bytes:1_000_000.try_into()?}}).await?);
