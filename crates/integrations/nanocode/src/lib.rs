@@ -1,5 +1,6 @@
 use nanocode::{ModelSelection, Nanocode, RuntimeBackend, Tools, gates::GateFacts};
 mod hand;
+pub mod history;
 
 use nanocode_tool_host::{FunctionTool, Tool, ToolDefinition, embedded::CodeModeHost};
 use org_harness_core::Error;

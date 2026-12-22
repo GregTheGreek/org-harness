@@ -13,6 +13,7 @@ npm run check:hand-policy
 npm run check:chat-policy
 node --check ui/app.js
 for provider in claude codex antigravity pi; do
+  CHECK_PROVIDER="$provider" npm run check:review
   CHECK_PROVIDER="$provider" npm run check:chat
   CHECK_PROVIDER="$provider" npm run check:inference
   CHECK_PROVIDER="$provider" npm run check:hand

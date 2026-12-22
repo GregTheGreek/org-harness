@@ -74,6 +74,11 @@ pub enum Command {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SessionCommand {
+    ReviewMemory {
+        binding: Box<SessionBinding>,
+        name: String,
+        input: Value,
+    },
     Manifest {},
     ConversationAuthorize {
         binding: Box<SessionBinding>,
@@ -242,6 +247,36 @@ pub async fn execute(
             let remote =
                 RemoteHistory::new(binding.clone(), sql.clone(), directory, limits.result_bytes);
             match *command {
+                SessionCommand::ReviewMemory {
+                    binding: attached,
+                    name,
+                    input,
+                } => {
+                    if *attached != binding
+                        || !matches!(name.as_str(), "memory_read" | "memory_search")
+                    {
+                        return Err(Error::AccessDenied);
+                    }
+                    let tool = tools
+                        .iter()
+                        .find(|tool| tool.definition().name() == name)
+                        .ok_or(Error::NotFound)?;
+                    let output = tool
+                        .execute(
+                            ToolInput::Function(serde_json::value::to_raw_value(&input)?),
+                            ToolContext::new(
+                                "review-memory",
+                                session.as_str(),
+                                "review-memory",
+                                &[],
+                                limits.tool_output_tokens.get(),
+                            )
+                            .with_root_session_id(Some(session.as_str())),
+                        )
+                        .await
+                        .map_err(|error| Error::InvalidInput(error.to_string()))?;
+                    Ok(json!({"success":output.success,"output":output.output.structured_result()}))
+                }
                 SessionCommand::ConversationAuthorize { binding: attached } => {
                     if *attached != binding {
                         return Err(Error::BindingConflict);

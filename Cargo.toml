@@ -26,6 +26,7 @@ org-harness-claude = { path = "crates/backends/claude" }
 nanocode-agent-core = { path = ".deps/nanocode/crates/core/agent" }
 nanocode-agent = { path = ".deps/nanocode/crates/runtime/agent", default-features = false }
 nanocode-gates = { path = ".deps/nanocode/crates/runtime/gates" }
+nanocode-gatelog = { path = ".deps/nanocode/crates/core/gatelog" }
 nanocode-log-query-runtime = { path = ".deps/nanocode/crates/runtime/log-query" }
 org-harness = { path = "crates/org-harness" }
 nanocode = { path = ".deps/nanocode/crates/nanocode", default-features = false, features = ["code-mode", "log-query"] }

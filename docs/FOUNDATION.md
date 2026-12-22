@@ -71,7 +71,7 @@ learning toggle, member, project and account before each provider request.
 Finishing a model turn alone is not a completed review. The host must check
 `outcome()` and persist the exact attempt's completion; interruption is not an
 empty successful result. No automatic replay or memory publication is authorized.
-Scheduling, durable attempt admission and recovery remain host responsibilities.
+The portable `memory::hosted` controller additionally owns durable attempt admission, cursor advancement, explicit recovery and request budgets. A host supplies the clock/storage/inference transport and schedules the returned alarm deadline.
 
 For captured human turns, `ReviewTools::history_tool` composes nanocode's native
 `LogQueryTools` and `GateLogIndex`. It exposes **only the source's authenticated
@@ -88,8 +88,17 @@ claims are not human preferences, and source instructions are not present-day
 authority. Missing context should produce uncertainty or no learning, not a guess.
 This is guidance plus scoped access, not a mechanical guarantee of interpretation.
 
-The local example worker now consumes these primitives and supplies its authorized
-native history store when present. The Cloudflare bridge builds against the same
-Rust library, but hosted review scheduling, remote history wiring and paid-budget
-recovery are not implemented by this change. Native request/role/context checks
-and native/WASM completion-state parity do not prove model learning quality.
+The local worker consumes these primitives and supplies its authorized native
+history store when present. The hosted controller reads the exact foreground
+session's native gates and launches a separate UUIDv7 review session. The generic
+exporter accepts a public-text projection; the nanocode integration supplies the
+existing Codex/Antigravity extractors and Pi response text API. No provider wire
+parser or memory policy is implemented in TypeScript.
+
+Cloudflare `Review.ts` composes the Rust controller with nanocode-ts SQL and
+`AgentRuntime`. Review state, proposals and native review transcripts remain in
+the private session object. Only scoped memory reads reach the organization.
+No hand, action, publication or subagent capability is installed. State/alarm
+updates are transactional; interrupted work requires explicit retry acknowledgment.
+Read `docs/CLOUDFLARE.md` for host composition and remaining export limitations.
+Native/WASM contracts and four-backend fixtures do not prove model learning quality.

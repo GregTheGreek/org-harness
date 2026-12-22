@@ -255,6 +255,92 @@ optional attachment without calling a provider. No disconnected/unsupported hand
 silently replaced with unrestricted local tools. The text-only foreground checks do
 not establish combined hand/chat browser acceptance; the independent hand checks remain.
 
+### Private scheduled memory review
+
+`Review.create` is a host adapter, not a second inference loop. Rust
+`memory::hosted` owns admission, completion, provenance, pending proposals,
+incremental cursors and request budgets. Nanocode owns native inference and gates.
+
+Retain one reviewer in the **private source-session object**, alongside its native
+gate SQL. Supply the same organization binding and source backend configuration as
+foreground chat; the export format is pinned when the reviewer is bound. The
+reviewer creates a fresh Rust UUIDv7 native session per attempt, so it never learns
+recursively from its own transcript. Raw source text, exported context, model
+responses and proposals stay private. Only authorized memory reads reach the
+organization object.
+
+```ts
+const review = Review.create({
+  module: organizationModule, agentModule, storage: ctx.storage,
+  organization, binding, configuration, limits, sqlValueBytes,
+  dispatch: authenticatedProviderDispatch,
+})
+
+// Delegate the object's alarm handler. This adapter owns its alarm slot.
+async function alarm() { await review.alarm() }
+
+// Private RPC: identity is selected by the authenticated host, not the request body.
+await review.control(identity, { op: 'read' })
+await review.export(identity, afterGateSequence, gateCount)
+```
+
+Use `Desk.create<Env, Principal, Review.Command>` to apply the existing bearer,
+same-origin, no-cookie, bounded-body and no-store HTTP boundary to review commands.
+Export can be a separately authenticated host route invoking `review.export`.
+The host must route these calls to the correct organization-qualified private
+object; exposing raw organization commands or fixture setup endpoints is unsafe.
+This provides control/export APIs, **not a hosted proposal-publication UI**.
+
+Review starts paused. `enable` requires the current revision and an explicit policy:
+`interval_ms`, `timeout_ms`, lifetime `attempts` and provider `requests`,
+`requests_per_attempt`, `request_bytes`, `page_gates`, `page_bytes` and pending
+`proposals`. All limits are positive. The provider output limit is the host's
+`configuration.max_tokens`; `dispatch` must not hide unbudgeted retries.
+These are request/attempt limits, not a dollar-denominated billing guarantee.
+Increasing lifetime limits is an explicit new policy decision. Enable, pause and
+retry never reset accumulated counts.
+
+Rust decides when work is due. The adapter commits SQL state and alarm scheduling
+in the same storage transaction. Duplicate alarms do not dispatch duplicate work.
+A still-running conversation defers without charging a model request. Missed
+intervals coalesce instead of issuing a catch-up burst. Budget exhaustion, missing
+history, unsupported human input and interrupted native execution remain visible;
+none means "successfully reviewed nothing." A restart or deadline fences the old
+attempt. `retry` requires the current revision, exact incomplete attempt ID in
+`acknowledge`, and explicit policy. It starts a new attempt; it never resumes an
+uncertain provider call. If the object also schedules other work, the host must
+compose a single alarm agenda rather than allowing competing alarm owners.
+
+The reviewer must read its source, check current authorized memory, ground each
+proposal in an exact human excerpt, and finish consistently with its proposal
+count. A native completed receipt is also required before advancing the cursor.
+Every model request is charged durably **before** transport. Authorization is
+checked around model/tool egress and export release. Pause/revocation cannot recall
+bytes already delivered to a provider, but prevent subsequent authorized work.
+
+`read` returns private pending drafts, provenance, uncertainty and schedule status;
+`dismiss` removes a draft with revision checking. There is no model-accessible
+publication, send, approval, hand or subagent tool. Proposals do not update existing
+notes. Publishing a sanitized copy or applying a revision-targeted correction still
+requires a separate explicit human approval path.
+
+Export includes human/assistant roles, source session and request IDs, gate/entry
+positions, recorded gate timestamps (or `null` when absent), committed cursor bounds
+and whether the window ends at a turn boundary. Gate time is not necessarily the
+message's authoring time. Tool payloads, private reasoning, harness instructions
+and unsupported provider content are omitted explicitly, never relabeled human.
+Plain inline and uncompressed chunked prompts are supported. Steers/edits,
+compressed legacy chunks, external references, attachments and compacted-away
+history do not become fabricated complete context. A page cut inside an already
+retained turn requires a larger reviewed page policy; old archives need a separate
+reconstruction path. The export is a bounded review view, not a full archive.
+
+`scripts/check-review` compares a shared contract natively and in WASM. The
+`check:review` workerd fixture exercises real alarms and native loops for Claude,
+Codex, Antigravity and Pi, atomic alarm-write rollback, private storage inspection,
+live-conversation deferral, pause, persistent budgets, revocation and SIGKILL/no
+replay. It uses synthetic provider responses and no credentials or cloud deployment.
+
 ### Browser behavior and boundaries
 
 Open the trailing-slash desk route, enter the host-issued access credential, and

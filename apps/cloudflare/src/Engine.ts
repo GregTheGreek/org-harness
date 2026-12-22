@@ -13,6 +13,7 @@ type Exports = {
   history_execute(): void
   hand_execute(): void
   chat_execute(): void
+  review_execute(): void
   initialize(): void
   input(length: number): number
   memory: WebAssembly.Memory
@@ -77,6 +78,7 @@ export function create(options: create.Options): create.ReturnType {
       if (encoded.byteLength > options.limits.request_bytes) throw new Error('organization request exceeds host policy')
       const request = encoder.encode(JSON.stringify({
         command,
+        ...(options.review ? { provider: options.review.provider } : {}),
         limits: {
           page_items: options.limits.page_items,
           result_bytes: options.limits.result_bytes,
@@ -87,7 +89,8 @@ export function create(options: create.Options): create.ReturnType {
       if (request.byteLength > 0xffff_ffff) throw new Error('organization request exceeds the WASM32 ABI')
       const pointer = exports.input(request.byteLength)
       new Uint8Array(exports.memory.buffer, pointer, request.byteLength).set(request)
-      if (options.chat) exports.chat_execute()
+      if (options.review) exports.review_execute()
+      else if (options.chat) exports.chat_execute()
       else if (options.hand) exports.hand_execute()
       else if (options.history) exports.history_execute()
       else exports.execute()
@@ -102,6 +105,6 @@ export function create(options: create.Options): create.ReturnType {
 }
 
 export declare namespace create {
-  type Options = { chat?: boolean; hand?: boolean; history?: boolean; limits: Limits; module: WebAssembly.Module; sql: Contracts.SqlHost }
+  type Options = { review?: { provider: Contracts.ModelProvider }; chat?: boolean; hand?: boolean; history?: boolean; limits: Limits; module: WebAssembly.Module; sql: Contracts.SqlHost }
   type ReturnType = { execute(command: unknown): unknown }
 }

@@ -14,7 +14,8 @@ pub enum Finish {
     Proposals,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Progress {
     #[default]
     Unread,

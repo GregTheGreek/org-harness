@@ -10,6 +10,7 @@ cargo check --locked --offline -p org-harness-crm-core -p org-harness-crm -p org
 cargo build --locked --offline -p org-harness-local
 node --check apps/local/ui/app.js
 scripts/check-foundation
+scripts/check-review
 scripts/check-crm-parity
 scripts/check-desk
 scripts/check-team

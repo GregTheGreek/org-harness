@@ -207,3 +207,28 @@ pub extern "C" fn chat_execute() {
     });
     respond(result);
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewRequest {
+    limits: Limits,
+    provider: String,
+    command: org_harness::memory::hosted::Command,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn review_execute() {
+    let request = INPUT.with_borrow(|bytes| serde_json::from_slice::<ReviewRequest>(bytes));
+    let result = request.map_err(Error::from).and_then(|request| {
+        let projection = org_harness::history_projection(&request.provider)?;
+        poll(org_harness::memory::hosted::execute(
+            Arc::new(HostSql),
+            request.limits.state_bytes,
+            request.limits.result_bytes,
+            &request.provider,
+            &*projection,
+            request.command,
+        ))
+    });
+    respond(result);
+}

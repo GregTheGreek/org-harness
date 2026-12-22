@@ -1337,6 +1337,7 @@ dependencies = [
  "nanocode-agent-core",
  "nanocode-digest",
  "nanocode-durability-core",
+ "nanocode-gatelog",
  "nanocode-gates",
  "nanocode-http",
  "nanocode-log-query-runtime",

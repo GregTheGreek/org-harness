@@ -1,0 +1,81 @@
+import agent from './agent.wasm'
+import module from './organization.wasm'
+import * as Review from '../src/Review.ts'
+import * as Desk from '../src/Desk.ts'
+import type * as Chat from '../src/Chat.ts'
+import type * as Session from '../src/Session.ts'
+import * as Provider from './Provider.ts'
+import chat, { ChatObject } from './chat-worker.ts'
+export { OrganizationObject, SmallObject } from './worker.ts'
+
+type Env = { ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; CHATS: DurableObjectNamespace }
+type Script = { steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
+export class ReviewObject extends ChatObject {
+  private review: ReturnType<typeof Review.create> | undefined
+  private failAlarm = false
+  private async reviewer() {
+    if (this.review) return this.review
+    const input = await this.ctx.storage.get<{ binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider'] }>('fixtureSetup')
+    if (!input) throw new Error('Unconfigured fixture')
+    const organization = this.env.ORGANIZATIONS.get(this.env.ORGANIZATIONS.idFromName('/chat-org')) as unknown as Session.Organization
+    const storage = new Proxy(this.ctx.storage, { get: (target, key) => {
+      if (key === 'transaction') return <T>(callback: (transaction: DurableObjectTransaction) => Promise<T>) => target.transaction(transaction => callback(new Proxy(transaction, { get: (tx, method) => {
+        if (method === 'setAlarm') return (...args: Parameters<DurableObjectTransaction['setAlarm']>) => {
+          if (this.failAlarm) { this.failAlarm = false; throw new Error('Injected alarm persistence failure') }
+          return tx.setAlarm(...args)
+        }
+        const value = Reflect.get(tx, method)
+        return typeof value === 'function' ? value.bind(tx) : value
+      } })))
+      const value = Reflect.get(target, key)
+      return typeof value === 'function' ? value.bind(target) : value
+    } })
+    return this.review = Review.create({ module, agentModule: agent, storage, organization, binding: input.binding,
+      limits: { page_items: 10, request_bytes: 2097152, result_bytes: 2097152, state_bytes: 2097152, tool_output_tokens: 4096 }, sqlValueBytes: 2097152,
+      configuration: { scope: input.binding.session, session_id: input.binding.session, provider: input.provider,
+        model: input.provider === 'claude' ? 'claude-haiku-5-5' : input.provider === 'antigravity' ? 'gemini-4-neon' : 'gpt-6.2-astra',
+        subscription: false, endpoint: 'https://fixture.invalid', google: { auth: 'api_key' }, max_tokens: 4096 },
+      dispatch: async (request, signal) => {
+        const plan = await this.ctx.storage.get<Script>('reviewScript')
+        if (!plan?.steps.length) throw new Error('Review fixture exhausted')
+        const requests = await this.ctx.storage.get<unknown[]>('reviewRequests') ?? []
+        requests.push(JSON.parse(await new Response(request.body as BodyInit).text()))
+        await this.ctx.storage.put('reviewRequests', requests)
+        const step = plan.steps.shift()!
+        await this.ctx.storage.put('reviewScript', plan)
+        if (plan.revoke) await organization.execute({ op: 'member', ...plan.revoke, membership: { status: 'revoked' } })
+        if (plan.slow) await new Promise<void>((_, reject) => {
+          if (signal.aborted) reject(new Error('Cancelled'))
+          signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true })
+        })
+        return Provider.response(step, input.provider)
+      },
+    })
+  }
+  async reviewControl(who: Chat.Identity, command: Review.Command) { return (await this.reviewer()).control(who, command) }
+  async reviewExport(who: Chat.Identity, after: number, gates: number) { return (await this.reviewer()).export(who, after, gates) }
+  async reviewScript(value: Script) { await this.ctx.storage.put('reviewScript', value); return true }
+  async reviewRequests() { return await this.ctx.storage.get('reviewRequests') ?? [] }
+  fixtureFailAlarm() { this.failAlarm = true; return true }
+  override async alarm() { await (await this.reviewer()).alarm() }
+  async fixtureAlarm() { this.ctx.waitUntil(this.alarm()); return true }
+}
+const http = Desk.create<Env, string, Review.Command | { op: 'export'; after: number; gates: number }>({ assets: { html: '', script: '', style: '' }, requestBytes: () => 100000,
+  authenticate(request) { const token = request.headers.get('authorization'); return token === 'Bearer fixture-owner' ? 'owner' : token === 'Bearer fixture-engineer' ? 'engineer' : null },
+  target(principal, request, env) {
+    const session = new URL(request.url).pathname.split('/')[2]!
+    const scope = { organization: 'org', principal, project: principal === 'owner' ? 'executive' : 'engineering' }
+    const stub = env.CHATS.get(env.CHATS.idFromName(session)) as unknown as ReviewObject
+    return { control: command => command.op === 'export' ? stub.reviewExport({ scope, session }, command.after, command.gates) : stub.reviewControl({ scope, session }, command) }
+  },
+})
+export default { async fetch(request: Request, env: Env) {
+  const path = new URL(request.url).pathname
+  if (path.startsWith('/review/')) return http.fetch(request, env)
+  if (path === '/review-fixture') {
+    const input = await request.json() as { session: string; op: string; value: Script }
+    const stub = env.CHATS.get(env.CHATS.idFromName(input.session)) as unknown as ReviewObject
+    return Response.json({ value: input.op === 'script' ? await stub.reviewScript(input.value) : input.op === 'alarm' ? await stub.fixtureAlarm() : input.op === 'fail-alarm' ? await stub.fixtureFailAlarm() : await stub.reviewRequests() })
+  }
+  return chat.fetch(request, env)
+} }

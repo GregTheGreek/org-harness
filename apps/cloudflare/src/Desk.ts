@@ -1,6 +1,6 @@
 import type * as Chat from './Chat.ts'
 
-export function create<E, Principal>(options: create.Options<E, Principal>) {
+export function create<E, Principal, Command = Chat.Command>(options: create.Options<E, Principal, Command>) {
   return {
     async fetch(request: Request, env: E): Promise<Response> {
       const url = new URL(request.url)
@@ -44,8 +44,8 @@ export function create<E, Principal>(options: create.Options<E, Principal>) {
         }
         text += decoder.decode()
       } catch { return reply(400, { error: 'Invalid message encoding' }) }
-      let command: Chat.Command
-      try { command = JSON.parse(text) as Chat.Command }
+      let command: Command
+      try { command = JSON.parse(text) as Command }
       catch { return reply(400, { error: 'Invalid message JSON' }) }
       try {
         const target = await options.target(principal, request, env)
@@ -59,10 +59,10 @@ export function create<E, Principal>(options: create.Options<E, Principal>) {
 }
 
 export declare namespace create {
-  type Options<E, Principal> = {
+  type Options<E, Principal, Command = Chat.Command> = {
     assets: { html: string; script: string; style: string }
     authenticate(request: Request, env: E): Principal | null | Promise<Principal | null>
-    target(principal: Principal, request: Request, env: E): { control(command: Chat.Command): Promise<unknown> } | null | Promise<{ control(command: Chat.Command): Promise<unknown> } | null>
+    target(principal: Principal, request: Request, env: E): { control(command: Command): Promise<unknown> } | null | Promise<{ control(command: Command): Promise<unknown> } | null>
     requestBytes(env: E): number
   }
 }
