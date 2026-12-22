@@ -1,7 +1,6 @@
 use crate::{
     Result,
     desk::{self, Policy},
-    operator,
 };
 use nanocode::{
     gates::{
@@ -160,12 +159,13 @@ pub(crate) async fn sessions(
         return Ok(vec![]);
     }
     let scope = access(policy, sql.clone(), member).await?;
+    let roles = crate::roles::open(sql.clone(), policy).await?;
     let registry = SessionRegistry::open(sql).await?;
     let ids = registry.sessions(&scope, policy.workspace_bytes).await?;
     let mut result = Vec::new();
     for id in ids {
         let binding = registry.load(&scope, &id).await?;
-        if operator::is_operator_binding(&binding)? {
+        if crate::roles::is_operator_binding(&roles, &binding).await? {
             result.push(id);
         }
     }
@@ -185,7 +185,8 @@ pub(crate) async fn scan(
     let scope = access(policy, sql.clone(), member).await?;
     let registry = SessionRegistry::open(sql.clone()).await?;
     let binding = registry.load(&scope, session).await?;
-    if !operator::is_operator_binding(&binding)? {
+    let roles = crate::roles::open(sql.clone(), policy).await?;
+    if !crate::roles::is_operator_binding(&roles, &binding).await? {
         return Err("the selected session is not a recognized foreground operator session; no history was imported".into());
     }
     let desk = DeskStore::open(

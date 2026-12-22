@@ -28,7 +28,7 @@ fn sql(root: &Path) -> Result<Arc<Sqlite>> {
 fn create() -> Command {
     Command::Create {
         id: TaskId::new("release").unwrap(),
-        role: "executive".into(),
+        role: org_harness::RoleId::new("executive").unwrap(),
         details: TaskDetails {
             title: "Prepare release review".into(),
             rationale: "Resolve evidence and scope".into(),
@@ -192,10 +192,7 @@ async fn execute_portable(root: &Path, policy: &Policy, phase: u64, due: i64) ->
         )
         .await?,
     );
-    let mut tools = brain.tools(Arc::new(BindingFactory {
-        scope: policy.scope.clone(),
-        role: Role::Executive,
-    }))?;
+    let mut tools = brain.tools(Arc::new(BindingFactory(binding.context().clone())))?;
     tools.extend(
         TaskTools::new(binding.clone(), brain.tasks().clone(), policy.request_bytes)?.into_tools(),
     );

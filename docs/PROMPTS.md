@@ -20,8 +20,8 @@ and Pi instructions. It does not replace the upstream system prompt. Changing th
 policy requires a new local operator session. The public session binding and
 SDK persisted formats are unchanged; optional catalog pins are application context fields.
 
-New local operator sessions use `desk-v3` preference profiles with the `desk-v2` department policy. Existing `desk-v1`
-sessions retain their original policy and remain eligible for authorized history
+New local operator sessions pin a stored role revision (`role.<revision>.<id>`) and a
+preference profile. Existing `desk-v1`, `desk-v2` and `desk-v3` sessions retain their original policy and remain eligible for authorized history
 import. The live compatibility templates reside in `packs/legacy/`. Neither
 resuming a session nor importing its history rewrites its pinned policy.
 Unknown versions and same-version policy drift fail validation.

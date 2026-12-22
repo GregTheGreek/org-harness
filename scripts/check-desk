@@ -134,6 +134,21 @@ try:
     assert [e['preference_drift'] for e in entries]==[True,False]
     assert all(e['start']=='prepared' for e in entries)
     newest=request({'op':'session_new','role':'executive'})
+    assert newest['prompt_revision']=='role.1.executive'
+    roles=request({'op':'roles'})
+    assert roles['editable'] and [r['id'] for r in roles['roles']]==['business-development','executive']
+    request({'op':'session_new','role':'support'},status=409)
+    draft={'id':'support','expected':None,'name':'Support','instructions':'Answer support tickets from imported notes.'}
+    assert request({'op':'role_save','role':draft})['revision']==1
+    request({'op':'role_save','role':draft},status=409)
+    support=request({'op':'session_new','role':'support'})
+    assert support['prompt_revision']=='role.1.support'
+    request({'op':'role_save','role':{**draft,'expected':1,'instructions':'Escalate billing questions.'}})
+    assert request({'op':'role_read','id':'support','revision':1})['instructions'].startswith('Answer support')
+    assert request({'op':'role_read','id':'support','revision':None})['revision']==2
+    request({'op':'session_create','session':support['session'],'role':'support','digest':support['digest']},status=409)
+    task={'command':'create','id':'support-task','role':'support','details':{'title':'Triage','rationale':'Queue','description':'No sends.'}}
+    assert request({'op':'tasks','command':task})['binding']['context']['revision']=='role.2.support'
     import uuid
     assert uuid.UUID(newest['session']).version == 7
     assert request({'op':'conversation','session':sid})['conversation']['turns'] == []

@@ -1,7 +1,8 @@
 use crate::{
     Result,
     desk::{self, Policy},
-    operator::{self, PromptVersion, Role},
+    operator,
+    roles::{self, BoundRole},
 };
 use nanocode::session_host::{
     Attach, Driven, InboxHost, LoggedEvent, SessionLog, TurnInbox, TurnState,
@@ -27,7 +28,7 @@ mod checks;
 pub(crate) enum Command {
     Create {
         id: TaskId,
-        role: String,
+        role: RoleId,
         details: TaskDetails,
     },
     List {},
@@ -45,31 +46,50 @@ pub(crate) enum Command {
     },
 }
 
-pub(crate) struct BindingFactory {
-    pub(crate) scope: Scope,
-    pub(crate) role: Role,
-}
+/// Binds child tasks to a copy of one context: the parent's exact role
+/// revision, preferences and reviewed catalog.
+pub(crate) struct BindingFactory(pub(crate) ContextSnapshot);
 impl TaskBindingFactory for BindingFactory {
-    fn bind(&self, task: TaskId, session: SessionId) -> std::result::Result<SessionBinding, Error> {
-        Ok(SessionBinding::new(
-            session,
-            ContextSnapshot::new(
-                self.scope.clone(),
-                task,
-                AccountId::new("local-imports")?,
-                Revision::new("task-v1")?,
-                vec![],
-                self.role.policy(PromptVersion::V2),
-            )?,
-        ))
-    }
-}
-
-pub(crate) struct PinnedBindingFactory(pub(crate) ContextSnapshot);
-impl TaskBindingFactory for PinnedBindingFactory {
     fn bind(&self, task: TaskId, session: SessionId) -> std::result::Result<SessionBinding, Error> {
         Ok(SessionBinding::new(session, self.0.clone().with_task(task)))
     }
+}
+
+/// A new task context pinned to a role revision. When the member's scope has a
+/// reviewed catalog, the context also pins it with the member's preferences.
+pub(crate) async fn context(
+    sql: Arc<dyn nanocode_durability_core::Sql + Send + Sync>,
+    policy: &Policy,
+    access: &memory::MemoryAccess,
+    role: BoundRole,
+    task: TaskId,
+) -> Result<ContextSnapshot> {
+    let scope = access.scope().clone();
+    let context = ContextSnapshot::new(
+        scope.clone(),
+        task,
+        AccountId::new("local-imports")?,
+        role.revision,
+        vec![],
+        role.policy,
+    )?;
+    let catalog = catalog::CatalogStore::open(
+        sql.clone(),
+        scope,
+        AccountId::new("local-imports")?,
+        policy.workspace_bytes,
+    )
+    .await?;
+    let Some(record) = catalog.read().await? else {
+        return Ok(context);
+    };
+    let memory = memory::MemoryStore::open(sql).await?.scoped(access.clone());
+    Ok(context
+        .with_preference_profile(
+            preferences::load(&memory, policy.request_bytes).await?,
+            policy.request_bytes,
+        )?
+        .with_catalog(&record, policy.request_bytes)?)
 }
 
 pub(crate) fn run(root: &Path, member: &str) -> Result<()> {
@@ -136,37 +156,11 @@ pub(crate) async fn apply(
         ScopedTasks::open(sql.clone(), access.scope().clone(), policy.workspace_bytes).await?;
     let value = match command {
         Command::Create { id, role, details } => {
-            let role = Role::parse(&role)?;
-            let scope = access.scope().clone();
-            let catalog = catalog::CatalogStore::open(
-                sql.clone(),
-                scope.clone(),
-                AccountId::new("local-imports")?,
-                policy.workspace_bytes,
-            )
-            .await?;
-            let session = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
-            let binding = if let Some(record) = catalog.read().await? {
-                let memory = memory::MemoryStore::open(sql.clone())
-                    .await?
-                    .scoped(access.clone());
-                let context = ContextSnapshot::new(
-                    scope,
-                    id,
-                    AccountId::new("local-imports")?,
-                    Revision::new("desk-v3")?,
-                    vec![],
-                    role.policy(PromptVersion::V3),
-                )?
-                .with_preference_profile(
-                    preferences::load(&memory, policy.request_bytes).await?,
-                    policy.request_bytes,
-                )?
-                .with_catalog(&record, policy.request_bytes)?;
-                SessionBinding::new(session, context)
-            } else {
-                BindingFactory { scope, role }.bind(id, session)?
-            };
+            let role = roles::latest(&roles::open(sql.clone(), policy).await?, &role).await?;
+            let binding = SessionBinding::new(
+                SessionId::new(nanocode_platform::uuid_v7().to_string())?,
+                context(sql.clone(), policy, &access, role, id).await?,
+            );
             serde_json::to_value(tasks.create(binding, details).await?)?
         }
         Command::List {} => serde_json::to_value(tasks.list().await?)?,

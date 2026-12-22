@@ -98,6 +98,9 @@ try:
     peer, reader, other, writer=invite('peer'), invite('reader'), invite('other'), invite('writer')
     assert as_member(peer,{'op':'snapshot'})['desk']['scope']['principal']=='peer'
     as_member(peer,{'op':'team'},409)
+    assert not as_member(peer,{'op':'roles'})['editable']
+    as_member(peer,{'op':'role_save','role':{'id':'peer-role','expected':None,'name':'Peer','instructions':'Not allowed.'}},409)
+    assert [r['id'] for r in as_member(peer,{'op':'roles'})['roles']]==['business-development','executive']
     artifact_doc={'title':'Private report','summary':'Synthetic fixture','kind':'markdown','body':'Owner-only result','evidence':'Synthetic note','uncertainty':'Not verified'}
     artifact_write={'op':'artifact_write','write':{'id':'private-report','expected':None,'document':artifact_doc}}
     artifact_read={'op':'artifact_read','id':'private-report','revision':1}

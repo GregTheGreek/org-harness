@@ -106,7 +106,7 @@ async fn run_turn(
         policy.clone(),
         member,
         None,
-        Role::Executive,
+        org_harness::RoleId::new("executive")?,
         prompt.into(),
         client,
         ClaudeModel::Haiku55,
