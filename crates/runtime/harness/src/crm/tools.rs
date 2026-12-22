@@ -8,16 +8,21 @@ struct Tools {
 impl Service {
     pub fn tools(self, binding: SessionBinding) -> Result<Vec<FunctionTool>, Error> {
         binding.authorize(&self.scope)?;
+        let live = self.sources.is_some();
         let handler = Arc::new(Tools {
             service: self,
             binding,
         });
         Ok([
+            ("crm_source_list", "List private collected source receipt metadata. Follow next with after. Listing is not freshness or coverage verification; crm_source checks current attachment, folder, memory and expiry before use.", json!({"type":"object","properties":{"after":{"type":"string"}},"additionalProperties":false})),
+            ("crm_source_targets", "Inspect host-reviewed live source targets and coverage limitations. Never guess company/peer identity or widen scope from historical memory. Collection uses an already authorized reader, never starts a new client or writes to the source.", json!({"type":"object","properties":{},"additionalProperties":false})),
+            ("crm_collect", "Collect visible message metadata for completed UTC days from one host-selected peer. First read crm_context and crm_source_targets. Returns a private immutable live: evidence receipt with exact scope, window and coverage limits; no message text is returned or saved. Filtering prevents claims of complete day/account coverage. Do not infer semantic summaries, replies owed, silence or stage from metadata. Missing/capped/repeated pages fail rather than save partial evidence. Same ID retrieves the original receipt, never refreshes its age. This is a read, not CRM write permission.", json!({"type":"object","properties":{"id":{"type":"string"},"target":{"type":"string"},"since":{"type":"integer"},"until":{"type":"integer"},"context_digest":{"type":"string"}},"required":["id","target","since","until","context_digest"],"additionalProperties":false})),
+            ("crm_source", "Read one private live source receipt by collection request ID; stale, changed-context or revoked receipts fail. Use its live: id, revision and exact metadata excerpt in crm_prepare. Metadata does not support a semantic conversation summary.", json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false})),
             ("crm_context", "Read the host-selected CRM procedure and canonical memories before preparing an update. Historical notes are not current authority. Returns the exact context digest required by crm_prepare. The workflow only appends reviewed relationship notes to one existing company list entry; never stages, tasks, new records or communication.", json!({"type":"object","properties":{},"additionalProperties":false})),
-            ("crm_prepare", "Prepare a private source-to-CRM notes addition for human review. Use org_sources_search/read to inspect imported evidence, cite exact revisions and excerpts, and crm_context for the selected procedure and memory. Specify the known canonical company ID; never guess identity. The adapter verifies the live company, field schema and complete list membership before preserving existing notes and proposing an addition. Imported snapshots do not prove current conversation, silence or live source coverage. This tool cannot approve or dispatch. A saved proposal is not a CRM update. Reuse the request ID after an uncertain reply.", json!({"type":"object","properties":{"id":{"type":"string"},"company":{"type":"string"},"context_digest":{"type":"string"},"addition":{"type":"string"},"uncertainty":{"type":"string"},"evidence":{"type":"array","minItems":1,"items":{"type":"object","properties":{"source":{"type":"string"},"revision":{"type":"integer","minimum":1},"excerpt":{"type":"string"}},"required":["source","revision","excerpt"],"additionalProperties":false}}},"required":["id","company","context_digest","addition","uncertainty","evidence"],"additionalProperties":false})),
+            ("crm_prepare", "Prepare a private source-to-CRM notes addition for human review. Use org_sources_search/read for imports or crm_collect/crm_source for host-selected live metadata; cite exact revisions and excerpts, and crm_context for the selected procedure and memory. Specify the known canonical company ID; never guess identity. The adapter verifies the live company, field schema and complete list membership before preserving existing notes and proposing an addition. Imported snapshots do not prove current conversation, silence or live source coverage. This tool cannot approve or dispatch. A saved proposal is not a CRM update. Reuse the request ID after an uncertain reply.", json!({"type":"object","properties":{"id":{"type":"string"},"company":{"type":"string"},"context_digest":{"type":"string"},"addition":{"type":"string"},"uncertainty":{"type":"string"},"evidence":{"type":"array","minItems":1,"items":{"type":"object","properties":{"source":{"type":"string"},"revision":{"type":"integer","minimum":1},"excerpt":{"type":"string"}},"required":["source","revision","excerpt"],"additionalProperties":false}}},"required":["id","company","context_digest","addition","uncertainty","evidence"],"additionalProperties":false})),
             ("crm_read", "Read the exact private CRM proposal, original notes, addition, source evidence, review digest and durable outcome. Pending is not applied. Uncertain outcomes require human readback reconciliation, never another write. Verified means intended notes matched, not business success or memory publication.", json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false})),
             ("crm_list", "Discover this member's canonical CRM proposals before preparing another. Follow next using after; do not duplicate uncertain or pending work.", json!({"type":"object","properties":{"after":{"type":"string"}},"additionalProperties":false})),
-        ].into_iter().map(|(name,description,schema)|FunctionTool::new(name,description,schema,handler.clone())).collect())
+        ].into_iter().filter(|(name,_,_)|live || !matches!(*name,"crm_collect"|"crm_source"|"crm_source_targets"|"crm_source_list")).map(|(name,description,schema)|FunctionTool::new(name,description,schema,handler.clone())).collect())
     }
 }
 impl FunctionHandler for Tools {
@@ -43,6 +48,21 @@ impl Tools {
     ) -> Result<Value, Error> {
         self.binding.check_call(context.session_id())?;
         let result = match name {
+            "crm_source_list" => {
+                let args: List = serde_json::from_value(input)?;
+                self.service
+                    .source_list(args.after.as_deref().unwrap_or(""))
+                    .await?
+            }
+            "crm_source_targets" => {
+                let _: Empty = serde_json::from_value(input)?;
+                self.service.source_targets().await?
+            }
+            "crm_collect" => self.service.collect(serde_json::from_value(input)?).await?,
+            "crm_source" => {
+                let args: Read = serde_json::from_value(input)?;
+                self.service.source_read(&args.id).await?
+            }
             "crm_context" => {
                 let _: Empty = serde_json::from_value(input)?;
                 self.service.context().await?

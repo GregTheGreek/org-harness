@@ -84,7 +84,10 @@ memory, checks the provider schema and complete list membership, preserves exist
 notes, and requires exact human approval through the designated writer.
 Readback verifies the intended field; uncertain writes never replay.
 
-This bounded workflow uses imported source snapshots, not live account ingestion.
+This bounded workflow accepts imported snapshots and optional live visible-message
+metadata from an existing authenticated Tellatio reader. The desk can collect and
+inspect private receipts; no message bodies reach storage, model history or shared
+memory. Semantic conversation summaries and complete account coverage remain open.
 It is disabled until a host explicitly configures a reviewed connector route.
 See [CRM setup, private context import and recovery](docs/CRM.md).
 

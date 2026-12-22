@@ -116,7 +116,7 @@ No approval or execution tool is exposed to the model.
 Existing memory tools can propose a subsequent learning correction through their separate review boundary.
 CRM completion never publishes memory automatically.
 
-Imported exports are snapshots, not a live Telegram connector or proof of complete account coverage.
+Imported exports are snapshots, not live source coverage. The optional reader attachment below collects a separate metadata-only receipt. Neither establishes complete account coverage.
 They cannot establish current silence, replies owed or delivery.
 Evidence matching checks exact excerpts and revisions, not whether the proposed interpretation is correct.
 Human review remains responsible for semantic fit and confidential content.
@@ -140,10 +140,108 @@ Do not claim conflict-free updates against independent writers.
 `scripts/check` includes credential-free Rust checks and the real local desk's existing checks.
 `scripts/check-crm-parity` compares identical Rust preparation, review, request shaping and readback commands natively and in WASM.
 The CRM checks cover real loopback HTTP and a scripted provider inside nanocode's native Rust inference loop.
-They include incomplete pagination, duplicate membership, stale evidence, changed memory, lost acknowledgment and blocked replay.
+They include incomplete pagination, duplicate membership, stale evidence, changed memory, lost acknowledgment and blocked replay. Source checks additionally exercise the real Unix socket protocol, session-generation changes, admission denial, discarded message bodies, metadata-to-reviewed-write flow, page limits and native/WASM collection parity.
 
 No live CRM account, source account or model credentials are needed by these checks.
 Scripted results do not establish model effectiveness, live provider acceptance or cloud deployment.
 
-Live source collection, account onboarding, hosted CRM controls and broader CRM mutations remain separate work.
+Metadata-only live source collection is described below. Semantic source collection, account onboarding, hosted CRM controls and broader CRM mutations remain separate work.
 The portable Rust service accepts a host transport; the Cloudflare desk does not install that transport yet.
+
+## Live source attachment
+
+The local host can attach an **already-running authenticated Tellatio front socket**.
+It never opens another Telegram client, unlocks credentials, changes the launcher's integrity baseline,
+starts/restarts the daemon, bypasses its application-owner admission check, or falls back to another reader.
+The existing daemon owns session serialization and the shared lock. A denied or changed session stops collection.
+Use the desk from the same approved application run as that reader.
+
+The first collection mode deliberately retains **message metadata only**: message ID, UTC timestamp and inbound/outbound direction.
+Message text, sender names, phones and other response fields are discarded before tools return or any receipt is stored.
+Receipts are member/project-private SQL records, not imported learning sources or shared memory.
+This is not an implementation of conversation summarization or the existing routine's full write plan.
+Do not replace that routine or its designated writer with this adapter without a separate route review.
+
+Add an optional `sources` object to the private CRM host configuration:
+
+```json
+{
+  "policy": {
+    "account": "reviewed-message-account",
+    "connection_revision": "reviewed-reader-1",
+    "targets": [
+      {"id":"selected-room","peer":"supergroup","entity_id":"123456","company":"EXISTING_COMPANY_UUID","folder":"Approved sales folder"}
+    ],
+    "page_items": 100,
+    "max_pages": 20,
+    "max_age_ms": 300000
+  },
+  "socket": "/absolute/private/reader/daemon.sock",
+  "daemon_pid": 0,
+  "child_pid": 0,
+  "since": "EXACT_STATUS_GENERATION",
+  "owner": "EXACT_STATUS_OWNER",
+  "expires_at_ms": 0,
+  "timeout_ms": 60000,
+  "response_bytes": 2097152
+}
+```
+
+This is the value of `sources`, not a standalone replacement CRM configuration.
+Use the existing reviewed reader's status for `pid` → `daemon_pid`, `childPid` → `child_pid`, `since` and `owner`.
+Replace the zero placeholders and expiry before starting the desk. Review the reader's account independently:
+the socket protocol identifies its owning application/session generation, not the Telegram account itself.
+The account label and connection revision record the host's reviewed binding, not independently discovered identity.
+The socket and immediate parent must be owner-only and not symlinks.
+The host checks the exact generation and current admission before and after every read.
+An unsupported host, changed session, expired attachment or read failure must be resolved explicitly; no automatic rebind occurs.
+
+Targets are an explicit allowlist of reviewed peer-to-company mappings, not an identity-discovery engine.
+`entity_id` is the positive raw peer ID returned by the reader; `peer` is `user`, `chat`, `supergroup` or `channel`.
+Rust builds the appropriate marked Telegram ID and verifies exact ID/type membership in the selected folder before and after collection.
+A title match, historical association or another folder does not authorize access.
+Exclude protected/private conversations when selecting targets; never infer inclusion from old memory.
+No folder names, account details or customer mappings are baked into the code.
+
+Explicitly opt in on the host:
+
+```sh
+export CRM_SOURCE_AUTHORIZE=existing-session-selected-peer-metadata-only
+```
+
+All limits above are examples of host policy. The reader protocol accepts timeouts from 1000 through 600000 milliseconds.
+The same total deadline covers status, read and status verification. Response and aggregate receipt budgets fail explicitly.
+Connection settings stay pinned for the running host; restart with a reviewed configuration to change or revoke them.
+Reader-side admission revocation is checked on each request. There is no new per-tool RBAC engine.
+
+### Collect, inspect, prepare
+
+1. Open **CRM → Collect live metadata**. Read the actual selected procedure and canonical memory.
+2. Choose an approved target and completed UTC day interval (first day inclusive, end day exclusive).
+3. Inspect the saved private receipt. The receipt list survives restart and supports pagination.
+4. Choose **Prepare notes from this receipt**. The company mapping is fixed; cite exact observed metadata and retain its uncertainty.
+5. Use the existing exact human review, designated-writer dispatch and readback workflow. Collection grants no write authority.
+
+The model gets `crm_source_targets`, `crm_collect`, `crm_source_list` and `crm_source` only when this attachment is configured.
+These run through the existing nanocode Rust function-tool API. No TypeScript loop or SDK fork extension is needed.
+The collection request carries the current `crm_context` digest. Changed procedures, canonical memories, mapping or attachment invalidate evidence.
+Receipts expire under `max_age_ms`; reusing an ID retrieves the original receipt and never refreshes its collection time.
+After a lost response, inspect the receipt list or reuse the same ID. A failed/incomplete scan saves no receipt and advances no cursor.
+Concurrent requests using one ID cannot overwrite the first saved receipt; inspect it on conflict.
+
+### Coverage limitations
+
+The current reader filters banned messages and does not expose unfiltered page counts or a reliable exhausted marker.
+The collector therefore does **not** treat a short page as exhaustion. It follows strictly descending message IDs until it observes a message older than the requested start.
+Repeated IDs, reversed ordering, malformed/empty pages or a page budget reached before that boundary fail without publishing partial evidence.
+Time filtering happens in Rust; the reader's date flags can filter a page before reporting its size and are not used.
+
+Even reaching the boundary establishes only the returned **visible metadata**, not complete unfiltered day or account coverage.
+Receipt text and prompts preserve that limitation. An empty selected interval cannot prove silence.
+No Calendar, member-DM expansion, semantic summary, delivery status or replies-owed inference is implemented here.
+Changed/deleted source messages are not continuously watched; the receipt is an observation at its stated time, not a perpetual live view.
+Do not use it to supply a routine that requires complete chat-day semantic evidence.
+A future semantic collector must process bodies ephemerally without persisting them in model transcripts, tool outputs, logs or shared memory.
+
+The local Unix adapter is host-specific; its policy, pagination, receipts and CRM evidence checks are portable Rust.
+Cloudflare source transport and UI attachment are not installed. The existing hand architecture remains the place for a future remote host transport.

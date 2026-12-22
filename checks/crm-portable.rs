@@ -5,6 +5,40 @@ use org_harness_runtime::{
 use serde_json::{Value, json};
 fn evaluate(input: Value) -> Result<Value, Error> {
     match input["op"].as_str() {
+        Some("source_policy") => {
+            let policy: crm::collection::Policy = serde_json::from_value(input["policy"].clone())?;
+            policy.validate()?;
+            Ok(json!(true))
+        }
+        Some("source_scan") => {
+            let policy: crm::collection::Policy = serde_json::from_value(input["policy"].clone())?;
+            let mut scan = crm::collection::Scan::new(
+                serde_json::from_value(input["request"].clone())?,
+                input["now"].as_i64().ok_or(Error::InvalidRecord)?,
+            )?;
+            let mut args = Vec::new();
+            for page in input["pages"].as_array().ok_or(Error::InvalidRecord)? {
+                args.push(scan.args(&policy)?);
+                scan.page(&policy, page.clone())?;
+            }
+            Ok(json!({"scan":scan,"args":args}))
+        }
+        Some("source_folder") => {
+            let target: crm::collection::Target = serde_json::from_value(input["target"].clone())?;
+            target.in_folder(&input["response"])?;
+            Ok(json!(true))
+        }
+        Some("source_receipt") => {
+            let receipt: crm::collection::Receipt =
+                serde_json::from_value(input["receipt"].clone())?;
+            receipt.validate(
+                &serde_json::from_value(input["scope"].clone())?,
+                &serde_json::from_value(input["policy"].clone())?,
+                input["digest"].as_str().ok_or(Error::InvalidRecord)?,
+                input["now"].as_i64().ok_or(Error::InvalidRecord)?,
+            )?;
+            receipt.source()
+        }
         Some("digest") => Ok(json!(crm::digest(&input["value"])?)),
         Some("review") => Ok(json!(
             serde_json::from_value::<crm::Run>(input["run"].clone())?.review_digest()?

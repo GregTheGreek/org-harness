@@ -1,3 +1,4 @@
+pub mod collection;
 mod store;
 pub use store::Store;
 

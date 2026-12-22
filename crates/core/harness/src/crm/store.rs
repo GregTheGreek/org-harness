@@ -16,9 +16,83 @@ impl Store {
     ) -> Result<Self, Error> {
         sql.run(SqlAccess::Schema, "crm.schema", &[
             SqlStatement { sql: "CREATE TABLE IF NOT EXISTS org_crm_runs (scope TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope,id))", params: vec![] },
+            SqlStatement { sql: "CREATE TABLE IF NOT EXISTS org_crm_sources (scope TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope,id))", params: vec![] },
             SqlStatement { sql: "CREATE TABLE IF NOT EXISTS org_crm_claims (target TEXT PRIMARY KEY,owner TEXT NOT NULL)", params: vec![] },
         ]).await?;
         Ok(Self { sql, scope, bytes })
+    }
+    pub async fn source(&self, id: &RequestId) -> Result<collection::Receipt, Error> {
+        let scope = serde_json::to_string(&self.scope)?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "crm.source",
+                &[SqlStatement {
+                    sql: "SELECT record FROM org_crm_sources WHERE scope=$1 AND id=$2",
+                    params: vec![&scope, id.as_str()],
+                }],
+            )
+            .await?;
+        let body = rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|r| r.first())
+            .and_then(Option::as_deref)
+            .ok_or(Error::NotFound)?;
+        let receipt: collection::Receipt = serde_json::from_str(body)?;
+        if receipt.format != 1 || receipt.scope != self.scope || &receipt.scan.request.id != id {
+            return Err(Error::InvalidRecord);
+        }
+        self.budget(&receipt)?;
+        Ok(receipt)
+    }
+    pub async fn save_source(
+        &self,
+        receipt: collection::Receipt,
+    ) -> Result<collection::Receipt, Error> {
+        if receipt.scope != self.scope {
+            return Err(Error::AccessDenied);
+        }
+        self.budget(&receipt)?;
+        let scope = serde_json::to_string(&self.scope)?;
+        let body = serde_json::to_string(&receipt)?;
+        self.sql.run(SqlAccess::Write,"crm.source.save",&[SqlStatement {sql:"INSERT INTO org_crm_sources (scope,id,record) VALUES ($1,$2,$3) ON CONFLICT(scope,id) DO NOTHING",params:vec![&scope,receipt.scan.request.id.as_str(),&body]}]).await?;
+        let saved = self.source(&receipt.scan.request.id).await?;
+        if saved != receipt {
+            return Err(Error::RequestConflict);
+        }
+        Ok(saved)
+    }
+    pub async fn sources(
+        &self,
+        after: &str,
+        limit: NonZeroU32,
+    ) -> Result<serde_json::Value, Error> {
+        let scope = serde_json::to_string(&self.scope)?;
+        let count = (u64::from(limit.get()) + 1).to_string();
+        let rows=self.sql.run(SqlAccess::Read,"crm.sources",&[SqlStatement {sql:"SELECT record FROM org_crm_sources WHERE scope=$1 AND id>$2 ORDER BY id LIMIT CAST($3 AS INTEGER)",params:vec![&scope,after,&count]}]).await?;
+        let mut entries = Vec::new();
+        for row in rows.first().ok_or(Error::InvalidRecord)? {
+            let receipt: collection::Receipt = serde_json::from_str(
+                row.first()
+                    .and_then(Option::as_deref)
+                    .ok_or(Error::InvalidRecord)?,
+            )?;
+            if receipt.scope != self.scope || receipt.format != 1 {
+                return Err(Error::InvalidRecord);
+            }
+            entries.push(serde_json::json!({"id":receipt.scan.request.id,"target":receipt.scan.request.target,"since":receipt.scan.request.since,"until":receipt.scan.request.until,"collected_at_ms":receipt.collected_at_ms}));
+        }
+        let next = if entries.len() > limit.get() as usize {
+            entries.pop();
+            entries.last().map(|r| r["id"].clone())
+        } else {
+            None
+        };
+        let value = serde_json::json!({"entries":entries,"next":next});
+        self.budget(&value)?;
+        Ok(value)
     }
     pub async fn read(&self, id: &RequestId) -> Result<Run, Error> {
         let scope = serde_json::to_string(&self.scope)?;

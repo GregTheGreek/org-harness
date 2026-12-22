@@ -172,7 +172,7 @@ Shared organizational policy must not silently disappear when the backend change
 | B04 | Useful compact results retain IDs/provenance and a detail path. | Scoped bounded local results | Partial | Real provider shaping, full-result artifacts and loss reporting |
 | B05 | Tool result advice can guide repair but cannot grant authority. | Source/history trust instructions and scoped tools | Partial | Adversarial connector-result checks; never promote advice into policy |
 | B06 | Person, candidate contact, deliverability and ownership are different. | No enrichment provider | Open | Grounded identity/ambiguity and unknown/error/negative distinctions |
-| B07 | Pagination must retain coverage and stable source identities. | `SourceReader` coverage contracts | Partial | Attio list offset paging now rejects incomplete budgets, duplicate pages and ambiguous company membership; live-source cursors and reconciliation remain open |
+| B07 | Pagination must retain coverage and stable source identities. | `SourceReader` coverage contracts | Partial | Attio list offset paging and visible-source descending message-ID scans reject incomplete budgets, repeated pages and ambiguous identity; source filtering prevents unfiltered completeness claims. Incremental cross-run cursors and reconciliation remain open |
 | B08 | Artifact staging/download/office transforms require actual host capability. | Draft text export, SDK file primitives | Partial | Authorized upload/download, transformations and artifact inspection |
 | B09 | Local research CSV is not a CRM synchronization or identity graph. | No research CSV adapter | Intentional | Add only if needed; require explicit semantics and write receipts |
 | B10 | Browser pages belong to sessions; stale handles fail. | Nanocode browser/computer primitives | SDK | Install authorized browser hand, page ownership and takeover integration |
@@ -191,12 +191,14 @@ Shared organizational policy must not silently disappear when the backend change
 | ID | Capability | Implementation / status | Remaining gate |
 | --- | --- | --- | --- |
 | W01 | Read the actual procedure and memory before preparing work | Checked: private file import, host-selected procedure, canonical memory revisions and context digest | General runbook discovery and real-model compliance |
-| W02 | Ground a change in actual source evidence | Checked: exact imported source revision and excerpt; stale evidence blocks dispatch | Live source connector, full account coverage and semantic correctness |
+| W02 | Ground a change in actual source evidence | Partial: imported revisions/excerpts and live metadata-only private receipts, exact peer/company mapping, UTC boundary scan and context/age checks | Ephemeral semantic collection, unfiltered day/account coverage, Calendar/member-DM coverage and real acceptance |
 | W03 | Resolve one existing company/list entry without guessed creation | Checked: Rust Attio company/schema parser, bounded full list paging, duplicate and incomplete-read rejection | Live route/permissions and concurrent pagination acceptance |
 | W04 | Prepare an inspectable result, not a prose promise | Checked: private durable before/after proposal and CRM desk review | Broader fields and binary deliverables |
 | W05 | Exact human approval through the designated writer | Checked: authenticated host command, pinned scope/connection, current context checks; no model execution tool | Deploy only through an explicitly approved writer route; no new writer activated |
 | W06 | Read back the intended field and never replay uncertainty | Checked: persisted per-target claim before dispatch, readback-only recovery, restart and new-ID replay rejection | Real provider faults; remote UI edits are not atomic with this adapter |
 | W07 | Reuse one Rust behavior natively and in WASM | Checked: portable state/request parity, native loopback HTTP and guarded scripted inference | Hosted CRM transport/UI and all-provider live acceptance |
+| W08 | Reuse the existing authorized source reader without widening authority | Checked: Rust host attachment, exact daemon generation, read-only command allowlist, expiry and admission rechecks; no autostart/fallback | Live reader acceptance and remote hand transport |
+| W09 | Preserve source privacy and honest coverage | Partial: no message bodies in receipts/tools/memory, bounded visible metadata only, no short-page exhaustion assumption; desk collection and receipt recovery | Ephemeral semantic inference, complete day coverage and measured source-to-CRM usefulness |
 
 The bounded workflow appends relationship notes only. It cannot change stages,
 priorities, tasks, people or membership, create records, merge, delete or send.
@@ -278,7 +280,7 @@ private services. Coverage of that bundle does not establish implementation here
 | E11 recurring attention | C06–C12: local reminders, suppression, pauses and due task continuation | Model-backed live-source heartbeat, stable coverage checkpoints and recurring host admission |
 | E12 effective restored context | P11/P12/H06–H08: native compaction/recall fixtures | Long hosted compaction, selected attachments and complete-role conversation export |
 | E13 enrichment to a draft | F01/A09/B06 | No complete provider-backed workflow; prepared draft is not sent mail |
-| E14 source-to-CRM correction loop | F01/F02/F04/F08/M05/M07 and W01–W07 | Bounded imported-source to existing relationship notes now works through exact review and intended-field readback against fixtures. Live source collection, full reconciliation and measured usefulness remain open |
+| E14 source-to-CRM correction loop | F01/F02/F04/F08/M05/M07 and W01–W09 | Imported sources and bounded live visible-message metadata feed reviewed relationship notes and intended-field readback against fixtures. The authenticated existing-session reader never starts another client or retains bodies. Ephemeral semantic collection, full reconciliation and measured usefulness remain open |
 | E15 negative cases/dormant helpers | N01/N02/N05/P13/B18 | Explicit helper interface is absent; no invented universal critic or automatic large-output summarizer |
 | E16 existing user procedure | F02/B17 | Import/discovery with provenance; do not replace the user's runbooks with another generic prompt |
 | E17 conditional modes/private services | T01–T11/B16 | Conditional task mechanics exist; opaque service behavior and ambient capture are not ported |

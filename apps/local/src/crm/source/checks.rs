@@ -1,0 +1,180 @@
+#![cfg(unix)]
+use super::*;
+use org_harness::crm::source::Transport;
+use std::{
+    os::unix::{
+        fs::PermissionsExt,
+        net::{UnixListener, UnixStream},
+    },
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+};
+
+struct Fixture {
+    root: PathBuf,
+    reader: Reader,
+    calls: Arc<AtomicU64>,
+    stop: Arc<AtomicBool>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+impl Fixture {
+    fn start(mode: &'static str) -> Result<Self> {
+        let root = PathBuf::from("/tmp").join(format!(
+            "org-source-{}",
+            nanocode_platform::uuid_v4().simple()
+        ));
+        std::fs::create_dir(&root)?;
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+        let socket = root.join("reader.sock");
+        let listener = UnixListener::bind(&socket)?;
+        std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600))?;
+        let settings: Settings = serde_json::from_value(
+            json!({"policy":{"account":"messages","connection_revision":"reader-1","targets":[{"id":"peer","peer":"supergroup","entity_id":"42","company":"company","folder":"Approved"}],"page_items":2,"max_pages":4,"max_age_ms":60000},"socket":socket,"daemon_pid":41,"child_pid":42,"since":"generation-1","owner":"Fixture","expires_at_ms":i64::try_from(nanocode_platform::unix_millis())?+60000,"timeout_ms":2000,"response_bytes":2048}),
+        )?;
+        let reader = Reader::new(settings)?;
+        let calls = Arc::new(AtomicU64::new(0));
+        let count = calls.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let done = stop.clone();
+        let worker = std::thread::spawn(move || {
+            let mut statuses = 0;
+            while !done.load(Ordering::SeqCst) {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                if done.load(Ordering::SeqCst) {
+                    break;
+                }
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let mut bytes = Vec::new();
+                let mut byte = [0_u8; 1];
+                while matches!(stream.read(&mut byte), Ok(1)) {
+                    if byte[0] == b'\n' {
+                        break;
+                    }
+                    bytes.push(byte[0]);
+                }
+                let Ok(request) = serde_json::from_slice::<Value>(&bytes) else {
+                    continue;
+                };
+                let reply = match request["op"].as_str() {
+                    Some("status") => {
+                        statuses += 1;
+                        json!({"ok":true,"up":true,"allowed":mode!="denied","owner":"Fixture","pid":41,"childPid":if mode=="rebind" && statuses>1 {43} else {42},"since":"generation-1"})
+                    }
+                    Some("call") => {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        assert_eq!(request["write"], false);
+                        assert_eq!(
+                            request["args"],
+                            json!(["msg", "read", "-10042", "--limit", "2", "--offset-id", "0"])
+                        );
+                        if mode == "failure" {
+                            json!({"ok":false,"error":"PRIVATE_REMOTE_ERROR"})
+                        } else {
+                            json!({"ok":true,"json":{"messages":[{"id":9,"date":172810,"out":false,"text":"PRIVATE_BODY"}]}})
+                        }
+                    }
+                    _ => panic!("reader attempted a non-read operation"),
+                };
+                let body = if mode == "oversized" {
+                    "x".repeat(2049)
+                } else if mode == "malformed" {
+                    "not-json".into()
+                } else {
+                    reply.to_string()
+                };
+                let _ = writeln!(stream, "{body}");
+            }
+        });
+        Ok(Self {
+            root,
+            reader,
+            calls,
+            stop,
+            worker: Some(worker),
+        })
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = UnixStream::connect(self.root.join("reader.sock"));
+        if let Some(worker) = self.worker.take() {
+            worker.join().unwrap();
+        }
+        std::fs::remove_dir_all(&self.root).unwrap();
+    }
+}
+fn args() -> Vec<String> {
+    ["msg", "read", "-10042", "--limit", "2", "--offset-id", "0"]
+        .map(str::to_owned)
+        .to_vec()
+}
+fn runtime() -> Result<nanocode_executor::Runtime> {
+    Ok(nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()?)
+}
+#[test]
+fn attached_reader_uses_authenticated_front_and_only_fixed_read_commands() -> Result<()> {
+    let fixture = Fixture::start("ok")?;
+    runtime()?.block_on(async {
+        let result = fixture.reader.request(args()).await?;
+        assert_eq!(result["messages"][0]["id"], 9);
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+        for bad in [
+            vec!["msg", "send", "-10042", "hello"],
+            vec!["restart"],
+            vec!["msg", "read", "@guessed"],
+            vec!["chats", "folder", "Private"],
+        ] {
+            assert!(
+                fixture
+                    .reader
+                    .request(bad.into_iter().map(str::to_owned).collect())
+                    .await
+                    .is_err()
+            );
+        }
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+        let mut expired = fixture.reader.clone();
+        expired.settings.expires_at_ms = 0;
+        assert!(expired.request(args()).await.is_err());
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+        Ok(())
+    })
+}
+#[test]
+fn reader_denial_rebinding_malformed_failure_and_byte_budget_release_no_data() -> Result<()> {
+    for mode in ["denied", "rebind", "failure", "malformed", "oversized"] {
+        let fixture = Fixture::start(mode)?;
+        runtime()?.block_on(async {
+            let error = fixture.reader.request(args()).await.unwrap_err();
+            assert!(!error.to_string().contains("PRIVATE"));
+            assert_eq!(
+                fixture.calls.load(Ordering::SeqCst),
+                u64::from(matches!(mode, "rebind" | "failure")),
+                "{mode}"
+            );
+        });
+    }
+    Ok(())
+}
+#[test]
+fn reader_refuses_non_private_socket_and_changed_binding_before_call() -> Result<()> {
+    let fixture = Fixture::start("ok")?;
+    std::fs::set_permissions(
+        &fixture.reader.settings.socket,
+        std::fs::Permissions::from_mode(0o666),
+    )?;
+    runtime()?.block_on(async {
+        assert!(fixture.reader.request(args()).await.is_err());
+        let mut policy = fixture.reader.settings.policy.clone();
+        policy.connection_revision = org_harness::Revision::new("changed").unwrap();
+        assert!(fixture.reader.authorize(&policy).await.is_err());
+    });
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+    Ok(())
+}

@@ -1,4 +1,5 @@
 pub mod import;
+mod source;
 use crate::Result;
 use nanocode_durability_core::Sql;
 use nanocode_tool_host::embedded::HostFuture;
@@ -27,6 +28,8 @@ struct Settings {
     timeout_ms: NonZeroU64,
     response_bytes: NonZeroUsize,
     route: Route,
+    #[serde(default)]
+    sources: Option<source::Settings>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -38,6 +41,7 @@ enum Route {
 pub struct Config {
     settings: Settings,
     transport: Arc<Http>,
+    sources: Option<Arc<source::Reader>>,
 }
 struct Http {
     settings: Settings,
@@ -67,6 +71,12 @@ impl Config {
             return Err("set CRM_AUTHORIZE=selected-workspace-data-to-reviewed-crm-adapter only after reviewing the exact account, procedure and writer route".into());
         }
         let settings: Settings = serde_json::from_slice(&std::fs::read(path)?)?;
+        if settings.sources.is_some()
+            && std::env::var("CRM_SOURCE_AUTHORIZE").as_deref()
+                != Ok("existing-session-selected-peer-metadata-only")
+        {
+            return Err("set CRM_SOURCE_AUTHORIZE=existing-session-selected-peer-metadata-only only after reviewing the existing reader attachment and peer/company mappings".into());
+        }
         let write=match std::env::var("CRM_WRITE_AUTHORIZE") {
             Err(std::env::VarError::NotPresent)=>false,
             Ok(value) if value=="designated-writer-exact-reviewed-notes"=>true,
@@ -103,9 +113,16 @@ impl Config {
             write,
             client,
         });
+        let sources = settings
+            .sources
+            .clone()
+            .map(source::Reader::new)
+            .transpose()?
+            .map(Arc::new);
         Ok(Self {
             settings,
             transport,
+            sources,
         })
     }
     pub async fn service(
@@ -118,17 +135,19 @@ impl Config {
         if scope != self.settings.scope {
             return Ok(None);
         }
-        Ok(Some(
-            crm::Service::open(
-                sql,
-                owner,
-                scope,
-                self.settings.policy.clone(),
-                self.transport.clone(),
-                bytes,
-            )
-            .await?,
-        ))
+        let mut service = crm::Service::open(
+            sql,
+            owner,
+            scope,
+            self.settings.policy.clone(),
+            self.transport.clone(),
+            bytes,
+        )
+        .await?;
+        if let (Some(settings), Some(reader)) = (&self.settings.sources, &self.sources) {
+            service = service.with_sources(settings.policy.clone(), reader.clone())?;
+        }
+        Ok(Some(service))
     }
 }
 impl Transport for Http {
@@ -188,6 +207,16 @@ impl Transport for Http {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    SourceTargets,
+    Sources {
+        after: Option<String>,
+    },
+    Collect {
+        request: crm::collection::Request,
+    },
+    Source {
+        id: org_harness::RequestId,
+    },
     Context,
     List {
         after: Option<String>,
@@ -216,6 +245,10 @@ pub async fn command(
     command: Command,
 ) -> Result<Value> {
     Ok(match command {
+        Command::Sources { after } => service.source_list(after.as_deref().unwrap_or("")).await?,
+        Command::SourceTargets => service.source_targets().await?,
+        Command::Collect { request } => service.collect(request).await?,
+        Command::Source { id } => service.source_read(&id).await?,
         Command::Context => service.context().await?,
         Command::List { after } => service.list(after.as_deref().unwrap_or("")).await?,
         Command::Read { id } => service.read(&id).await?,

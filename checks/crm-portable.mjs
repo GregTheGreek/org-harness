@@ -36,4 +36,27 @@ run({op:'entry',policy,company:'company',object:'object',data})
 run({op:'entry',policy,company:'other',object:'object',data},false)
 run({op:'entry',policy,company:'company',object:'object',data:{...data,entry_values:{notes:[...data.entry_values.notes,...data.entry_values.notes]}}},false)
 run({op:'entry',policy,company:'company',object:'object',data:{...data,entry_values:{notes:[{attribute_type:'text',active_until:false,value:'Malformed'}]}}},false)
+const sourcePolicy={account:'messages',connection_revision:'reader-1',targets:[{id:'peer',peer:'supergroup',entity_id:'42',company:'company',folder:'Approved'}],page_items:2,max_pages:3,max_age_ms:1000}
+run({op:'source_policy',policy:sourcePolicy})
+for(const targets of [[],[...sourcePolicy.targets,...sourcePolicy.targets],[{...sourcePolicy.targets[0],entity_id:'@title'}],[{...sourcePolicy.targets[0],entity_id:'042'}]])run({op:'source_policy',policy:{...sourcePolicy,targets}},false)
+const sr={id:'source',target:'peer',since:172800,until:259200,context_digest:'current'}
+const a={id:9,date:172810,out:false,text:'DO_NOT_PERSIST_BODY'},b={id:8,date:172800,out:true},c={id:7,date:172799,out:false}
+const scanInput={op:'source_scan',policy:sourcePolicy,request:sr,now:259200000,pages:[{messages:[a,b]},{messages:[c]}]}
+const scan=run(scanInput)
+Assert.equal(scan.scan.progress.state,'boundary_reached');Assert.equal(scan.scan.pages,2);Assert.equal(scan.scan.messages.length,2)
+Assert.ok(!JSON.stringify(scan).includes('DO_NOT_PERSIST_BODY'))
+Assert.deepEqual(scan.args,[['msg','read','-10042','--limit','2','--offset-id','0'],['msg','read','-10042','--limit','2','--offset-id','8']])
+for(const pages of [[{}],[{messages:[]}],[{messages:[a,b,c]}],[{messages:[a]},{messages:[a]}],[{messages:[{...a,out:'false'}]}],[{messages:[a,{...b,date:a.date+1}]}],[{messages:[{...a,id:0}]}],[{messages:[a,b]},{messages:[c]},{messages:[c]}]])run({...scanInput,pages},false)
+run({...scanInput,policy:{...sourcePolicy,max_pages:1}},false)
+run({...scanInput,pages:[{messages:[a]},{messages:[c]}]})
+for(const request of [{...sr,since:172801},{...sr,until:345600},{...sr,target:'unapproved'},{...sr,since:sr.until},{...sr,context_digest:''}])run({...scanInput,request},false)
+const target=sourcePolicy.targets[0];run({op:'source_folder',target,response:[{id:'42',type:'supergroup'}]})
+for(const response of [[],[{id:'42',type:'user'}],[{id:'43',type:'supergroup'}],[{id:'42',type:'supergroup'},{id:'42',type:'supergroup'}]])run({op:'source_folder',target,response},false)
+const receipt={format:1,scope,policy:sourcePolicy,scan:scan.scan,collected_at_ms:259200000}
+const receiptInput={op:'source_receipt',receipt,scope,policy:sourcePolicy,digest:'current',now:259200001}
+Assert.equal(run(receiptInput).id,'live:source')
+run({...receiptInput,now:259201000},false);run({...receiptInput,now:259199999},false);run({...receiptInput,digest:'changed'},false)
+run({...receiptInput,scope:{...scope,principal:'other'}},false);run({...receiptInput,policy:{...sourcePolicy,connection_revision:'rebound'}},false)
+run({...receiptInput,receipt:{...receipt,scan:{...scan.scan,pages:0}}},false)
+run({...receiptInput,receipt:{...receipt,scan:{...scan.scan,progress:{state:'boundary_reached',id:10,date:172799}}}},false)
 Fs.writeFileSync(log,JSON.stringify(trace,null,2));console.log(`PASS CRM native/WASM parity: ${trace.length} commands, including rejected boundaries`)

@@ -10,7 +10,7 @@ const localTime = value => { const d = new Date(value); return new Date(d.getTim
 let token = new URLSearchParams(location.hash.slice(1)).get('token');
 if (token) { sessionStorage.setItem('desk-token', token); history.replaceState(null, '', '/'); }
 token = token || sessionStorage.getItem('desk-token');
-let crmPage, crmAfter = null;
+let crmPage, crmAfter = null, crmSourcesPage, crmSourcesAfter = null;
 let sessionPage, chatSession, chatPage, chatDraft = '', chatPending = null;
 let memoryAudience = 'organization', teamPage, artifactPage, artifactAfter = null;
 let state, view = 'today', search = '', showArchived = false, memoryQuery = '', memoryAfter = null, memoryPage, polling = false;
@@ -21,9 +21,9 @@ async function api(op) {
   let response;
   try { response = await fetch('/api', {method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(op)}); }
   catch (_) { throw new Error('Desk is unreachable. A submitted write may have committed. Reconnect and reload before retrying.'); }
-  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; artifactPage=null; sessionPage=null; crmPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
+  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; teamPage=null; artifactPage=null; sessionPage=null; crmPage=null; crmSourcesPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
 }
-async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='conversation' && chatSession) { chatPage=await api({op:'conversation',session:chatSession}); if(chatPending && chatPage.conversation.turns.some(t=>t.request===chatPending.request)) { chatPending=null; chatDraft=''; } } if(view==='team') teamPage=await api({op:'team'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); if(view==='crm') { try { crmPage=await api({op:'crm',command:{op:'list',after:crmAfter}}); } catch(error) { crmPage={error:error.message}; } } render(); }
+async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='conversation' && chatSession) { chatPage=await api({op:'conversation',session:chatSession}); if(chatPending && chatPage.conversation.turns.some(t=>t.request===chatPending.request)) { chatPending=null; chatDraft=''; } } if(view==='team') teamPage=await api({op:'team'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); if(view==='crm') { try { crmPage=await api({op:'crm',command:{op:'list',after:crmAfter}}); crmSourcesPage=await api({op:'crm',command:{op:'sources',after:crmSourcesAfter}}); } catch(error) { crmPage={error:error.message}; } } render(); }
 async function change(command, revision = state.desk.revision) { await api({op:'change',revision,command}); }
 async function run(op, success) { await api(op); await refresh(); if (success) notify(success); }
 function nav(name) { view = name; search = ''; showArchived = false; memoryAfter = null; artifactAfter = null; return refresh(); }
@@ -679,30 +679,62 @@ async function crmReview(id) {
     await api({op:'crm',command:r.state.state==='pending_review'?{op:'execute',id,digest:result.digest}:{op:'reconcile',id}});
   }:null,'CRM intended-field readback matched. No message was sent and no memory was published.');
 }
-async function crmPrepare() {
+async function crmCollect() {
+  const context=await api({op:'crm',command:{op:'context'}}), targets=await api({op:'crm',command:{op:'source_targets'}}), id=uid();
+  modal('Collect live source metadata',form=>{
+    form.append(node('p',targets.coverage,'form-note'));
+    const details=node('details');details.open=true;details.append(node('summary','Current procedure and private memory'),node('pre',JSON.stringify(context.context,null,2),'source-text'));form.append(details);
+    const request=field(form,'Collection request ID',id);request.readOnly=true;
+    const target=selectField(form,'Host-reviewed peer → company',targets.policy.targets.map(t=>[t.id,`${t.id} · ${t.folder} → ${t.company}`]),targets.policy.targets[0].id);
+    const since=required(field(form,'First UTC day (inclusive)','','date'));
+    const until=required(field(form,'End UTC day (exclusive)','','date'));
+    until.max=new Date().toISOString().slice(0,10);
+    form.append(node('p','Reads the existing authorized session only. No new client, source writes or CRM writes. Capped/empty reads do not save partial evidence. Message text is discarded, not imported into memory.','form-note'));
+    return {target,since,until};
+  },'Collect read-only',async f=>{
+    await api({op:'crm',command:{op:'collect',request:{id,target:f.target.value,since:Date.parse(`${f.since.value}T00:00:00Z`)/1000,until:Date.parse(`${f.until.value}T00:00:00Z`)/1000,context_digest:context.digest}}});
+    crmSourcesAfter=null;
+  },'Source receipt saved privately. No CRM write or memory publication.');
+}
+async function crmInspectSource(id) {
+  const source=await api({op:'crm',command:{op:'source',id}});
+  modal('Collected source receipt',form=>{
+    form.append(node('p',source.coverage,'form-note'),node('pre',source.content,'source-text'));
+    form.append(button('Prepare notes from this receipt',()=>{dialog.close();return crmPrepare(source);},'primary'));
+  },null,null);
+}
+async function crmPrepare(live) {
   const context=await api({op:'crm',command:{op:'context'}}),id=uid();
   modal('Prepare relationship notes',form=>{
     form.append(node('p','Choose an existing canonical company ID. The Rust adapter reads current schema and every list page, requires unique membership, and preserves existing notes. This prepares a proposal only.','form-note'));
     const details=node('details');details.open=true;details.append(node('summary','Read the selected procedure and memory'),node('pre',JSON.stringify(context.context,null,2),'source-text'));form.append(details);
-    const company=required(field(form,'Canonical company record ID'));
-    const options=Object.values(state.desk.sources).map(source=>[source.id,source.title]);
+    const receipt=live?JSON.parse(live.content).receipt:null;
+    const company=required(field(form,'Canonical company record ID',receipt?receipt.policy.targets.find(t=>t.id===receipt.scan.request.target).company:''));
+    if(live)company.readOnly=true;
+    const catalog=live?{[live.id]:live}:state.desk.sources;
+    const options=Object.values(catalog).map(source=>[source.id,source.title || source.id]);
     if(!options.length)throw new Error('Import source evidence first.');
     const source=selectField(form,'Evidence source',options,options[0][0]);
-    const sourceText=node('pre',state.desk.sources[source.value].content,'source-text');form.append(sourceText);
-    source.addEventListener('change',()=>{sourceText.textContent=state.desk.sources[source.value].content;});
+    const sourceText=node('pre',catalog[source.value].content,'source-text');form.append(sourceText);
+    source.addEventListener('change',()=>{sourceText.textContent=catalog[source.value].content;});
     const excerpt=required(field(form,'Exact supporting excerpt','','textarea'));
     const addition=required(field(form,'Relationship-note addition','','textarea'));
-    const uncertainty=required(field(form,'Uncertainty, age and coverage limits','','textarea'));
-    return {company,source,excerpt,addition,uncertainty};
+    const uncertainty=required(field(form,'Uncertainty, age and coverage limits',live?.coverage || '','textarea'));
+    return {company,source,excerpt,addition,uncertainty,catalog};
   },'Read CRM & prepare',async f=>{
-    const source=state.desk.sources[f.source.value];
+    const source=f.catalog[f.source.value];
     await api({op:'crm',command:{op:'prepare',proposal:{id,company:f.company.value,context_digest:context.digest,addition:f.addition.value,uncertainty:f.uncertainty.value,evidence:[{source:source.id,revision:source.revision,excerpt:f.excerpt.value}]}}});
   },'Private CRM proposal saved. It has not been applied.');
 }
 function crm(main) {
   main.append(node('h1','Source → CRM'),node('p','Review a source-grounded addition to an existing company’s relationship notes. The agent can prepare and inspect; only the authenticated designated writer can approve and apply.','section-note'));
   if(crmPage?.error) {main.append(node('p',crmPage.error,'form-error'));return;}
-  main.append(button('Prepare from source',crmPrepare,'primary'));
+  main.append(button('Prepare from source',crmPrepare,'primary'),button('Collect live metadata',crmCollect));
+  const collected=node('section',undefined,'card');collected.append(node('h2','Private source receipts'),node('p','Visible metadata only; not complete account coverage or a conversation summary. Stale receipts require a new collection.'));
+  for(const row of crmSourcesPage?.entries || [])collected.append(button(`${row.target} · ${date(row.collected_at_ms)} · ${row.id}`,()=>crmInspectSource(row.id)));
+  if(crmSourcesAfter)collected.append(button('First receipts',async()=>{crmSourcesAfter=null;await refresh();}));
+  if(crmSourcesPage?.next)collected.append(button('More receipts',async()=>{crmSourcesAfter=crmSourcesPage.next;await refresh();}));
+  main.append(collected);
   for(const row of crmPage?.entries || []) {const card=node('section',undefined,'card');card.append(node('h2',row.company),badge(row.state.state),button('Inspect evidence & result',()=>crmReview(row.id)));main.append(card);}
   if(!crmPage?.entries?.length)main.append(node('p','No CRM proposals on this page. Nothing has been sent or applied.'));
   const pages=node('div',undefined,'actions');if(crmAfter)pages.append(button('First page',async()=>{crmAfter=null;await refresh();}));if(crmPage?.next)pages.append(button('Next page',async()=>{crmAfter=crmPage.next;await refresh();}));main.append(pages);
