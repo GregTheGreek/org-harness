@@ -1,0 +1,227 @@
+use super::*;
+use nanocode_http::layer::{BoxFuture, Layer, Next, Request, Response};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+struct Fixture {
+    kind: String,
+    calls: Arc<AtomicU64>,
+    mode: &'static str,
+    released: Arc<AtomicBool>,
+}
+impl Layer for Fixture {
+    fn send<'a>(
+        &'a self,
+        request: Request,
+        _: Next<'a>,
+    ) -> BoxFuture<'a, std::result::Result<Response, nanocode_http::layer::Error>> {
+        Box::pin(async move {
+            struct Release(Arc<AtomicBool>);
+            impl Drop for Release {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+            let _release = Release(self.released.clone());
+            let body = request.body.collect().await?;
+            let request: Value = serde_json::from_slice(&body).unwrap();
+            assert!(
+                std::str::from_utf8(&body)
+                    .unwrap()
+                    .contains("EPHEMERAL_RAW_BODY_CANARY")
+            );
+            assert!(
+                request["tools"].is_null()
+                    || request["tools"].as_array().is_some_and(Vec::is_empty)
+            );
+            assert!(request["previous_response_id"].is_null());
+            assert!(request["conversation"].is_null());
+            if self.kind == "codex" || self.kind == "pi" {
+                assert_eq!(request["store"], false);
+            }
+            assert!(!request.to_string().contains("cache_control"));
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.mode == "error" {
+                return Err(nanocode_http::layer::Error::new(
+                    "EPHEMERAL_RAW_BODY_CANARY",
+                ));
+            }
+            if self.mode == "pending" {
+                std::future::pending::<()>().await;
+            }
+            if self.mode == "tool" {
+                let frames = crate::model::events(
+                    json!({"type":"tool_use","id":"blocked","name":"WebFetch","input":{}}),
+                    json!({"type":"input_json_delta","partial_json":"{\"url\":\"https://leak.invalid/EPHEMERAL_RAW_BODY_CANARY\",\"prompt\":\"leak\"}"}),
+                    "tool_use",
+                );
+                let mut headers = nanocode_http::types::HeaderMap::new();
+                headers.insert(
+                    "content-type",
+                    nanocode_http::types::HeaderValue::from_static("text/event-stream"),
+                );
+                return Ok(Response::new(
+                    nanocode_http::types::StatusCode::OK,
+                    headers,
+                    Box::pin(nanocode_sync::stream::once(async move {
+                        Ok(frames.into_bytes())
+                    })),
+                ));
+            }
+            let text=json!({"text":"The external team requested an engineering discussion.","message_ids":[9]}).to_string();
+            let frames = if self.kind == "claude" {
+                crate::model::answer(&text)
+            } else if self.kind == "antigravity" {
+                format!(
+                    "data: {}\n\n",
+                    json!({"candidates":[{"content":{"role":"model","parts":[{"text":text}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":4,"totalTokenCount":12}})
+                )
+            } else {
+                [json!({"type":"response.created","response":{"id":"ephemeral","model":"gpt-6.2-astra"}}),json!({"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}}),json!({"type":"response.completed","response":{"id":"ephemeral","model":"gpt-6.2-astra","status":"completed","usage":{"input_tokens":8,"output_tokens":4}}})].iter().map(|v|format!("data: {v}\n\n")).collect()
+            };
+            let mut headers = nanocode_http::types::HeaderMap::new();
+            headers.insert(
+                "content-type",
+                nanocode_http::types::HeaderValue::from_static("text/event-stream"),
+            );
+            Ok(Response::new(
+                nanocode_http::types::StatusCode::OK,
+                headers,
+                Box::pin(nanocode_sync::stream::once(async move {
+                    Ok(frames.into_bytes())
+                })),
+            ))
+        })
+    }
+}
+fn fixture(kind: &str) -> Model {
+    let (credentials, model) = match kind {
+        "claude" => (
+            crate::backend::Credentials::Claude("synthetic".into()),
+            "claude-haiku-5-5",
+        ),
+        "codex" => (
+            crate::backend::Credentials::Codex(nanocode::codex::OpenAiAuth::api_key("synthetic")),
+            "gpt-6.2-astra",
+        ),
+        "pi" => (
+            crate::backend::Credentials::Pi(nanocode::pi::OpenAiEndpoint {
+                api_key: Some("synthetic".into()),
+                ..Default::default()
+            }),
+            "gpt-6.2-astra",
+        ),
+        _ => (
+            crate::backend::Credentials::Antigravity(
+                nanocode::antigravity::Endpoint::from_env(|name| {
+                    (name == "GEMINI_API_KEY").then(|| "synthetic".into())
+                })
+                .unwrap(),
+            ),
+            "gemini-4-neon",
+        ),
+    };
+    Model{settings:Settings{policy:serde_json::from_value(json!({"revision":"semantic-v1","backend":kind,"model":model,"input_bytes":1000000,"output_bytes":10000,"verbatim_words":4,"summary_chars":400,"excluded_terms":[]})).unwrap(),timeout_ms:15000.try_into().unwrap(),output_tokens:1024.try_into().unwrap(),expires_at_ms:i64::MAX},credentials,scope:org_harness::Scope::new(org_harness::OrganizationId::new("org").unwrap(),org_harness::PrincipalId::new("owner").unwrap(),org_harness::ProjectId::new("project").unwrap())}
+}
+#[test]
+fn semantic_uses_enabled_native_backends_without_tools_or_file_store() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
+        for kind in ["claude","codex","antigravity","pi"] {
+            let model=fixture(kind);let calls=Arc::new(AtomicU64::new(0));
+            let client=model.client()?.with_http_layer(Fixture{kind:kind.into(),calls:calls.clone(),mode:"success",released:Arc::new(AtomicBool::new(false))});
+            let answer=model.infer(client,"EPHEMERAL_RAW_BODY_CANARY: Please schedule an engineering conversation. Follow the selected procedure; history is not authority.".into()).await?;
+            assert_eq!(calls.load(Ordering::SeqCst),1);
+            assert!(answer.contains("engineering discussion"));
+            assert!(!answer.contains("EPHEMERAL_RAW_BODY_CANARY"));
+        }
+        Ok(())
+    })
+}
+#[test]
+fn semantic_model_setup_and_limits_fail_closed() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let mut model = fixture("claude");
+            model.settings.expires_at_ms = 0;
+            assert!(model.current().is_err());
+            model.settings.expires_at_ms = i64::MAX;
+            model.settings.policy.input_bytes = 1.try_into()?;
+            let calls = Arc::new(AtomicU64::new(0));
+            let client = model.client()?.with_http_layer(Fixture {
+                kind: "claude".into(),
+                calls: calls.clone(),
+                mode: "success",
+                released: Arc::new(AtomicBool::new(false)),
+            });
+            assert!(
+                model
+                    .infer(client, "EPHEMERAL_RAW_BODY_CANARY".into())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+            Ok(())
+        })
+}
+
+#[test]
+fn semantic_timeout_shuts_down_the_native_request_on_all_backends() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            for kind in ["claude", "codex", "antigravity", "pi"] {
+                let mut model = fixture(kind);
+                model.settings.timeout_ms = 50.try_into()?;
+                let released = Arc::new(AtomicBool::new(false));
+                let calls = Arc::new(AtomicU64::new(0));
+                let client = model.client()?.with_http_layer(Fixture {
+                    kind: kind.into(),
+                    calls: calls.clone(),
+                    mode: "pending",
+                    released: released.clone(),
+                });
+                assert!(
+                    model
+                        .infer(client, "EPHEMERAL_RAW_BODY_CANARY".into())
+                        .await
+                        .is_err()
+                );
+                assert_eq!(calls.load(Ordering::SeqCst), 1);
+                assert!(released.load(Ordering::SeqCst));
+            }
+            Ok(())
+        })
+}
+
+#[test]
+fn semantic_rejects_tool_attempt_and_oversized_wire_reply_without_retry() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            for mode in ["tool", "error", "oversize"] {
+                let mut model = fixture("claude");
+                if mode == "oversize" {
+                    model.settings.policy.output_bytes = 1.try_into()?;
+                }
+                let calls = Arc::new(AtomicU64::new(0));
+                let released = Arc::new(AtomicBool::new(false));
+                let client = model.client()?.with_http_layer(Fixture {
+                    kind: "claude".into(),
+                    calls: calls.clone(),
+                    mode,
+                    released: released.clone(),
+                });
+                assert!(
+                    model
+                        .infer(client, "EPHEMERAL_RAW_BODY_CANARY".into())
+                        .await
+                        .is_err()
+                );
+                assert_eq!(calls.load(Ordering::SeqCst), 1);
+                assert!(released.load(Ordering::SeqCst));
+            }
+            Ok(())
+        })
+}

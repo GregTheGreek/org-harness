@@ -1,4 +1,5 @@
 pub mod import;
+mod semantic;
 mod source;
 use crate::Result;
 use nanocode_durability_core::Sql;
@@ -30,6 +31,8 @@ struct Settings {
     route: Route,
     #[serde(default)]
     sources: Option<source::Settings>,
+    #[serde(default)]
+    semantic: Option<semantic::Settings>,
 }
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +45,7 @@ pub struct Config {
     settings: Settings,
     transport: Arc<Http>,
     sources: Option<Arc<source::Reader>>,
+    semantic: Option<Arc<semantic::Model>>,
 }
 struct Http {
     settings: Settings,
@@ -119,7 +123,17 @@ impl Config {
             .map(source::Reader::new)
             .transpose()?
             .map(Arc::new);
+        if settings.semantic.is_some() && sources.is_none() {
+            return Err("semantic collection requires an attached source reader".into());
+        }
+        let semantic = settings
+            .semantic
+            .clone()
+            .map(|s| semantic::Model::load(s, settings.scope.clone()))
+            .transpose()?
+            .map(Arc::new);
         Ok(Self {
+            semantic,
             settings,
             transport,
             sources,
@@ -146,6 +160,9 @@ impl Config {
         .await?;
         if let (Some(settings), Some(reader)) = (&self.settings.sources, &self.sources) {
             service = service.with_sources(settings.policy.clone(), reader.clone())?;
+        }
+        if let (Some(settings), Some(model)) = (&self.settings.semantic, &self.semantic) {
+            service = service.with_semantic(settings.policy.clone(), model.clone())?;
         }
         Ok(Some(service))
     }
@@ -207,6 +224,12 @@ impl Transport for Http {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    CollectSemantic {
+        request: crm::collection::Request,
+    },
+    SemanticSource {
+        id: org_harness::RequestId,
+    },
     SourceTargets,
     Sources {
         after: Option<String>,
@@ -245,6 +268,8 @@ pub async fn command(
     command: Command,
 ) -> Result<Value> {
     Ok(match command {
+        Command::CollectSemantic { request } => service.collect_semantic(request).await?,
+        Command::SemanticSource { id } => service.semantic_read(&id).await?,
         Command::Sources { after } => service.source_list(after.as_deref().unwrap_or("")).await?,
         Command::SourceTargets => service.source_targets().await?,
         Command::Collect { request } => service.collect(request).await?,

@@ -608,6 +608,7 @@ fn crm_native_http_adapter_applies_only_notes_and_reads_actual_response_bytes() 
                 response_bytes: 1_000_000.try_into()?,
                 route: super::Route::ReviewedRestAdapter,
                 sources: None,
+                semantic: None,
             },
             "fixture-only".into(),
             true,
@@ -630,6 +631,7 @@ fn crm_native_http_adapter_applies_only_notes_and_reads_actual_response_bytes() 
 }
 
 struct ScriptedModel {
+    semantic: bool,
     collection: Option<crm::collection::Request>,
     proposal: crm::Proposal,
     calls: Arc<AtomicU64>,
@@ -664,10 +666,21 @@ impl nanocode::claude::transport::HttpTransport for ScriptedModel {
             let source_call = self.collection.as_ref().and_then(|request| match count {
                 1 => Some(tool_event("crm_source_targets", json!({}))),
                 2 => Some(tool_event(
-                    "crm_collect",
+                    if self.semantic {
+                        "crm_collect_semantic"
+                    } else {
+                        "crm_collect"
+                    },
                     serde_json::to_value(request).unwrap(),
                 )),
-                3 => Some(tool_event("crm_source", json!({"id":request.id}))),
+                3 => Some(tool_event(
+                    if self.semantic {
+                        "crm_semantic_source"
+                    } else {
+                        "crm_source"
+                    },
+                    json!({"id":request.id}),
+                )),
                 _ => None,
             });
             let step = if self.collection.is_some() && count > 3 {
@@ -716,13 +729,15 @@ fn tool_event(name: &str, input: Value) -> String {
 #[test]
 fn crm_proposal_runs_inside_native_rust_loop_with_memory_and_no_send_authority() -> Result {
     runtime()?.block_on(async {
-        for live in [false,true] {
+        for (live,semantic) in [(false,false),(true,false),(true,true)] {
         let (sql,service,provider)=setup().await?;let calls=Arc::new(AtomicU64::new(0));
         let service=if live {service.with_sources(source_policy(),Arc::new(SourceProvider::new()))?} else {service};
+        let service=if semantic {service.with_semantic(semantic_policy(),Arc::new(SemanticModel::new()))?} else {service};
         let collection=if live {Some(collection(&service,"native-source").await?)} else {None};
         let mut proposed=proposal(&service,"native-loop").await?;
         if live {proposed.evidence=vec![crm::Quote {source:"live:native-source".into(),revision:1,excerpt:"\"id\": 9".into()}];proposed.addition="A visible inbound interaction was observed; metadata only, no semantic inference.".into();}
-        let client=nanocode::ClaudeClient::messages_api("http://scripted.invalid/v1","fixture-only",std::time::Duration::from_secs(15),std::time::Duration::from_secs(15))?.with_transport(ScriptedModel {collection,proposal:proposed,calls:calls.clone()});
+        if semantic {proposed.addition="1970-01-03 UTC — observed messages only; incomplete coverage.\nThe counterparty requested an engineering review; the team will follow up.".into();proposed.evidence=vec![crm::Quote{source:"semantic:native-source".into(),revision:1,excerpt:"The counterparty requested an engineering review; the team will follow up.".into()}];proposed.uncertainty=crm::semantic::COVERAGE.into();}
+        let client=nanocode::ClaudeClient::messages_api("http://scripted.invalid/v1","fixture-only",std::time::Duration::from_secs(15),std::time::Duration::from_secs(15))?.with_transport(ScriptedModel {semantic,collection,proposal:proposed,calls:calls.clone()});
         let session=nanocode_platform::uuid_v7().to_string();
         let binding=SessionBinding::new(SessionId::new(&session)?,ContextSnapshot::new(scope(),TaskId::new("task")?,AccountId::new("local-imports")?,Revision::new("v1")?,vec![],"Own the bounded source-to-CRM result; proposals require human review.".into())?);
         let brain=Arc::new(brain::Brain::open(sql.clone(),scope(),binding.clone(),brain::BrainLimits {state_bytes:1_000_000.try_into()?,memory:MemoryLimits {page_items:10.try_into()?,result_bytes:1_000_000.try_into()?}}).await?);
@@ -734,6 +749,12 @@ fn crm_proposal_runs_inside_native_rust_loop_with_memory_and_no_send_authority()
         agent.prompt("Use the selected procedure and memory to prepare an evidenced relationship note. Do not apply it.").await?.result().await?;
         agent.flush().await?;runtime.shutdown().await?;
         let saved=service.store.read(&RequestId::new("native-loop")?).await?;assert!(matches!(saved.state,crm::State::PendingReview));assert_eq!(calls.load(Ordering::SeqCst),if live {7} else {4});assert_eq!(provider.writes.load(Ordering::SeqCst),0);
+        drop(logs);drop(_sessions);drop(runtime);
+        fn inspect(path:&std::path::Path)->Result {
+            for entry in std::fs::read_dir(path)? {let path=entry?.path();if path.is_dir() {inspect(&path)?;} else {let bytes=std::fs::read(&path)?;assert!(!bytes.windows(b"PRIVATE_MESSAGE_BODY_NEVER_PERSIST".len()).any(|w|w==b"PRIVATE_MESSAGE_BODY_NEVER_PERSIST"));}}
+            Ok(())
+        }
+        inspect(&root)?;
         sql.close().await?;
         } Ok(())
     })
@@ -838,7 +859,13 @@ impl crm::source::Transport for SourceProvider {
                 ["msg", "read", "-10042", "--limit", "2", "--offset-id"]
             );
             let offset = args[6].as_str();
-            let a = json!({"id":9,"date":172810,"out":false,"text":"PRIVATE_MESSAGE_BODY_NEVER_PERSIST","senderName":"PRIVATE_NAME","phone":"PRIVATE_PHONE"});
+            let mut a = json!({"id":9,"date":172810,"out":false,"text":"PRIVATE_MESSAGE_BODY_NEVER_PERSIST","senderName":"PRIVATE_NAME","phone":"PRIVATE_PHONE"});
+            if mode == "no_text" {
+                a.as_object_mut().unwrap().remove("text");
+            }
+            if mode == "media" {
+                a["hasMedia"] = true.into();
+            }
             let b = json!({"id":8,"date":172800,"out":true,"text":"PRIVATE_MESSAGE_BODY_NEVER_PERSIST"});
             let c = json!({"id":7,"date":172799,"out":false});
             if mode == "revoke" {
@@ -1001,6 +1028,218 @@ fn collection_context_changes_invalidate_evidence_and_new_tools_cannot_approve()
         assert!(service.source_read(&request.id).await.is_err());
         assert!(service.collect(request).await.is_err());
         sql.close().await?;
+        Ok(())
+    })
+}
+
+fn semantic_policy() -> crm::semantic::Policy {
+    serde_json::from_value(json!({"revision":"semantic-v1","backend":"claude","model":"claude-haiku-5-5","input_bytes":1000000,"output_bytes":10000,"verbatim_words":4,"summary_chars":400,"excluded_terms":["protected-topic"]})).unwrap()
+}
+struct SemanticModel {
+    calls: AtomicU64,
+    mode: Atom<String>,
+    revoked: AtomicBool,
+}
+impl SemanticModel {
+    fn new() -> Self {
+        Self {
+            calls: AtomicU64::new(0),
+            mode: Atom::new(String::new()),
+            revoked: AtomicBool::new(false),
+        }
+    }
+}
+impl crm::semantic::Model for SemanticModel {
+    fn authorize<'a>(
+        &'a self,
+        _: &'a crm::semantic::Policy,
+    ) -> HostFuture<'a, std::result::Result<(), Error>> {
+        Box::pin(async move {
+            if self.revoked.load(Ordering::SeqCst) {
+                Err(Error::AccessDenied)
+            } else {
+                Ok(())
+            }
+        })
+    }
+    fn summarize<'a>(
+        &'a self,
+        input: String,
+    ) -> HostFuture<'a, std::result::Result<String, Error>> {
+        Box::pin(async move {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            assert!(input.contains("PRIVATE_MESSAGE_BODY_NEVER_PERSIST"));
+            assert!(input.contains("Old sync assumptions are stale"));
+            assert!(input.contains("Resolve stable company ID"));
+            assert!(!input.contains("PRIVATE_NAME"));
+            assert!(!input.contains("PRIVATE_PHONE"));
+            let mode = self.mode.get();
+            if *mode == "error" {
+                return Err(Error::InvalidInput(
+                    "PRIVATE_MESSAGE_BODY_NEVER_PERSIST".into(),
+                ));
+            }
+            if *mode == "revoke" {
+                self.revoked.store(true, Ordering::SeqCst);
+            }
+            let output = match mode.as_str() {
+                "echo" => "PRIVATE_MESSAGE_BODY_NEVER_PERSIST",
+                "unsafe" => "Call +123456789 for investor pricing.",
+                "empty" => "",
+                "excluded" => "Discuss protected-topic.",
+                _ => "The counterparty requested an engineering review; the team will follow up.",
+            };
+            Ok(json!({"text":output,"message_ids":[9]}).to_string())
+        })
+    }
+}
+#[test]
+fn semantic_collection_retains_only_summary_and_requires_exact_review() -> Result {
+    runtime()?.block_on(async {
+        let (sql, service, provider) = setup().await?;
+        let reader = Arc::new(SourceProvider::new());
+        let model = Arc::new(SemanticModel::new());
+        let service = service
+            .with_sources(source_policy(), reader.clone())?
+            .with_semantic(semantic_policy(), model.clone())?;
+        let request = collection(&service, "semantic").await?;
+        let source = service.collect_semantic(request.clone()).await?;
+        assert_eq!(source["id"], "semantic:semantic");
+        assert!(!source.to_string().contains("PRIVATE_"));
+        assert_eq!(service.collect_semantic(request.clone()).await?, source);
+        assert_eq!(model.calls.load(Ordering::SeqCst), 1);
+        assert!(service.store.source(&request.id).await.is_err());
+        let saved = service.store.semantic(&request.id).await?;
+        assert!(!serde_json::to_string(&saved)?.contains("PRIVATE_"));
+        let mut proposed = proposal(&service, "semantic-review").await?;
+        proposed.addition = saved.addition()?;
+        proposed.evidence = vec![crm::Quote {
+            source: source["id"].as_str().unwrap().into(),
+            revision: 1,
+            excerpt: saved.summary.text.clone(),
+        }];
+        proposed.uncertainty = crm::semantic::COVERAGE.into();
+        let mut wrong = proposed.clone();
+        wrong.addition += " Fabricated.";
+        assert!(service.prepare(wrong).await.is_err());
+        let mut wrong = proposed.clone();
+        wrong.uncertainty = "none".into();
+        assert!(service.prepare(wrong).await.is_err());
+        let mut wrong = proposed.clone();
+        wrong.company = Revision::new("other")?;
+        assert!(service.prepare(wrong).await.is_err());
+        let run = service.prepare(proposed).await?;
+        assert_eq!(provider.writes.load(Ordering::SeqCst), 0);
+        assert!(
+            service
+                .execute(&run.proposal.id, "wrong", scope().principal())
+                .await
+                .is_err()
+        );
+        model.revoked.store(true, Ordering::SeqCst);
+        assert!(
+            service
+                .execute(&run.proposal.id, &run.review_digest()?, scope().principal())
+                .await
+                .is_err()
+        );
+        model.revoked.store(false, Ordering::SeqCst);
+        assert!(matches!(
+            service
+                .execute(&run.proposal.id, &run.review_digest()?, scope().principal())
+                .await?
+                .state,
+            crm::State::Verified { .. }
+        ));
+        assert_eq!(provider.writes.load(Ordering::SeqCst), 1);
+        let meta = collection(&service, "semantic").await?;
+        service.collect(meta).await?;
+        let first = service.source_list("").await?;
+        assert_eq!(first["entries"][0]["kind"], "metadata");
+        let second = service.source_list(first["next"].as_str().unwrap()).await?;
+        assert_eq!(second["entries"][0]["kind"], "semantic");
+        let desk = DeskStore::open(
+            sql.clone(),
+            scope(),
+            AccountId::new("local-imports")?,
+            1_000_000.try_into()?,
+        )
+        .await?;
+        assert_eq!(desk.load().await?.sources.len(), 2);
+        use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
+        for table in ["org_crm_semantic", "org_crm_runs", "org_crm_sources"] {
+            let query = match table {
+                "org_crm_semantic" => "SELECT record FROM org_crm_semantic",
+                "org_crm_runs" => "SELECT record FROM org_crm_runs",
+                _ => "SELECT record FROM org_crm_sources",
+            };
+            let rows = sql
+                .run(
+                    SqlAccess::Read,
+                    "privacy-check",
+                    &[SqlStatement {
+                        sql: query,
+                        params: vec![],
+                    }],
+                )
+                .await?;
+            assert!(!serde_json::to_string(&rows)?.contains("PRIVATE_"));
+        }
+        let restarted = crm::Service::open(
+            sql.clone(),
+            scope(),
+            scope(),
+            policy(),
+            provider,
+            1_000_000.try_into()?,
+        )
+        .await?
+        .with_sources(source_policy(), reader)?
+        .with_semantic(semantic_policy(), model)?;
+        assert_eq!(restarted.semantic_read(&request.id).await?, source);
+        sql.close().await?;
+        Ok(())
+    })
+}
+#[test]
+fn semantic_failures_never_save_raw_output_or_expand_source_authority() -> Result {
+    runtime()?.block_on(async {
+        for mode in ["error", "echo", "unsafe", "empty", "excluded", "revoke"] {
+            let (sql, service, provider) = setup().await?;
+            let reader = Arc::new(SourceProvider::new());
+            let model = Arc::new(SemanticModel::new());
+            model.mode.set(mode.into());
+            let service = service
+                .with_sources(source_policy(), reader)?
+                .with_semantic(semantic_policy(), model)?;
+            let request = collection(&service, "rejected").await?;
+            let error = service.collect_semantic(request.clone()).await.unwrap_err();
+            assert!(!error.to_string().contains("PRIVATE_"));
+            assert!(service.store.semantic(&request.id).await.is_err());
+            assert_eq!(service.source_list("").await?["entries"], json!([]));
+            assert_eq!(provider.writes.load(Ordering::SeqCst), 0);
+            sql.close().await?;
+        }
+        for mode in [
+            "empty", "missing", "error", "repeat", "revoke", "folder", "no_text", "media",
+        ] {
+            let (sql, service, _) = setup().await?;
+            let reader = Arc::new(SourceProvider::new());
+            reader.mode.set(mode.into());
+            let model = Arc::new(SemanticModel::new());
+            let service = service
+                .with_sources(source_policy(), reader)?
+                .with_semantic(semantic_policy(), model.clone())?;
+            assert!(
+                service
+                    .collect_semantic(collection(&service, "blocked").await?)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(model.calls.load(Ordering::SeqCst), 0);
+            assert_eq!(service.source_list("").await?["entries"], json!([]));
+            sql.close().await?;
+        }
         Ok(())
     })
 }

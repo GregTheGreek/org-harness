@@ -168,14 +168,43 @@ impl Client {
         remote: nanocode::RemoteCodeModeHost,
         tools: Vec<nanocode_tool_host::FunctionTool>,
     ) -> Result<nanocode::Nanocode> {
+        self.compose_inner(policy, model, output, Some(facts), Some(remote), tools)
+            .await
+    }
+    pub(crate) async fn ephemeral(
+        self,
+        policy: org_harness::prompt::HarnessPolicy,
+        model: ModelSelection,
+        output: NonZeroU32,
+    ) -> Result<nanocode::Nanocode> {
+        self.compose_inner(policy, model, output, None, None, vec![])
+            .await
+    }
+    async fn compose_inner(
+        self,
+        policy: org_harness::prompt::HarnessPolicy,
+        model: ModelSelection,
+        output: NonZeroU32,
+        facts: Option<Arc<nanocode::gates::GateFacts>>,
+        remote: Option<nanocode::RemoteCodeModeHost>,
+        tools: Vec<nanocode_tool_host::FunctionTool>,
+    ) -> Result<nanocode::Nanocode> {
+        let ephemeral = facts.is_none();
         let layers = Layers(self.layers);
         let runtime = match self.source {
             Source::Claude(client) => {
-                org_harness::compose_harness(
+                compose(
                     |instructions| {
                         Ok(nanocode::ClaudeHarness::new(client.with_http_layer(layers))
                             .direct_tools_for(|_| true)
                             .configure(move |builder| {
+                                let builder = if ephemeral {
+                                    builder.tools_adapter(|_| {
+                                        Ok(nanocode::claude::ClaudeTools::default())
+                                    })
+                                } else {
+                                    builder
+                                };
                                 Ok(builder.max_tokens(output.get()).environment(
                                     nanocode::claude::ClaudeEnvironment::new()
                                         .project_instructions(instructions.clone()),
@@ -185,7 +214,7 @@ impl Client {
                     policy,
                     model,
                     facts,
-                    Some(remote),
+                    remote,
                     tools,
                 )
                 .await?
@@ -207,7 +236,7 @@ impl Client {
                             .transport(ResponsesTransport::Https)
                             .host_transport(Http(sender))
                             .build()?;
-                        org_harness::compose_harness(
+                        compose(
                             |instructions| {
                                 Ok(nanocode::CodexHarness::new(client)
                                     .headless(true)
@@ -219,13 +248,13 @@ impl Client {
                             policy,
                             model,
                             facts,
-                            Some(remote),
+                            remote,
                             tools,
                         )
                         .await?
                     }
                     Credentials::Antigravity(endpoint) => {
-                        org_harness::compose_harness(
+                        compose(
                             |instructions| {
                                 Ok(WithInstructions {
                                     backend: nanocode::antigravity::AntigravityHarness::new()
@@ -238,13 +267,13 @@ impl Client {
                             policy,
                             model,
                             facts,
-                            Some(remote),
+                            remote,
                             tools,
                         )
                         .await?
                     }
                     Credentials::Pi(endpoint) => {
-                        org_harness::compose_harness(
+                        compose(
                             |instructions| {
                                 Ok(nanocode::pi::PiHarness::new()
                                     .openai(endpoint)
@@ -256,7 +285,7 @@ impl Client {
                             policy,
                             model,
                             facts,
-                            Some(remote),
+                            remote,
                             tools,
                         )
                         .await?
@@ -269,6 +298,27 @@ impl Client {
         };
         Ok(runtime)
     }
+}
+
+async fn compose<B: RuntimeBackend>(
+    configure: impl FnOnce(String) -> Result<B, nanocode::NanocodeError>,
+    policy: org_harness::prompt::HarnessPolicy,
+    model: ModelSelection,
+    facts: Option<Arc<nanocode::gates::GateFacts>>,
+    remote: Option<nanocode::RemoteCodeModeHost>,
+    tools: Vec<nanocode_tool_host::FunctionTool>,
+) -> Result<nanocode::Nanocode> {
+    Ok(match facts {
+        Some(facts) => {
+            org_harness::compose_harness(configure, policy, model, facts, remote, tools).await?
+        }
+        None => {
+            if remote.is_some() || !tools.is_empty() {
+                return Err("ephemeral inference must have no hand or tools".into());
+            }
+            org_harness::compose_ephemeral_harness(configure, policy, model).await?
+        }
+    })
 }
 
 struct WithInstructions<B> {

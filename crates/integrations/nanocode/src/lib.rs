@@ -12,9 +12,30 @@ pub async fn compose_harness<B: RuntimeBackend>(
     model: ModelSelection,
     facts: Arc<GateFacts>,
     remote: Option<nanocode::RemoteCodeModeHost>,
+    extra_tools: Vec<FunctionTool>,
+) -> Result<Nanocode, Error> {
+    compose(configure, policy, model, Some(facts), remote, extra_tools).await
+}
+
+pub async fn compose_ephemeral_harness<B: RuntimeBackend>(
+    configure: impl FnOnce(String) -> Result<B, nanocode::NanocodeError>,
+    policy: HarnessPolicy,
+    model: ModelSelection,
+) -> Result<Nanocode, Error> {
+    compose(configure, policy, model, None, None, vec![]).await
+}
+
+async fn compose<B: RuntimeBackend>(
+    configure: impl FnOnce(String) -> Result<B, nanocode::NanocodeError>,
+    policy: HarnessPolicy,
+    model: ModelSelection,
+    facts: Option<Arc<GateFacts>>,
+    remote: Option<nanocode::RemoteCodeModeHost>,
     mut extra_tools: Vec<FunctionTool>,
 ) -> Result<Nanocode, Error> {
-    extra_tools.push(context_tool(policy.binding().clone()));
+    if facts.is_some() {
+        extra_tools.push(context_tool(policy.binding().clone()));
+    }
     let remote = remote.map(Arc::new);
     let hand_definitions = remote
         .as_ref()
@@ -67,13 +88,24 @@ pub async fn compose_harness<B: RuntimeBackend>(
             });
         }
     }
+    let guard: Arc<dyn nanocode::loop_guard::LoopGuard> = if facts.is_none() {
+        Arc::new(EphemeralGuard(policy))
+    } else {
+        policy
+    };
     let mut builder = Nanocode::builder()
         .harness(backend)
         .harness_model(model)
-        .loop_guard(policy)
+        .loop_guard(guard)
         .tools(tools.build()?)
-        .gates(facts)
         .thinking(nanocode::Thinking::Low);
+    builder = match facts {
+        Some(facts) => builder.gates(facts),
+        None => builder.durability(
+            nanocode::durability::MemoryStore::new()
+                .map_err(|_| Error::InvalidInput("ephemeral store unavailable".into()))?,
+        ),
+    };
     #[cfg(not(target_family = "wasm"))]
     {
         builder = builder.without_runners();
@@ -82,4 +114,22 @@ pub async fn compose_harness<B: RuntimeBackend>(
         builder = builder.code_mode_host(remote)?;
     }
     Ok(builder.build_async().await?)
+}
+
+struct EphemeralGuard(Arc<HarnessPolicy>);
+impl nanocode::loop_guard::LoopGuard for EphemeralGuard {
+    fn check<'a>(
+        &'a self,
+        invocation: &'a nanocode::loop_guard::GuardInvocation,
+    ) -> nanocode::loop_guard::GuardFuture<'a> {
+        Box::pin(async move {
+            use nanocode::loop_guard::{GuardDecision, GuardEvent};
+            if matches!(invocation.event, GuardEvent::BeforeTool { .. }) {
+                return Ok(GuardDecision::Block {
+                    reason: "ephemeral inference cannot execute tools".into(),
+                });
+            }
+            self.0.check(invocation).await
+        })
+    }
 }

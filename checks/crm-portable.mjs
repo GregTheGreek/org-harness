@@ -59,4 +59,23 @@ run({...receiptInput,now:259201000},false);run({...receiptInput,now:259199999},f
 run({...receiptInput,scope:{...scope,principal:'other'}},false);run({...receiptInput,policy:{...sourcePolicy,connection_revision:'rebound'}},false)
 run({...receiptInput,receipt:{...receipt,scan:{...scan.scan,pages:0}}},false)
 run({...receiptInput,receipt:{...receipt,scan:{...scan.scan,progress:{state:'boundary_reached',id:10,date:172799}}}},false)
+const semanticPolicy={revision:'semantic-v1',backend:'claude',model:'selected',input_bytes:100000,output_bytes:10000,verbatim_words:4,summary_chars:400,excluded_terms:['protected-topic']}
+const bodies=[{id:9,text:'Could you organize an engineering session? Private marker.'},{id:8,text:'I will coordinate with the implementation owner.'}]
+const summary={text:'The external team requested a technical review; coordination is pending.',message_ids:[9,8]}
+const semanticInput={op:'semantic',policy:semanticPolicy,scan:scan.scan,bodies,output:JSON.stringify(summary)}
+run(semanticInput)
+for(const text of ['', 'Could you organize an engineering session?', 'could YOU organize AN engineering SESSION', 'Protected-topic was discussed.', 'Phone +123456789', 'Pricing is agreed.', 'Contact a@b.com', 'Read https://example.invalid', 'x'.repeat(401), 'Quoted “sentence”.'])run({...semanticInput,output:JSON.stringify({...summary,text})},false)
+for(const message_ids of [[],[9,9],[42]])run({...semanticInput,output:JSON.stringify({...summary,message_ids})},false)
+for(const output of ['not json',JSON.stringify({...summary,PRIVATE_BODY:'must not echo unknown fields'}),JSON.stringify({...summary,raw_messages:[]})])run({...semanticInput,output},false)
+run({...semanticInput,policy:{...semanticPolicy,summary_chars:401}},false)
+run({...semanticInput,policy:{...semanticPolicy,output_bytes:1}},false)
+run({...semanticInput,bodies:bodies.slice(0,1)},false)
+run({...semanticInput,bodies:[...bodies].reverse()},false)
+const semanticReceipt={format:1,observation:receipt,policy:semanticPolicy,summary}
+const semanticSource=run({op:'semantic_receipt',receipt:semanticReceipt})
+Assert.equal(semanticSource.addition,'1970-01-03 UTC — observed messages only; incomplete coverage.\n'+summary.text)
+for(const observation of [{...receipt,format:2},{...receipt,scan:{...receipt.scan,request:{...sr,since:-9223372036854775808,until:9223372036854775807}}},{...receipt,scan:{...receipt.scan,request:{...sr,until:345600}}}])run({op:'semantic_receipt',receipt:{...semanticReceipt,observation}},false)
+run({...semanticInput,output:JSON.stringify({...summary,text:'The technical director requested a discussion.'})})
+run({...semanticInput,output:JSON.stringify({...summary,text:'Terms were finalized.'})},false)
+run({...semanticInput,output:JSON.stringify({...summary,text:'...'})},false)
 Fs.writeFileSync(log,JSON.stringify(trace,null,2));console.log(`PASS CRM native/WASM parity: ${trace.length} commands, including rejected boundaries`)

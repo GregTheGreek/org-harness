@@ -1,4 +1,5 @@
 pub mod collection;
+pub mod semantic;
 mod store;
 pub use store::Store;
 

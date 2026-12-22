@@ -145,7 +145,7 @@ They include incomplete pagination, duplicate membership, stale evidence, change
 No live CRM account, source account or model credentials are needed by these checks.
 Scripted results do not establish model effectiveness, live provider acceptance or cloud deployment.
 
-Metadata-only live source collection is described below. Semantic source collection, account onboarding, hosted CRM controls and broader CRM mutations remain separate work.
+Metadata-only live source collection is described below. Ephemeral observed-text summaries are described below. Complete-day source coverage, account onboarding, hosted CRM controls and broader mutations remain separate work.
 The portable Rust service accepts a host transport; the Cloudflare desk does not install that transport yet.
 
 ## Live source attachment
@@ -238,10 +238,121 @@ Time filtering happens in Rust; the reader's date flags can filter a page before
 
 Even reaching the boundary establishes only the returned **visible metadata**, not complete unfiltered day or account coverage.
 Receipt text and prompts preserve that limitation. An empty selected interval cannot prove silence.
-No Calendar, member-DM expansion, semantic summary, delivery status or replies-owed inference is implemented here.
+Metadata collection does not supply semantic summaries. No Calendar, member-DM expansion, delivery status or replies-owed inference is implemented.
 Changed/deleted source messages are not continuously watched; the receipt is an observation at its stated time, not a perpetual live view.
 Do not use it to supply a routine that requires complete chat-day semantic evidence.
-A future semantic collector must process bodies ephemerally without persisting them in model transcripts, tool outputs, logs or shared memory.
+The optional semantic collector below processes visible text separately; it does not remove these coverage limits.
 
 The local Unix adapter is host-specific; its policy, pagination, receipts and CRM evidence checks are portable Rust.
 Cloudflare source transport and UI attachment are not installed. The existing hand architecture remains the place for a future remote host transport.
+
+
+## Ephemeral observed-text summaries
+
+The desk's **Collect ephemeral summary** reads one completed UTC day from the
+same reviewed peer/reader. It sends only selected message IDs/text plus the exact
+current procedure, canonical memories and observation metadata to a separate
+nanocode Rust run. It does not pass raw messages to the foreground agent.
+
+This is **review-only observed evidence**, not the complete chat-day evidence
+required by a scheduled sync plan. Never use it to fill missing/capped routine
+summaries, infer silence, or expand a peer/company mapping. The existing approved
+writer remains authoritative; enabling this helper grants no CRM write authority.
+Historical memory never authorizes reinstating an old transcript-sync design.
+
+### Host configuration
+
+Keep the existing `sources` attachment and its metadata authorization. Add a
+`semantic` object to the private `CRM_CONFIG`:
+
+```json
+{
+  "policy": {
+    "revision": "summary-policy-1",
+    "backend": "codex",
+    "model": "YOUR_ENABLED_MODEL",
+    "input_bytes": 1048576,
+    "output_bytes": 262144,
+    "verbatim_words": 4,
+    "summary_chars": 400,
+    "excluded_terms": ["YOUR_PRIVATE_EXCLUDED_TOPIC"]
+  },
+  "timeout_ms": 30000,
+  "output_tokens": 1024,
+  "expires_at_ms": 1800000000000
+}
+```
+
+These are example caller budgets/expiry, not defaults. `output_bytes` bounds the
+whole provider response stream (including framing) as well as the parsed reply. Select actual excluded
+subjects from your current procedure; never publish the private configuration.
+The policy's backend must equal `OPERATOR_BACKEND`; its explicit model may be a
+different, cheaper model on that backend. Authentication uses the existing Rust
+backend configuration described in the operator documentation; no credential
+fallback or second source client is introduced.
+
+Separately authorize disclosure:
+
+```sh
+export CRM_SEMANTIC_AUTHORIZE=selected-message-bodies-to-configured-model-ephemeral
+```
+
+The desk displays the model and requires confirmation for that collection. Model
+tools are available only after host authorization. Unsupported/mismatched backend,
+expired attachment/model grant, source read failure or input budget overflow
+fails closed; there is no truncation, fallback or automatic retry.
+
+### Storage and validation
+
+- Reuses nanocode's existing Rust `MemoryStore`, lifecycle guard and native
+  backend adapters. No new SDK primitive, fork change or TypeScript loop.
+- One model request, no hand or tools. Raw prompts, temporary checkpoints and
+  provider replies exist only in the helper's in-process memory. The runtime is
+  shut down on success/error/timeout, with no file/gate-log history attached.
+  If the caller disconnects, the dispatched helper finishes its bounded cleanup;
+  it cannot publish a receipt or execute a tool on its own.
+- Explicit prompt-cache markers are removed; Responses requests use `store:false`
+  without conversation/previous-response linkage. This is **not** a guarantee of
+  provider-side zero retention, secure erasure of RAM, OS swap or crash dumps.
+  Review those independently before enabling raw-message disclosure.
+- The Rust contract accepts only `{text,message_ids}`: nonempty paraphrase, at
+  most the configured limit (never above 400 characters), unique observed IDs,
+  no extra fields. Prompts request one to three sentences describing observed
+  asks, commitments and next steps. Missing text, media-bearing or service-event evidence is withheld.
+- Rejects numbers, contact/link/quote markers, configured exclusions, selected
+  sensitive-topic markers, whole-message copying and normalized shared word runs
+  of the caller-selected `verbatim_words` length. Malformed/unsafe/empty output
+  and provider errors return fixed diagnostics, never raw content.
+- This is conservative screening, **not** proof of semantic accuracy or complete
+  confidential-content detection. Human review is mandatory. An accurate summary
+  can still be sensitive; do not approve it merely because it passed validation.
+- Only a validated short summary, supporting IDs, observation metadata, exact
+  policy and context digest are stored privately. No raw-body hashes, source
+  imports, learning candidates or shared organizational memory are created.
+
+Inspect receipts after restart via the desk or `semantic_source`. The combined
+source list uses its returned opaque `next` cursor and distinguishes `metadata`
+from `semantic` receipts. Metadata and semantic requests have separate ID spaces.
+A repeated semantic ID returns its original receipt, not a refresh or model rerun.
+Changed source grants, mapping, procedure, memory, semantic policy or expiry block
+reuse and CRM dispatch. The added semantic-policy context field also invalidates
+reviews/receipts made with the older context shape: inspect them and collect/prepare
+a new review rather than reusing an old approval. A failure before validation/commit saves no receipt. A lost acknowledgement after
+commit may leave a validated receipt: inspect the list or retry the same ID first.
+A user may deliberately start another collection, which is a new disclosure, not
+an automatic retry.
+
+The model receives `crm_collect_semantic` and `crm_semantic_source` in addition to
+the metadata tools. Desk API commands are `collect_semantic` with the existing
+collection request and `semantic_source` with its ID. Cite `semantic:<id>`, revision
+1, with the **exact summary text** as excerpt and the returned **addition** as notes.
+The addition prefixes the UTC day and incomplete-coverage label, so that limitation
+travels into CRM rather than existing only in a private review. Include the
+entire returned coverage warning in `uncertainty`; the Rust evidence check enforces
+this. The desk prefills and locks that summary and labelled addition. A distinct proposed change needs
+separate evidence rather than rewriting a validated summary.
+
+The existing review digest, designated writer, dispatch claim and intended-field
+readback remain mandatory. No sends, stage/priority changes, tasks, new records or
+memory publication are enabled. Hosted semantic transport/UI and complete-day
+routine-writer integration remain unimplemented.

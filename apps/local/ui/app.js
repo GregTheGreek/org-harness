@@ -679,10 +679,12 @@ async function crmReview(id) {
     await api({op:'crm',command:r.state.state==='pending_review'?{op:'execute',id,digest:result.digest}:{op:'reconcile',id}});
   }:null,'CRM intended-field readback matched. No message was sent and no memory was published.');
 }
-async function crmCollect() {
+async function crmCollect(semantic=false) {
   const context=await api({op:'crm',command:{op:'context'}}), targets=await api({op:'crm',command:{op:'source_targets'}}), id=uid();
-  modal('Collect live source metadata',form=>{
-    form.append(node('p',targets.coverage,'form-note'));
+  if(semantic && !targets.semantic)throw new Error('Ephemeral semantic collection is not configured. The host must authorize the exact backend/model and message disclosure separately.');
+  modal(semantic?'Collect ephemeral summary':'Collect live source metadata',form=>{
+    form.append(node('p',semantic?targets.semantic.coverage:targets.coverage,'form-note'));
+    if(semantic)form.append(node('p',`Selected model: ${targets.semantic.policy.backend} / ${targets.semantic.policy.model}. Raw messages are sent to this provider; its retention policy is separate from local ephemeral storage. One completed UTC day only.`,'form-note'));
     const details=node('details');details.open=true;details.append(node('summary','Current procedure and private memory'),node('pre',JSON.stringify(context.context,null,2),'source-text'));form.append(details);
     const request=field(form,'Collection request ID',id);request.readOnly=true;
     const target=selectField(form,'Host-reviewed peer → company',targets.policy.targets.map(t=>[t.id,`${t.id} · ${t.folder} → ${t.company}`]),targets.policy.targets[0].id);
@@ -690,16 +692,19 @@ async function crmCollect() {
     const until=required(field(form,'End UTC day (exclusive)','','date'));
     until.max=new Date().toISOString().slice(0,10);
     form.append(node('p','Reads the existing authorized session only. No new client, source writes or CRM writes. Capped/empty reads do not save partial evidence. Message text is discarded, not imported into memory.','form-note'));
-    return {target,since,until};
+    let consent=null;
+    if(semantic) {const label=node('label',undefined,'field');consent=node('input');consent.type='checkbox';consent.required=true;label.append(consent,node('span','I authorize this selected day’s message text to the displayed model and understand that only a draft summary is retained.'));form.append(label);}
+    return {target,since,until,consent};
   },'Collect read-only',async f=>{
-    await api({op:'crm',command:{op:'collect',request:{id,target:f.target.value,since:Date.parse(`${f.since.value}T00:00:00Z`)/1000,until:Date.parse(`${f.until.value}T00:00:00Z`)/1000,context_digest:context.digest}}});
+    await api({op:'crm',command:{op:semantic?'collect_semantic':'collect',request:{id,target:f.target.value,since:Date.parse(`${f.since.value}T00:00:00Z`)/1000,until:Date.parse(`${f.until.value}T00:00:00Z`)/1000,context_digest:context.digest}}});
     crmSourcesAfter=null;
   },'Source receipt saved privately. No CRM write or memory publication.');
 }
-async function crmInspectSource(id) {
-  const source=await api({op:'crm',command:{op:'source',id}});
+async function crmInspectSource(id,semantic=false) {
+  const source=await api({op:'crm',command:{op:semantic?'semantic_source':'source',id}});
   modal('Collected source receipt',form=>{
-    form.append(node('p',source.coverage,'form-note'),node('pre',source.content,'source-text'));
+    form.append(node('p',source.coverage,'form-note'));
+    if(source.summary) {form.append(node('h3','Draft summary'),node('p',source.summary.text));const details=node('details');details.append(node('summary','Observation and policy receipt'),node('pre',source.content,'source-text'));form.append(details);} else form.append(node('pre',source.content,'source-text'));
     form.append(button('Prepare notes from this receipt',()=>{dialog.close();return crmPrepare(source);},'primary'));
   },null,null);
 }
@@ -707,7 +712,7 @@ async function crmPrepare(live) {
   const context=await api({op:'crm',command:{op:'context'}}),id=uid();
   modal('Prepare relationship notes',form=>{
     form.append(node('p','Choose an existing canonical company ID. The Rust adapter reads current schema and every list page, requires unique membership, and preserves existing notes. This prepares a proposal only.','form-note'));
-    const details=node('details');details.open=true;details.append(node('summary','Read the selected procedure and memory'),node('pre',JSON.stringify(context.context,null,2),'source-text'));form.append(details);
+    const details=node('details');details.open=!live?.summary;details.append(node('summary','Read the selected procedure and memory'),node('pre',JSON.stringify(context.context,null,2),'source-text'));form.append(details);
     const receipt=live?JSON.parse(live.content).receipt:null;
     const company=required(field(form,'Canonical company record ID',receipt?receipt.policy.targets.find(t=>t.id===receipt.scan.request.target).company:''));
     if(live)company.readOnly=true;
@@ -715,10 +720,13 @@ async function crmPrepare(live) {
     const options=Object.values(catalog).map(source=>[source.id,source.title || source.id]);
     if(!options.length)throw new Error('Import source evidence first.');
     const source=selectField(form,'Evidence source',options,options[0][0]);
-    const sourceText=node('pre',catalog[source.value].content,'source-text');form.append(sourceText);
+    const sourceText=node('pre',catalog[source.value].content,'source-text');
+    if(live?.summary) {const provenance=node('details');provenance.append(node('summary','Observation and policy receipt'),sourceText);form.append(provenance);} else form.append(sourceText);
     source.addEventListener('change',()=>{sourceText.textContent=catalog[source.value].content;});
-    const excerpt=required(field(form,'Exact supporting excerpt','','textarea'));
-    const addition=required(field(form,'Relationship-note addition','','textarea'));
+    const excerpt=required(field(form,'Exact supporting excerpt',live?.summary?.text || '','textarea'));
+    if(live?.summary)excerpt.readOnly=true;
+    const addition=required(field(form,'Relationship-note addition',live?.addition || '','textarea'));
+    if(live?.summary)addition.readOnly=true;
     const uncertainty=required(field(form,'Uncertainty, age and coverage limits',live?.coverage || '','textarea'));
     return {company,source,excerpt,addition,uncertainty,catalog};
   },'Read CRM & prepare',async f=>{
@@ -729,9 +737,9 @@ async function crmPrepare(live) {
 function crm(main) {
   main.append(node('h1','Source → CRM'),node('p','Review a source-grounded addition to an existing company’s relationship notes. The agent can prepare and inspect; only the authenticated designated writer can approve and apply.','section-note'));
   if(crmPage?.error) {main.append(node('p',crmPage.error,'form-error'));return;}
-  main.append(button('Prepare from source',crmPrepare,'primary'),button('Collect live metadata',crmCollect));
-  const collected=node('section',undefined,'card');collected.append(node('h2','Private source receipts'),node('p','Visible metadata only; not complete account coverage or a conversation summary. Stale receipts require a new collection.'));
-  for(const row of crmSourcesPage?.entries || [])collected.append(button(`${row.target} · ${date(row.collected_at_ms)} · ${row.id}`,()=>crmInspectSource(row.id)));
+  main.append(button('Prepare from source',crmPrepare,'primary'),button('Collect live metadata',()=>crmCollect(false)),button('Collect ephemeral summary',()=>crmCollect(true)));
+  const collected=node('section',undefined,'card');collected.append(node('h2','Private source receipts'),node('p','Metadata and validated draft summaries; neither proves complete coverage. Stale receipts require a new collection.'));
+  for(const row of crmSourcesPage?.entries || [])collected.append(button(`${row.target} · ${date(row.collected_at_ms)} · ${row.id}`,()=>crmInspectSource(row.id,row.kind==='semantic')));
   if(crmSourcesAfter)collected.append(button('First receipts',async()=>{crmSourcesAfter=null;await refresh();}));
   if(crmSourcesPage?.next)collected.append(button('More receipts',async()=>{crmSourcesAfter=crmSourcesPage.next;await refresh();}));
   main.append(collected);

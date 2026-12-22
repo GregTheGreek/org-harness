@@ -660,3 +660,5 @@ Manual **Attach hand** still accepts a host-issued one-use grant. Both paths use
 same Rust client. The host supplies authentication and deployment; no production
 login is bundled. See [cloud controls](docs/CLOUDFLARE.md#authenticated-desk-grant-controls)
 and [why the SDK pins currently use forks](docs/SDK.md).
+
+The local desk can collect [ephemeral observed-text CRM summaries](docs/CRM.md#ephemeral-observed-text-summaries) through the enabled Rust backend. Raw messages stay outside durable conversation and memory stores; validated drafts still require exact human CRM review. This does not establish complete chat-day coverage.

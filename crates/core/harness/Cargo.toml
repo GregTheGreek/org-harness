@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+nanocode-platform.workspace = true
 nanocode-agent-core.workspace = true
 nanocode-durability-core.workspace = true
 nanocode-digest.workspace = true

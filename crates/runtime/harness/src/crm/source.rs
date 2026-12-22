@@ -25,7 +25,7 @@ impl Service {
         self.sources = Some(Collector { policy, transport });
         Ok(self)
     }
-    fn collector(&self) -> Result<&Collector, Error> {
+    pub(super) fn collector(&self) -> Result<&Collector, Error> {
         self.sources.as_ref().ok_or_else(||Error::InvalidInput("live sources are not configured; the host must select a reviewed existing session and exact peer/company mappings".into()))
     }
     pub async fn source_list(&self, after: &str) -> Result<Value, Error> {
@@ -38,7 +38,7 @@ impl Service {
         self.authorize(false).await?;
         let collector = self.collector()?;
         collector.transport.authorize(&collector.policy).await?;
-        let value = json!({"policy":collector.policy,"coverage":COVERAGE});
+        let value = json!({"policy":collector.policy,"coverage":COVERAGE,"semantic":self.semantic.as_ref().map(|c|serde_json::json!({"policy":c.policy,"coverage":super::semantic::COVERAGE}))});
         self.budget(&value)?;
         Ok(value)
     }
@@ -52,7 +52,7 @@ impl Service {
         self.budget(&value)?;
         Ok(value)
     }
-    async fn source_folder(&self, target: &Target) -> Result<(), Error> {
+    pub(super) async fn source_folder(&self, target: &Target) -> Result<(), Error> {
         let value = self
             .source_request(vec!["chats".into(), "folder".into(), target.folder.clone()])
             .await?;
@@ -91,7 +91,7 @@ impl Service {
         let collector = self.collector()?;
         collector.transport.authorize(&collector.policy).await?;
         request.validate(now()?)?;
-        let target = collector.policy.target(&request.target)?;
+        collector.policy.target(&request.target)?;
         let context = self.context().await?;
         if context["digest"] != request.context_digest {
             return Err(Error::RevisionConflict);
@@ -104,12 +104,38 @@ impl Service {
             Err(Error::NotFound) => (),
             Err(error) => return Err(error),
         }
+        let (receipt, _) = self.scan_source(request, None).await?;
+        let source = receipt.source()?;
+        self.budget(&source)?;
+        self.store.save_source(receipt).await?;
+        self.authorize(false).await?;
+        collector.transport.authorize(&collector.policy).await?;
+        Ok(source)
+    }
+    pub(super) async fn scan_source(
+        &self,
+        request: collection::Request,
+        body_budget: Option<usize>,
+    ) -> Result<(Receipt, Vec<super::semantic::Body>), Error> {
+        let collector = self.collector()?;
+        let target = collector.policy.target(&request.target)?;
+        let context = self.context().await?;
+        if context["digest"] != request.context_digest {
+            return Err(Error::RevisionConflict);
+        }
         self.source_folder(target).await?;
         let mut scan = Scan::new(request, now()?)?;
+        let mut bodies = Vec::new();
         while matches!(scan.progress, Progress::Reading { .. }) {
             let response = self.source_request(scan.args(&collector.policy)?).await?;
-            scan.page(&collector.policy, response)?;
+            scan.page(&collector.policy, response.clone())?;
             self.budget(&scan)?;
+            if let Some(limit) = body_budget {
+                bodies.extend(super::semantic::bodies(&scan, &response)?);
+                if serde_json::to_vec(&bodies)?.len() > limit {
+                    return Err(super::semantic::rejected());
+                }
+            }
         }
         self.source_folder(target).await?;
         if context != self.context().await? {
@@ -117,18 +143,15 @@ impl Service {
         }
         self.authorize(false).await?;
         collector.transport.authorize(&collector.policy).await?;
-        let receipt = Receipt {
-            format: 1,
-            scope: self.scope.clone(),
-            policy: collector.policy.clone(),
-            scan,
-            collected_at_ms: now()?,
-        };
-        let source = receipt.source()?;
-        self.budget(&source)?;
-        self.store.save_source(receipt).await?;
-        self.authorize(false).await?;
-        collector.transport.authorize(&collector.policy).await?;
-        Ok(source)
+        Ok((
+            Receipt {
+                format: 1,
+                scope: self.scope.clone(),
+                policy: collector.policy.clone(),
+                scan,
+                collected_at_ms: now()?,
+            },
+            bodies,
+        ))
     }
 }

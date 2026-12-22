@@ -5,6 +5,31 @@ use org_harness_runtime::{
 use serde_json::{Value, json};
 fn evaluate(input: Value) -> Result<Value, Error> {
     match input["op"].as_str() {
+        Some("semantic_receipt") => {
+            serde_json::from_value::<crm::semantic::Receipt>(input["receipt"].clone())?.source()
+        }
+        Some("semantic") => {
+            let policy: crm::semantic::Policy = serde_json::from_value(input["policy"].clone())?;
+            let scan: crm::collection::Scan = serde_json::from_value(input["scan"].clone())?;
+            let bodies = input["bodies"]
+                .as_array()
+                .ok_or(Error::InvalidRecord)?
+                .iter()
+                .map(|b| {
+                    Ok(crm::semantic::Body {
+                        id: u32::try_from(b["id"].as_u64().ok_or(Error::InvalidRecord)?)
+                            .map_err(|_| Error::InvalidRecord)?,
+                        text: b["text"].as_str().ok_or(Error::InvalidRecord)?.into(),
+                    })
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            Ok(json!(crm::semantic::Summary::parse(
+                input["output"].as_str().ok_or(Error::InvalidRecord)?,
+                &policy,
+                &scan,
+                &bodies
+            )?))
+        }
         Some("source_policy") => {
             let policy: crm::collection::Policy = serde_json::from_value(input["policy"].clone())?;
             policy.validate()?;

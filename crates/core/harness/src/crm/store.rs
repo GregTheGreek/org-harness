@@ -17,9 +17,56 @@ impl Store {
         sql.run(SqlAccess::Schema, "crm.schema", &[
             SqlStatement { sql: "CREATE TABLE IF NOT EXISTS org_crm_runs (scope TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope,id))", params: vec![] },
             SqlStatement { sql: "CREATE TABLE IF NOT EXISTS org_crm_sources (scope TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope,id))", params: vec![] },
+            SqlStatement { sql: "CREATE TABLE IF NOT EXISTS org_crm_semantic (scope TEXT NOT NULL,id TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope,id))", params: vec![] },
             SqlStatement { sql: "CREATE TABLE IF NOT EXISTS org_crm_claims (target TEXT PRIMARY KEY,owner TEXT NOT NULL)", params: vec![] },
         ]).await?;
         Ok(Self { sql, scope, bytes })
+    }
+    pub async fn semantic(&self, id: &RequestId) -> Result<semantic::Receipt, Error> {
+        let scope = serde_json::to_string(&self.scope)?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "crm.semantic",
+                &[SqlStatement {
+                    sql: "SELECT record FROM org_crm_semantic WHERE scope=$1 AND id=$2",
+                    params: vec![&scope, id.as_str()],
+                }],
+            )
+            .await?;
+        let body = rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|r| r.first())
+            .and_then(Option::as_deref)
+            .ok_or(Error::NotFound)?;
+        let receipt: semantic::Receipt = serde_json::from_str(body)?;
+        receipt.validate()?;
+        if receipt.observation.scope != self.scope || &receipt.observation.scan.request.id != id {
+            return Err(Error::InvalidRecord);
+        }
+        self.budget(&receipt)?;
+        Ok(receipt)
+    }
+    pub async fn save_semantic(
+        &self,
+        receipt: semantic::Receipt,
+    ) -> Result<semantic::Receipt, Error> {
+        receipt.validate()?;
+        if receipt.observation.scope != self.scope {
+            return Err(Error::AccessDenied);
+        }
+        self.budget(&receipt)?;
+        let scope = serde_json::to_string(&self.scope)?;
+        let body = serde_json::to_string(&receipt)?;
+        let id = &receipt.observation.scan.request.id;
+        self.sql.run(SqlAccess::Write,"crm.semantic.save",&[SqlStatement{sql:"INSERT INTO org_crm_semantic (scope,id,record) VALUES ($1,$2,$3) ON CONFLICT(scope,id) DO NOTHING",params:vec![&scope,id.as_str(),&body]}]).await?;
+        let saved = self.semantic(id).await?;
+        if saved != receipt {
+            return Err(Error::RequestConflict);
+        }
+        Ok(saved)
     }
     pub async fn source(&self, id: &RequestId) -> Result<collection::Receipt, Error> {
         let scope = serde_json::to_string(&self.scope)?;
@@ -71,22 +118,34 @@ impl Store {
     ) -> Result<serde_json::Value, Error> {
         let scope = serde_json::to_string(&self.scope)?;
         let count = (u64::from(limit.get()) + 1).to_string();
-        let rows=self.sql.run(SqlAccess::Read,"crm.sources",&[SqlStatement {sql:"SELECT record FROM org_crm_sources WHERE scope=$1 AND id>$2 ORDER BY id LIMIT CAST($3 AS INTEGER)",params:vec![&scope,after,&count]}]).await?;
+        let rows=self.sql.run(SqlAccess::Read,"crm.sources",&[SqlStatement {sql:"SELECT record,kind,key FROM (SELECT record,'metadata' AS kind,'live:' || id AS key FROM org_crm_sources WHERE scope=$1 UNION ALL SELECT record,'semantic' AS kind,'semantic:' || id AS key FROM org_crm_semantic WHERE scope=$1) WHERE key>$2 ORDER BY key LIMIT CAST($3 AS INTEGER)",params:vec![&scope,after,&count]}]).await?;
         let mut entries = Vec::new();
         for row in rows.first().ok_or(Error::InvalidRecord)? {
-            let receipt: collection::Receipt = serde_json::from_str(
-                row.first()
-                    .and_then(Option::as_deref)
-                    .ok_or(Error::InvalidRecord)?,
-            )?;
+            let body = row
+                .first()
+                .and_then(Option::as_deref)
+                .ok_or(Error::InvalidRecord)?;
+            let kind = row
+                .get(1)
+                .and_then(Option::as_deref)
+                .ok_or(Error::InvalidRecord)?;
+            let key = row
+                .get(2)
+                .and_then(Option::as_deref)
+                .ok_or(Error::InvalidRecord)?;
+            let receipt: collection::Receipt = if kind == "semantic" {
+                serde_json::from_str::<semantic::Receipt>(body)?.observation
+            } else {
+                serde_json::from_str(body)?
+            };
             if receipt.scope != self.scope || receipt.format != 1 {
                 return Err(Error::InvalidRecord);
             }
-            entries.push(serde_json::json!({"id":receipt.scan.request.id,"target":receipt.scan.request.target,"since":receipt.scan.request.since,"until":receipt.scan.request.until,"collected_at_ms":receipt.collected_at_ms}));
+            entries.push(serde_json::json!({"key":key,"kind":kind,"id":receipt.scan.request.id,"target":receipt.scan.request.target,"since":receipt.scan.request.since,"until":receipt.scan.request.until,"collected_at_ms":receipt.collected_at_ms}));
         }
         let next = if entries.len() > limit.get() as usize {
             entries.pop();
-            entries.last().map(|r| r["id"].clone())
+            entries.last().map(|r| r["key"].clone())
         } else {
             None
         };
