@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::roles::{LegacyRole, PromptVersion};
 use crate::{Result, desk::Policy, hand, run};
 #[cfg(test)]
 use nanocode::Thinking;
@@ -6,11 +8,12 @@ use nanocode::{ClaudeClient, ClaudeModel};
 use nanocode::{PromptRequest, agent::events::AgentEventKind, gates};
 use nanocode_store_sqlite::{Sqlite, Synchronous};
 use org_harness::{
-    AccountId, ContextSnapshot, PrincipalId, Revision, SessionBinding, SessionId, SessionRegistry,
+    AccountId, ContextSnapshot, PrincipalId, RoleId, SessionBinding, SessionId, SessionRegistry,
     TaskId, memory::MemoryLimits, organization::OrganizationStore,
 };
 #[cfg(test)]
 use org_harness::{
+    Revision,
     actions::ActionStore,
     desk::DeskStore,
     memory::{MemorySpace, MemoryStore},
@@ -114,7 +117,7 @@ pub fn run(root: &Path, member: &str, session: &str, role: &str) -> Result<()> {
     } else {
         Some(SessionId::new(session)?)
     };
-    let role = Role::parse(role)?;
+    let role = RoleId::new(role)?;
     let record_user_turns = match std::env::var("OPERATOR_RECORD_USER_TURNS") {
         Ok(value) if value == "review-explicit-user-prompts" => true,
         Err(std::env::VarError::NotPresent) => false,
@@ -185,123 +188,13 @@ pub fn run(root: &Path, member: &str, session: &str, role: &str) -> Result<()> {
     result.map_err(|error| format!("operator stopped: {error}. A draft may already exist; inspect the desk before retrying. If a session ID was printed, it may be used to resume.").into())
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum PromptVersion {
-    V1,
-    V2,
-    V3,
-}
-impl PromptVersion {
-    fn parse(revision: &Revision) -> Option<Self> {
-        match revision.as_str() {
-            "desk-v1" => Some(Self::V1),
-            "desk-v2" => Some(Self::V2),
-            "desk-v3" => Some(Self::V3),
-            _ => None,
-        }
-    }
-    fn revision(self) -> &'static str {
-        match self {
-            Self::V1 => "desk-v1",
-            Self::V2 => "desk-v2",
-            Self::V3 => "desk-v3",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(crate) enum Role {
-    Executive,
-    BusinessDevelopment,
-}
-impl Role {
-    pub(crate) fn parse(value: &str) -> Result<Self> {
-        match value {
-            "executive" => Ok(Self::Executive),
-            "business-development" => Ok(Self::BusinessDevelopment),
-            _ => Err("role must be executive or business-development".into()),
-        }
-    }
-    pub(crate) fn for_binding(binding: &SessionBinding) -> Result<Self> {
-        let context = binding.context();
-        let version = if context.revision().as_str() == "task-v1" {
-            PromptVersion::V2
-        } else {
-            PromptVersion::parse(context.revision()).ok_or("unknown task catalog policy")?
-        };
-        for role in [Self::Executive, Self::BusinessDevelopment] {
-            if matches!(version, PromptVersion::V3) {
-                if context.preference_profile().is_some()
-                    && context.operating_policy() == role.policy(version)
-                    && context.preferences().is_empty()
-                    && (context.procedures().is_empty() || context.catalog().is_some())
-                    && context.read_account().as_str() == "local-imports"
-                {
-                    return Ok(role);
-                }
-            } else if context
-                == &ContextSnapshot::new(
-                    context.scope().clone(),
-                    context.task().clone(),
-                    AccountId::new("local-imports")?,
-                    context.revision().clone(),
-                    vec![],
-                    role.policy(version),
-                )?
-            {
-                return Ok(role);
-            }
-        }
-        Err("cannot derive task department from a different pinned policy".into())
-    }
-    pub(crate) fn policy(self, version: PromptVersion) -> String {
-        let role = match (self, version) {
-            (Self::Executive, PromptVersion::V1) => {
-                include_str!("../../../packs/legacy/executive-desk-v1.md")
-            }
-            (Self::BusinessDevelopment, PromptVersion::V1) => {
-                include_str!("../../../packs/legacy/business-development-desk-v1.md")
-            }
-            (Self::Executive, PromptVersion::V2 | PromptVersion::V3) => {
-                include_str!("../../../packs/executive/operating.md")
-            }
-            (Self::BusinessDevelopment, PromptVersion::V2 | PromptVersion::V3) => {
-                include_str!("../../../packs/business_development/operating.md")
-            }
-        };
-        let memory = match version {
-            PromptVersion::V1 => include_str!("../../../packs/legacy/memory-desk-v1.md"),
-            PromptVersion::V2 | PromptVersion::V3 => {
-                include_str!("../../../packs/executive/memory.md")
-            }
-        };
-        format!(
-            "{role}\n{memory}\n\nThis workspace contains only imported documents, scoped memory and reviewable local drafts. Search relevant memory and read the relevant notes before acting; check current imported source evidence where possible. Use available tools, not guesses. The account is local-imports, not a connected provider. There is no send, external account, arbitrary shell or connected-app capability. Never claim an import is a live source or a proposal was sent. If a capability is missing, say so. Preparing a draft is not approval or sending."
-        )
-    }
-}
-
-pub(crate) fn is_operator_binding(binding: &SessionBinding) -> Result<bool> {
-    let context = binding.context();
-    if context.task().as_str() != binding.session().as_str()
-        || context.read_account().as_str() != "local-imports"
-    {
-        return Ok(false);
-    }
-    if PromptVersion::parse(context.revision()).is_none() {
-        return Ok(false);
-    }
-    Ok(Role::for_binding(binding).is_ok())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn turn(
     root: &Path,
     policy: Policy,
     member: PrincipalId,
     session: Option<SessionId>,
-    role: Role,
+    role: RoleId,
     prompt: String,
     client: impl Into<crate::backend::Client>,
     model: impl Into<nanocode::ModelSelection>,
@@ -340,7 +233,7 @@ async fn turn_open(
     policy: Policy,
     member: PrincipalId,
     session: Option<SessionId>,
-    role: Role,
+    role: RoleId,
     prompt: String,
     client: impl Into<crate::backend::Client>,
     model: impl Into<nanocode::ModelSelection>,
@@ -379,7 +272,7 @@ pub(crate) trait ConversationOutput: Send + Sync {
 pub(crate) enum Execution {
     Conversation {
         session: Option<SessionId>,
-        role: Role,
+        role: RoleId,
         prompt: String,
         request: String,
         output: Arc<dyn ConversationOutput>,
@@ -389,7 +282,7 @@ pub(crate) enum Execution {
     },
     Foreground {
         session: Option<SessionId>,
-        role: Role,
+        role: RoleId,
         prompt: String,
         record_user_turns: bool,
     },
@@ -435,6 +328,7 @@ pub(crate) fn execute_open(
         let access = directory.load().await?.access(&member)?;
         let scope = access.scope().clone();
         let registry = SessionRegistry::open(sql.clone()).await?;
+        let roles = crate::roles::open(sql.clone(), &policy).await?;
         let task_mode = matches!(
             &input,
             Execution::Task { .. } | Execution::AutomaticTask { .. }
@@ -443,11 +337,13 @@ pub(crate) fn execute_open(
             Execution::Task { binding } | Execution::AutomaticTask { binding, .. } => {
                 binding.authorize(&scope)?;
                 if binding.context().revision().as_str() != "task-v1"
+                    && org_harness::roles::parse_pin(binding.context().revision()).is_none()
                     && !(binding.context().revision().as_str() == "desk-v3"
                         && binding.context().catalog().is_some())
                 {
                     return Err("unsupported task policy version".into());
                 }
+                crate::roles::for_binding(&roles, binding).await?;
                 org_harness::tasks::ScopedTasks::open(
                     sql.clone(),
                     scope.clone(),
@@ -466,15 +362,16 @@ pub(crate) fn execute_open(
                     .clone()
                     .unwrap_or(SessionId::new(nanocode_platform::uuid_v7().to_string())?);
                 let binding = if fresh {
+                    let role = crate::roles::latest(&roles, role).await?;
                     SessionBinding::new(
                         session.clone(),
                         ContextSnapshot::new(
                             scope.clone(),
                             TaskId::new(session.as_str())?,
                             AccountId::new("local-imports")?,
-                            Revision::new(PromptVersion::V3.revision())?,
+                            role.revision,
                             vec![],
-                            role.policy(PromptVersion::V3),
+                            role.policy,
                         )?
                         .with_preference_profile(
                             org_harness::preferences::load(
@@ -489,7 +386,9 @@ pub(crate) fn execute_open(
                     )
                 } else {
                     let binding = registry.load(&scope, &session).await?;
-                    if !is_operator_binding(&binding)? || Role::for_binding(&binding)? != *role {
+                    if !crate::roles::is_operator_binding(&roles, &binding).await?
+                        || crate::roles::for_binding(&roles, &binding).await?.id != *role
+                    {
                         return Err("this session belongs to a different role or operating policy; start a new session".into());
                     }
                     binding
@@ -535,7 +434,7 @@ pub(crate) fn execute_open(
             authorization.check(&binding).await?;
             prompt_context = prompt_context.authorization(authorization.clone());
         }
-        let role = Role::for_binding(&binding)?;
+        let role = crate::roles::for_tasks(&roles, &binding).await?;
         let factory: Arc<dyn org_harness::tasks::TaskBindingFactory> =
             if binding.context().catalog().is_some() {
                 Arc::new(crate::task::PinnedBindingFactory(binding.context().clone()))
@@ -1075,7 +974,7 @@ mod tests {
                     policy.clone(),
                     scope.principal().clone(),
                     None,
-                    Role::Executive,
+                    org_harness::RoleId::new("executive")?,
                     "initial user request".into(),
                     client(calls.clone(), false, &root)?,
                     ClaudeModel::Haiku55,
@@ -1151,7 +1050,7 @@ mod tests {
                     policy.clone(),
                     scope.principal().clone(),
                     Some(sessions[0].clone()),
-                    Role::Executive,
+                    org_harness::RoleId::new("executive")?,
                     "continue the task".into(),
                     client(calls.clone(), true, &root)?,
                     ClaudeModel::Haiku55,
@@ -1296,7 +1195,7 @@ mod tests {
                     policy.clone(),
                     scope.principal().clone(),
                     Some(sessions[0].clone()),
-                    Role::Executive,
+                    org_harness::RoleId::new("executive")?,
                     "x".repeat(70_000),
                     client(long_calls, true, &root)?,
                     ClaudeModel::Haiku55,
@@ -1391,7 +1290,7 @@ mod tests {
                     policy.clone(),
                     scope.principal().clone(),
                     Some(sessions[0].clone()),
-                    Role::Executive,
+                    org_harness::RoleId::new("executive")?,
                     "later message after the large prompt".into(),
                     client(later_calls, true, &root)?,
                     ClaudeModel::Haiku55,
@@ -1448,7 +1347,7 @@ mod tests {
                         policy.clone(),
                         scope.principal().clone(),
                         Some(sessions[0].clone()),
-                        Role::BusinessDevelopment,
+                        org_harness::RoleId::new("business-development")?,
                         "wrong role".into(),
                         client(denied_calls.clone(), true, &root)?,
                         ClaudeModel::Haiku55,
@@ -1469,7 +1368,7 @@ mod tests {
                         policy.clone(),
                         PrincipalId::new("not-a-member")?,
                         Some(sessions[0].clone()),
-                        Role::Executive,
+                        org_harness::RoleId::new("executive")?,
                         "foreign member".into(),
                         client(outsider_calls.clone(), true, &root)?,
                         ClaudeModel::Haiku55,
@@ -1506,7 +1405,7 @@ mod tests {
                     policy.clone(),
                     policy.scope.principal().clone(),
                     None,
-                    Role::Executive,
+                    org_harness::RoleId::new("executive")?,
                     "work".into(),
                     client(calls.clone(), false, &root)?,
                     ClaudeModel::Haiku55,

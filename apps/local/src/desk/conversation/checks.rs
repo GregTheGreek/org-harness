@@ -266,7 +266,7 @@ fn foreground_revocation_and_timeout_prevent_late_tool_effects() -> Result<()> {
                         AccountId::new("local-imports")?,
                         Revision::new("desk-v3")?,
                         vec![],
-                        operator::Role::Executive.policy(operator::PromptVersion::V3),
+                        crate::roles::LegacyRole::Executive.policy(crate::roles::PromptVersion::V3),
                     )?
                     .with_preference_profile(
                         preferences::load(&memory, policy.request_bytes).await?,
@@ -373,7 +373,7 @@ fn foreground_unconfirmed_admission_is_uncertain_not_replayed() -> Result<()> {
                 .handle(
                     policy.scope.principal(),
                     Operation::SessionNew {
-                        role: operator::Role::Executive,
+                        role: org_harness::RoleId::new("executive")?,
                         previous: None,
                     },
                 )
@@ -383,7 +383,7 @@ fn foreground_unconfirmed_admission_is_uncertain_not_replayed() -> Result<()> {
                 policy.scope.principal(),
                 Operation::SessionCreate {
                     session: session.clone(),
-                    role: operator::Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: None,
                     digest: reviewed["digest"].as_str().unwrap().into(),
                 },

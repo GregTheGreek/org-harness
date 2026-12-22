@@ -12,6 +12,7 @@ pub mod organization;
 pub mod preferences;
 pub mod procedures;
 pub mod prompt;
+pub mod roles;
 mod session;
 pub mod tasks;
 
@@ -19,6 +20,6 @@ pub use context::{ContextSnapshot, MemorySelection, Scope, SessionBinding, assem
 pub use error::Error;
 pub use identity::{
     AccountId, ActionId, ArtifactId, CapabilityId, MemoryId, OrganizationId, PrincipalId,
-    ProcedureId, ProjectId, RequestId, Revision, SessionId, TaskId,
+    ProcedureId, ProjectId, RequestId, Revision, RoleId, SessionId, TaskId,
 };
 pub use session::{SessionRegistry, SessionStart};

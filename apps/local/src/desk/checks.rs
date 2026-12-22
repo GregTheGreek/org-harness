@@ -485,7 +485,6 @@ fn deliverable_api_edits_exact_revisions_without_approval_or_memory_publication(
 #[test]
 fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
     runtime()?.block_on(async {
-        use crate::operator::Role;
         let sql = sql()?;
         let policy = Policy::local()?;
         let mut team = team::Team::open(sql.clone(), policy.clone(), "owner-token".into()).await?;
@@ -517,14 +516,15 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 owner,
                 Operation::SessionReview {
                     session: session.clone(),
-                    role: Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: None,
                 },
             )
             .await?;
+        let executive = org_harness::RoleId::new("executive")?;
         let create = |digest: String| Operation::SessionCreate {
             session: session.clone(),
-            role: Role::Executive,
+            role: executive.clone(),
             previous: None,
             digest,
         };
@@ -551,7 +551,7 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 owner,
                 Operation::SessionReview {
                     session: session.clone(),
-                    role: Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: None,
                 },
             )
@@ -571,7 +571,7 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 owner,
                 Operation::SessionReview {
                     session: new_id.clone(),
-                    role: Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: Some(session.clone()),
                 },
             )
@@ -580,7 +580,7 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
             owner,
             Operation::SessionCreate {
                 session: new_id.clone(),
-                role: Role::Executive,
+                role: org_harness::RoleId::new("executive")?,
                 previous: Some(session.clone()),
                 digest: new["digest"].as_str().unwrap().into(),
             },
@@ -648,7 +648,7 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 &foreign,
                 Operation::SessionReview {
                     session: SessionId::new("00000000-0000-4000-8000-000000000003")?,
-                    role: Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: Some(session.clone())
                 }
             )
@@ -723,7 +723,7 @@ fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publicatio
             .handle(
                 &principal,
                 Operation::SessionNew {
-                    role: crate::operator::Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: None,
                 },
             )
@@ -744,7 +744,7 @@ fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publicatio
                 &principal,
                 Operation::SessionCreate {
                     session: session.clone(),
-                    role: crate::operator::Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: None,
                     digest
                 }
@@ -764,7 +764,7 @@ fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publicatio
                 &principal,
                 Operation::SessionReview {
                     session: session.clone(),
-                    role: crate::operator::Role::Executive,
+                    role: org_harness::RoleId::new("executive")?,
                     previous: None,
                 },
             )
@@ -773,7 +773,7 @@ fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publicatio
             &principal,
             Operation::SessionCreate {
                 session: session.clone(),
-                role: crate::operator::Role::Executive,
+                role: org_harness::RoleId::new("executive")?,
                 previous: None,
                 digest: review["digest"].as_str().unwrap().into(),
             },
@@ -784,6 +784,37 @@ fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publicatio
             .load(&p.scope, &session)
             .await?;
         assert_eq!(binding.context().catalog().unwrap().revision, 2);
+        let role_store = crate::roles::open(sql.clone(), &p).await?;
+        let legacy = SessionBinding::new(
+            SessionId::new("legacy-catalog")?,
+            ContextSnapshot::new(
+                p.scope.clone(),
+                TaskId::new("legacy-catalog")?,
+                AccountId::new("local-imports")?,
+                Revision::new("desk-v3")?,
+                vec![],
+                crate::roles::LegacyRole::Executive.policy(crate::roles::PromptVersion::V3),
+            )?
+            .with_preference_profile(vec![], p.request_bytes)?
+            .with_catalog(
+                &serde_json::from_value(team.handle(&principal, Operation::CatalogRead {}).await?)?,
+                p.request_bytes,
+            )?,
+        );
+        assert!(crate::roles::is_operator_binding(&role_store, &legacy).await?);
+        let legacy_child = org_harness::tasks::TaskBindingFactory::bind(
+            &crate::task::PinnedBindingFactory(legacy.context().clone()),
+            TaskId::new("legacy-child")?,
+            SessionId::new("legacy-child-session")?,
+        )?;
+        assert_eq!(
+            crate::roles::for_binding(&role_store, &legacy_child)
+                .await?
+                .id,
+            RoleId::new("executive")?
+        );
+        assert_eq!(legacy_child.context().catalog(), legacy.context().catalog());
+        assert!(!crate::roles::is_operator_binding(&role_store, &legacy_child).await?);
         let tasks =
             org_harness::tasks::ScopedTasks::open(sql.clone(), p.scope.clone(), p.workspace_bytes)
                 .await?;
@@ -793,7 +824,7 @@ fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publicatio
             &principal,
             crate::task::Command::Create {
                 id: TaskId::new("catalog-task")?,
-                role: "executive".into(),
+                role: org_harness::RoleId::new("executive")?,
                 details: org_harness::tasks::TaskDetails {
                     title: "Inspect sources".into(),
                     rationale: "Explicit user task".into(),
@@ -803,16 +834,19 @@ fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publicatio
             1,
         )
         .await?;
+        let role_store = crate::roles::open(sql.clone(), &p).await?;
         let task = tasks.read(&TaskId::new("catalog-task")?).await?;
         assert_eq!(
             task.binding().context().catalog(),
             binding.context().catalog()
         );
         assert_eq!(
-            crate::operator::Role::for_binding(task.binding())?,
-            crate::operator::Role::Executive
+            crate::roles::for_binding(&role_store, task.binding())
+                .await?
+                .id,
+            org_harness::RoleId::new("executive")?
         );
-        assert!(!crate::operator::is_operator_binding(task.binding())?);
+        assert!(!crate::roles::is_operator_binding(&role_store, task.binding()).await?);
         let derived = org_harness::tasks::TaskBindingFactory::bind(
             &crate::task::PinnedBindingFactory(binding.context().clone()),
             TaskId::new("follow-up")?,
@@ -826,6 +860,50 @@ fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publicatio
 
         let listing = team.handle(&principal, Operation::Sessions {}).await?;
         assert_eq!(listing["entries"][0]["catalog_drift"], false);
+        Ok(())
+    })
+}
+
+#[test]
+fn role_seeding_recovers_partial_initialization_without_rewriting_edits() -> Result<()> {
+    runtime()?.block_on(async {
+        use org_harness::roles::{RoleDraft, RoleStore};
+        let sql = sql()?;
+        let policy = Policy::local()?;
+        let org = org_harness::organization::OrganizationStore::open(
+            sql.clone(),
+            policy.scope.clone(),
+            policy.workspace_bytes,
+        )
+        .await?
+        .load()
+        .await?;
+        let store = RoleStore::open(
+            sql.clone(),
+            policy.scope.organization().clone(),
+            policy.workspace_bytes,
+        )
+        .await?;
+        let saved = store
+            .publish(
+                &org,
+                &org.owner,
+                RoleDraft {
+                    id: RoleId::new("executive")?,
+                    expected: None,
+                    name: "Executive".into(),
+                    instructions: "Existing owner-authored instructions".into(),
+                },
+                1,
+            )
+            .await?;
+        let recovered = crate::roles::open(sql.clone(), &policy).await?;
+        assert_eq!(recovered.list().await?.len(), 2);
+        assert_eq!(recovered.read(&saved.id, None).await?, saved);
+        assert_eq!(
+            crate::roles::open(sql, &policy).await?.list().await?,
+            recovered.list().await?
+        );
         Ok(())
     })
 }

@@ -276,9 +276,9 @@ fn native_operator_revises_then_withdraws_the_same_cross_session_draft() -> Resu
                     policy.clone(),
                     policy.scope.principal().clone(),
                     session.clone(),
-                    Role::Executive,
+                    org_harness::RoleId::new("executive")?,
                     prompt.into(),
-                    client(phase, calls.clone(), "desk-v3")?,
+                    client(phase, calls.clone(), "role.1.executive")?,
                     ClaudeModel::Haiku55,
                     NonZeroU32::new(128).unwrap(),
                     run::policy(15_000, policy.request_bytes.get())?,
@@ -340,7 +340,7 @@ fn native_operator_reopens_a_legacy_binding_without_rewriting_its_policy() -> Re
                     AccountId::new("local-imports")?,
                     Revision::new("desk-v1")?,
                     vec![],
-                    Role::Executive.policy(PromptVersion::V1),
+                    LegacyRole::Executive.policy(PromptVersion::V1),
                 )?,
             );
             let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
@@ -383,7 +383,7 @@ fn native_operator_reopens_a_legacy_binding_without_rewriting_its_policy() -> Re
                 policy.clone(),
                 policy.scope.principal().clone(),
                 Some(binding.session().clone()),
-                Role::Executive,
+                org_harness::RoleId::new("executive")?,
                 "Tighten the existing draft".into(),
                 client(Phase::Revise, calls.clone(), "desk-v1")?,
                 ClaudeModel::Haiku55,
@@ -406,41 +406,146 @@ fn native_operator_reopens_a_legacy_binding_without_rewriting_its_policy() -> Re
 }
 
 #[test]
-fn operator_recognizes_both_pinned_policy_versions_without_accepting_drift() -> Result<()> {
-    let policy = Policy::local()?;
-    for version in [PromptVersion::V1, PromptVersion::V2] {
-        for role in [Role::Executive, Role::BusinessDevelopment] {
-            let binding = SessionBinding::new(
-                SessionId::new("session")?,
-                ContextSnapshot::new(
-                    policy.scope.clone(),
-                    TaskId::new("session")?,
-                    AccountId::new("local-imports")?,
-                    Revision::new(version.revision())?,
-                    vec![],
-                    role.policy(version),
-                )?,
+fn operator_recognizes_pinned_roles_and_legacy_policies_without_accepting_drift() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            use crate::roles::{for_binding, is_operator_binding, latest};
+            use org_harness::{Error, RoleId, organization::Membership, roles::RoleDraft};
+            let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../output/operator-roles")
+                .join(nanocode_platform::uuid_v4().to_string());
+            std::fs::create_dir_all(&root)?;
+            let policy = Policy::local()?;
+            let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+            let roles = crate::roles::open(sql.clone(), &policy).await?;
+            let session = |revision: Revision, text: String| -> Result<SessionBinding> {
+                Ok(SessionBinding::new(
+                    SessionId::new("session")?,
+                    ContextSnapshot::new(
+                        policy.scope.clone(),
+                        TaskId::new("session")?,
+                        AccountId::new("local-imports")?,
+                        revision,
+                        vec![],
+                        text,
+                    )?,
+                ))
+            };
+            for version in [PromptVersion::V1, PromptVersion::V2] {
+                for role in [LegacyRole::Executive, LegacyRole::BusinessDevelopment] {
+                    let binding =
+                        session(Revision::new(version.revision())?, role.policy(version))?;
+                    assert!(is_operator_binding(&roles, &binding).await?);
+                    let drifted = session(
+                        Revision::new(version.revision())?,
+                        "Same version, different policy".into(),
+                    )?;
+                    assert!(!is_operator_binding(&roles, &drifted).await?);
+                }
+            }
+            let ids: Vec<_> = roles.list().await?.into_iter().map(|r| r.id).collect();
+            assert_eq!(
+                ids,
+                [
+                    RoleId::new("business-development")?,
+                    RoleId::new("executive")?
+                ]
             );
-            assert!(is_operator_binding(&binding)?);
-            let mut changed = serde_json::to_value(binding)?;
-            changed["context"]["operating_policy"] = "Same version, different policy".into();
-            assert!(!is_operator_binding(&serde_json::from_value(changed)?)?);
-        }
-    }
-    assert!(PromptVersion::parse(&Revision::new("unknown-version")?).is_none());
+            assert_eq!(
+                latest(&roles, &RoleId::new("executive")?).await?.policy,
+                LegacyRole::Executive.policy(PromptVersion::V3)
+            );
+
+            let mut organization =
+                OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
+                    .await?
+                    .load()
+                    .await?;
+            let owner = organization.owner.clone();
+            let draft = |expected, text: &str| -> Result<RoleDraft> {
+                Ok(RoleDraft {
+                    id: RoleId::new("support")?,
+                    expected,
+                    name: "Support".into(),
+                    instructions: text.into(),
+                })
+            };
+            roles
+                .publish(
+                    &organization,
+                    &owner,
+                    draft(None, "Answer support tickets.")?,
+                    1,
+                )
+                .await?;
+            let first = latest(&roles, &RoleId::new("support")?).await?;
+            assert_eq!(first.revision.as_str(), "role.1.support");
+            let binding = session(first.revision.clone(), first.policy.clone())?;
+            assert!(is_operator_binding(&roles, &binding).await?);
+
+            roles
+                .publish(
+                    &organization,
+                    &owner,
+                    draft(Some(1), "Escalate billing.")?,
+                    2,
+                )
+                .await?;
+            assert_eq!(for_binding(&roles, &binding).await?, first);
+            let second = latest(&roles, &RoleId::new("support")?).await?;
+            assert_eq!(second.revision.as_str(), "role.2.support");
+            assert!(second.policy.starts_with("Escalate billing."));
+            for forged in [
+                session(second.revision.clone(), first.policy.clone())?,
+                session(Revision::new("role.3.support")?, first.policy.clone())?,
+                session(Revision::new("role.1.unknown")?, first.policy.clone())?,
+            ] {
+                assert!(!is_operator_binding(&roles, &forged).await?);
+            }
+            assert!(matches!(
+                roles
+                    .publish(&organization, &owner, draft(Some(1), "Stale edit.")?, 3)
+                    .await,
+                Err(Error::RevisionConflict)
+            ));
+            let member = PrincipalId::new("member")?;
+            organization.set_member(
+                &owner,
+                member.clone(),
+                Membership::Active {
+                    project: policy.scope.project().clone(),
+                    project_access: org_harness::memory::Access::Write,
+                    organization_access: org_harness::memory::Access::Write,
+                },
+            )?;
+            assert!(matches!(
+                roles
+                    .publish(&organization, &member, draft(Some(2), "Member edit.")?, 3)
+                    .await,
+                Err(Error::AccessDenied)
+            ));
+            drop(roles);
+            sql.close().await?;
+            Ok(())
+        })
+}
+
+#[test]
+fn legacy_policy_versions_keep_their_original_text() {
     assert_ne!(
-        Role::Executive.policy(PromptVersion::V1),
-        Role::Executive.policy(PromptVersion::V2)
+        LegacyRole::Executive.policy(PromptVersion::V1),
+        LegacyRole::Executive.policy(PromptVersion::V2)
     );
     assert!(
-        Role::Executive
+        LegacyRole::Executive
             .policy(PromptVersion::V1)
             .contains("This composition permits observation only")
     );
     assert!(
-        Role::Executive
+        LegacyRole::Executive
             .policy(PromptVersion::V2)
             .contains("accountable Chief of Staff")
     );
-    Ok(())
 }

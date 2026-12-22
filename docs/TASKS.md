@@ -1,8 +1,12 @@
 # Attached tasks
 
 Tasks keep work attached to one organizational scope, account, session and pinned
-operating policy (`task-v1`). That revision pins the current role packs and the
-version-1 task policy. Later task policy revisions must preserve this one. They use the same authorized memory and imported-source tools
+operating policy. A new task pins one stored role revision (`role.<revision>.<id>`).
+Tasks created from a stored-role binding inherit its exact role revision.
+Catalog-bound children retain the parent context, including procedures and
+personal preference pins. Legacy bindings without a catalog select their role's
+latest revision for new children; existing `task-v1` and catalog-bound `desk-v3`
+tasks keep their original compiled policy. They use the same authorized memory and imported-source tools
 as the foreground operator. Task execution runs through nanocode's native inbox.
 
 ## Desk controls

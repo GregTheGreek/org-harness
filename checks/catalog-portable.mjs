@@ -31,4 +31,4 @@ const result=JSON.parse(decoder.decode(new Uint8Array(exports.memory.buffer,poin
 Assert.deepEqual(result,JSON.parse(native.stdout))
 Fs.writeFileSync(output+'.json',JSON.stringify(result,null,2))
 db.close()
-console.log('PASS native/WASM catalog contract: '+Object.keys(result).length+' invariants; '+output+'.json')
+console.log('PASS native/WASM catalog/roles contract: '+Object.keys(result).length+' invariants; '+output+'.json')

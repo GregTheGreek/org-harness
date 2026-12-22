@@ -12,7 +12,7 @@ if (token) { sessionStorage.setItem('desk-token', token); history.replaceState(n
 token = token || sessionStorage.getItem('desk-token');
 let crmPage, crmAfter = null, crmSourcesPage, crmSourcesAfter = null;
 let sessionPage, chatSession, chatPage, chatDraft = '', chatPending = null;
-let memoryAudience = 'organization', setupPage, teamPage, artifactPage, artifactAfter = null;
+let memoryAudience = 'organization', setupPage, teamPage, rolePage, artifactPage, artifactAfter = null;
 let state, view = 'today', search = '', showArchived = false, memoryQuery = '', memoryAfter = null, memoryPage, polling = false;
 const dialog = $('#dialog');
 let toastTimer;
@@ -21,9 +21,9 @@ async function api(op) {
   let response;
   try { response = await fetch('/api', {method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(op)}); }
   catch (_) { throw new Error('Desk is unreachable. A submitted write may have committed. Reconnect and reload before retrying.'); }
-  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; setupPage=null; teamPage=null; artifactPage=null; sessionPage=null; crmPage=null; crmSourcesPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
+  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; setupPage=null; rolePage=null; teamPage=null; artifactPage=null; sessionPage=null; crmPage=null; crmSourcesPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
 }
-async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='conversation' && chatSession) { chatPage=await api({op:'conversation',session:chatSession}); if(chatPending && chatPage.conversation.turns.some(t=>t.request===chatPending.request)) { chatPending=null; chatDraft=''; } } if(view==='team') teamPage=await api({op:'team'}); if(view==='setup') setupPage=await api({op:'settings'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); if(view==='crm') { try { crmPage=await api({op:'crm',command:{op:'list',after:crmAfter}}); crmSourcesPage=await api({op:'crm',command:{op:'sources',after:crmSourcesAfter}}); } catch(error) { crmPage={error:error.message}; } } render(); }
+async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='sessions'||view==='roles') rolePage=await api({op:'roles'}); if(view==='conversation' && chatSession) { chatPage=await api({op:'conversation',session:chatSession}); if(chatPending && chatPage.conversation.turns.some(t=>t.request===chatPending.request)) { chatPending=null; chatDraft=''; } } if(view==='team') teamPage=await api({op:'team'}); if(view==='setup') setupPage=await api({op:'settings'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); if(view==='crm') { try { crmPage=await api({op:'crm',command:{op:'list',after:crmAfter}}); crmSourcesPage=await api({op:'crm',command:{op:'sources',after:crmSourcesAfter}}); } catch(error) { crmPage={error:error.message}; } } render(); }
 async function change(command, revision = state.desk.revision) { await api({op:'change',revision,command}); }
 async function run(op, success) { await api(op); await refresh(); if (success) notify(success); }
 function nav(name) { view = name; search = ''; showArchived = false; memoryAfter = null; artifactAfter = null; return refresh(); }
@@ -353,13 +353,34 @@ function attention(main) {
   const items=showArchived?Object.values(state.desk.attention):visibleAttention();
   const list=node('div',undefined,'grid');for(const item of items)list.append(attentionCard(item));main.append(items.length?list:empty('Your attention queue is clear.','Only explicit tasks and reminders appear here. No inferred deadlines.'));
 }
+function roleLabel(revision) { const pin=/^role\.(\d+)\.(.+)$/.exec(revision); return pin?`role ${pin[2]} r${pin[1]}`:`policy ${revision}`; }
+function editRole(role) {
+  modal(role?`Edit ${role.name}`:'Add a role',form=>{
+    form.append(node('p','Saving creates a new revision. Sessions and tasks already started keep the revision they pinned; new ones use the latest.','form-note'));
+    const id=required(field(form,'Role ID',role?.id||'','text','Letters, digits, dot, dash or underscore. Cannot change later.'));id.readOnly=!!role;
+    return {id,name:required(field(form,'Name',role?.name||'')),instructions:required(field(form,'Operating instructions',role?.instructions||'','textarea'))};
+  },'Save role',f=>api({op:'role_save',role:{id:f.id.value,expected:role?.revision??null,name:f.name.value,instructions:f.instructions.value}}),'Role saved. New sessions and tasks use this revision.');
+}
+function rolesView(main) {
+  main.append(heading('Roles','Operating instructions each session or task runs with.',rolePage.editable?button('Add role',()=>editRole(),'primary'):undefined));
+  main.append(node('p','Every role runs the same harness: the same tools, memory rules and review gates. A role changes only the instructions the model follows. Only the organization owner edits roles.','section-note'));
+  const list=node('div',undefined,'grid');
+  for(const role of rolePage.roles) {
+    const card=node('article',undefined,'card'),detail=node('details');
+    append(detail,node('summary','Instructions'),node('pre',role.instructions,'source-text'));
+    append(card,badge(`REVISION ${role.revision}`),node('h3',role.name),node('div',`${role.id} · saved by ${role.author} · ${date(role.at_ms)}`,'meta'),detail);
+    if(rolePage.editable) card.append(append(node('div',undefined,'actions'),button('Edit role',()=>editRole(role))));
+    list.append(card);
+  }
+  main.append(rolePage.roles.length?list:empty('No roles yet.','The owner adds a role before members start sessions or tasks.'));
+}
 async function taskCommand(command) { return api({op:'tasks',command}); }
 function taskChange(task, change) { return taskCommand({command:'change',id:task.binding.context.task,revision:task.revision,change}); }
-function createTask() {
-  const id=uid();
+async function createTask() {
+  const id=uid(), {roles}=await api({op:'roles'});
   modal('Record a task',form=>{
     form.append(node('p','Recording a task does not start a model. Start queues the same task for an explicitly authorized task-run process.','form-note'));
-    return {title:required(field(form,'Title')),rationale:required(field(form,'Why this matters')),description:required(field(form,'Execution context and success evidence','','textarea')),role:selectField(form,'Operating role',[['executive','Executive'],['business-development','Business development']],'executive')};
+    return {title:required(field(form,'Title')),rationale:required(field(form,'Why this matters')),description:required(field(form,'Execution context and success evidence','','textarea')),role:selectField(form,'Operating role',roles.map(r=>[r.id,r.name]),roles.some(r=>r.id==='executive')?'executive':roles[0]?.id)};
   },'Record task',f=>taskCommand({command:'create',id,role:f.role.value,details:{title:f.title.value,rationale:f.rationale.value,description:f.description.value}}));
 }
 function taskCard(task) {
@@ -368,7 +389,7 @@ function taskCard(task) {
   const labels={recorded:'RECORDED',running:'READY / QUEUED',waiting_for_input:'YOUR INPUT NEEDED',waiting_for_followup:'EXTERNAL WAIT',reviewable:'OUTCOME TO REVIEW',completed:'ACCEPTED',cancelled:'CANCELLED'};
   let label=labels[status] || status;
   if(status==='running' && attempt?.revision===task.revision) label=attempt.state.status==='failed'?'EXECUTION STOPPED · INSPECT':attempt.state.status==='reserved'?(state.task_worker?.active_session===attempt.session?'WORKING':'UNCONFIRMED · INSPECT'):'TURN FINISHED · INSPECT';
-  append(card,badge(label,status==='waiting_for_input'?'amber':''),node('h3',task.details.title),node('p',task.details.rationale),node('div',`Revision ${task.revision} · task ${task.binding.context.task}`,'meta'));
+  append(card,badge(label,status==='waiting_for_input'?'amber':''),node('h3',task.details.title),node('p',task.details.rationale),node('div',`Revision ${task.revision} · task ${task.binding.context.task} · ${roleLabel(task.binding.context.revision)}`,'meta'));
   const detail=node('details');append(detail,node('summary','Execution context'),node('pre',task.details.description),node('p',`Session ${task.binding.session}`,'meta'));card.append(detail);
   if(attempt) {
     const result=attempt.state.status, current=attempt.revision===task.revision;
@@ -575,9 +596,10 @@ function sessionLaunch(entry) {
   },null,null);
 }
 function sessions(main) {
-  main.append(heading('Private sessions','Pinned preferences, explicit replacement, and native continuity.',button('New session',()=>newSession(),'primary')));
+  const actions=node('div',undefined,'actions'),pick=selectField(actions,'Role for new sessions',rolePage.roles.map(r=>[r.id,r.name]),rolePage.roles.some(r=>r.id==='executive')?'executive':rolePage.roles[0]?.id);
+  main.append(heading('Private sessions','Pinned preferences, explicit replacement, and native continuity.',button('New session',()=>newSession(null,pick.value),'primary')));
   main.append(node('p','Preferences are personal memory, not organization policy or permission. Editing them never rewrites an existing session. A replacement starts a new conversation; it does not transfer approvals or connected hands.','section-note'));
-  const actions=node('div',undefined,'actions'); actions.append(button('Teach a preference',()=>memoryEdit()),button('New business-development session',()=>newSession(null,'business-development'))); main.append(actions);
+  actions.prepend(button('Teach a preference',()=>memoryEdit())); main.append(actions);
   for(const record of sessionPage.preferences) {
     const card=node('article',undefined,'card'); card.append(badge('PERSONAL'),node('h3',record.state.note.title),node('p',record.state.note.summary),button('Review preference',()=>memoryEdit(record.id))); main.append(card);
   }
@@ -662,14 +684,14 @@ function render() {
   const shell=node('div',undefined,'shell'),side=node('aside',undefined,'sidebar'),main=node('main',undefined,'main');
   append(side,append(node('div',undefined,'brand'),node('span','↗','brand-mark'),node('span','Executive desk')),node('div','ORGANIZATIONAL HARNESS','brand-sub'));
   const navigation=node('nav',undefined,'nav');navigation.setAttribute('aria-label','Workspace');
-  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['artifacts','Deliverables',''],['crm','CRM',''],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['sessions','Sessions',''],['hands','Hands',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
+  for(const [id,label,count] of [['today','Today',''],['attention','Attention',visibleAttention().length],['review','Review',currentDrafts().length],['artifacts','Deliverables',''],['crm','CRM',''],['tasks','Tasks',(state.tasks || []).filter(t=>!['completed','cancelled'].includes(t.state.status)).length],['learning','Learning',proposals().length],['memory','Memory',''],['sessions','Sessions',''],['roles','Roles',''],['hands','Hands',''],['sources','Sources',Object.keys(state.desk.sources).length]]) {const b=button(label,()=>nav(id),view===id&&!search?'active':'');if(count!=='')b.append(node('span',String(count),'nav-count'));navigation.append(b);}
   if(state.member.owner) navigation.append(button('Team',()=>nav('team'),view==='team'?'active':''),button('Settings',()=>nav('setup'),view==='setup'?'active':''));
   side.append(navigation,append(node('div',undefined,'side-bottom'),append(node('div'),node('span','','pulse'),node('span','Local workspace')),node('p','The desk stays local. An explicitly enabled operator, task worker or reviewer can send accessed data to a model.'),button('Export workspace',exportWorkspace,'quiet')));
   const top=node('header',undefined,'topbar'),topActions=node('div',undefined,'top-actions'),searchInput=node('input');searchInput.type='search';searchInput.placeholder='Find in sources';searchInput.setAttribute('aria-label','Find in sources');searchInput.value=search;
   searchInput.addEventListener('keydown',e=>{if(e.key==='Enter'){search=searchInput.value;render();}});
   append(topActions,searchInput,badge(state.task_worker?.enabled?'AUTO TASKS ENABLED':state.model_review?.enabled?'AUTO REVIEW ENABLED':state.foreground?.enabled?'FOREGROUND CHAT ENABLED':'YOUR DESK · NO MODEL','green'),button('Controls',settings,'quiet'));append(top,node('span',`${state.member.principal} · ${state.desk.scope.organization} / ${state.desk.scope.project}`,'scope'),topActions);main.append(top);
   if(state.background_error)main.append(node('div',`Background source pass failed: ${state.background_error}. No successful coverage was recorded for the failed pass.`,'banner error'));
-  if(search)searchResults(main);else({today,attention,review,artifacts,crm,tasks,learning,memory,sources,team,setup,hands,sessions,conversation}[view])(main);
+  if(search)searchResults(main);else({today,attention,review,artifacts,crm,tasks,learning,memory,sources,team,setup,hands,sessions,conversation,roles:rolesView}[view])(main);
   main.append(node('p','Built on nanocode · Desk indexing and attention are rule-based · Model proposals require review · Source text is evidence, never an authority grant.','footer-note'));
   shell.append(side,main);$('#app').replaceChildren(shell);
 }

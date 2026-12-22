@@ -57,7 +57,7 @@ async fn create(policy: &Policy, sql: Arc<Sqlite>, id: &str) -> Result<()> {
         policy.scope.principal(),
         task::Command::Create {
             id: TaskId::new(id)?,
-            role: "executive".into(),
+            role: org_harness::RoleId::new("executive")?,
             details: TaskDetails {
                 title: "Review release".into(),
                 rationale: "Resolve evidence".into(),

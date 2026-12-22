@@ -63,6 +63,34 @@ Pausing learning prevents model proposals as well as automatic excerpt indexing.
 
 The first model inference or shared-learning acceptance upgrades that member's desk record from format 1 to 2. Captured user turns, periodic-review records and targeted updates use format 3. Retained-history import and per-session checkpoints use format 4. This version reads all four; older builds reject unsupported formats. Stop the process and back up the whole state directory before upgrading.
 
+## Roles
+
+A role is a name and operating instructions, stored per organization. A new desk
+starts with `executive` and `business-development`, seeded from `packs/`. Every
+role runs the same harness: tools, memory rules, review gates and task worker.
+
+Only the owner adds or edits roles. Each save creates an immutable revision.
+Sessions and tasks pin one revision in their context revision, `role.<revision>.<id>`.
+An edit changes only new sessions and tasks. The host checks each pinned
+binding against its stored revision and refuses any mismatch.
+
+| Operation | Who | Result |
+| --- | --- | --- |
+| `{"op":"roles"}` | any member | latest revision of each role, and `editable` |
+| `{"op":"role_read","id":"executive","revision":null}` | any member | one revision, latest when `null` |
+| `{"op":"role_save","role":{"id","expected","name","instructions"}}` | owner | new revision; `expected` is `null` to create |
+
+`session_new`, `session_review`, `session_create` and the task `create` command
+take any stored role ID. Bindings from earlier builds (`desk-v1`, `desk-v2`,
+`desk-v3`, `task-v1`) still resolve against the compiled packs. Catalogs, selected
+procedures and preference pins retain their existing checks. Built-in roles are
+seeded individually, so interrupted initialization never overwrites an edited role.
+
+Role revisions store the role instructions, not the shared harness frame. Changing
+that frame requires a new pin format and a verifier for the old format; editing
+the compiled legacy packs would invalidate their old bindings. Hosted role
+management is not exposed by the Cloudflare desk.
+
 ## Optional periodic reviewer
 
 The operator and reviewer preserve the native SDK prompt and use its
