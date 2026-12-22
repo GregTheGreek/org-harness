@@ -8,5 +8,10 @@ if [ ! -d .deps/nanocode ]; then
   git clone --no-hardlinks --no-checkout "${1:-https://github.com/odyslam/nanocode}" .deps/nanocode
   git -C .deps/nanocode checkout --detach "$revision"
 fi
+# Apply the carried nanocode patches (see patches/nanocode/README.md) to a pristine pin.
+if [ "$(git -C .deps/nanocode rev-parse HEAD)" = "$revision" ] && [ -n "$(ls patches/nanocode/*.patch 2>/dev/null)" ]; then
+  git -C .deps/nanocode -c user.name=org-harness -c user.email=org-harness@localhost -c commit.gpgSign=false \
+    am --quiet --committer-date-is-author-date "$root"/patches/nanocode/*.patch
+fi
 scripts/verify-sdk
 cargo fetch --locked

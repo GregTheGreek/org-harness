@@ -412,6 +412,7 @@ scripts/operator-demo output/operator-demo
 ```
 
 Without an argument, bootstrap clones the SDK from its GitHub repository.
+It then applies the nanocode patches carried in [`patches/nanocode`](patches/nanocode/README.md).
 The demo directory must not exist. Use a new directory for another run.
 
 The demo starts a real nanocode Claude runtime with scripted model responses.
@@ -586,7 +587,7 @@ not wired. There is no unattended background scheduler or external provider adap
 - `crates/org-harness`: compatibility facade re-exporting those crates.
 - `packs/executive`: supplemental operating guidance. The library accepts other policy packs.
 - `apps/local`: local review desk, bounded provider adapters, task/review workers, SQLite host and scripted checks.
-- `.deps/nanocode`: isolated SDK checkout pinned by `nanocode.rev`. Do not edit it.
+- `.deps/nanocode`: isolated SDK checkout pinned by `nanocode.rev`, plus the patches in `patches/nanocode` that bootstrap applies. Do not edit it.
 
 Nanocode owns inference, transcript, tool execution, and durable session recovery.
 The organizational library owns scope and the effective context snapshot.

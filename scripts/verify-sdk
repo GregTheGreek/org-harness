@@ -3,6 +3,16 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 expected=$(cat nanocode.rev)
-actual=$(git -C .deps/nanocode rev-parse HEAD)
-[ "$actual" = "$expected" ] || { echo "SDK revision differs from nanocode.rev" >&2; exit 1; }
-[ -z "$(git -C .deps/nanocode status --porcelain --untracked-files=no)" ] || { echo "SDK checkout has tracked changes" >&2; exit 1; }
+sdk=.deps/nanocode
+git -C "$sdk" merge-base --is-ancestor "$expected" HEAD 2>/dev/null || { echo "SDK revision differs from nanocode.rev" >&2; exit 1; }
+[ -z "$(git -C "$sdk" status --porcelain --untracked-files=no)" ] || { echo "SDK checkout has tracked changes" >&2; exit 1; }
+# The checkout must be nanocode.rev plus exactly the patches in patches/nanocode.
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+index=$scratch/index
+GIT_INDEX_FILE=$index git -C "$sdk" read-tree "$expected"
+for patch in patches/nanocode/*.patch; do
+  [ -e "$patch" ] || continue
+  GIT_INDEX_FILE=$index git -C "$sdk" apply --cached "$root/$patch"
+done
+[ "$(GIT_INDEX_FILE=$index git -C "$sdk" write-tree)" = "$(git -C "$sdk" rev-parse 'HEAD^{tree}')" ] || { echo "SDK checkout differs from nanocode.rev plus patches/nanocode (run scripts/bootstrap)" >&2; exit 1; }
