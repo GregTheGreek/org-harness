@@ -664,6 +664,7 @@ impl nanocode::claude::transport::HttpTransport for ScriptedModel {
                 assert!(text.contains("Old sync assumptions"));
             }
             assert!(!text.contains("PRIVATE_"));
+            assert!(!text.contains("/9j/2Q=="));
             let source_call = self.collection.as_ref().and_then(|request| match count {
                 1 => Some(tool_event("crm_source_targets", json!({}))),
                 2 => Some(tool_event(
@@ -732,16 +733,18 @@ fn tool_event(name: &str, input: Value) -> String {
 #[test]
 fn crm_proposal_runs_inside_native_rust_loop_with_memory_and_no_send_authority() -> Result {
     runtime()?.block_on(async {
-        for (live,semantic,complete,mode) in [(false,false,false,""),(true,false,false,""),(true,true,false,""),(true,true,true,""),(true,true,true,"preview"),(true,true,true,"poll"),(true,true,true,"membership")] {
+        for (live,semantic,complete,mode) in [(false,false,false,""),(true,false,false,""),(true,true,false,""),(true,true,true,""),(true,true,true,"preview"),(true,true,true,"poll"),(true,true,true,"membership"),(true,true,true,"attachment_photo"),(true,true,true,"attachment_pdf"),(true,true,true,"attachment_text")] {
         let (sql,service,provider)=setup().await?;let calls=Arc::new(AtomicU64::new(0));
         let reader=Arc::new(SourceProvider::new());reader.mode.set(mode.into());
         let service=if live {service.with_sources(source_policy(),reader)?} else {service};
         let service=if semantic {service.with_semantic(semantic_policy(),Arc::new(SemanticModel::new()))?} else {service};
+        let service=if mode.starts_with("attachment") {let mut media=media::media_policy();media.formats.retain(|f|*f!=crm::day::media::Format::Ogg);service.with_media(media)?} else {service};
         let collection=if live {Some(collection(&service,"native-source").await?)} else {None};
         let mut proposed=proposal(&service,"native-loop").await?;
         if live {proposed.evidence=vec![crm::Quote {source:"live:native-source".into(),revision:1,excerpt:"\"id\": 9".into()}];proposed.addition="A visible inbound interaction was observed; metadata only, no semantic inference.".into();}
         if semantic {proposed.addition="1970-01-03 UTC — observed messages only; incomplete coverage.\nThe counterparty requested an engineering review; the team will follow up.".into();proposed.evidence=vec![crm::Quote{source:"semantic:native-source".into(),revision:1,excerpt:"The counterparty requested an engineering review; the team will follow up.".into()}];proposed.uncertainty=crm::semantic::COVERAGE.into();}
         if complete {proposed.addition=proposed.addition.replace("observed messages only; incomplete coverage.","confirmed available chat-day history.");proposed.uncertainty=crm::day::CONTENT_COVERAGE.into();}
+        if mode.starts_with("attachment") {proposed.uncertainty=crm::day::media::COVERAGE.into();}
         let client=nanocode::ClaudeClient::messages_api("http://scripted.invalid/v1","fixture-only",std::time::Duration::from_secs(15),std::time::Duration::from_secs(15))?.with_transport(ScriptedModel {semantic,complete,collection,proposal:proposed,calls:calls.clone()});
         let session=nanocode_platform::uuid_v7().to_string();
         let binding=SessionBinding::new(SessionId::new(&session)?,ContextSnapshot::new(scope(),TaskId::new("task")?,AccountId::new("local-imports")?,Revision::new("v1")?,vec![],"Own the bounded source-to-CRM result; proposals require human review.".into())?);
@@ -927,6 +930,20 @@ impl crm::source::Transport for SourceProvider {
                     b["action"] = "MessageActionNewUnknownKind".into();
                 }
             }
+            if mode.starts_with("attachment") {
+                let mut media = media::attachment(&mode);
+                if mode == "attachment_drift" && self.calls.load(Ordering::SeqCst) > 4 {
+                    media["id"] = "89".into();
+                }
+                a["hasMedia"] = true.into();
+                a["mediaType"] = if media["media_kind"] == "photo" {
+                    "MessageMediaPhoto"
+                } else {
+                    "MessageMediaDocument"
+                }
+                .into();
+                a["mediaEvidence"] = media;
+            }
             let c = json!({"id":7,"date":172799,"out":false});
             if mode == "revoke" {
                 self.revoked.store(true, Ordering::SeqCst);
@@ -944,7 +961,7 @@ impl crm::source::Transport for SourceProvider {
                 "exhausted" => Ok(json!({"messages":[]})),
                 _ => Ok(json!({"messages":[c]})),
             }?;
-            if args.last().is_some_and(|a| a == "--coverage") && mode != "old_reader" {
+            if args.get(7).is_some_and(|a| a == "--coverage") && mode != "old_reader" {
                 let count = result["messages"].as_array().map_or(0, Vec::len);
                 result["coverage"] = json!({"format":1,"method":"messages.getHistory","peer":"-10042","offset_id":offset.parse::<u32>().unwrap(),"limit":2,"raw_count":count,"filtered_count":if mode=="filtered" {1} else {0},"unavailable_count":0,"exhausted":count==0});
             }
@@ -1105,6 +1122,7 @@ fn semantic_policy() -> crm::semantic::Policy {
     serde_json::from_value(json!({"revision":"semantic-v1","backend":"claude","model":"claude-haiku-5-5","input_bytes":1000000,"output_bytes":10000,"verbatim_words":4,"summary_chars":400,"excluded_terms":["protected-topic"]})).unwrap()
 }
 struct SemanticModel {
+    extracts: AtomicU64,
     calls: AtomicU64,
     mode: Atom<String>,
     revoked: AtomicBool,
@@ -1113,12 +1131,41 @@ impl SemanticModel {
     fn new() -> Self {
         Self {
             calls: AtomicU64::new(0),
+            extracts: AtomicU64::new(0),
             mode: Atom::new(String::new()),
             revoked: AtomicBool::new(false),
         }
     }
 }
 impl crm::semantic::Model for SemanticModel {
+    fn authorize_media<'a>(
+        &'a self,
+        _: &'a crm::day::media::Policy,
+    ) -> HostFuture<'a, std::result::Result<(), Error>> {
+        Box::pin(async move {
+            if self.revoked.load(Ordering::SeqCst) || *self.mode.get() == "media_denied" {
+                Err(Error::AccessDenied)
+            } else {
+                Ok(())
+            }
+        })
+    }
+    fn extract<'a>(
+        &'a self,
+        _: crm::day::media::Attachment,
+    ) -> HostFuture<'a, std::result::Result<String, Error>> {
+        Box::pin(async move {
+            self.extracts.fetch_add(1, Ordering::SeqCst);
+            let mode = self.mode.get();
+            if *mode == "extract_error" {
+                return Err(Error::InvalidInput("PRIVATE_MEDIA_PROVIDER_ERROR".into()));
+            }
+            if *mode == "extract_revoke" {
+                self.revoked.store(true, Ordering::SeqCst);
+            }
+            Ok(json!({"status":if *mode == "extract_partial" {"partial"} else {"complete"},"text":"PRIVATE_EXTRACTED_TRANSCRIPT_CANARY"}).to_string())
+        })
+    }
     fn authorize<'a>(
         &'a self,
         _: &'a crm::semantic::Policy,
@@ -1161,6 +1208,7 @@ impl crm::semantic::Model for SemanticModel {
                 self.revoked.store(true, Ordering::SeqCst);
             }
             let output = match mode.as_str() {
+                "copy_extracted" => "PRIVATE EXTRACTED TRANSCRIPT CANARY",
                 "echo" => "PRIVATE_MESSAGE_BODY_NEVER_PERSIST",
                 "unsafe" => "Call +123456789 for investor pricing.",
                 "empty" => "",
@@ -1429,3 +1477,6 @@ fn membership_events_cannot_support_a_business_summary() -> Result {
         Ok(())
     })
 }
+
+#[path = "media_checks.rs"]
+mod media;

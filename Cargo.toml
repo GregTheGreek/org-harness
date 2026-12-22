@@ -28,6 +28,7 @@ nanocode-log-query-runtime = { path = ".deps/nanocode/crates/runtime/log-query" 
 org-harness = { path = "crates/org-harness" }
 nanocode = { path = ".deps/nanocode/crates/nanocode", default-features = false, features = ["code-mode", "log-query"] }
 nanocode-durability-core = { path = ".deps/nanocode/crates/core/durability" }
+nanocode-sys = { path = ".deps/nanocode/crates/core/sys" }
 nanocode-digest = { path = ".deps/nanocode/crates/core/digest" }
 nanocode-executor = { path = ".deps/nanocode/crates/core/executor" }
 nanocode-sync = { path = ".deps/nanocode/crates/core/sync" }

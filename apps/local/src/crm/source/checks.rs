@@ -35,7 +35,10 @@ impl Fixture {
             settings.protocol = Protocol::LocalDaemon;
             settings.child_pid = None;
         }
-        let reader = Reader::new(settings)?;
+        let mut reader = Reader::new(settings)?;
+        if mode.contains("_media") {
+            reader = reader.with_media(media_policy())?;
+        }
         let calls = Arc::new(AtomicU64::new(0));
         let count = calls.clone();
         let stop = Arc::new(AtomicBool::new(false));
@@ -67,7 +70,7 @@ impl Fixture {
                     Some("status") => {
                         statuses += 1;
                         if mode.starts_with("local_") {
-                            json!({"ok":true,"up":true,"allowed":mode!="local_denied","owner":if mode=="local_owner" && statuses>1 {"Other"} else {"Fixture"},"pid":if mode=="local_rebind" && statuses>1 {43} else {41},"since":if mode=="local_generation" && statuses>1 {"generation-2"} else {"generation-1"},"served":1})
+                            json!({"ok":true,"up":true,"allowed":mode!="local_denied","owner":if mode=="local_owner" && statuses>1 {"Other"} else {"Fixture"},"pid":if mode.ends_with("_rebind") && statuses>1 {43} else {41},"since":if mode=="local_generation" && statuses>1 {"generation-2"} else {"generation-1"},"served":1})
                         } else {
                             json!({"ok":true,"up":true,"allowed":mode!="denied","owner":"Fixture","pid":41,"childPid":if mode=="rebind" && statuses>1 {43} else {42},"since":"generation-1"})
                         }
@@ -97,6 +100,16 @@ impl Fixture {
                                     "json",
                                     "--folder=Approved"
                                 ]);
+                            }
+                            if mode.contains("_media") {
+                                let wire = expected.as_array_mut().unwrap();
+                                wire.splice(
+                                    7..7,
+                                    [
+                                        json!("--ephemeralMedia"),
+                                        json!(media_request().to_string()),
+                                    ],
+                                );
                             }
                             assert_eq!(request["args"], expected);
                             let data = json!({"messages":[{"id":9,"date":172810,"out":false,"text":"PRIVATE_BODY","mediaEvidence":{"kind":"link_empty","format":1,"id":"88","url":""}}]});
@@ -296,5 +309,58 @@ fn local_daemon_is_explicit_json_only_and_rechecks_authority() -> Result<()> {
     let mut missing = fixture.reader.settings.clone();
     missing.child_pid = None;
     assert!(Reader::new(missing).is_err());
+    Ok(())
+}
+
+fn media_policy() -> media::Policy {
+    serde_json::from_value(json!({"revision":"media-v1","formats":["image/jpeg"],"file_bytes":1024,"day_bytes":2048,"text_bytes":1024})).unwrap()
+}
+fn media_request() -> Value {
+    json!({"formats":["image/jpeg"],"file_bytes":1024,"budget_bytes":2048,"since":172800,"until":259200})
+}
+#[test]
+fn media_reader_requires_explicit_policy_and_exact_existing_session() -> Result<()> {
+    for mode in ["local_media", "local_media_rebind"] {
+        let fixture = Fixture::start(mode)?;
+        runtime()?.block_on(async {
+            let mut selected = args();
+            selected.extend([
+                "--coverage".into(),
+                "--ephemeral-media".into(),
+                media_request().to_string(),
+            ]);
+            for patch in [
+                json!({"file_bytes":1025}),
+                json!({"formats":["audio/ogg"]}),
+                json!({"budget_bytes":2049}),
+                json!({"since":172801}),
+                json!({"path":"PRIVATE_PATH"}),
+            ] {
+                let mut req = media_request();
+                req.as_object_mut()
+                    .unwrap()
+                    .extend(patch.as_object().unwrap().clone());
+                let mut invalid = selected.clone();
+                invalid[9] = req.to_string();
+                assert!(fixture.reader.request(invalid).await.is_err());
+            }
+            assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+            let result = fixture.reader.request(selected).await;
+            assert_eq!(result.is_ok(), mode == "local_media");
+            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+        })?;
+    }
+    let fixture = Fixture::start("ok")?;
+    assert!(fixture.reader.clone().with_media(media_policy()).is_err());
+    let fixture = Fixture::start("local_ok")?;
+    let mut selected = args();
+    selected.extend([
+        "--coverage".into(),
+        "--ephemeral-media".into(),
+        media_request().to_string(),
+    ]);
+    assert!(fixture.reader.args(&selected).is_err());
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
     Ok(())
 }

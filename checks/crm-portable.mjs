@@ -158,4 +158,37 @@ run({op:'semantic_receipt',receipt:{...mixedReceipt,format:2}},false)
 run({op:'semantic_receipt',receipt:{...mixedReceipt,day:dayReceipt.day}},false)
 Assert.deepEqual(run({...planInput,receipt:mixedReceipt}).plan,{...dryPlan,autoWrites:[{...dryPlan.autoWrites[0],summary:summary.text}]})
 
+
+const mediaPolicy={revision:'media-v1',formats:['image/jpeg','image/png','audio/ogg','application/pdf','text/plain'],file_bytes:4096,day_bytes:8192,text_bytes:4096}
+const mediaInput={op:'media',policy:mediaPolicy,backend:'antigravity'}
+run(mediaInput)
+for(const backend of ['claude','codex','pi','unknown'])run({...mediaInput,backend},false)
+for(const backend of ['claude','codex','pi','antigravity'])for(const format of ['image/jpeg','image/png','audio/ogg','application/pdf','text/plain'])run({...mediaInput,backend,policy:{...mediaPolicy,formats:[format]}},format==='audio/ogg'?backend==='antigravity':format==='application/pdf'?['claude','antigravity'].includes(backend):true)
+for(const patch of [{formats:[]},{formats:['text/plain','text/plain']},{formats:['application/zip']},{file_bytes:0},{file_bytes:9000},{text_bytes:0},{extra:'PRIVATE'}])run({...mediaInput,policy:{...mediaPolicy,...patch}},false)
+const attachment={format:1,kind:'attachment',id:'88',media_kind:'photo',mime:'image/jpeg',bytes:4,data:'/9j/2Q=='}
+run({...mediaInput,attachment})
+for(const patch of [{format:2},{kind:'unknown'},{id:'0'},{id:'088'},{bytes:3},{bytes:4097},{data:'/9j/2Q='},{data:'/9j/2R=='},{data:'data:image/jpeg;base64,/9j/2Q=='},{data:'AAAAAA=='},{media_kind:'text'},{mime:'audio/ogg'},{url:'PRIVATE_URL'}])run({...mediaInput,attachment:{...attachment,...patch}},false)
+for(const [mime,kind,bytes] of [['audio/ogg','voice',Buffer.from('OggSOpusHead')],['application/pdf','file',Buffer.from('%PDF-1.7\n%%EOF')],['text/plain','file',Buffer.from('PRIVATE_FILE_TEXT')]])run({...mediaInput,attachment:{...attachment,mime,media_kind:kind,bytes:bytes.length,data:bytes.toString('base64')}})
+for(const text of ['','bad\u0000text']) {const bytes=Buffer.from(text);run({...mediaInput,attachment:{...attachment,mime:'text/plain',media_kind:'file',bytes:bytes.length,data:bytes.toString('base64')}},false)}
+for(const output of [{status:'partial',text:'PRIVATE'},{status:'unreadable',text:''},{status:'complete',text:''},{status:'complete',text:'PRIVATE',extra:'leak'},{status:'complete',text:'PRIVATE\u0000'}])run({...mediaInput,output:JSON.stringify(output)},false)
+run({...mediaInput,output:JSON.stringify({status:'complete',text:'PRIVATE_EXTRACTED_TRANSCRIPT'})})
+run({...mediaInput,output:'x'.repeat(4097)},false)
+const mediaRequest={formats:mediaPolicy.formats,file_bytes:4096,budget_bytes:8192,since:172800,until:259200}
+run({...mediaInput,request:mediaRequest,now:259200001});run({...mediaInput,request:{...mediaRequest,budget_bytes:0},now:259200001})
+for(const patch of [{file_bytes:1},{budget_bytes:8193},{budget_bytes:-1},{since:172801},{until:259201},{formats:['text/plain']},{path:'PRIVATE_PATH'}])run({...mediaInput,request:{...mediaRequest,...patch},now:259200001},false)
+run({...mediaInput,request:mediaRequest,now:259199999},false)
+const pngBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==','base64')
+const pngAttachment={...attachment,media_kind:'file',mime:'image/png',bytes:pngBytes.length,data:pngBytes.toString('base64')}
+run({...mediaInput,attachment:pngAttachment})
+for(const chunk of ['acTL','fcTL','fdAT']) {
+ const bytes=Buffer.concat([pngBytes.subarray(0,33),Buffer.from([0,0,0,0]),Buffer.from(chunk),Buffer.from([0,0,0,0]),pngBytes.subarray(33)])
+ run({...mediaInput,attachment:{...pngAttachment,bytes:bytes.length,data:bytes.toString('base64')}},false)
+}
+for(const bytes of [pngBytes.subarray(0,40),Buffer.concat([pngBytes,Buffer.from('trailing')]),Buffer.concat([pngBytes.subarray(0,8),pngBytes.subarray(33)])])run({...mediaInput,attachment:{...pngAttachment,bytes:bytes.length,data:bytes.toString('base64')}},false)
+const mediaRow={...textRow,hasMedia:true,mediaType:'MessageMediaPhoto',mediaEvidence:attachment}
+checkContent(mediaRow,false,{output:null});Assert.equal(checkContent(mediaRow,true,{media:mediaPolicy,output:null}).content[0].kind,'photo')
+checkContent({...mediaRow,mediaType:'MessageMediaDocument'},false,{media:mediaPolicy,output:null})
+const mediaReceipt={...mixedReceipt,format:4,day:{...mixedReceipt.day,extraction:mediaPolicy,content:[{id:9,kind:'photo'},{id:8,kind:'member_added'}]},policy:{...mixedReceipt.policy,backend:'antigravity'}}
+run({op:'semantic_receipt',receipt:mediaReceipt})
+for(const receipt of [{...mediaReceipt,format:3},{...mediaReceipt,day:{...mediaReceipt.day,extraction:null}},{...mediaReceipt,day:{...mediaReceipt.day,extraction:{...mediaPolicy,formats:['text/plain']}}}])run({op:'semantic_receipt',receipt},false)
 Fs.writeFileSync(log,JSON.stringify(trace,null,2));console.log(`PASS CRM native/WASM parity: ${trace.length} commands, including rejected boundaries`)

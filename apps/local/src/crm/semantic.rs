@@ -1,4 +1,6 @@
 use super::*;
+use nanocode_agent::input::{Prompt, PromptInput, UserInput};
+use org_harness::crm::day::media;
 use org_harness::{
     AccountId, ContextSnapshot, Revision, SessionBinding, SessionId, TaskId, crm::semantic,
 };
@@ -8,6 +10,8 @@ use std::num::NonZeroU32;
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     pub policy: semantic::Policy,
+    #[serde(default)]
+    pub media: Option<media::Policy>,
     timeout_ms: NonZeroU64,
     output_tokens: NonZeroU32,
     expires_at_ms: i64,
@@ -26,6 +30,14 @@ impl Model {
             return Err("set CRM_SEMANTIC_AUTHORIZE=selected-message-bodies-to-configured-model-ephemeral only after reviewing the exact model and its independent provider retention policy; metadata authorization does not permit message disclosure".into());
         }
         settings.policy.validate()?;
+        if let Some(policy) = &settings.media {
+            if std::env::var("CRM_MEDIA_AUTHORIZE").as_deref()
+                != Ok("selected-day-media-to-configured-model-ephemeral")
+            {
+                return Err("set CRM_MEDIA_AUTHORIZE=selected-day-media-to-configured-model-ephemeral only after reviewing media formats, budgets, exact model and provider retention; message-text consent does not authorize attachments".into());
+            }
+            policy.backend(&settings.policy.backend)?;
+        }
         if crate::backend::selected()? != settings.policy.backend {
             return Err("semantic backend differs from enabled nanocode backend".into());
         }
@@ -60,7 +72,36 @@ impl Model {
             return Err(semantic::rejected().into());
         }
         let client = self.client()?;
-        self.infer(client, input).await
+        self.infer(client, input.into()).await
+    }
+    fn media_input(
+        &self,
+        attachment: &media::Attachment,
+    ) -> std::result::Result<PromptInput, Error> {
+        let policy = self.settings.media.as_ref().ok_or(Error::AccessDenied)?;
+        policy.backend(&self.settings.policy.backend)?;
+        let url = attachment.data_url(policy)?;
+        let item = match attachment.mime {
+            media::Format::Jpeg | media::Format::Png => UserInput::Image {
+                image_url: url,
+                detail: Some(nanocode_agent::input::ImageDetail::Original),
+            },
+            media::Format::Pdf | media::Format::Ogg => UserInput::File {
+                file_data: url,
+                filename: None,
+            },
+            media::Format::Text => return Err(semantic::rejected()),
+        };
+        let input = PromptInput::Content(vec![
+            UserInput::Text {
+                text: media::INSTRUCTIONS.into(),
+            },
+            item,
+        ]);
+        if serde_json::to_vec(&input)?.len() > self.settings.policy.input_bytes.get() {
+            return Err(semantic::rejected());
+        }
+        Ok(input)
     }
     fn client(&self) -> Result<crate::backend::Client> {
         let selection = self.selection();
@@ -84,7 +125,7 @@ impl Model {
             });
         Ok(client)
     }
-    async fn infer(&self, client: crate::backend::Client, input: String) -> Result<String> {
+    async fn infer(&self, client: crate::backend::Client, input: PromptInput) -> Result<String> {
         self.current()?;
         let session = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
         let binding = SessionBinding::new(
@@ -95,7 +136,11 @@ impl Model {
                 AccountId::new("ephemeral-source")?,
                 Revision::new("semantic-v1")?,
                 vec![],
-                semantic::INSTRUCTIONS.into(),
+                match &input {
+                    PromptInput::Text(_) => semantic::INSTRUCTIONS,
+                    PromptInput::Content(_) => media::INSTRUCTIONS,
+                }
+                .into(),
             )?,
         );
         let runtime = client
@@ -109,7 +154,9 @@ impl Model {
             Duration::from_millis(self.settings.timeout_ms.get()),
             async {
                 let (agent, _events) = runtime.spawn().session_id(session.as_str()).build().await?;
-                let turn = agent.prompt(input).await?;
+                let mut prompt = Prompt::new("");
+                prompt.instruction = input;
+                let turn = agent.prompt(prompt).await?;
                 let answer = turn.result().await?.into_final_message();
                 if answer.len() > self.settings.policy.output_bytes.get() {
                     return Err(semantic::rejected().into());
@@ -130,6 +177,46 @@ impl Model {
     }
 }
 impl semantic::Model for Model {
+    fn authorize_media<'a>(
+        &'a self,
+        policy: &'a media::Policy,
+    ) -> HostFuture<'a, std::result::Result<(), Error>> {
+        Box::pin(async move {
+            if self.settings.media.as_ref() != Some(policy) {
+                return Err(Error::AccessDenied);
+            }
+            policy.backend(&self.settings.policy.backend)?;
+            self.current()
+        })
+    }
+    fn extract<'a>(
+        &'a self,
+        attachment: media::Attachment,
+    ) -> HostFuture<'a, std::result::Result<String, Error>> {
+        let model = self.clone();
+        Box::pin(async move {
+            nanocode_executor::spawn(async move {
+                let policy = model.settings.media.as_ref().ok_or(Error::AccessDenied)?;
+                model.current()?;
+                let input = model.media_input(&attachment)?;
+                let client = model
+                    .client()
+                    .map_err(|_| semantic::rejected())?
+                    .with_http_layer(MediaWire {
+                        mime: attachment.mime,
+                    });
+                let raw = model
+                    .infer(client, input)
+                    .await
+                    .map_err(|_| semantic::rejected())?;
+                media::extraction(&raw, policy)?;
+                model.current()?;
+                Ok(raw)
+            })
+            .await
+            .map_err(|_| semantic::rejected())?
+        })
+    }
     fn authorize<'a>(
         &'a self,
         policy: &'a semantic::Policy,
@@ -249,6 +336,55 @@ impl nanocode_http::layer::Layer for EphemeralWire {
                 },
             ));
             Ok(response)
+        })
+    }
+}
+
+struct MediaWire {
+    mime: media::Format,
+}
+impl nanocode_http::layer::Layer for MediaWire {
+    fn send<'a>(
+        &'a self,
+        mut request: nanocode_http::layer::Request,
+        next: nanocode_http::layer::Next<'a>,
+    ) -> nanocode_http::layer::BoxFuture<
+        'a,
+        std::result::Result<nanocode_http::layer::Response, nanocode_http::layer::Error>,
+    > {
+        Box::pin(async move {
+            let invalid = || {
+                nanocode_http::layer::Error::new(
+                    "ephemeral backend omitted or changed the required media type",
+                )
+                .unsent(true)
+            };
+            let bytes = request.body.collect().await?;
+            let value: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+            fn contains(value: &Value, mime: &str) -> bool {
+                match value {
+                    Value::Object(map) => {
+                        let inline = (map
+                            .get("mimeType")
+                            .or_else(|| map.get("mime_type"))
+                            .or_else(|| map.get("media_type")))
+                        .is_some_and(|v| v == mime)
+                            && map
+                                .get("data")
+                                .and_then(Value::as_str)
+                                .is_some_and(|s| !s.is_empty());
+                        inline || map.values().any(|v| contains(v, mime))
+                    }
+                    Value::Array(items) => items.iter().any(|v| contains(v, mime)),
+                    Value::String(s) => s.starts_with(&format!("data:{mime};base64,")),
+                    _ => false,
+                }
+            }
+            if !contains(&value, self.mime.mime()) {
+                return Err(invalid());
+            }
+            request.body = bytes.into();
+            next.send(request).await
         })
     }
 }

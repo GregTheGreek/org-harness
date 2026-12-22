@@ -1,5 +1,5 @@
 use super::*;
-use org_harness::crm::source;
+use org_harness::crm::{day::media, source};
 use std::{
     io::{Read, Write},
     path::PathBuf,
@@ -32,8 +32,17 @@ pub struct Settings {
 #[derive(Clone)]
 pub struct Reader {
     settings: Settings,
+    media: Option<media::Policy>,
 }
 impl Reader {
+    pub fn with_media(mut self, policy: media::Policy) -> Result<Self> {
+        policy.validate()?;
+        if self.settings.protocol != Protocol::LocalDaemon {
+            return Err("ephemeral media requires the reviewed local_daemon reader; legacy MCP attachment is metadata/text only".into());
+        }
+        self.media = Some(policy);
+        Ok(self)
+    }
     pub fn new(settings: Settings) -> Result<Self> {
         settings.policy.validate()?;
         if !settings.socket.is_absolute()
@@ -46,7 +55,10 @@ impl Reader {
         {
             return Err("source attachment requires an absolute private socket and exact daemon generation/owner; mcp_child requires a child PID and timeout 1000..600000 ms, local_daemon must omit child_pid".into());
         }
-        let reader = Self { settings };
+        let reader = Self {
+            settings,
+            media: None,
+        };
         reader.current()?;
         Ok(reader)
     }
@@ -59,6 +71,18 @@ impl Reader {
         Ok(())
     }
     fn args(&self, args: &[String]) -> std::result::Result<(), Error> {
+        let args = if args.len() == 10 && args[8] == "--ephemeral-media" {
+            let request: media::Request =
+                serde_json::from_str(&args[9]).map_err(|_| Error::AccessDenied)?;
+            request.validate(
+                self.media.as_ref().ok_or(Error::AccessDenied)?,
+                i64::try_from(nanocode_platform::unix_millis())
+                    .map_err(|_| Error::InvalidRecord)?,
+            )?;
+            &args[..8]
+        } else {
+            args
+        };
         let allowed = self.settings.policy.targets.iter().any(|target| {
             args == ["chats", "folder", target.folder.as_str()]
                 || ((args.len() == 7 || (args.len() == 8 && args[7] == "--coverage"))
@@ -173,8 +197,11 @@ impl Reader {
                         "--offsetId".into(),
                         args[6].clone(),
                     ]);
-                    if args.len() == 8 {
+                    if args.len() >= 8 {
                         wire.push("--coverage".into());
+                        if args.len() == 10 {
+                            wire.extend(["--ephemeralMedia".into(), args[9].clone()]);
+                        }
                     }
                 }
                 wire.extend([

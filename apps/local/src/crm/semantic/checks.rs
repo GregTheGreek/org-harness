@@ -119,7 +119,7 @@ fn fixture(kind: &str) -> Model {
             "gemini-4-neon",
         ),
     };
-    Model{settings:Settings{policy:serde_json::from_value(json!({"revision":"semantic-v1","backend":kind,"model":model,"input_bytes":1000000,"output_bytes":10000,"verbatim_words":4,"summary_chars":400,"excluded_terms":[]})).unwrap(),timeout_ms:15000.try_into().unwrap(),output_tokens:1024.try_into().unwrap(),expires_at_ms:i64::MAX},credentials,scope:org_harness::Scope::new(org_harness::OrganizationId::new("org").unwrap(),org_harness::PrincipalId::new("owner").unwrap(),org_harness::ProjectId::new("project").unwrap())}
+    Model{settings:Settings{media:None,policy:serde_json::from_value(json!({"revision":"semantic-v1","backend":kind,"model":model,"input_bytes":1000000,"output_bytes":10000,"verbatim_words":4,"summary_chars":400,"excluded_terms":[]})).unwrap(),timeout_ms:15000.try_into().unwrap(),output_tokens:1024.try_into().unwrap(),expires_at_ms:i64::MAX},credentials,scope:org_harness::Scope::new(org_harness::OrganizationId::new("org").unwrap(),org_harness::PrincipalId::new("owner").unwrap(),org_harness::ProjectId::new("project").unwrap())}
 }
 #[test]
 fn semantic_uses_enabled_native_backends_without_tools_or_file_store() -> Result<()> {
@@ -224,4 +224,86 @@ fn semantic_rejects_tool_attempt_and_oversized_wire_reply_without_retry() -> Res
             }
             Ok(())
         })
+}
+
+struct MediaFixture {
+    backend: String,
+    mime: media::Format,
+    calls: Arc<AtomicU64>,
+}
+impl Layer for MediaFixture {
+    fn send<'a>(
+        &'a self,
+        request: Request,
+        _: Next<'a>,
+    ) -> BoxFuture<'a, std::result::Result<Response, nanocode_http::layer::Error>> {
+        Box::pin(async move {
+            let value: Value = serde_json::from_slice(&request.body.collect().await?).unwrap();
+            let body = value.to_string();
+            assert!(body.contains(media::INSTRUCTIONS.split('.').next().unwrap()));
+            assert!(!body.contains("Summarize the supplied observed messages"));
+            assert!(
+                value["tools"].is_null() || value["tools"].as_array().is_some_and(Vec::is_empty)
+            );
+            assert!(!body.contains("cache_control"));
+            assert!(value["previous_response_id"].is_null());
+            if self.backend == "codex" || self.backend == "pi" {
+                assert_eq!(value["store"], false);
+            }
+            assert!(
+                body.contains(self.mime.mime()),
+                "media was omitted: {}",
+                self.backend
+            );
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let text =
+                json!({"status":"complete","text":"PRIVATE_EXTRACTED_TEXT_CANARY"}).to_string();
+            let frames = if self.backend == "claude" {
+                crate::model::answer(&text)
+            } else if self.backend == "antigravity" {
+                assert!(body.contains("inlineData"));
+                format!(
+                    "data: {}\n\n",
+                    json!({"candidates":[{"content":{"role":"model","parts":[{"text":text}]},"finishReason":"STOP"}]})
+                )
+            } else {
+                assert!(body.contains("input_image"));
+                [json!({"type":"response.created","response":{"id":"media","model":"gpt-6.2-astra"}}),json!({"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}}),json!({"type":"response.completed","response":{"id":"media","model":"gpt-6.2-astra","status":"completed"}})].iter().map(|v|format!("data: {v}\n\n")).collect()
+            };
+            let mut headers = nanocode_http::types::HeaderMap::new();
+            headers.insert(
+                "content-type",
+                nanocode_http::types::HeaderValue::from_static("text/event-stream"),
+            );
+            Ok(Response::new(
+                nanocode_http::types::StatusCode::OK,
+                headers,
+                Box::pin(nanocode_sync::stream::once(async move {
+                    Ok(frames.into_bytes())
+                })),
+            ))
+        })
+    }
+}
+#[test]
+fn media_uses_existing_native_inline_primitives_and_fails_unsupported_combinations() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
+        let png="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        for backend in ["claude","codex","antigravity","pi"] {
+            for (mime,kind,bytes,data) in [(media::Format::Png,"file",70,png),(media::Format::Pdf,"file",14,"JVBERi0xLjcKJSVFT0Y="),(media::Format::Ogg,"voice",12,"T2dnU09wdXNIZWFk")] {
+                let mut model=fixture(backend);
+                let policy:media::Policy=serde_json::from_value(json!({"revision":"media-v1","formats":[mime],"file_bytes":1024,"day_bytes":2048,"text_bytes":4096}))?;
+                let supported=policy.backend(backend).is_ok();
+                assert_eq!(supported,match mime {media::Format::Ogg=>backend=="antigravity",media::Format::Pdf=>matches!(backend,"claude"|"antigravity"),_=>true});
+                if !supported {continue;}
+                model.settings.media=Some(policy.clone());
+                let attachment=media::Attachment::read(&json!({"format":1,"kind":"attachment","id":"88","media_kind":kind,"mime":mime,"bytes":bytes,"data":data}),&policy)?;
+                let input=model.media_input(&attachment)?;let calls=Arc::new(AtomicU64::new(0));
+                let client=model.client()?.with_http_layer(MediaWire{mime}).with_http_layer(MediaFixture{backend:backend.into(),mime,calls:calls.clone()});
+                let output=model.infer(client,input).await?;
+                assert_eq!(calls.load(Ordering::SeqCst),1);assert_eq!(media::extraction(&output,&policy)?,"PRIVATE_EXTRACTED_TEXT_CANARY");
+            }
+        }
+        Ok(())
+    })
 }

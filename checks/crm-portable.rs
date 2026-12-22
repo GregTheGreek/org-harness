@@ -5,13 +5,37 @@ use org_harness_runtime::{
 use serde_json::{Value, json};
 fn evaluate(input: Value) -> Result<Value, Error> {
     match input["op"].as_str() {
+        Some("media") => {
+            let policy: crm::day::media::Policy = serde_json::from_value(input["policy"].clone())?;
+            policy.backend(input["backend"].as_str().ok_or(Error::InvalidRecord)?)?;
+            if let Some(raw) = input["output"].as_str() {
+                crm::day::media::extraction(raw, &policy)?;
+            }
+            if !input["attachment"].is_null() {
+                let attachment = crm::day::media::Attachment::read(&input["attachment"], &policy)?;
+                attachment.data_url(&policy)?;
+            }
+            if !input["request"].is_null() {
+                let request: crm::day::media::Request =
+                    serde_json::from_value(input["request"].clone())?;
+                request.validate(&policy, input["now"].as_i64().ok_or(Error::InvalidRecord)?)?;
+            }
+            Ok(json!(true))
+        }
         Some("day_content") => {
             let scan: crm::collection::Scan = serde_json::from_value(input["scan"].clone())?;
-            let evidence = crm::day::content::Evidence::read(&scan, &input["response"])?;
+            let media: Option<crm::day::media::Policy> =
+                serde_json::from_value(input["media"].clone())?;
+            let evidence = crm::day::content::Evidence::read_with_media(
+                &scan,
+                &input["response"],
+                media.as_ref(),
+            )?;
             let proof = crm::day::Proof {
                 pages: vec![],
                 confirmation: vec![],
                 content: Some(evidence.records.clone()),
+                extraction: media,
             };
             let conversation = proof.conversation(&scan)?;
             let summary = match input["output"].as_str() {

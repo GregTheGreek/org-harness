@@ -316,7 +316,8 @@ fails closed; there is no truncation, fallback or automatic retry.
 
 - Reuses nanocode's existing Rust `MemoryStore`, lifecycle guard and native
   backend adapters. No new SDK primitive, fork change or TypeScript loop.
-- One model request, no hand or tools. Raw prompts, temporary checkpoints and
+- One model request per helper invocation, no hand or tools. Attachment mode adds
+  one extraction invocation per binary attachment plus the final summary invocation. Raw prompts, temporary checkpoints and
   provider replies exist only in the helper's in-process memory. The runtime is
   shut down on success/error/timeout, with no file/gate-log history attached.
   If the caller disconnects, the dispatched helper finishes its bounded cleanup;
@@ -405,7 +406,7 @@ The portable Rust collector:
    have an explicit content classification; unsupported rows block the entire day.
 4. Sends the confirmed selected text to the existing ephemeral helper. Only the
    screened paraphrase, supporting IDs and body-free coverage proof persist;
-   neither source bodies nor their hashes are saved. New receipts are format three
+   neither source bodies nor their hashes are saved. Receipts without media extraction are format three
    with a body-free message-ID/content-kind manifest, visible in the desk. Old
    format-two text-only receipts retain their old coverage contract; format-one
    observed summaries remain readable but cannot fill a plan. Current policy and
@@ -413,9 +414,7 @@ The portable Rust collector:
 
 ### Supported content and withheld days
 
-The reader only serializes Telegram fields. Rust owns interpretation, completeness,
-privacy screening, citations and summary eligibility. No attachment download,
-URL fetch, new client or model-specific vision/transcription path is enabled.
+The reader serializes Telegram fields and, only with the separate opt-in below, streams selected attachments into bounded memory. Rust owns interpretation, completeness, backend admission, extraction, privacy screening, citations and summary eligibility. No URL fetch or new source client is enabled.
 
 - **Text:** nonempty visible message text.
 - **Link previews:** message text plus an explicit empty preview or the ready
@@ -431,11 +430,12 @@ URL fetch, new client or model-specific vision/transcription path is enabled.
   by kind, without participant IDs or service payload. They remain in traversal
   counts for exact writer-plan matching, but never enter model message evidence
   or support summary citations. They are not verified business activity.
-- **Still withheld:** photos, voice/video, files, stickers, contacts, locations,
+- **Opt-in attachments:** photos, Ogg/Opus voice notes, PDF and UTF-8 plain-text files through the explicit extraction path below. Without it, all attachments remain withheld.
+- **Still withheld:** video, stickers, contacts, locations,
   payments, pinned-message references, migrations, history clears, title changes
   and unknown service/media kinds. A caption does not prove attachment contents.
   No placeholder summary for empty or membership-only days. These need a separate
-  reviewed content-extraction/interpretation path, not a weakened coverage gate.
+  reviewed interpretation path, not a weakened coverage gate.
 
 The selected-message disclosure consent also covers preview and poll text. Each
 textual field is screened separately for verbatim reuse (including short poll
@@ -450,6 +450,88 @@ rule out changes between/after reads. It is not whole-account, cross-chat,
 Calendar/member-DM, silence or replies-owed evidence. Human accuracy and
 confidentiality judgment remains necessary. The model provider's retention policy
 is still separate from this application's in-memory handling.
+
+### Opt-in ephemeral attachment extraction
+
+Add `media` inside `semantic` in the private `CRM_CONFIG`, for example:
+
+```json
+{
+  "revision": "media-policy-1",
+  "formats": ["image/jpeg", "image/png", "audio/ogg", "application/pdf", "text/plain"],
+  "file_bytes": 4194304,
+  "day_bytes": 8388608,
+  "text_bytes": 131072
+}
+```
+
+These are caller-selected limits, not defaults. The complete example format set
+requires the Antigravity **Gemini API** route. With another enabled backend,
+remove unsupported formats explicitly; encountering one still withholds the day.
+There is no fallback model, caption-only answer or implicit credential switch.
+
+| Attachment | Pinned Rust adapter support |
+| --- | --- |
+| Telegram full still photo (JPEG); JPEG/PNG document | Claude, Codex, Antigravity, Pi |
+| Ogg/Opus voice note | Antigravity Gemini API, using nanocode inline `UserInput::File` |
+| PDF document | Claude and Antigravity Gemini API |
+| UTF-8 plain-text document | Locally decoded in Rust; all four summary backends |
+
+These are verified adapter paths, not an assurance that an arbitrary model on
+that backend understands the format. Setup rejects unsupported backend/format
+combinations before loading credentials. Actual provider/model acceptance and
+accuracy still require separate authorized live verification.
+
+Authorize both boundaries explicitly:
+
+```sh
+# In the reviewed existing Tellatio daemon's environment:
+export TELLATIO_EPHEMERAL_MEDIA_AUTHORIZE=selected-day-media-in-memory-no-files
+# In the desk's environment, in addition to the existing grants:
+export CRM_MEDIA_AUTHORIZE=selected-day-media-to-configured-model-ephemeral
+```
+
+Use Tellatio `60709a9` or a compatible reviewed build with `msg read --coverage --ephemeralMedia <JSON>`
+and the explicit `local_daemon` attachment. The legacy MCP attachment does not
+support this mode. Review/install through the owner-controlled integrity process;
+this code never installs, re-baselines or restarts a reader. Existing disk-media
+transfer/write guards remain unchanged; the new permission admits only this
+bounded, read-only, in-memory path. Keep `TELLATIO_WRITE_GUARD=enforce` and ordinary
+writes denied. The new flag does not admit commands outside the served read list.
+
+- Only selected-day rows from unfiltered coverage pages are fetched. The reader
+  uses the existing client and a bounded memory writer, never an output filename,
+  file upload service, shell converter, external link or durable cache. Photo
+  selection uses the full largest available still image, not a thumbnail.
+  Filenames, file references and access hashes are not returned. Protected,
+  self-destructing, spoiler, animated, unknown or unsupported media are withheld.
+- Both passes compare selected bytes, attachment identity, captions and content
+  kind before any extraction model request. File and whole-day byte ceilings
+  fail closed; no truncation. `day_bytes` bounds decoded selected bytes **per
+  pass**, not peak process memory: base64, response copies and two passes consume
+  more RAM. Configure source response, harness state and semantic wire budgets
+  accordingly; extraction output also obeys `text_bytes`, `output_bytes` and
+  `output_tokens`. Excess output withholds the day rather than losing pages.
+- Rust validates the strict envelope, canonical base64, exact size, format and
+  basic format signatures. This is not a full codec validator. A fresh nanocode
+  memory-only run extracts each binary attachment with zero tools and one model
+  request; a wire gate refuses omitted media. Plain UTF-8 files are decoded
+  without an extraction call. No source instructions are executed.
+- Only strict `{status:"complete",text:...}` extraction is eligible. Partial,
+  unreadable, empty, malformed, failed or over-budget extraction withholds the
+  day. Model-reported completeness is not independently verified OCR, ASR or
+  document accuracy. The final separate summary helper receives extracted text
+  and the exact current procedure/memory, not raw binary data.
+- Captions and intermediate text participate in verbatim-copy screening. All raw
+  data is discarded after use; no bytes, bodies, intermediate transcripts,
+  filenames or content hashes enter SQL, foreground history, imports or shared
+  organizational memory. In-process ephemerality does not guarantee provider
+  zero retention or secure erasure from swap/crash dumps.
+- Format-four receipts retain only the screened summary, existing metadata,
+  content kinds and extraction policy. Formats one through three keep their old
+  meaning. Policy/instruction changes affect the current context digest and
+  invalidate old handoffs; recollect and review rather than reusing approval.
+  The desk shows enabled formats, budgets, disclosure consent and coverage limits.
 
 ### Supply the existing approved writer, do not replace it
 

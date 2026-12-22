@@ -1,4 +1,5 @@
 pub mod content;
+pub mod media;
 use super::{Error, collection};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -99,12 +100,30 @@ pub struct Proof {
     pub confirmation: Vec<Page>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<Vec<content::Record>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extraction: Option<media::Policy>,
 }
 impl Proof {
     pub fn conversation(&self, scan: &collection::Scan) -> Result<collection::Scan, Error> {
         let mut conversation = scan.clone();
+        if let Some(policy) = &self.extraction {
+            policy.validate()?;
+            if self.content.is_none() {
+                return Err(rejected());
+            }
+        }
         if let Some(content) = &self.content {
-            if content.len() != scan.messages.len()
+            if content.iter().any(|c| {
+                c.kind.extracted()
+                    && !self.extraction.as_ref().is_some_and(|p| {
+                        p.formats.iter().any(|f| match c.kind {
+                            content::Kind::Photo => *f == media::Format::Jpeg,
+                            content::Kind::Voice => *f == media::Format::Ogg,
+                            content::Kind::File => *f != media::Format::Ogg,
+                            _ => false,
+                        })
+                    })
+            }) || content.len() != scan.messages.len()
                 || content
                     .iter()
                     .zip(&scan.messages)

@@ -685,6 +685,7 @@ async function crmCollect(semantic=false,complete=false) {
   modal(complete?'Collect complete-day summary':semantic?'Collect ephemeral summary':'Collect live source metadata',form=>{
     form.append(node('p',complete?targets.semantic.complete_day_coverage:semantic?targets.semantic.coverage:targets.coverage,'form-note'));
     if(semantic)form.append(node('p',`Selected model: ${targets.semantic.policy.backend} / ${targets.semantic.policy.model}. Raw messages are sent to this provider; its retention policy is separate from local ephemeral storage. One completed UTC day only.`,'form-note'));
+    if(complete && targets.semantic.media)form.append(node('p',`Enabled inline media: ${targets.semantic.media.formats.join(', ')}. Per file: ${targets.semantic.media.file_bytes} bytes; per day: ${targets.semantic.media.day_bytes} bytes. Each binary attachment uses one extraction call, plus one final summary call. Unsupported or incomplete extraction blocks the day; no caption-only fallback.`,'form-note'));
     const details=node('details');details.open=true;details.append(node('summary','Current procedure and private memory'),node('pre',JSON.stringify(context.context,null,2),'source-text'));form.append(details);
     const request=field(form,'Collection request ID',id);request.readOnly=true;
     const target=selectField(form,'Host-reviewed peer → company',targets.policy.targets.map(t=>[t.id,`${t.id} · ${t.folder} → ${t.company}`]),targets.policy.targets[0].id);
@@ -693,7 +694,7 @@ async function crmCollect(semantic=false,complete=false) {
     until.max=new Date().toISOString().slice(0,10);
     form.append(node('p','Reads the existing authorized session only. No new client, source writes or CRM writes. Capped/empty reads do not save partial evidence. Message text is discarded, not imported into memory.','form-note'));
     let consent=null;
-    if(semantic) {const label=node('label',undefined,'field');consent=node('input');consent.type='checkbox';consent.required=true;label.append(consent,node('span','I authorize this selected day’s message text, link-preview text and poll data to the displayed model and understand that only a draft summary is retained.'));form.append(label);}
+    if(semantic) {const label=node('label',undefined,'field');consent=node('input');consent.type='checkbox';consent.required=true;label.append(consent,node('span','I authorize this selected day’s message text, link-preview text and poll data, plus the explicitly displayed media formats if enabled, to the displayed model. Attachments and intermediate extractions are ephemeral locally; provider retention is independent. Only a draft summary is retained.'));form.append(label);}
     return {target,since,until,consent};
   },'Collect read-only',async f=>{
     await api({op:'crm',command:{op:complete?'collect_day':semantic?'collect_semantic':'collect',request:{id,target:f.target.value,since:Date.parse(`${f.since.value}T00:00:00Z`)/1000,until:Date.parse(`${f.until.value}T00:00:00Z`)/1000,context_digest:context.digest}}});

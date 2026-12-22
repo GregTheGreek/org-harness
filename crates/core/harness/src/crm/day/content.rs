@@ -8,6 +8,9 @@ use std::collections::BTreeSet;
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Kind {
     Text,
+    Photo,
+    Voice,
+    File,
     LinkPreview,
     Poll,
     MemberAdded,
@@ -16,8 +19,11 @@ pub enum Kind {
     JoinedByRequest,
 }
 impl Kind {
+    pub fn extracted(&self) -> bool {
+        matches!(self, Self::Photo | Self::Voice | Self::File)
+    }
     pub fn conversational(&self) -> bool {
-        matches!(self, Self::Text | Self::LinkPreview | Self::Poll)
+        matches!(self, Self::Text | Self::LinkPreview | Self::Poll) || self.extracted()
     }
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -30,6 +36,7 @@ pub struct Record {
 pub struct Evidence {
     pub records: Vec<Record>,
     pub bodies: Vec<Body>,
+    pub attachments: Vec<(u32, super::media::Attachment)>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -190,6 +197,14 @@ impl Media {
 }
 impl Evidence {
     pub fn read(scan: &collection::Scan, response: &Value) -> Result<Self, Error> {
+        Self::read_with_media(scan, response, None)
+    }
+    pub fn read_with_media(
+        scan: &collection::Scan,
+        response: &Value,
+        policy: Option<&super::media::Policy>,
+    ) -> Result<Self, Error> {
+        let mut attachments = Vec::new();
         let mut records = Vec::new();
         let mut bodies = Vec::new();
         for row in response["messages"].as_array().ok_or_else(rejected)? {
@@ -215,6 +230,28 @@ impl Evidence {
                     Some("MessageActionChatJoinedByRequest") => Kind::JoinedByRequest,
                     _ => return Err(rejected()),
                 }
+            } else if has_media && row["mediaEvidence"]["kind"] == "attachment" {
+                let item = super::media::Attachment::read(
+                    &row["mediaEvidence"],
+                    policy.ok_or_else(rejected)?,
+                )?;
+                if row["mediaType"]
+                    != if item.media_kind == Kind::Photo {
+                        "MessageMediaPhoto"
+                    } else {
+                        "MessageMediaDocument"
+                    }
+                {
+                    return Err(rejected());
+                }
+                let kind = item.media_kind.clone();
+                bodies.push(Body {
+                    id,
+                    text: text.into(),
+                    fragments: vec![],
+                });
+                attachments.push((id, item));
+                kind
             } else if has_media {
                 let media: Media =
                     serde_json::from_value(row["mediaEvidence"].clone()).map_err(|_| rejected())?;
@@ -252,6 +289,10 @@ impl Evidence {
             };
             records.push(Record { id, kind });
         }
-        Ok(Self { records, bodies })
+        Ok(Self {
+            records,
+            bodies,
+            attachments,
+        })
     }
 }

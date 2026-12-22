@@ -6,19 +6,52 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub trait Model: Send + Sync {
+    fn authorize_media<'a>(
+        &'a self,
+        _: &'a super::day::media::Policy,
+    ) -> HostFuture<'a, Result<(), Error>> {
+        Box::pin(async { Err(Error::AccessDenied) })
+    }
+    fn extract<'a>(
+        &'a self,
+        _: super::day::media::Attachment,
+    ) -> HostFuture<'a, Result<String, Error>> {
+        Box::pin(async { Err(Error::AccessDenied) })
+    }
     fn authorize<'a>(&'a self, policy: &'a Policy) -> HostFuture<'a, Result<(), Error>>;
     fn summarize<'a>(&'a self, input: String) -> HostFuture<'a, Result<String, Error>>;
 }
 #[derive(Clone)]
 pub(super) struct Collector {
     pub policy: Policy,
-    model: Arc<dyn Model>,
+    pub(super) model: Arc<dyn Model>,
+    pub(super) media: Option<super::day::media::Policy>,
 }
 impl Service {
+    pub fn with_media(mut self, policy: super::day::media::Policy) -> Result<Self, Error> {
+        let collector = self.semantic.as_mut().ok_or(Error::AccessDenied)?;
+        policy.backend(&collector.policy.backend)?;
+        collector.media = Some(policy);
+        Ok(self)
+    }
+    pub(super) async fn media_current(&self) -> Result<(), Error> {
+        self.authorize(false).await?;
+        let collector = self.semantic.as_ref().ok_or(Error::AccessDenied)?;
+        collector.model.authorize(&collector.policy).await?;
+        if let Some(policy) = &collector.media {
+            collector.model.authorize_media(policy).await?;
+        }
+        let source = self.collector()?;
+        source.transport.authorize(&source.policy).await
+    }
     pub fn with_semantic(mut self, policy: Policy, model: Arc<dyn Model>) -> Result<Self, Error> {
         policy.validate()?;
         self.collector()?;
-        self.semantic = Some(Collector { policy, model });
+        self.semantic = Some(Collector {
+            policy,
+            model,
+            media: None,
+        });
         Ok(self)
     }
     pub async fn semantic_read(&self, id: &RequestId) -> Result<Value, Error> {
@@ -26,6 +59,12 @@ impl Service {
         let collector = self.semantic.as_ref().ok_or(Error::AccessDenied)?;
         collector.model.authorize(&collector.policy).await?;
         let receipt = self.store.semantic(id).await?;
+        if receipt.day.as_ref().and_then(|d| d.extraction.as_ref()) != collector.media.as_ref()
+            && receipt.day.as_ref().is_some_and(|d| d.extraction.is_some())
+        {
+            return Err(Error::BindingConflict);
+        }
+        self.media_current().await?;
         if receipt.policy != collector.policy {
             return Err(Error::BindingConflict);
         }
@@ -46,6 +85,7 @@ impl Service {
                 .target(&receipt.observation.scan.request.target)?,
         )
         .await?;
+        self.media_current().await?;
         let context = self.context().await?;
         receipt.observation.validate(
             &self.scope,
@@ -101,7 +141,9 @@ impl Service {
                 .map_err(|_| rejected())?;
             (observation, bodies, None)
         };
-        let coverage = if complete {
+        let coverage = if day.as_ref().is_some_and(|d| d.extraction.is_some()) {
+            super::day::media::COVERAGE
+        } else if complete {
             super::day::CONTENT_COVERAGE
         } else {
             COVERAGE
@@ -139,7 +181,13 @@ impl Service {
         drop(raw);
         drop(bodies);
         let receipt = Receipt {
-            format: if complete { 3 } else { 1 },
+            format: if day.as_ref().is_some_and(|d| d.extraction.is_some()) {
+                4
+            } else if complete {
+                3
+            } else {
+                1
+            },
             day,
             observation,
             policy: collector.policy.clone(),

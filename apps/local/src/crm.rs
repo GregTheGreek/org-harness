@@ -117,10 +117,17 @@ impl Config {
             write,
             client,
         });
+        let media_policy = settings.semantic.as_ref().and_then(|s| s.media.clone());
         let sources = settings
             .sources
             .clone()
-            .map(source::Reader::new)
+            .map(|s| {
+                let reader = source::Reader::new(s)?;
+                match &media_policy {
+                    Some(policy) => reader.with_media(policy.clone()),
+                    None => Ok(reader),
+                }
+            })
             .transpose()?
             .map(Arc::new);
         if settings.semantic.is_some() && sources.is_none() {
@@ -163,6 +170,9 @@ impl Config {
         }
         if let (Some(settings), Some(model)) = (&self.settings.semantic, &self.semantic) {
             service = service.with_semantic(settings.policy.clone(), model.clone())?;
+            if let Some(policy) = &settings.media {
+                service = service.with_media(policy.clone())?;
+            }
         }
         Ok(Some(service))
     }
