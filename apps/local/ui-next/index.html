@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Today · Organizational harness</title>
+<link rel="stylesheet" href="/next/style.css">
+<script src="/next/app.js" defer></script>
+</head>
+<body>
+<div class="window">
+  <header class="topbar">
+    <div class="crumbs">
+      <button class="icon-btn" type="button" aria-label="Back" data-icon="back"></button>
+      <button class="icon-btn active" type="button" aria-label="Today" data-icon="calendar"></button>
+      <button class="icon-btn" type="button" aria-label="Starred" data-icon="star"></button>
+      <button class="icon-btn" type="button" aria-label="Home" data-icon="home"></button>
+      <span class="crumb-sep" data-icon="chevron"></span>
+      <span class="crumb"><span data-icon="calendar"></span>Today</span>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" type="button" aria-label="Needs you" data-icon="bell" id="needs-badge"></button>
+      <button class="icon-btn" type="button" aria-label="Inbox" data-icon="inbox"></button>
+      <button class="icon-btn" type="button" aria-label="To-dos" data-icon="list"></button>
+      <button class="icon-btn" type="button" aria-label="Board" data-icon="board"></button>
+      <button class="icon-btn" type="button" aria-label="Assistant" data-icon="sparkles"></button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="primary">
+      <div class="hero" id="hero">
+        <div class="hero-main">
+          <div class="eyebrow" id="hero-eyebrow">Today</div>
+          <h1 id="today-date"></h1>
+          <div class="clock" id="clock"></div>
+        </div>
+        <div class="date-picker">
+          <button class="round-btn" type="button" aria-label="Previous day" data-icon="left"></button>
+          <span class="date-pill"><span id="date-short"></span><span data-icon="calendar"></span></span>
+          <button class="round-btn faint" type="button" aria-label="Next day" data-icon="right"></button>
+        </div>
+      </div>
+
+      <div class="list-head">
+        <div class="section-label">Chats <span class="count-chip" id="chat-count">0</span></div>
+        <div class="grouping">Group <span class="select">Status<span data-icon="down"></span></span> then <span class="select">None<span data-icon="down"></span></span></div>
+      </div>
+      <div id="chats"></div>
+    </section>
+
+    <aside class="metrics">
+      <article class="metric">
+        <div class="metric-title amber"><span data-icon="clock"></span>Worked so far</div>
+        <div class="big" id="worked">—</div>
+        <div class="meta" id="worked-meta">No chats yet today</div>
+        <div class="ticks" id="ticks"></div>
+        <div class="tick-scale"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+      </article>
+      <article class="metric">
+        <div class="metric-title blue"><span data-icon="message"></span>Messages <span class="sample">Sample</span></div>
+        <div class="pair"><div><div class="big">250</div><div class="meta">sent</div></div><div class="right"><div class="big grey">7676</div><div class="meta">replies</div></div></div>
+        <div class="bar"><span class="bar-fill"></span></div>
+      </article>
+      <article class="metric">
+        <div class="metric-title green"><span data-icon="list"></span>To-dos <span class="sample">Sample</span></div>
+        <div class="pair"><div><div class="big green-text">3</div><div class="meta">finished by agents</div></div><div class="right"><div class="big grey">49</div><div class="meta">waiting for review</div></div></div>
+        <dl class="stat-rows"><div><dt>Accepted by you</dt><dd>11</dd></div><div><dt>Returned by you</dt><dd>0</dd></div><div><dt>Added</dt><dd>1</dd></div></dl>
+      </article>
+      <article class="metric">
+        <div class="metric-title amber"><span data-icon="decision"></span>Decisions</div>
+        <div class="donut-row">
+          <div class="donut" id="donut"><span id="donut-pct">0%</span></div>
+          <div><div class="big amber-text" id="decisions-made">0</div><div class="meta">made</div><div class="meta" id="decisions-asked">0 asked today</div></div>
+        </div>
+      </article>
+      <article class="metric">
+        <div class="metric-title indigo"><span data-icon="people"></span>Chats</div>
+        <div class="pair"><div><div class="big indigo-text" id="chats-active">0</div><div class="meta">active</div></div><div class="right"><div class="big grey" id="chats-total">0</div><div class="meta">total</div></div></div>
+      </article>
+    </aside>
+  </main>
+
+  <footer class="dock-row">
+    <div class="dock presence" id="presence"></div>
+    <div class="dock-right">
+      <div class="dock">
+        <button class="icon-btn" type="button" aria-label="Machines" data-icon="servers"></button>
+        <button class="icon-btn" type="button" aria-label="Laptop" data-icon="laptop"></button>
+        <button class="icon-btn" type="button" aria-label="Desktop" data-icon="monitor"></button>
+      </div>
+      <div class="dock">
+        <button class="ink-btn" type="button" id="ask" aria-label="Quick chat (⌘K)" title="Quick chat  ⌘K" data-icon="plus"></button>
+        <button class="icon-btn" type="button" aria-label="Search" data-icon="search"></button>
+        <button class="icon-btn" type="button" aria-label="Launch" data-icon="rocket"></button>
+        <button class="icon-btn" type="button" aria-label="Memory" data-icon="brain"></button>
+        <button class="icon-btn" type="button" aria-label="Settings" data-icon="sliders"></button>
+      </div>
+      <div class="dock avatar-dock"><span class="me"></span></div>
+    </div>
+  </footer>
+</div>
+
+<dialog id="quick" aria-label="Quick chat">
+  <form id="quick-form">
+    <textarea id="question" rows="3" placeholder="Ask anything, then get back to what you were doing…" aria-label="Question"></textarea>
+    <div class="quick-foot">
+      <span class="hint"><kbd>Enter</kbd> delegate · <kbd>Shift</kbd><kbd>Enter</kbd> new line · <kbd>Esc</kbd> close</span>
+      <button class="ink-pill" type="submit">Delegate<span data-icon="send"></span></button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

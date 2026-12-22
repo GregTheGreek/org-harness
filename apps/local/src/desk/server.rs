@@ -187,7 +187,7 @@ pub(crate) async fn run_with_chat(
     nanocode_executor::fs::rename(&marker, root.join("desk-url.txt")).await?;
     writeln!(
         std::io::stdout(),
-        "Executive desk: {url}\nState: {}\nLocal-only. {} Keep this access URL private. Ctrl-C stops the desk; state survives.",
+        "Executive desk: {url}\nExperimental dashboard: http://{host}/next#token={token}\nState: {}\nLocal-only. {} Keep this access URL private. Ctrl-C stops the desk; state survives.",
         root.display(),
         if automatic {
             "Model work explicitly enabled; see desk for foreground/task/review limits."
@@ -270,6 +270,18 @@ impl Web {
                 "/style.css" => (
                     "text/css; charset=utf-8",
                     include_str!("../../ui/style.css"),
+                ),
+                "/next" => (
+                    "text/html; charset=utf-8",
+                    include_str!("../../ui-next/index.html"),
+                ),
+                "/next/app.js" => (
+                    "text/javascript; charset=utf-8",
+                    include_str!("../../ui-next/app.js"),
+                ),
+                "/next/style.css" => (
+                    "text/css; charset=utf-8",
+                    include_str!("../../ui-next/style.css"),
                 ),
                 _ => return problem(StatusCode::NOT_FOUND, "Not found"),
             };
