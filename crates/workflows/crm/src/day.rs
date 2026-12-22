@@ -1,5 +1,5 @@
 use super::{Service, collection, day, now, semantic};
-use crate::{Error, RequestId};
+use org_harness_runtime::{Error, RequestId};
 use serde_json::Value;
 
 impl Service {
@@ -34,20 +34,20 @@ impl Service {
                 return Err(Error::RevisionConflict);
             }
             let policy = policy.ok_or_else(day::rejected)?;
-            let text = if attachment.mime == day::media::Format::Text {
-                let bytes = attachment.decode(policy)?;
-                if bytes.len() > policy.text_bytes.get() {
-                    return Err(day::rejected());
-                }
-                String::from_utf8(bytes).map_err(|_| day::rejected())?
-            } else {
-                let raw = collector
-                    .model
-                    .extract(attachment)
-                    .await
-                    .map_err(|_| day::rejected())?;
-                day::media::extraction(&raw, policy)?
-            };
+            let payload = attachment.payload(policy)?;
+            let text = org_harness_runtime::evidence::extract(
+                &payload,
+                &policy.foundation(),
+                || async {
+                    self.media_current().await?;
+                    if self.context().await?["digest"] != confirmation.scan.request.context_digest {
+                        return Err(Error::RevisionConflict);
+                    }
+                    Ok(())
+                },
+                || collector.model.extract(attachment),
+            )
+            .await?;
             self.media_current().await?;
             let body = evidence
                 .bodies

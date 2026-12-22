@@ -1,9 +1,8 @@
 use super::*;
 use nanocode_agent::input::{Prompt, PromptInput, UserInput};
-use org_harness::crm::day::media;
-use org_harness::{
-    AccountId, ContextSnapshot, Revision, SessionBinding, SessionId, TaskId, crm::semantic,
-};
+use org_harness::{AccountId, ContextSnapshot, Revision, SessionBinding, SessionId, TaskId};
+use org_harness_crm::day::media;
+use org_harness_crm::semantic;
 use std::num::NonZeroU32;
 
 #[derive(Clone, Deserialize)]

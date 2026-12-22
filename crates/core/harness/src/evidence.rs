@@ -1,3 +1,5 @@
+pub mod media;
+
 use crate::{AccountId, Error, Revision};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

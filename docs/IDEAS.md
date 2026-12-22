@@ -27,6 +27,11 @@ Cross-session history composes existing `SqlGates`, `GateLogIndex` and `LogQuery
 It needs no new SDK inference loop, transcript format or TypeScript memory implementation.
 The organization object stores bindings and shared knowledge; private session objects own native transcripts.
 
+The foundation and optional workflow dependency boundaries are described in
+`docs/FOUNDATION.md`. CRM is an example adapter, not the acceptance target for
+organizational behavior. Generic evidence extraction has no connector, local
+account, source-day or business-destination requirement.
+
 ## Foreground operation
 
 | ID | Capability | Owner / existing implementation | State | Remaining gate |
@@ -184,6 +189,7 @@ Shared organizational policy must not silently disappear when the backend change
 | B16 | Ambient suggestions are optional capture, not the foreground executor. | No ambient OS capture | Open | Explicit consent, bounded observation, grounded proposals and privacy controls |
 | B17 | Migration must inventory assets and distinguish omitted state. | No full reference migration importer | Open | Memory/workflow/preference import with provenance, dry-run and retention policy |
 | B18 | Explicit cheaper-model helpers can isolate bounded judgment or extraction. | Rust ephemeral source summarizer: exact model, one request, byte/token/time budgets, memory-only nanocode session, no tools, validated summary receipt | Partial | Real-model usefulness/cost comparison and broader advisor use; no universal quality guarantee |
+| B20 | Keep optional workflows outside the foundation. | Checked: separate `workflows/crm-core` and `workflows/crm` crates; generic `evidence::media` and `evidence::extract`; dependency gate and native/WASM extraction parity | Additional host adapters must enforce their own source coverage, exact-model capabilities and publication approvals |
 | B19 | Recovery remains usable when agent startup or a connector fails. | Local setup errors and hand controls, no connector recovery session | Partial | Exact failing account/config version, redacted diagnostics, reviewed repair and post-repair health; recovery cannot expand the original grant |
 
 ## Bounded CRM workflow
@@ -202,7 +208,7 @@ Shared organizational policy must not silently disappear when the backend change
 | W10 | Separate ephemeral judgment from durable shared memory | Checked against mocks: four native backends, no tools/hand/history sink, redacted failures, bounded paraphrase/citation gates, no automatic learning import | Real provider acceptance, human confidentiality review, hosted semantic adapter and approved writer deployment |
 | W11 | Require complete-day evidence before feeding the approved workflow | Checked against fixtures: Rust raw-page proof, repeated in-memory text/metadata comparison, no model call on gaps; native foreground tool invocation retains no raw body in provider requests or gate logs; desk summary-only version-one plan export with exact peer/day/company/count/cursor binding and stale-plan rejection | Reviewed reader installation, live acceptance, person-linked interactions, opaque media/content-bearing service days and whole-plan writer/readback acceptance; no automatic apply |
 | W12 | Interpret real chat-day content without pretending unread attachments are understood | Checked offline: Rust classification for text, ready/empty link previews, full regular polls and membership events; two-pass content comparison, per-field copy screening, service citation rejection, body-free content manifest and summary-only handoff. Reader only serializes fields; desk exposes evidence types | Optional photo/voice/file extraction is W13; video/stickers, pinned/referenced content, other service events, membership-only disposition, reader installation and real-model accuracy remain; no link fetch or automatic apply |
-| W13 | Read attachments without turning ephemeral evidence into organizational memory | Checked offline: Rust format/backend policy; separately authorized existing-reader memory-only download; exact two-read byte comparison; native inline image/PDF/voice extraction and local UTF-8 decode; strict complete-result gate, extraction copy screening, body-free format-four receipts, desk disclosure and unchanged writer approval. Native/WASM validation parity and credential-free provider/reader fixtures | Owner-reviewed reader deployment and model acceptance/accuracy, unsupported formats/video/stickers, hosted attachment transport, OS/provider retention guarantees and measured comparative effectiveness remain open |
+| W13 | Read attachments without turning ephemeral evidence into organizational memory | Checked offline: generic Rust media validation and ephemeral extraction, consumed by optional workflow crates; adapter-owned format/backend policy; separately authorized existing-reader memory-only download; exact two-read byte comparison; native inline image/PDF/voice extraction and local UTF-8 decode; strict complete-result gate, extraction copy screening, body-free format-four receipts, desk disclosure and unchanged writer approval. Native/WASM validation parity and credential-free provider/reader fixtures | Owner-reviewed reader deployment and model acceptance/accuracy, unsupported formats/video/stickers, hosted attachment transport, OS/provider retention guarantees and measured comparative effectiveness remain open |
 
 The bounded workflow appends relationship notes only. It cannot change stages,
 priorities, tasks, people or membership, create records, merge, delete or send.

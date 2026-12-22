@@ -1,12 +1,14 @@
 # Organizational harness
 
-A reusable executive layer above nanocode, with a **local multiplayer review desk** and an embeddable **hosted conversation desk**.
-Import your own notes, review learned context, manage attention and reminders,
-prepare and approve message copy, and produce versioned reports, plans and data files.
-State survives process restarts.
-The normal desk makes no model or provider calls. An explicitly enabled periodic
-reviewer and a separate opt-in foreground operator can use a real model. This is
-not yet a full autonomous executive assistant or proven end-to-end effectiveness.
+A Rust-first organizational harness above nanocode: shared memory, scoped private
+history, learning, task continuity, attention and approval-aware native loops.
+The foundation is portable across hosts and enabled backends. Business workflows
+and connectors are optional adapters, not requirements of the core.
+
+See [the foundation contract](docs/FOUNDATION.md) for crate boundaries and reusable
+ephemeral evidence processing. The local multiplayer desk and hosted conversation
+desk are example hosts. This is not yet a proven end-to-end replacement or a claim
+of identical model effectiveness.
 
 See the maintained [capability ledger](docs/IDEAS.md) for behavior,
 ownership, checked behavior, remaining gaps and implementation order.

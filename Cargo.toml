@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/integrations/workbench", "crates/integrations/nanocode", "crates/core/harness", "crates/runtime/harness", "crates/backends/claude", "crates/org-harness", "apps/local", "apps/cloudflare/bridge"]
+members = ["crates/workflows/crm-core", "crates/workflows/crm", "crates/integrations/workbench", "crates/integrations/nanocode", "crates/core/harness", "crates/runtime/harness", "crates/backends/claude", "crates/org-harness", "apps/local", "apps/cloudflare/bridge"]
 exclude = [".deps/nanocode", ".deps/nanocode-ts", ".deps/nanocodex"]
 resolver = "2"
 
@@ -10,6 +10,8 @@ rust-version = "1.97"
 publish = false
 
 [workspace.dependencies]
+org-harness-crm-core = { path = "crates/workflows/crm-core" }
+org-harness-crm = { path = "crates/workflows/crm" }
 nanocode-tls = { path = ".deps/nanocode/crates/core/tls" }
 nanocode-code-mode = { path = ".deps/nanocode/crates/runtime/code-mode" }
 nanocode-websocket = { path = ".deps/nanocode/crates/core/websocket" }

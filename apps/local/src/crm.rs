@@ -1,16 +1,14 @@
+use org_harness_crm::{
+    self as crm,
+    attio::{Request, Transport},
+};
 pub mod import;
 mod semantic;
 mod source;
 use crate::Result;
 use nanocode_durability_core::Sql;
 use nanocode_tool_host::embedded::HostFuture;
-use org_harness::{
-    Error, Scope,
-    crm::{
-        self,
-        attio::{Request, Transport},
-    },
-};
+use org_harness::{Error, Scope};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{

@@ -1,7 +1,7 @@
 use super::{Service, collection, now};
-use crate::{Error, RequestId};
 use nanocode_tool_host::embedded::HostFuture;
-pub use org_harness_core::crm::semantic::*;
+pub use org_harness_crm_core::semantic::*;
+use org_harness_runtime::{Error, RequestId};
 use serde_json::{Value, json};
 use std::sync::Arc;
 

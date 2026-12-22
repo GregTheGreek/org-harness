@@ -3,14 +3,14 @@ use nanocode_store_sqlite::{Sqlite, Synchronous};
 use nanocode_sync::Atom;
 use nanocode_tool_host::{Tool, ToolContext, ToolInput, embedded::HostFuture};
 use org_harness::{
-    crm::{
-        self,
-        attio::{Request, Transport},
-    },
     desk::{Command, DeskStore},
     memory::*,
     organization::*,
     *,
+};
+use org_harness_crm::{
+    self as crm,
+    attio::{Request, Transport},
 };
 use serde_json::{Value, json};
 use std::{

@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import subprocess
+import shutil
+import tomllib
+root = Path(__file__).resolve().parents[1]
+out = root / 'output/foundation-portable'
+out.mkdir(parents=True, exist_ok=True)
+manifest = ['[workspace]', '[package]', 'name="foundation-portable"', 'version="0.0.0"', 'edition="2024"', '[lib]', 'crate-type=["cdylib"]', f'path={json.dumps(str(root/"checks/foundation-portable.rs"))}', '[[bin]]', 'name="foundation-portable"', f'path={json.dumps(str(root/"checks/foundation-portable.rs"))}', '[dependencies]', f'org-harness-runtime={{path={json.dumps(str(root/"crates/runtime/harness"))}}}', 'serde_json="1"', '[profile.dev]', 'debug=0', 'strip=false', 'split-debuginfo="unpacked"', '[patch.crates-io]']
+for name, dependency in tomllib.loads((root/'Cargo.toml').read_text())['patch']['crates-io'].items():
+    manifest.append(f'{name}={{path={json.dumps(str(root/dependency["path"]))}}}')
+(out/'Cargo.toml').write_text('\n'.join(manifest)+'\n')
+env = dict(os.environ, SHIPPY_REMOTE_BUILD='0', CARGO_TARGET_DIR=str(root/'target'))
+shutil.copyfile(root/'Cargo.lock', out/'Cargo.lock')
+subprocess.run(['cargo', 'metadata', '--offline', '--format-version', '1', '--manifest-path', str(out/'Cargo.toml')], cwd=root, env=env, stdout=subprocess.DEVNULL, check=True)
+for args in [['build', '--locked', '--bin', 'foundation-portable'], ['build', '--locked', '--lib', '--target', 'wasm32-unknown-unknown']]:
+    subprocess.run(['cargo', *args, '--offline', '--manifest-path', str(out/'Cargo.toml')], cwd=root, env=env, check=True)
+subprocess.run(['node', str(root/'checks/foundation-portable.mjs'), str(root/'target/debug/foundation-portable'), str(root/'target/wasm32-unknown-unknown/debug/foundation_portable.wasm'), str(out/'parity.json')], cwd=root, check=True)
+
+metadata=json.loads(subprocess.check_output(['cargo','metadata','--offline','--no-deps','--format-version','1'],cwd=root))
+packages={p['name']:p for p in metadata['packages']}
+for entry in ['org-harness-core','org-harness-runtime','org-harness-nanocode','org-harness','org-harness-cloudflare']:
+    pending=[entry]; seen=set()
+    while pending:
+        name=pending.pop()
+        if name in seen: continue
+        seen.add(name)
+        assert 'crm' not in name and 'tellatio' not in name and 'attio' not in name,(entry,name)
+        pending.extend(d['name'] for d in packages.get(name,{}).get('dependencies',[]) if d['kind']!='dev' and d['name'] in packages)
+print('PASS foundation dependency boundary: no business workflow dependency')

@@ -2,7 +2,6 @@ pub mod actions;
 pub mod artifacts;
 mod context;
 pub mod conversation;
-pub mod crm;
 pub mod desk;
 mod error;
 pub mod evidence;

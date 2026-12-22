@@ -1,5 +1,5 @@
 use super::{Error, collection, rejected};
-use crate::crm::semantic::Body;
+use crate::semantic::Body;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;

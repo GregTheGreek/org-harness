@@ -1269,6 +1269,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "org-harness-crm"
+version = "0.1.0"
+dependencies = [
+ "nanocode-digest",
+ "nanocode-durability-core",
+ "nanocode-platform",
+ "nanocode-tool-host",
+ "org-harness-core",
+ "org-harness-crm-core",
+ "org-harness-runtime",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "org-harness-crm-core"
+version = "0.1.0"
+dependencies = [
+ "nanocode-digest",
+ "nanocode-durability-core",
+ "nanocode-platform",
+ "org-harness-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "org-harness-local"
 version = "0.1.0"
 dependencies = [
@@ -1285,6 +1312,7 @@ dependencies = [
  "nanocode-tool-runtime",
  "nanocode-websocket",
  "org-harness",
+ "org-harness-crm",
  "org-harness-workbench",
  "serde",
  "serde_json",

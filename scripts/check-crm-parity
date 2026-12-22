@@ -8,7 +8,7 @@ import tomllib
 root = Path(__file__).resolve().parents[1]
 out = root / 'output/crm-portable'
 out.mkdir(parents=True, exist_ok=True)
-manifest = ['[workspace]', '[package]', 'name="crm-portable"', 'version="0.0.0"', 'edition="2024"', '[lib]', 'crate-type=["cdylib"]', f'path={json.dumps(str(root/"checks/crm-portable.rs"))}', '[[bin]]', 'name="crm-portable"', f'path={json.dumps(str(root/"checks/crm-portable.rs"))}', '[dependencies]', f'org-harness-runtime={{path={json.dumps(str(root/"crates/runtime/harness"))}}}', 'serde_json="1"', '[profile.dev]', 'debug=0', 'strip=false', 'split-debuginfo="unpacked"', '[patch.crates-io]']
+manifest = ['[workspace]', '[package]', 'name="crm-portable"', 'version="0.0.0"', 'edition="2024"', '[lib]', 'crate-type=["cdylib"]', f'path={json.dumps(str(root/"checks/crm-portable.rs"))}', '[[bin]]', 'name="crm-portable"', f'path={json.dumps(str(root/"checks/crm-portable.rs"))}', '[dependencies]', f'org-harness-runtime={{path={json.dumps(str(root/"crates/runtime/harness"))}}}', f'org-harness-crm={{path={json.dumps(str(root/"crates/workflows/crm"))}}}', 'serde_json="1"', '[profile.dev]', 'debug=0', 'strip=false', 'split-debuginfo="unpacked"', '[patch.crates-io]']
 for name, dependency in tomllib.loads((root/'Cargo.toml').read_text())['patch']['crates-io'].items():
     manifest.append(f'{name}={{path={json.dumps(str(root/dependency["path"]))}}}')
 (out/'Cargo.toml').write_text('\n'.join(manifest)+'\n')

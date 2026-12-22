@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+org-harness-crm.workspace = true
 nanocode-tls.workspace = true
 nanocode-websocket.workspace = true
 org-harness-workbench.workspace = true
