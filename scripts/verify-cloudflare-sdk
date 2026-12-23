@@ -8,10 +8,11 @@ test "$(git -C .deps/nanocode-ts rev-parse HEAD)" = "$ts_revision"
 test -z "$(git -C .deps/nanocode-ts status --porcelain --untracked-files=no)"
 sdk_revision=$(python3 -c 'import json; print(json.load(open(".deps/nanocode-ts/sdk-revision.json"))["revision"])')
 [ "$sdk_revision" = "$(cat nanocode.rev)" ] || { echo 'native and WASM must use the same Rust SDK revision' >&2; exit 1; }
-test "$(git -C .deps/nanocodex rev-parse HEAD)" = "$sdk_revision"
-test -z "$(git -C .deps/nanocodex status --porcelain --untracked-files=no)"
+scripts/verify-sdk .deps/nanocodex
+sdk_tree=$(git -C .deps/nanocode rev-parse "HEAD^{tree}")
+test "$(git -C .deps/nanocodex rev-parse "HEAD^{tree}")" = "$sdk_tree"
 if [ -n "${NANOCODE_AGENT_WASM:-}" ]; then
-  python3 - "$NANOCODE_AGENT_WASM" "$ts_revision" "$sdk_revision" <<'PY'
+  python3 - "$NANOCODE_AGENT_WASM" "$ts_revision" "$sdk_revision" "$sdk_tree" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -19,7 +20,7 @@ import sys
 path = pathlib.Path(sys.argv[1])
 receipt = json.loads(path.with_name('artifact.json').read_text())
 data = path.read_bytes()
-expected = {'nanocode_ts': sys.argv[2], 'sdk': sys.argv[3], 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+expected = {'nanocode_ts': sys.argv[2], 'sdk': sys.argv[3], 'sdk_tree': sys.argv[4], 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
 for key, value in expected.items():
     if receipt.get(key) != value:
         sys.exit(f'agent artifact receipt mismatch: {key}')

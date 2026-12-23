@@ -8,5 +8,7 @@ if [ ! -d .deps/nanocode ]; then
   git clone --no-hardlinks --no-checkout "${1:-https://github.com/odyslam/nanocode}" .deps/nanocode
   git -C .deps/nanocode checkout --detach "$revision"
 fi
+# Apply the carried nanocode patches (see patches/nanocode/README.md) to a pristine pin.
+scripts/patch-sdk .deps/nanocode
 scripts/verify-sdk
 cargo fetch --locked

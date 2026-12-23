@@ -10,6 +10,13 @@ if [ -n "${NANOCODE_AGENT_WASM:-}" ]; then
   test -f "$NANOCODE_AGENT_WASM"
   cp "$NANOCODE_AGENT_WASM" output/cloudflare-sdk/agent.wasm
 else
-  (cd .deps/nanocode-ts && cargo build --locked --offline --profile front --no-default-features --features front,antigravity,pi --target wasm32-unknown-unknown --target-dir "$root/output/cloudflare-agent")
+  (cd .deps/nanocode-ts && RUSTC_BOOTSTRAP=1 CARGO_PROFILE_FRONT_STRIP=false cargo build --locked --offline --profile front --no-default-features --features front,antigravity,pi --target wasm32-unknown-unknown --target-dir "$root/output/cloudflare-agent")
   cp output/cloudflare-agent/wasm32-unknown-unknown/front/nanocode_wasm.wasm output/cloudflare-sdk/agent.wasm
 fi
+python3 - <<'PYRECEIPT'
+import hashlib, json, pathlib, subprocess
+path = pathlib.Path('output/cloudflare-sdk/agent.wasm')
+data = path.read_bytes()
+tree = subprocess.check_output(['git', '-C', '.deps/nanocodex', 'rev-parse', 'HEAD^{tree}'], text=True).strip()
+path.with_name('artifact.json').write_text(json.dumps({'nanocode_ts': pathlib.Path('nanocode-ts.rev').read_text().strip(), 'sdk': pathlib.Path('nanocode.rev').read_text().strip(), 'sdk_tree': tree, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}, indent=2)+'\n')
+PYRECEIPT

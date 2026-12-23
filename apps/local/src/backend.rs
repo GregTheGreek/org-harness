@@ -555,3 +555,6 @@ impl HostTransport for Http {
 
 #[cfg(test)]
 pub(crate) mod checks;
+
+#[cfg(test)]
+mod guard_checks;

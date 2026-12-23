@@ -57,7 +57,7 @@ databases stay under ignored `output/`.
 
 `build-cloudflare` compiles pinned nanocode-ts TypeScript with its upstream strict
 settings, the application WASM, and nanocode-ts's `front` agent WASM with Antigravity and Pi enabled. The agent
-build uses nanocode-ts's `sdk-revision.json` in `.deps/nanocodex`.
+build uses nanocode-ts's `sdk-revision.json` in `.deps/nanocodex`. Bootstrap applies the same carried Rust patches to both checkouts; verification requires identical trees.
 `scripts/verify-cloudflare-sdk` requires that revision to equal the application's
 `nanocode.rev` and verifies both clean checkouts. Both builds are locked and offline.
 The application applies stricter indexed-access and optional-property checks against
@@ -73,7 +73,7 @@ NANOCODE_AGENT_WASM=/path/to/verified/nanocode_wasm.wasm SHIPPY_REMOTE_BUILD=0 s
 This explicit artifact input preserves the application's compiler wrapper and avoids
 rebuilding the SDK inside a host workspace. The artifact must come from the exact
 `nanocode-ts.rev` and its SDK pin. The inference checks reject an old module without
-the callback ABI. An adjacent `artifact.json` must record `nanocode_ts`, `sdk`,
+the callback ABI. An adjacent `artifact.json` must record `nanocode_ts`, `sdk`, `sdk_tree`,
 `sha256` and `bytes`. The verifier checks both revisions and the artifact bytes
 before compiling or running checks. A receipt is local provenance, not a signed release.
 The local installed check uses this route: its inherited compiler

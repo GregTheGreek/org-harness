@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+sdk=${1:?SDK checkout required}
+revision=$(cat nanocode.rev)
+test -z "$(git -C "$sdk" status --porcelain --untracked-files=no)"
+if [ "$(git -C "$sdk" rev-parse HEAD)" = "$revision" ]; then
+  for patch in patches/nanocode/*.patch; do
+    [ -e "$patch" ] || continue
+    git -C "$sdk" am --committer-date-is-author-date "$root/$patch"
+  done
+fi
+scripts/verify-sdk "$sdk"

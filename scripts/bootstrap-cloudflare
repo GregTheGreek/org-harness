@@ -13,7 +13,9 @@ if [ ! -d .deps/nanocodex ]; then
   git clone --no-checkout "${2:-https://github.com/odyslam/nanocode}" .deps/nanocodex
   git -C .deps/nanocodex checkout --detach "$sdk_revision"
 fi
-test "$(git -C .deps/nanocodex rev-parse HEAD)" = "$sdk_revision"
+[ "$sdk_revision" = "$(cat nanocode.rev)" ] || { echo "native and WASM base revisions differ" >&2; exit 1; }
+scripts/patch-sdk .deps/nanocode
+scripts/patch-sdk .deps/nanocodex
 scripts/verify-cloudflare-sdk
 (cd .deps/nanocode-ts && cargo fetch --locked)
 cd apps/cloudflare

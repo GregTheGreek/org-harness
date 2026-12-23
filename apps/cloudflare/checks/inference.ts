@@ -109,6 +109,7 @@ async function inference(scope: typeof owner, id: string, request: string, steps
   const value = await response.json() as any
   Assert.equal(response.status, 200, JSON.stringify(value))
   Assert.equal(value.unused, 0)
+  for (const hook of value.hooks) Assert.equal(hook.invocation.turn_id, request, `${provider}: guard request identity at ${hook.invocation.event.event}`)
   evidence.push({ request, ...value })
   return value
 }

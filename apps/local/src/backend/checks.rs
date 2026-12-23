@@ -10,10 +10,10 @@ use org_harness::{
 use serde_json::{Value, json};
 use std::path::Path;
 
-struct Script {
-    kind: String,
-    round: AtomicU64,
-    observed: nanocode_sync::Atom<Vec<String>>,
+pub(super) struct Script {
+    pub(super) kind: String,
+    pub(super) round: AtomicU64,
+    pub(super) observed: nanocode_sync::Atom<Vec<String>>,
 }
 impl Sender for Script {
     fn send(&self, request: Request) -> BoxFuture<'_, std::result::Result<Response, Error>> {
