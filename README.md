@@ -250,6 +250,13 @@ adapter exists and passes local workerd checks, but is not deployed. A separate 
    request bytes and request count are checked before each dispatch. Supply keys via
    the environment, not a workspace document. Provider requests can incur cost. Unset the
    authorization and key when finished.
+
+   To avoid exporting these each time, run `cp .env.example .env` and edit `.env`.
+   It is gitignored, so it can hold your key. `scripts/operator`, `task-run` and the
+   `desk*` scripts load it; variables already in your shell take precedence. The file
+   cannot set `*_AUTHORIZE`, `OPERATOR_RECORD_USER_TURNS` or `AUTOREVIEW_IMPORT_HISTORY`.
+   Pass those per run, for example
+   `OPERATOR_AUTHORIZE=workspace-data-to-anthropic scripts/operator ...`.
 3. Start a new session. The member must already be active in the desk; the local
    machine's operator can choose any member, so this is **not hosted member
    authentication**. Roles are organization data: every desk starts with `executive` and
