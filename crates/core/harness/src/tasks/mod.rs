@@ -1,7 +1,7 @@
 mod execution;
 pub use execution::{AttemptState, TaskAttempt, TaskAttempts};
 mod store;
-use crate::{AccountId, Error, RequestId, SessionBinding, SessionId, TaskId};
+use crate::{AccountId, Error, PrincipalId, RequestId, SessionBinding, SessionId, TaskId};
 use serde::{Deserialize, Serialize};
 pub use store::ScopedTasks;
 
@@ -29,6 +29,8 @@ pub enum ResumeCause {
         request: RequestId,
         question: String,
         answer: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answered_by: Option<PrincipalId>,
     },
     FollowupDue {
         id: RequestId,
@@ -61,12 +63,24 @@ pub enum TaskState {
     },
     Completed {
         summary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accepted_by: Option<PrincipalId>,
     },
     Cancelled {
         reason: String,
     },
 }
 impl TaskState {
+    /// Records the member behind an answer or an acceptance, for space tasks.
+    fn attribute(&mut self, member: PrincipalId) {
+        match self {
+            Self::Running {
+                cause: ResumeCause::InputAnswered { answered_by, .. },
+            } => *answered_by = Some(member),
+            Self::Completed { accepted_by, .. } => *accepted_by = Some(member),
+            _ => {}
+        }
+    }
     pub fn terminal(&self) -> bool {
         matches!(self, Self::Completed { .. } | Self::Cancelled { .. })
     }
@@ -104,7 +118,7 @@ impl TaskState {
                 time(*run_at_ms)?;
                 text(instruction)
             }
-            Self::Reviewable { summary } | Self::Completed { summary } => text(summary),
+            Self::Reviewable { summary } | Self::Completed { summary, .. } => text(summary),
             Self::Cancelled { reason } => text(reason),
             _ => Ok(()),
         }
@@ -140,6 +154,16 @@ impl Task {
         self.validate()
     }
     pub fn preview(&self, expected: u64, change: TaskChange, now_ms: i64) -> Result<Self, Error> {
+        self.preview_by(expected, change, None, now_ms)
+    }
+    /// Previews a change made by `by`, which answers and acceptances record.
+    pub fn preview_by(
+        &self,
+        expected: u64,
+        change: TaskChange,
+        by: Option<PrincipalId>,
+        now_ms: i64,
+    ) -> Result<Self, Error> {
         if self.revision != expected {
             return Err(Error::RevisionConflict);
         }
@@ -151,7 +175,11 @@ impl Task {
             }
             next.details = details;
         } else {
+            let answers = matches!(change, TaskChange::Answer { .. } | TaskChange::Accept {});
             next.state = transition(&self.state, change, now_ms)?;
+            if answers && let Some(member) = by {
+                next.state.attribute(member);
+            }
         }
         next.revision = expected
             .checked_add(1)
@@ -301,6 +329,7 @@ fn transition(state: &TaskState, change: TaskChange, now_ms: i64) -> Result<Task
                 request,
                 question: question.clone(),
                 answer,
+                answered_by: None,
             },
         },
         (
@@ -353,6 +382,7 @@ fn transition(state: &TaskState, change: TaskChange, now_ms: i64) -> Result<Task
         }
         (TaskState::Reviewable { summary }, TaskChange::Accept {}) => TaskState::Completed {
             summary: summary.clone(),
+            accepted_by: None,
         },
         (state, TaskChange::Cancel { reason }) if !state.terminal() => {
             TaskState::Cancelled { reason }

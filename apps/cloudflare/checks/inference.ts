@@ -115,6 +115,9 @@ async function inference(scope: typeof owner, id: string, request: string, steps
 }
 try {
   await send({ op: 'initialize', owner })
+  const unsupportedSpace = { organization: 'org', principal: 'space:research', project: 'space:research' }
+  await denied({ op: 'register', scope: unsupportedSpace, binding: binding(unsupportedSpace, 'unsupported-space') }, /shared-space host admission is not installed/)
+  await denied(session(unsupportedSpace, 'unsupported-space', tool('memory_read', { id: 'private-rule' })), /shared-space host admission is not installed/)
   await send({ op: 'register', scope: owner, binding: binding(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc') })
   await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
   const shared = { visibility: 'organization', organization: 'org' }

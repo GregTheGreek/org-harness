@@ -172,6 +172,25 @@ pub async fn execute(
     limits: Limits,
     command: Command,
 ) -> Result<Value, Error> {
+    let requested_scope = match &command {
+        Command::Initialize { owner } => owner,
+        Command::CatalogRead { scope, .. }
+        | Command::CatalogReplace { scope, .. }
+        | Command::ContextReview { scope, .. }
+        | Command::MemoryCorrection { scope, .. }
+        | Command::Register { scope, .. }
+        | Command::AttachTask { scope, .. }
+        | Command::Member { scope, .. }
+        | Command::Session { scope, .. } => scope,
+    };
+    if requested_scope.principal().as_str().starts_with("space:")
+        || requested_scope.project().as_str().starts_with("space:")
+    {
+        return Err(Error::InvalidInput(
+            "shared-space host admission is not installed; no execution or data access permitted"
+                .into(),
+        ));
+    }
     sql.run(SqlAccess::Schema, "cloud.schema", &[SqlStatement {
         sql: "CREATE TABLE IF NOT EXISTS org_cloud_host (id INTEGER PRIMARY KEY CHECK(id = 1), owner TEXT NOT NULL)",
         params: vec![],

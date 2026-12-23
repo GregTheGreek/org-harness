@@ -25,6 +25,18 @@ impl Scope {
         }
     }
 
+    /// A shared space uses reserved space-prefixed principal and project slots,
+    /// so scope-keyed drafts, tasks, documents and learning proposals belong to the
+    /// space, and its project memory holds the space's own notes. The organization
+    /// directory refuses that namespace for people, including future members.
+    pub fn space(organization: OrganizationId, space: &crate::SpaceId) -> Self {
+        Self {
+            organization,
+            principal: space.principal(),
+            project: space.project(),
+        }
+    }
+
     pub fn organization(&self) -> &OrganizationId {
         &self.organization
     }

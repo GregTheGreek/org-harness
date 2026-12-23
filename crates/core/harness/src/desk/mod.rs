@@ -6,7 +6,7 @@ pub use learning::{correction_id, inference_id};
 pub use store::DeskStore;
 pub use types::*;
 
-use crate::{Error, MemoryId, RequestId, memory::*};
+use crate::{Error, MemoryId, PrincipalId, RequestId, memory::*};
 
 struct Proposal {
     source: String,
@@ -21,6 +21,18 @@ struct Proposal {
 
 impl DeskState {
     pub fn apply(&mut self, command: Command, now: i64) -> Result<(), Error> {
+        let reviewer = self.scope.principal().clone();
+        self.apply_as(command, &reviewer, now)
+    }
+
+    /// Applies a command, recording `reviewer` on shared memory it publishes. A
+    /// space desk passes the member who reviewed, since the scope names the space.
+    pub fn apply_as(
+        &mut self,
+        command: Command,
+        reviewer: &PrincipalId,
+        now: i64,
+    ) -> Result<(), Error> {
         match command {
             Command::Import { id, title, content } => {
                 valid_id(&id)?;
@@ -377,7 +389,7 @@ impl DeskState {
                         MemoryKind::Reference
                     },
                     provenance: Provenance::MemberReview {
-                        principal: self.scope.principal().clone(),
+                        principal: reviewer.clone(),
                         request: request.clone(),
                         evidence,
                         uncertainty: if candidate.inference.is_some() {
@@ -449,7 +461,7 @@ impl DeskState {
                     }
                 } else {
                     Provenance::MemberReview {
-                        principal: self.scope.principal().clone(),
+                        principal: reviewer.clone(),
                         request: request.clone(),
                         evidence,
                         uncertainty: format!(

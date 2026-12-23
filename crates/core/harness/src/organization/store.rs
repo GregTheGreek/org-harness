@@ -49,7 +49,9 @@ impl OrganizationStore {
             )
             .await?;
         let Some(row) = rows.first().ok_or(Error::InvalidRecord)?.first() else {
-            return Ok(Organization::new(&self.owner));
+            let state = Organization::new(&self.owner);
+            self.validate_owner(&state)?;
+            return Ok(state);
         };
         let encoded = row
             .first()
@@ -107,7 +109,17 @@ impl OrganizationStore {
             project_access: Access::Write,
             organization_access: Access::Write,
         };
-        if state.members.get(self.owner.principal()) != Some(&expected) {
+        if state.members.iter().any(|(principal, member)| principal.as_str().starts_with("space:")
+            || matches!(member, Membership::Active { project, .. } if project.as_str().starts_with("space:")))
+            || state.members.get(self.owner.principal()) != Some(&expected)
+            || state.spaces.iter().any(|(id, space)| {
+                state.members.iter().any(|(principal, membership)| {
+                    principal == &id.principal()
+                        || matches!(membership, Membership::Active { project, .. } if project == &id.project())
+                }) || (space.state != SpaceState::Deleted
+                    && space.members.get(&space.owner) != Some(&SpaceRole::Contributor))
+            })
+        {
             return Err(Error::InvalidRecord);
         }
         Ok(())

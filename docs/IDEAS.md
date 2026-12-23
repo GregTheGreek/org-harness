@@ -136,6 +136,21 @@ Shared organizational policy must not silently disappear when the backend change
 | H07 | Periodic history import uses committed event cursors, not file mtime. | Local importer and portable `history::export`; hosted cursor, UUIDv7 reviewer sessions, original request IDs and recorded gate timestamps | Partial | **Finish S3.** Extend committed cursors to the S3 authorized session coordinator and supported native chunk/reference readers, with restart and overlap checks. A missing/unsupported range remains incomplete. Do not implement a legacy transcript parser or use file mtime as event coverage. |
 | H08 | Compaction loss and projection omissions remain visible. | Export reports compacted range and omitted reasoning/tools/provider blocks; no automatic review across missing human context; unfinished live conversations defer without charging a model request | Partial | **Validate.** Keep the implemented compaction/omission reporting and refusal to review missing human context. Verify it against the current retained-history formats and supported projections. Deliberately omit reconstruction of deleted/compacted archives; H07 covers any newly supported reads without claiming archival completeness. |
 
+## Shared spaces
+
+This extension is separate from the original-research partial-item totals above. A space is shared research ground, like a chat channel: its own name, goal, members and notes, owned by the organization instead of one member or project.
+The generic SDK guard request-identity fix is shared across native and WASM. The harness owns membership, memory scope, review queues and recorded approvers; the host proves who sent each turn and owns connected-account grants.
+
+| ID | Capability | Owner / existing implementation | State | Remaining gate |
+| --- | --- | --- | --- | --- |
+| S01 | Any member creates a space with a goal, contributors and viewers; private sessions keep working alongside. | `organization::Space`, `Scope::space`, scope-keyed stores | Checked | Renaming; desk UI |
+| S02 | Each turn and each steered message records its sender; the guard rechecks all of them. | `spaces::SpaceTurns`, `Brain::authorize`, `HarnessPolicy` | Checked | Exact-request `Brain::for_space_turn`, composed catalog checks and pre-dispatch authorization tested natively/WASM, including a revoked queued sender and no-tool request. Desk/Cloudflare space admission remains disabled until authenticated host composition exists. |
+| S03 | Space proposals wait in a shared queue any contributor can accept, recording the reviewer. | `runtime::spaces::SpaceMember`, `DeskState::apply_as` | Checked | Desk and hosted review UI for the space queue |
+| S04 | Space-owned drafts, tasks and documents record the contributor who approved, answered or accepted. | `ScopedActions::approve_as`, `ScopedTasks::change_by` | Partial | Task worker execution of space tasks; desk UI |
+| S05 | Space sessions see organization memory and the space's notes only; members find space sessions in history. | `MemoryAccess::shared`, `member_history_tool` | Partial | Hosted history catalog and Cloudflare session admission |
+| S06 | A space never uses a member's private connected account. | Space account binding, space-scoped `AccountAuthority` | Partial | Host-side connected-account grants for spaces |
+| S07 | Archive keeps history readable; delete removes the space's stored work. | `archive_space`, `delete_space`, `spaces::purge` | Partial | Hosts must delete native transcripts of the returned sessions |
+
 ## Actions and review
 
 | ID | Capability | Owner / existing implementation | State | Remaining gate |
@@ -273,6 +288,7 @@ action/task review or unified navigation. No deployment is implied.
 | Hosted memory review and export | `scripts/check-review`: shared native/WASM privacy, role, completion and budget contract; `apps/cloudflare/checks/review.ts`: all four native backends, real workerd alarms, atomic alarm rollback, no automatic replay after SIGKILL, private proposals, approval/readback reconciliation and mid-request revocation; `checks/review-contract.rs` and `apps/cloudflare/checks/review-ui.ts`: saved edits, exact correction targets, explicit audience, stale approvals and lock cleanup. |
 | Hosted foreground conversation | `apps/cloudflare/bridge/src/chat.rs`, `checks/chat-policy.ts` (native/WASM command parity), `checks/chat.ts`: four-backend workerd HTTP, public partial output, current memory, pending-review drafts, exact scope, stop, timeout, persistent budgets and SIGKILL/no-replay; browser interaction against the same production adapter. |
 | Local foreground conversation | `desk/conversation/checks.rs`, `backend/checks.rs`: real HTTP with all four native backends, private durable input, progress, deduplication, resume, stop, timeout, revocation and pending-review drafts. `tests/contracts.rs`: restart uncertainty and binding/budget checks; portable native/WASM receipt parity and local browser interaction. |
+| S01–S07 | `crates/org-harness/tests/spaces.rs`; `checks/spaces-contract.rs` native/WASM and pre-dispatch denial |
 | M01–M08, M15–M16, A01–A08 | `crates/org-harness/tests/{memory,memory_recall,organization,actions,desk,evidence}.rs`; local desk/team scripts |
 | P01–P09, T01–T11, C01–C03 | Prompt/workflow/task tests; `apps/local/src/operator*`, `task/checks.rs`, `task_worker/checks.rs`; Cloudflare inference checks |
 | H02–H05 | Portable `tests/support/history.rs`; local native history inference; `apps/cloudflare/checks/inference.ts` |

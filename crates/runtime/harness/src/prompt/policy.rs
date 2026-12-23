@@ -47,6 +47,7 @@ pub struct PolicyHooks {
 #[derive(Clone)]
 pub struct HarnessPolicy {
     binding: SessionBinding,
+    request: Option<crate::RequestId>,
     catalog: Option<crate::catalog::Catalog>,
     instructions: String,
     tool_guidance: String,
@@ -59,6 +60,7 @@ impl HarnessPolicy {
     pub fn new(binding: &SessionBinding) -> Result<Self, Error> {
         Ok(Self {
             binding: binding.clone(),
+            request: None,
             catalog: None,
             instructions: binding.context().instructions()?,
             tool_guidance: String::new(),
@@ -73,6 +75,7 @@ impl HarnessPolicy {
         let mut policy = Self::new(brain.binding())?
             .authorization(brain.clone())
             .turn_context(brain.clone(), limit);
+        policy.request = brain.request().cloned();
         policy.catalog = brain.catalog().map(|record| record.catalog.clone());
         Ok(policy)
     }
@@ -296,6 +299,15 @@ impl nanocode_agent_core::loop_guard::LoopGuard for HarnessPolicy {
     ) -> nanocode_agent_core::loop_guard::GuardFuture<'a> {
         use nanocode_agent_core::loop_guard::{GuardDecision, GuardEvent};
         Box::pin(async move {
+            if self
+                .request
+                .as_ref()
+                .is_some_and(|request| request.as_str() != invocation.turn_id)
+            {
+                return Ok(GuardDecision::Block {
+                    reason: "shared-space request identity changed".into(),
+                });
+            }
             let result = match &invocation.event {
                 GuardEvent::TurnStart | GuardEvent::TurnStop { .. } => {
                     self.lifecycle(&PolicyInvocation {

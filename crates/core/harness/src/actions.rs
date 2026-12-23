@@ -372,6 +372,21 @@ impl ScopedActions {
         now: i64,
         expires: i64,
     ) -> Result<Action, Error> {
+        let actor = self.scope.principal().clone();
+        self.approve_as(actor, id, expected, authority, now, expires)
+            .await
+    }
+    /// Approves as `actor`. A space's drafts record the member who approved, while
+    /// the authority must still be granted to the space's own scope and account.
+    pub async fn approve_as(
+        &self,
+        actor: PrincipalId,
+        id: &ActionId,
+        expected: u64,
+        authority: &AccountAuthority,
+        now: i64,
+        expires: i64,
+    ) -> Result<Action, Error> {
         let mut action = self.current(id, expected).await?;
         authority.check(&self.scope, &action.message.account, now)?;
         if expires <= now || expires > authority.expires_at_ms {
@@ -384,7 +399,7 @@ impl ScopedActions {
         }
         action.state = ActionState::Approved {
             review: Review {
-                actor: self.scope.principal().clone(),
+                actor,
                 reviewed_revision: expected,
                 payload_digest: action.message.digest()?,
                 connection_revision: authority.connection_revision.clone(),

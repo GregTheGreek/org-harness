@@ -40,6 +40,7 @@ member within the organization; imports/attention/actions remain project-scoped.
 | Organization memory | Reviewed knowledge visible to every active organization member |
 | Native session context/history | Separately scoped; no history pooling or retroactive prompt rewrite |
 | Action state | Canonical proposal/execution state, not inferred from notes or attention |
+| Shared space sessions, notes, proposals, drafts, tasks and documents | Owned by the space, readable by its members; never personal memory |
 
 Shared memory is discoverable reference material, not a new system prompt or
 permission grant. Search the index, read relevant notes, inspect age/provenance,
@@ -64,6 +65,73 @@ Authorization checks cannot recall information already delivered to a session.
 Concurrent hosts must serialize membership changes with dispatched work if they
 need stronger cancellation semantics. The local desk already has one owning
 command worker; it does not run model tasks.
+
+## Shared spaces
+
+A space is a shared place for a team to work with the model on one idea, like a
+chat channel: it has a name, a goal, its own members and its own notes, and it
+belongs to the organization, not to any member or project. Any active member can
+create one and becomes its owner. When the work is done, archive it or delete it.
+Private sessions keep working next to spaces.
+
+`Organization::create_space` returns the space's scope, `Scope::space(organization,
+space)`. Reserved space-prefixed IDs fill its principal and project, so the existing
+stores give the space its own drafts, tasks, documents, imports, learning queue and
+notes (its project memory). Space IDs never reuse a member or project ID.
+
+- **Members:** the space's owner, or the organization owner, adds members with
+  `set_space_member` as a **contributor**, who sends turns and decides on the
+  space's work, or a **viewer**, who reads its history. Members need not share a
+  project. Losing organization membership removes someone from every space.
+- **Memory:** a space session reads organization memory and the space's notes. It
+  never reads anyone's personal memory, its own included, because every member can
+  read its transcript. To use a personal note there, share a reviewed copy first.
+- **Turns and steering:** before prompting a space session, the host authenticates
+  the member and records them with `SpaceTurns::admit`. A session has one running
+  turn. A later message joins it, as in Amp: record its sender with
+  `SpaceTurns::steer`, then pass it to nanocode with `Turn::steer_with_id` under
+  the same ID. Turn start, resume and every tool call recheck that the space is
+  open and that the turn's sender and every steer's sender are still contributors.
+  A turn with no recorded sender does not run. Call `finish` after the result.
+- **Context:** each turn's context names the space, its goal and the turn's sender.
+- **Review:** proposals from a space session wait in the space's queue.
+  `SpaceMember` lets any contributor accept them into the space's notes, or into
+  organization memory under their own grant, approve the space's drafts, and start,
+  answer, follow up, accept or cancel its tasks. Each records that member: the
+  note's `MemberReview` reviewer, the draft's approval actor, and the task's
+  `answered_by` and `accepted_by`.
+- **Accounts:** a space session must bind the space's own account. Draft approval
+  needs a host authority granted to the space's scope, so a member's private
+  connected account cannot approve or send space work. Grants stay with the host.
+- **History:** a member's sessions find and read the sessions of every space they
+  belong to, open or archived, through `member_history_tool`. A space session finds
+  only that space's sessions, never a member's private ones.
+- **Archive and delete:** `archive_space` stops the space's sessions and decisions
+  and keeps its history readable to members; it can be reopened. `delete_space`
+  leaves a tombstone without members, so the ID is never reused. Save the
+  directory, then call `spaces::purge`, which removes the space's sessions,
+  senders, drafts, tasks, documents, imports, learning queue and notes in one
+  transaction and returns the session IDs whose native transcripts the host must
+  delete from its session stores.
+
+A space uses reserved `space:` principal/project identifiers. These could not name
+legacy private scopes; new member/project assignments cannot claim that namespace.
+Even a space named after a retired project cannot inherit that project's notes.
+
+Removing a contributor blocks subsequent provider dispatch and tool admission for
+turns they sent or steered. A host must construct a per-request
+`Brain::for_space_turn(request)`, install its `HarnessPolicy`, and wrap every model
+request with `prompt::authorize_requests(binding, brain)`. Record each authenticated
+steer before passing it to nanocode. The authorization layer rechecks every recorded
+sender before dispatch, including no-tool requests, rather than relying on the next
+tool guard. The guard also matches the exact host request ID. A finished request
+cannot borrow the next turn's sender. Catalog and additional host checks compose.
+Already-dispatched work and already-disclosed text cannot be recalled.
+
+A brain without explicit space request binding fails closed. The local desk cannot
+admit space identities; the Cloudflare command adapter explicitly refuses space
+scopes before accessing data. Neither offers space-session creation or steering yet.
+The hosted history catalog still lists only same-scope sessions.
 
 ## Review and retention
 
@@ -113,6 +181,6 @@ native-runtime checks.
 Source learning still extracts exact Markdown sections and explicit tasks. It is
 not semantic understanding, connected-app onboarding, transcript consolidation,
 contact reconciliation, writing-style learning, or a complete executive assistant.
-Shared task assignment, team action review, hosted identity and live provider
+Shared spaces are a harness API without a desk or hosted UI. Hosted identity and live provider
 acceptance are not implemented. These are distinct from the shared memory core;
 no successful storage/UI check establishes autonomous executive quality.

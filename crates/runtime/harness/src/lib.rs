@@ -12,5 +12,6 @@ pub use action_tools::ActionTools;
 pub use artifact_tools::ArtifactTools;
 pub mod desk;
 pub mod memory;
+pub mod spaces;
 mod tools;
 pub use tools::{CONTEXT_TOOL, context_tool};

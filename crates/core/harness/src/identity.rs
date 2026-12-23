@@ -10,8 +10,13 @@ macro_rules! identifier {
         impl $name {
             pub fn new(value: impl Into<String>) -> Result<Self, Error> {
                 let value = value.into();
-                if value.is_empty()
-                    || !value
+                let part = if matches!(stringify!($name), "PrincipalId" | "ProjectId") {
+                    value.strip_prefix("space:").unwrap_or(&value)
+                } else {
+                    &value
+                };
+                if part.is_empty()
+                    || !part
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
                 {
@@ -43,6 +48,7 @@ macro_rules! identifier {
 identifier!(OrganizationId, "organization ID");
 identifier!(PrincipalId, "principal ID");
 identifier!(ProjectId, "project ID");
+identifier!(SpaceId, "space ID");
 identifier!(AccountId, "account ID");
 identifier!(TaskId, "task ID");
 identifier!(SessionId, "session ID");
@@ -54,6 +60,17 @@ identifier!(CapabilityId, "capability ID");
 identifier!(ActionId, "action ID");
 identifier!(ArtifactId, "artifact ID");
 identifier!(RoleId, "role ID");
+
+impl SpaceId {
+    /// The ID a space occupies in a scope's principal slot.
+    pub fn principal(&self) -> PrincipalId {
+        PrincipalId(format!("space:{}", self.0))
+    }
+    /// The project ID that keys the space's own notes and work.
+    pub fn project(&self) -> ProjectId {
+        ProjectId(format!("space:{}", self.0))
+    }
+}
 
 #[cfg(test)]
 mod tests {
