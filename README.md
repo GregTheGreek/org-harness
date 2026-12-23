@@ -78,6 +78,10 @@ Task detection surfaces explicit source tasks, not all business obligations. The
 source pass reports only imported-document coverage, never live-account coverage.
 The latest completed source pass is retained; idle polls are not new coverage.
 
+An experimental **Today** dashboard is available at `/next` on the same private
+loopback desk. It adds personal planning and explicit, recoverable task delegation;
+the classic desk remains the approval and recovery interface.
+
 See [the local desk contract](docs/LOCAL-DESK.md) for recovery, privacy and host policy.
 
 ## Source-to-CRM notes

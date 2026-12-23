@@ -1,4 +1,6 @@
 use super::*;
+#[path = "delegation.rs"]
+mod delegation;
 use crate::{Scope, TaskId};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use std::{
@@ -39,6 +41,10 @@ impl ScopedTasks {
                 },
                 SqlStatement {
                     sql: OUTBOX,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: delegation::SCHEMA,
                     params: vec![],
                 },
             ],

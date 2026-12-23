@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Credential-free acceptance of the real local service, across process restarts."""
+import http.client
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import urllib.parse
+
+root = Path(__file__).resolve().parents[1]
+output = root / 'output'
+output.mkdir(exist_ok=True)
+state = Path(tempfile.mkdtemp(prefix='today-check-', dir=output))
+process = None
+log = None
+url = None
+token = None
+
+
+def start():
+    global process, log, url, token
+    marker = state / 'desk-url.txt'
+    if marker.exists():
+        marker.unlink()
+    log = (output / (state.name + '-server.log')).open('a')
+    process = subprocess.Popen([str(root/'target/debug/org-harness-local'), 'desk', str(state)], stdout=log, stderr=log, env={**{k:v for k,v in os.environ.items() if not k.startswith(('DESK_CHAT_', 'OPERATOR_', 'TASK_WORKER_', 'AUTOREVIEW_', 'LIVE_')) and k not in ['ANTHROPIC_API_KEY','OPENAI_API_KEY','GEMINI_API_KEY']}, 'OPERATOR_AUTH_FILE': str(state/'unused-auth.json')})
+    deadline = time.monotonic() + 30
+    while not marker.exists():
+        if process.poll() is not None or time.monotonic() >= deadline:
+            raise AssertionError(f'desk failed to start: {state}')
+        time.sleep(.05)
+    url = urllib.parse.urlsplit(marker.read_text().strip())
+    token = urllib.parse.parse_qs(url.fragment)['token'][0]
+
+
+def stop():
+    if process and process.poll() is None:
+        process.terminate()
+        process.wait(timeout=30)
+    if log:
+        log.close()
+
+
+def request(op=None, headers=None, status=200, method='POST', path='/api', raw=None):
+    connection = http.client.HTTPConnection(url.hostname, url.port, timeout=30)
+    h = {'Authorization':f'Bearer {token}', 'Content-Type':'application/json', 'Origin':f'http://{url.netloc}'}
+    if headers:
+        h.update(headers)
+    body = raw if raw is not None else (json.dumps(op) if op is not None else None)
+    connection.request(method,path,body,h)
+    response = connection.getresponse()
+    data = response.read()
+    assert response.status == status, (response.status, data.decode()[:500], status)
+    result = json.loads(data) if response.getheader('content-type') == 'application/json' else data
+    assert response.getheader('cache-control') == 'no-store'
+    connection.close()
+    return result
+
+
+def snapshot():
+    return request({'op':'snapshot'})
+
+
+def as_member(member_token, op, status=200):
+    return request(op, headers={'Authorization':f'Bearer {member_token}'}, status=status)
+
+def set_member(principal, membership, status=200, revision=None):
+    revision = request({'op':'team'})['revision'] if revision is None else revision
+    return request({'op':'team_set','revision':revision,'principal':principal,'membership':membership},status=status)
+
+def active(project='executive', project_access='write', organization_access='read'):
+    return {'status':'active','project':project,'project_access':project_access,'organization_access':organization_access}
+
+def invite(principal):
+    return request({'op':'team_invite','revision':request({'op':'team'})['revision'],'principal':principal})['token']
+
+try:
+    start()
+    for path in ['/next','/next/delegation.js','/next/app.js','/next/morning.js','/next/style.css']:
+        request(method='GET',path=path)
+    today={'op':'morning','command':{'command':'today','date':'2026-12-23'}}
+    commit={'op':'morning','command':{'command':'commit','date':'2026-12-23','revision':0,'focus':{'kind':'typed','text':'PRIVATE_OWNER_GOAL: Στείλε την πρόταση','goal':True},'priorities':[]}}
+    assert request(today)['plan'] is None
+    for text in ['Στείλε την πρόταση','完成提案','إرسال الاقتراح','Send the email']:
+        checked=request({'op':'morning','command':{'command':'check','kind':'goal','text':text}})
+        assert checked['ok'] and checked['checker']=='structure_only'
+    for text in ['', 'x'*501]:
+        assert not request({'op':'morning','command':{'command':'check','kind':'goal','text':text}})['ok']
+    plan=request(commit)
+    assert plan['revision']==1
+    request(commit,status=409)
+    request({'op':'morning','command':{'command':'today','date':'2026-02-29'}},status=409)
+    set_member('peer',active())
+    peer=invite('peer')
+    assert as_member(peer,today)['plan'] is None
+    assert as_member(peer,today)['goals']==[]
+    command={'op':'tasks','command':{'command':'delegate','id':'019b4310-8a00-7000-8000-000000000005','role':'executive','details':{'title':'PRIVATE_OWNER_TASK','rationale':'Quick chat','description':'Read fixture evidence only. No send or publication.'}}}
+    # Drop the success body; the client has no task receipt. Reconcile the same ID.
+    conn=http.client.HTTPConnection(url.hostname,url.port,timeout=30)
+    conn.request('POST','/api',json.dumps(command),{'Authorization':f'Bearer {token}','Content-Type':'application/json','Origin':f'http://{url.netloc}'})
+    response=conn.getresponse();assert response.status==200;conn.close()
+    task=request(command)
+    assert task['revision']==2 and task['state']['status']=='running'
+    original_session=task['binding']['session']
+    repeated=request(command)
+    assert repeated==task
+    changed=json.loads(json.dumps(command));changed['command']['details']['description']='different'
+    request(changed,status=409)
+    assert len(request({'op':'tasks','command':{'command':'list'}}))==1
+    assert as_member(peer,{'op':'tasks','command':{'command':'list'}})==[]
+    as_member(peer,{'op':'tasks','command':{'command':'read','id':command['command']['id']}},409)
+    stopped=request({'op':'tasks','command':{'command':'change','id':command['command']['id'],'revision':2,'change':{'command':'cancel','reason':'Fixture complete'}}})
+    assert stopped['state']['status']=='cancelled'
+    assert request(command)['state']['status']=='cancelled'
+    assert snapshot()['actions']==[] and snapshot()['task_attempts']==[]
+    set_member('peer',{'status':'revoked'})
+    as_member(peer,today,401);as_member(peer,command,401)
+    stop();start()
+    restored=request(command)
+    assert restored['binding']['session']==original_session
+    assert restored['state']['status']=='cancelled'
+    assert request(today)['plan']==plan['plan']
+    assert len(request(today)['goals'])==1
+    assert snapshot()['actions']==[] and snapshot()['task_attempts']==[]
+    (state/'acceptance.json').write_text(json.dumps({'passed':True,'provider_calls':0,'checks':['atomic_delegate','lost_response_same_id','restart_terminal_no_replay','changed_intent_rejected','private_plans_tasks','planning_cas','unicode','valid_dates','revocation','no_approval_or_execution']},indent=2)+'\n')
+    print(f'PASS Today HTTP: delegation, lost response, durable plans, member privacy, revocation and restart; no provider calls. Evidence: {state}')
+finally:
+    stop()

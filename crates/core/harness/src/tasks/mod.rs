@@ -7,6 +7,13 @@ pub use store::ScopedTasks;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct TaskDelegation {
+    pub role: crate::RoleId,
+    pub details: TaskDetails,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TaskDetails {
     pub title: String,
     pub rationale: String,

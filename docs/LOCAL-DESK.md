@@ -330,3 +330,39 @@ The operator and task worker use the same Rust store through native tools.
 
 File creation does not grant approval, publish memory or trigger learning.
 See [deliverables](DELIVERABLES.md) for authorization, storage and recovery behavior.
+
+## Today dashboard
+
+Open `/next` on the same loopback desk origin (or replace `/` with `/next` in the
+private access URL). The classic desk at `/` remains the review and recovery UI.
+The dashboard uses the same authenticated Rust service; it does not enable a model,
+task worker, connected account, send or memory publication.
+
+The morning flow records personal goals and local-date plans. Rust ranks current
+scoped tasks, drafts and attention; these are current-status suggestions, not an
+overnight activity report. Typed text is checked for required content and a
+500-byte text limit, not English wording, semantic quality or feasibility. Plans
+use revision checks. Changed suggestion revisions require a fresh read. Planning
+does not approve the suggested actions or start tasks. Records are scoped to the
+organization and person across projects, bounded by host storage policy; older
+plans are not silently removed. No automatic retention job is installed.
+
+Quick delegation explicitly queues an Executive task. Rust atomically records its
+original intent, pinned session and one start event. Identical retries read the
+canonical task, even after completion or cancellation; changed payloads under the
+same ID are rejected. A configured, separately authorized worker may then execute
+it through nanocode. External effects and memory publication still require review.
+
+The browser keeps an unresolved intent in tab-local session storage. A reload
+checks the same task ID; it never creates a replacement or automatically retries a
+write. **Check status** is read-only. **Retry same request** explicitly resubmits the
+same durable intake identity, not an uncertain tool execution. Do not delegate a
+replacement while the outcome is unknown. Authentication loss clears displayed
+work, planning drafts and tab-local recovery state and fences late responses.
+Changing the private access link also clears prior-tab recovery content. Inspect
+canonical tasks in the classic desk before recreating work after losing that state.
+
+The dashboard labels unavailable execution and uncertain receipts rather than
+claiming work is running. Submission span is not measured agent work time. Cards
+marked **Sample** are decorative examples, not organization telemetry. Space-based
+multiplayer planning and a hosted Today page are not enabled.

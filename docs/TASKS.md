@@ -232,3 +232,13 @@ choose members. This is not hosted member authentication.
 Credential-free checks exercise scripted model decisions through the real native
 runtime, Code Mode, SQL inbox and process reopening. They verify mechanics, not
 live model quality, external-source coverage or full end-to-end equivalence.
+
+### Atomic quick delegation
+
+The authenticated local `tasks` command `delegate` takes the same `id`, `role` and
+`details` as `create`, but explicitly starts the task. `ScopedTasks::delegate`
+commits the original `TaskDelegation`, running task and start outbox event in one
+SQL transaction. Use a stable ID across ambiguous responses. `delegated` verifies
+the original intent and reads current state; a retry never restarts terminal work
+or replaces the originally pinned session. This intake deduplication does not
+permit replaying dispatched model or external-effect work.

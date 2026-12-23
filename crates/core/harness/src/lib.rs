@@ -9,6 +9,7 @@ pub mod evidence;
 mod identity;
 pub mod memory;
 pub mod organization;
+pub mod planning;
 pub mod preferences;
 pub mod procedures;
 pub mod prompt;

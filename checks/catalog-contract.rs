@@ -1,3 +1,5 @@
+#[path = "planning-contract.rs"]
+mod planning_contract;
 #[path = "roles-contract.rs"]
 mod roles_contract;
 #[path = "spaces-contract.rs"]
@@ -467,6 +469,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             .is_empty()
     );
     Ok(
-        json!({"unconfigured_is_unavailable":true,"host_cas_readback":true,"legacy_requires_review":true,"bounded_context":true,"installation_exact_schema_model":true,"paged_metadata_then_body":true,"exact_revision":true,"root_scope_and_unknown_fields":true,"actual_turn_context":true,"no_model_configuration_or_approval":true,"source_detail_and_coverage":true,"writing_only_personal_pins":true,"drift_blocks_composed_authority":true,"replacement_not_rewrite":true,"restart_current_catalog":true,"member_account_isolation":true,"unavailable_not_empty":true,"no_shared_memory_publication":true,"roles":roles_contract::verify(sql.clone()).await?,"spaces":spaces_contract::verify(sql.clone()).await?}),
+        json!({"unconfigured_is_unavailable":true,"host_cas_readback":true,"legacy_requires_review":true,"bounded_context":true,"installation_exact_schema_model":true,"paged_metadata_then_body":true,"exact_revision":true,"root_scope_and_unknown_fields":true,"actual_turn_context":true,"no_model_configuration_or_approval":true,"source_detail_and_coverage":true,"writing_only_personal_pins":true,"drift_blocks_composed_authority":true,"replacement_not_rewrite":true,"restart_current_catalog":true,"member_account_isolation":true,"unavailable_not_empty":true,"no_shared_memory_publication":true,"roles":roles_contract::verify(sql.clone()).await?,"spaces":spaces_contract::verify(sql.clone()).await?,"planning":planning_contract::verify(sql.clone()).await?}),
     )
 }

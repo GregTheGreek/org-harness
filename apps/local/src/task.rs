@@ -31,6 +31,11 @@ pub(crate) enum Command {
         role: RoleId,
         details: TaskDetails,
     },
+    Delegate {
+        id: TaskId,
+        role: RoleId,
+        details: TaskDetails,
+    },
     List {},
     Read {
         id: TaskId,
@@ -135,8 +140,18 @@ pub(crate) async fn apply(
     let access = directory.load().await?.access(member)?;
     let tasks =
         ScopedTasks::open(sql.clone(), access.scope().clone(), policy.workspace_bytes).await?;
+    let delegate = matches!(&command, Command::Delegate { .. });
     let value = match command {
-        Command::Create { id, role, details } => {
+        Command::Create { id, role, details } | Command::Delegate { id, role, details } => {
+            let intent = TaskDelegation {
+                role: role.clone(),
+                details: details.clone(),
+            };
+            if delegate && let Some(task) = tasks.delegated(&id, &intent).await? {
+                let value = serde_json::to_value(task)?;
+                budget(&value, policy.workspace_bytes)?;
+                return Ok(value);
+            }
             let role = roles::latest(&roles::open(sql.clone(), policy).await?, &role).await?;
             let scope = access.scope().clone();
             let catalog = catalog::CatalogStore::open(
@@ -168,7 +183,11 @@ pub(crate) async fn apply(
             } else {
                 BindingFactory { scope, role }.bind(id, session)?
             };
-            serde_json::to_value(tasks.create(binding, details).await?)?
+            serde_json::to_value(if delegate {
+                tasks.delegate(binding, &intent, now).await?
+            } else {
+                tasks.create(binding, details).await?
+            })?
         }
         Command::List {} => serde_json::to_value(tasks.list().await?)?,
         Command::Read { id } => serde_json::to_value(tasks.read(&id).await?)?,

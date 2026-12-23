@@ -8,7 +8,7 @@ const date = value => new Date(value).toLocaleString(undefined, {dateStyle:'medi
 const uid = () => crypto.randomUUID();
 const localTime = value => { const d = new Date(value); return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,16); };
 let token = new URLSearchParams(location.hash.slice(1)).get('token');
-if (token) { sessionStorage.setItem('desk-token', token); history.replaceState(null, '', '/'); }
+if (token) { if (sessionStorage.getItem('desk-token') !== token) sessionStorage.removeItem('today-intent'); sessionStorage.setItem('desk-token', token); history.replaceState(null, '', '/'); }
 token = token || sessionStorage.getItem('desk-token');
 let crmPage, crmAfter = null, crmSourcesPage, crmSourcesAfter = null;
 let sessionPage, chatSession, chatPage, chatDraft = '', chatPending = null;
@@ -21,7 +21,7 @@ async function api(op) {
   let response;
   try { response = await fetch('/api', {method:'POST',headers:{'Authorization':`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(op)}); }
   catch (_) { throw new Error('Desk is unreachable. A submitted write may have committed. Reconnect and reload before retrying.'); }
-  const result = await response.json(); if (!response.ok) { if(response.status===401) { state=null; memoryPage=null; setupPage=null; rolePage=null; teamPage=null; artifactPage=null; sessionPage=null; crmPage=null; crmSourcesPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
+  const result = await response.json(); if (!response.ok) { if(response.status===401) { sessionStorage.removeItem('today-intent'); sessionStorage.removeItem('desk-token'); token=null; state=null; memoryPage=null; setupPage=null; rolePage=null; teamPage=null; artifactPage=null; sessionPage=null; crmPage=null; crmSourcesPage=null; chatSession=null; chatPage=null; chatDraft=''; chatPending=null; dialog.close(); disconnected(new Error(result.error)); } throw new Error(result.error || `Desk returned ${response.status}`); } return result;
 }
 async function refresh() { state = await api({op:'snapshot'}); if (view === 'memory') memoryPage = await api({op:'memory_search',query:memoryQuery,after:memoryAfter,audience:memoryAudience}); if(view==='sessions') sessionPage=await api({op:'sessions'}); if(view==='sessions'||view==='roles') rolePage=await api({op:'roles'}); if(view==='conversation' && chatSession) { chatPage=await api({op:'conversation',session:chatSession}); if(chatPending && chatPage.conversation.turns.some(t=>t.request===chatPending.request)) { chatPending=null; chatDraft=''; } } if(view==='team') teamPage=await api({op:'team'}); if(view==='setup') setupPage=await api({op:'settings'}); if(view==='artifacts') artifactPage=await api({op:'artifact_list',after:artifactAfter}); if(view==='crm') { try { crmPage=await api({op:'crm',command:{op:'list',after:crmAfter}}); crmSourcesPage=await api({op:'crm',command:{op:'sources',after:crmSourcesAfter}}); } catch(error) { crmPage={error:error.message}; } } render(); }
 async function change(command, revision = state.desk.revision) { await api({op:'change',revision,command}); }

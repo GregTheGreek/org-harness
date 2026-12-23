@@ -4,6 +4,7 @@ mod checks;
 pub(crate) mod conversation;
 mod hand_host;
 mod hands;
+mod morning;
 mod server;
 #[cfg(test)]
 pub(crate) use server::run as serve_for_check;
