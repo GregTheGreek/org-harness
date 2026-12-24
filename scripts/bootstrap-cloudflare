@@ -7,7 +7,6 @@ if [ ! -d .deps/nanocode-ts ]; then
   git clone --no-checkout "${1:-https://github.com/odyslam/nanocode-ts}" .deps/nanocode-ts
   git -C .deps/nanocode-ts checkout --detach "$revision"
 fi
-test "$(git -C .deps/nanocode-ts rev-parse HEAD)" = "$revision"
 sdk_revision=$(python3 -c 'import json; print(json.load(open(".deps/nanocode-ts/sdk-revision.json"))["revision"])')
 if [ ! -d .deps/nanocodex ]; then
   git clone --no-checkout "${2:-https://github.com/odyslam/nanocode}" .deps/nanocodex
@@ -16,6 +15,8 @@ fi
 [ "$sdk_revision" = "$(cat nanocode.rev)" ] || { echo "native and WASM base revisions differ" >&2; exit 1; }
 scripts/patch-sdk .deps/nanocode
 scripts/patch-sdk .deps/nanocodex
+# The nanocode-ts lockfile patch resolves the patched SDK (see patches/nanocode-ts/README.md).
+scripts/patch-sdk .deps/nanocode-ts nanocode-ts.rev patches/nanocode-ts
 scripts/verify-cloudflare-sdk
 (cd .deps/nanocode-ts && cargo fetch --locked)
 cd apps/cloudflare

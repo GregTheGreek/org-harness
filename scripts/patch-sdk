@@ -3,12 +3,41 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 sdk=${1:?SDK checkout required}
-revision=$(cat nanocode.rev)
+revision_file=${2:-nanocode.rev}
+patches=${3:-patches/nanocode}
+case $patches in /*) ;; *) patches=$root/$patches ;; esac
+revision=$(cat "$revision_file")
 test -z "$(git -C "$sdk" status --porcelain --untracked-files=no)"
-if [ "$(git -C "$sdk" rev-parse HEAD)" = "$revision" ]; then
-  for patch in patches/nanocode/*.patch; do
-    [ -e "$patch" ] || continue
-    git -C "$sdk" am --committer-date-is-author-date "$root/$patch"
-  done
-fi
-scripts/verify-sdk "$sdk"
+git -C "$sdk" merge-base --is-ancestor "$revision" HEAD || {
+  echo "SDK revision differs from $revision_file" >&2
+  exit 1
+}
+current=$(git -C "$sdk" rev-parse 'HEAD^{tree}')
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+index=$scratch/index
+GIT_INDEX_FILE=$index git -C "$sdk" read-tree "$revision"
+matched= applied=0 count=0
+if [ "$current" = "$(GIT_INDEX_FILE=$index git -C "$sdk" write-tree)" ]; then matched=1; fi
+for patch in "$patches"/*.patch; do
+  [ -e "$patch" ] || continue
+  GIT_INDEX_FILE=$index git -C "$sdk" apply --cached "$patch"
+  count=$((count + 1))
+  if [ "$current" = "$(GIT_INDEX_FILE=$index git -C "$sdk" write-tree)" ]; then
+    matched=1
+    applied=$count
+  fi
+done
+[ -n "$matched" ] || {
+  echo "SDK checkout is not the pin or a verified prefix of $patches; no patches applied" >&2
+  exit 1
+}
+count=0
+for patch in "$patches"/*.patch; do
+  [ -e "$patch" ] || continue
+  count=$((count + 1))
+  if [ "$count" -gt "$applied" ]; then
+    git -C "$sdk" am --committer-date-is-author-date "$patch"
+  fi
+done
+scripts/verify-sdk "$sdk" "$revision_file" "$patches"

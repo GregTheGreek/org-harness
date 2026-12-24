@@ -3,6 +3,7 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 scripts/verify-sdk
+scripts/check-sdk-patches
 cargo fmt -p org-harness-crm-core -p org-harness-crm -p org-harness-workbench -p org-harness-nanocode -p org-harness-core -p org-harness-runtime -p org-harness-claude -p org-harness -p org-harness-local -p org-harness-cloudflare -- --check
 cargo clippy --locked --offline --workspace --all-targets --no-deps -- -D warnings
 cargo test --locked --offline --workspace
