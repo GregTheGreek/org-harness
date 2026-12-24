@@ -17,6 +17,8 @@ use std::{
 #[derive(Clone)]
 pub(crate) enum Credentials {
     Claude(String),
+    /// Claude Pro or Max sign-in, stored in nanocode's Claude credential file.
+    ClaudeSubscription,
     Codex(OpenAiAuth),
     Antigravity(nanocode::antigravity::Endpoint),
     Pi(nanocode::pi::OpenAiEndpoint),
@@ -58,10 +60,76 @@ fn secret(name: &str) -> Result<String> {
     Ok(value)
 }
 
-/// True when the codex backend is set to a ChatGPT subscription.
-pub(crate) fn chatgpt_selected() -> bool {
-    selected().is_ok_and(|backend| backend == "codex")
-        && std::env::var("OPERATOR_AUTH").as_deref() == Ok("chatgpt")
+/// A provider subscription that the owner signs in to instead of configuring a key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Subscription {
+    ChatGpt,
+    Claude,
+}
+
+/// The subscription the configured backend uses, if any.
+pub(crate) fn subscription() -> Option<Subscription> {
+    match (selected().ok()?, std::env::var("OPERATOR_AUTH").as_deref()) {
+        ("codex", Ok("chatgpt")) => Some(Subscription::ChatGpt),
+        ("claude", Ok("subscription")) => Some(Subscription::Claude),
+        _ => None,
+    }
+}
+
+/// The subscription the Settings tab offers: Claude for the claude backend, otherwise ChatGPT.
+pub(crate) fn settings_subscription() -> Subscription {
+    match selected() {
+        Ok("claude") => Subscription::Claude,
+        _ => Subscription::ChatGpt,
+    }
+}
+
+pub(crate) async fn signed_in_async(subscription: Subscription) -> Result<bool> {
+    match subscription {
+        Subscription::ChatGpt => {
+            let file = chatgpt_auth_file()?;
+            nanocode_executor::spawn_blocking(move || -> Result<bool> {
+                match nanocode::oai::auth::chatgpt_auth_status(file) {
+                    Ok(_) => Ok(true),
+                    Err(nanocode::oai::auth::ChatGptAuthError::Storage { source, .. })
+                        if source.kind() == std::io::ErrorKind::NotFound =>
+                    {
+                        Ok(false)
+                    }
+                    Err(error) => Err(error.into()),
+                }
+            })
+            .await?
+        }
+        Subscription::Claude => {
+            let status = nanocode::claude::subscription::ClaudeSubscription::home()?
+                .status()
+                .await?;
+            Ok(matches!(
+                status,
+                nanocode::claude::subscription::ClaudeSubscriptionStatus::Authenticated { .. }
+            ))
+        }
+    }
+}
+
+pub(crate) fn signed_in(subscription: Subscription) -> Result<bool> {
+    nanocode_executor::block_on_io(signed_in_async(subscription))
+}
+
+pub(crate) fn default_model(backend: &str) -> Result<String> {
+    Ok(match backend {
+        "claude" => nanocode::HarnessFamily::Claude
+            .default_model()
+            .as_str()
+            .to_owned(),
+        "codex" | "pi" => nanocode::HarnessFamily::Codex
+            .default_model()
+            .as_str()
+            .to_owned(),
+        "antigravity" => nanocode::antigravity::DEFAULT_MODEL.to_owned(),
+        _ => return Err("backend has no enabled guarded local adapter".into()),
+    })
 }
 
 pub(crate) fn chatgpt_auth_file() -> Result<std::path::PathBuf> {
@@ -69,6 +137,45 @@ pub(crate) fn chatgpt_auth_file() -> Result<std::path::PathBuf> {
         Some(path) => Ok(path.into()),
         None => Ok(nanocode::oai::auth::chatgpt_auth_file()?),
     }
+}
+
+/// Warning shown before a Claude subscription sign-in.
+pub(crate) const CLAUDE_SUBSCRIPTION_WARNING: &str = "Anthropic may not support Claude Pro or Max access through third-party clients, and it can restrict the account. Use an API key if that risk is unacceptable.";
+
+/// Signs in to a Claude Pro or Max subscription for the claude backend. The SDK owns
+/// the OAuth exchange, the loopback redirect listener and nanocode's credential file.
+pub(crate) fn login_claude() -> Result<()> {
+    use std::io::Write;
+    writeln!(std::io::stderr(), "Warning: {CLAUDE_SUBSCRIPTION_WARNING}")?;
+    nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let login = nanocode::claude::ClaudeHomeLogin::start_with_paste_fallback().await?;
+            writeln!(std::io::stdout(), "{}", login.authorization_url())?;
+            writeln!(
+                std::io::stderr(),
+                "Open the URL above in a browser and sign in. {}",
+                if login.requires_paste() {
+                    "The localhost callback port is busy, so paste the code the browser shows here."
+                } else {
+                    "This command receives the localhost redirect. If the browser is on another machine, paste the code or final callback URL here instead."
+                }
+            )?;
+            let (send, pasted) = nanocode_sync::oneshot::channel();
+            std::thread::spawn(move || {
+                let mut line = String::new();
+                let _ = std::io::stdin().read_line(&mut line);
+                let _ = send.send(line.trim().to_owned());
+            });
+            let pasted = async { pasted.await.ok().filter(|code| !code.is_empty()) };
+            login.complete_with_paste(pasted).await?;
+            writeln!(
+                std::io::stderr(),
+                "Signed in to Claude.\nUse OPERATOR_BACKEND=claude OPERATOR_AUTH=subscription."
+            )?;
+            Ok(())
+        })
 }
 
 /// Signs in to a ChatGPT subscription for the codex backend. The SDK owns the
@@ -113,7 +220,16 @@ pub(crate) fn login() -> Result<()> {
 impl Credentials {
     pub(crate) fn from_env() -> Result<Self> {
         Ok(match selected()? {
-            "claude" => Self::Claude(secret("ANTHROPIC_API_KEY")?),
+            "claude" => match std::env::var("OPERATOR_AUTH").as_deref() {
+                Err(std::env::VarError::NotPresent) | Ok("api-key") => Self::Claude(secret("ANTHROPIC_API_KEY")?),
+                Ok("subscription") => {
+                    if !signed_in(Subscription::Claude)? {
+                        return Err("OPERATOR_AUTH=subscription requires a Claude sign-in: run org-harness-local login claude or use the desk's Settings tab".into());
+                    }
+                    Self::ClaudeSubscription
+                }
+                _ => return Err("claude accepts OPERATOR_AUTH=api-key (the default) or subscription, with no account fallback".into()),
+            },
             "codex" => {
                 let auth = match std::env::var("OPERATOR_AUTH").as_deref() {
                     Ok("chatgpt") => nanocode::oai::auth::load_chatgpt_auth(chatgpt_auth_file()?)?,
@@ -136,6 +252,7 @@ impl Credentials {
     pub(crate) fn wire(&self, model: &ModelSelection) -> Result<Wire> {
         Ok(match self {
             Self::Claude(_) => Wire::Claude,
+            Self::ClaudeSubscription => Wire::ClaudeSubscription,
             Self::Codex(auth) => {
                 Wire::Responses(format!("{}/responses", auth.mode().default_api_base_url()))
             }
@@ -170,6 +287,13 @@ impl Credentials {
                 )?
                 .with_request_gzip(false),
             ),
+            Self::ClaudeSubscription => {
+                let provider = nanocode::claude::subscription::ClaudeSubscription::home()?;
+                Client::from(
+                    ClaudeClient::subscription(ClaudeClient::http_client(), Arc::new(provider))
+                        .with_request_gzip(false),
+                )
+            }
             _ => Client {
                 source: Source::Configured(self.clone()),
                 layers: Vec::new(),
@@ -336,7 +460,7 @@ impl Client {
                         )
                         .await?
                     }
-                    Credentials::Claude(_) => {
+                    Credentials::Claude(_) | Credentials::ClaudeSubscription => {
                         return Err("invalid Claude transport configuration".into());
                     }
                 }
@@ -405,6 +529,7 @@ impl<B: RuntimeBackend> RuntimeBackend for WithInstructions<B> {
 #[derive(Clone)]
 pub(crate) enum Wire {
     Claude,
+    ClaudeSubscription,
     Responses(String),
     Gemini(String),
 }
@@ -425,6 +550,10 @@ impl Layer for Budget {
         Box::pin(async move {
             let (endpoint, field) = match &self.wire {
                 Wire::Claude => ("https://api.anthropic.com/v1/messages", "max_tokens"),
+                Wire::ClaudeSubscription => (
+                    "https://api.anthropic.com/v1/messages?beta=true",
+                    "max_tokens",
+                ),
                 Wire::Responses(url) => (url.as_str(), "max_output_tokens"),
                 Wire::Gemini(url) => (url.as_str(), "maxOutputTokens"),
             };

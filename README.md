@@ -251,7 +251,9 @@ adapter exists and passes local workerd checks, but is not deployed. A separate 
    the environment, not a workspace document. Provider requests can incur cost. Unset the
    authorization and key when finished.
 
-   To avoid exporting these each time, run `cp .env.example .env` and edit `.env`.
+   To avoid exporting these each time, run `scripts/setup`. It asks for the backend,
+   key or subscription sign-in, and limits, then writes `.env` and runs preflight.
+   Alternatively, run `cp .env.example .env` and edit `.env`.
    It is gitignored, so it can hold your key. `scripts/operator`, `task-run` and the
    `desk*` scripts load it; variables already in your shell take precedence. The file
    cannot set `*_AUTHORIZE`, `OPERATOR_RECORD_USER_TURNS` or `AUTOREVIEW_IMPORT_HISTORY`.

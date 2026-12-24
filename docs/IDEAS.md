@@ -115,7 +115,7 @@ Shared organizational policy must not silently disappear when the backend change
 | ID | Requirement | Implementation / status | Remaining gate |
 | --- | --- | --- | --- |
 | G01 | One Rust organizational policy for every backend | Checked: `HarnessPolicy` implements nanocode `LoopGuard`; Claude compatibility API remains | Live business acceptance |
-| G02 | Reuse the instance's enabled backend rather than forcing Claude | Checked for `Session.connect`, local operator, task worker and reviewer | Local desk selection checked across four backends; additional credential routes remain gated |
+| G02 | Reuse the instance's enabled backend rather than forcing Claude | Checked for `Session.connect`, local operator, task worker and reviewer | Local desk selection checked across four backends; API-key configuration and ChatGPT/Claude subscription setup have credential-free checks. Successful provider sign-in and live subscription requests remain unverified |
 | G03 | Required hooks cannot silently downgrade | Checked: required manifest hooks, SDK unsupported-backend rejection and WASM capability negotiation | Identical patched SDK trees and tree-bound WASM receipts required; stale artifact rejected. Native Codex/Pi guard request IDs and all four WASM backends checked, with unpatched native/WASM negative controls; exhaustive compatibility remains |
 | G04 | Generic lifecycle primitives belong in nanocode Rust | Implemented: read-only turn-start/resume/pre-tool/stop guards, native adapters, three simulator mutations | The earlier SDK-wide run had recovery/parity and memory-gate failures also reproduced on its pre-change baseline. That is historical evidence, not a fresh green or red verdict; the pinned SDK still needs its own full release gate, separate from application checks |
 | G05 | TS transports data, never copies memory/approval policy | Checked: single callback bridge; Rust policy owns every decision | Keep future host additions thin |
@@ -214,7 +214,7 @@ The generic SDK guard request-identity fix is shared across native and WASM. The
 | B09 | Local research CSV is not a CRM synchronization or identity graph. | No research CSV adapter | Intentional | Add only if needed; require explicit semantics and write receipts |
 | B10 | Browser pages belong to sessions; stale handles fail. | Nanocode browser/computer primitives | SDK | Install authorized browser hand, page ownership and takeover integration |
 | B11 | Shared browser cookies are not account isolation. | No browser host exposed | Open | Explicit account/profile isolation and disclosure policy before enabling |
-| B12 | Shell startup, tool health and recovery make capabilities usable. | Local host checks and pinned artifacts | Partial | **Finish S2.** Make host capability/health diagnostics available before agent startup and on failed hand attachment, with bounded redacted errors and exact configuration identity. Reuse nanocode host execution/health primitives. Do not import a desktop login-shell bootstrap or install tools automatically. |
+| B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup/preflight, owner-only subscription controls, host checks and pinned artifacts | Partial | **Finish S2.** Make host capability/health diagnostics available before agent startup and on failed hand attachment, with bounded redacted errors and exact configuration identity. Reuse nanocode host execution/health primitives. Do not import a desktop login-shell bootstrap or install tools automatically. |
 | B13 | Credential refresh is account/version-scoped and coalesced. | Nanocode auth/transport primitives | SDK | Organization connector secret ownership, refresh/recovery and redacted diagnostics |
 | B14 | Safe config changes compare reviewed versions and verify health. | No connector installer/config review UI | Open | Versioned reviewable patches and bounded installation repair; not a general planner |
 | B15 | Review UI displays canonical lifecycle and saves current edits. | Local desk review, memory, tasks, reviewed sessions and Rust-native foreground conversation with durable private receipts, polled assistant progress, explicit stop and continuation | Partial | **Finish S2.** Unify hosted chat and memory review with authorized session listing/creation/rebinding, supported-backend selection, canonical tasks/actions and bounded transcript pages. Reuse Rust session/review contracts and expose denied/unavailable states. Host authentication remains an integration requirement; no new identity service. |
@@ -222,7 +222,7 @@ The generic SDK guard request-identity fix is shared across native and WASM. The
 | B17 | Migration must inventory assets and distinguish omitted state. | No full reference migration importer | Open | Memory/workflow/preference import with provenance, dry-run and retention policy |
 | B18 | Explicit cheaper-model helpers can isolate bounded judgment or extraction. | Rust ephemeral source summarizer: exact model, one request, byte/token/time budgets, memory-only nanocode session, no tools, validated summary receipt | Partial | **Validate.** Measure existing explicit bounded helpers for task usefulness, confidentiality and cost versus the foreground path before expanding them. Reuse native model/subagent primitives if a concrete advisor case warrants it. Exclude a new advisor framework, automatic cheaper-model routing and a universal critic. |
 | B20 | Keep optional workflows outside the foundation. | Separate `workflows/crm-core` and `workflows/crm` crates; generic `evidence::media` and `evidence::extract`; dependency gate and native/WASM extraction parity | Checked | Additional host adapters must enforce their own source coverage, exact-model capabilities and publication approvals |
-| B19 | Recovery remains usable when agent startup or a connector fails. | Local setup errors and hand controls, no connector recovery session | Partial | **Finish S2.** Expose the exact failing account/configuration revision, redacted diagnostic and host-directed recovery independently of inference startup; reread health after repair. Reuse B12 controls. Autonomous installation or grant-expanding repair is excluded; a separately approved installer is optional host work. |
+| B19 | Recovery remains usable when agent startup or a connector fails. | Local validated setup, provider sign-in independent of inference and hand controls; no connector recovery session | Partial | **Finish S2.** Expose the exact failing account/configuration revision, redacted diagnostic and host-directed recovery independently of inference startup; reread health after repair. Reuse B12 controls. Autonomous installation or grant-expanding repair is excluded; a separately approved installer is optional host work. |
 
 ## Optional workflow example: bounded CRM
 
@@ -287,6 +287,7 @@ action/task review or unified navigation. No deployment is implied.
 | Bounded CRM notes | `apps/local/src/crm/checks.rs`: source/context drift, schema/pagination/account checks, exact review, loopback HTTP, native inference, readback and no replay. `scripts/check-crm-parity`: native/WASM state and request contracts. |
 | Hosted memory review and export | `scripts/check-review`: shared native/WASM privacy, role, completion and budget contract; `apps/cloudflare/checks/review.ts`: all four native backends, real workerd alarms, atomic alarm rollback, no automatic replay after SIGKILL, private proposals, approval/readback reconciliation and mid-request revocation; `checks/review-contract.rs` and `apps/cloudflare/checks/review-ui.ts`: saved edits, exact correction targets, explicit audience, stale approvals and lock cleanup. |
 | Hosted foreground conversation | `apps/cloudflare/bridge/src/chat.rs`, `checks/chat-policy.ts` (native/WASM command parity), `checks/chat.ts`: four-backend workerd HTTP, public partial output, current memory, pending-review drafts, exact scope, stop, timeout, persistent budgets and SIGKILL/no-replay; browser interaction against the same production adapter. |
+| Local configuration and sign-in | `scripts/check-env`: literal values, precedence and per-run consent; `scripts/check-setup`: isolated PTY, four backends, hidden keys, atomic 0600 save, invalid rollback and skipped sign-in; `scripts/check-settings`: owner-only controls, rejected callbacks and absent-credential gates; native subscription request/budget fixture. No real sign-in, refresh or provider acceptance is implied. |
 | Today planning and intake | `checks/planning-contract.rs` native/WASM: calendar, Unicode, CAS, scope, rollback, retained plans and single-start delegation; `scripts/check-today`: real HTTP, lost response, revocation and restart; `checks/today-ui.mjs`: stable retry identity, reload, double-submit and 401 cleanup. Local preview, not hosted or multiplayer UI. |
 | Local foreground conversation | `desk/conversation/checks.rs`, `backend/checks.rs`: real HTTP with all four native backends, private durable input, progress, deduplication, resume, stop, timeout, revocation and pending-review drafts. `tests/contracts.rs`: restart uncertainty and binding/budget checks; portable native/WASM receipt parity and local browser interaction. |
 | S01–S07 | `crates/org-harness/tests/spaces.rs`; `checks/spaces-contract.rs` native/WASM and pre-dispatch denial |
@@ -305,7 +306,7 @@ History output bounds do not constitute a preemptive CPU deadline over gate-log 
 
 ## S1 catalog checks and limits
 
-`checks/catalog-contract.rs` runs the same 18 named contract groups against native
+`checks/catalog-contract.rs` runs the same 21 named contract groups against native
 SQLite and WASM SQL, comparing exact JSON. It covers bounded metadata/detail
 retrieval, scope/account/root isolation, CAS/restart, explicit personal writing
 references, installed schema/model rejection and stale-session blocking. The
@@ -356,8 +357,10 @@ private services. Coverage of that bundle does not establish implementation here
 are substantially implemented. Local foreground chat and hosted text-chat adapters exist.
 The local CRM workflow now prepares and applies one exact reviewed relationship-notes
 addition through a host-configured adapter. Source snapshots are not live accounts.
-Account onboarding, communication sending and a deployed proactive cloud service
-remain application integration gaps, not reasons for another memory database.
+Provider setup now supports local API-key configuration and SDK-owned ChatGPT/Claude
+subscription sign-in, independently of inference. This is not organization connector
+onboarding or production account authentication. Communication sending and a deployed
+proactive cloud service remain integration gaps, not reasons for another memory database.
 
 **Preserve intentional differences:** organizational knowledge does not grant private
 history access; model proposals cannot approve themselves; uncertain dispatch is
@@ -408,6 +411,31 @@ implementation, not a commitment to build every listed product feature.
 | B17 | **Do not build a full reference-product migration.** Reuse explicit source/procedure imports with provenance and omissions; never import private transcripts/preferences globally. A future bulk importer needs a concrete inventory and retention requirement. |
 | C02 | **SDK reuse.** Keep nanocode as the sole owner of native background/subagent notifications; test integration when a workflow uses them, not another wake service. |
 | G04, G08 | **Separate release/host acceptance.** Generic hooks already live in Rust; the SDK's full gate and production authenticated hand acceptance are not closed by this ledger audit. No new SDK primitive is presumed for S1–S5. |
+
+## Current open foundation gates
+
+The foundation has 103 rows: 45 Checked, 41 Partial, 11 Open, 3 SDK and 3
+Intentional. Its Partial rows are 26 Finish, 10 Validate and 5 Adapter-only.
+Including the two optional CRM Partial rows gives the 43-row disposition above:
+26 Finish, 10 Validate and 7 Adapter-only. Local setup and Today improve usability
+without closing hosted or effectiveness gates. Open/SDK scope decisions are above;
+they are not eleven additional promises to build every desktop feature.
+The shared-space extension separately has 3 Checked and 4 Partial rows. Checked
+means the stated contract, not that its remaining production gate is complete.
+
+| Priority | Still open | Ledger ownership |
+| --- | --- | --- |
+| Foreground acceptance | One representative useful organizational result against current authorized evidence; observe recovery, stale facts, handoff and readback. No matched effectiveness result exists. | F01/F05/F07/F08, M05/M08, A10, T02, B18; Validate track |
+| Hosted work surface | Reviewed session creation/rebinding/backend selection, unified chat/review/tasks/actions, exact human answers; binary artifacts and hand continuity; connector diagnostics outside inference. | S2: B15/A05/C05, F04/F06/B08, B12/B19; S1 B04 still needs installed-adapter integration |
+| Learning continuity | Hosted compaction with selected context, bounded session catalog/history scanning, authorized cross-session review, supported human-event provenance and typed existing-concept corrections. Then opt-in connection learning and reviewed guide changes. | S3: P11/P12, H06/H07, M11/M13/M14; M09/M18 |
+| Autonomous cloud tasks | Durable event intake and per-event permits at tools and provider egress, persistent budgets/deadlines, cancel/restart/unknown-outcome handling and one scheduling owner. | S4: T10/T11/C01/C10 |
+| Useful proactive attention | Scoped handoff, real source coverage checkpoints, material-change suppression, independent pause/reconnect behavior and separately reviewed recurrence. | S5: F09/M10/C06/C07/C08/C11 |
+| Shared organization spaces | Authenticated hosted admission/history, space account grants, task execution and UI, plus host deletion of native transcripts. Private-to-shared authority must not be inferred. | S04–S07; S01–S03 still need presentation/host composition |
+
+This ordering retains the source synthesis's foreground-first finding. No source
+text authorizes a live connector, publication, spend or deployment. Model quality,
+provider behavior, production identity and SDK release acceptance remain separate
+from credential-free native/WASM and local workerd checks.
 
 ## Implementation order
 

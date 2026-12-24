@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Run the actual interactive setup in an isolated PTY with synthetic keys."""
+import errno
+import os
+from pathlib import Path
+import pty
+import re
+import select
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+
+root = Path(__file__).resolve().parents[1]
+state = Path(tempfile.mkdtemp(prefix='setup-check-', dir=root/'output'))
+(state/'scripts').mkdir()
+(state/'target/debug').mkdir(parents=True)
+(state/'shim').mkdir()
+for name in ['setup','load-env']:
+    shutil.copy2(root/'scripts'/name,state/'scripts'/name)
+for path in [state/'scripts/verify-sdk',state/'shim/cargo']:
+    path.write_text('#!/bin/sh\nexit 0\n')
+    path.chmod(0o755)
+(state/'target/debug/org-harness-local').symlink_to(root/'target/debug/org-harness-local')
+base = {'HOME':str(state/'home'),'NANOCODE_HOME':str(state/'home/.nanocode'),
+        'OPERATOR_AUTH_FILE':str(state/'unused-auth.json'),
+        'PATH':str(state/'shim')+':'+os.environ['PATH']}
+key='synthetic-PRIVATE-KEY-$(touch EXECUTED)-\\n-literal'
+
+
+def run(steps):
+    master,slave=pty.openpty()
+    process=subprocess.Popen([str(state/'scripts/setup')],stdin=slave,stdout=slave,stderr=slave,
+                             env=base,start_new_session=True)
+    os.close(slave)
+    text=''
+    cursor=0
+    deadline=time.monotonic()+45
+    try:
+        for prompt,answer in steps:
+            while not (match:=re.search(prompt,text[cursor:],re.S)):
+                assert process.poll() is None and time.monotonic()<deadline,(prompt,text)
+                if select.select([master],[],[],.1)[0]:
+                    text+=os.read(master,65536).decode(errors='replace')
+            cursor+=match.end()
+            os.write(master,(answer+'\n').encode())
+        while process.poll() is None:
+            assert time.monotonic()<deadline,text
+            if select.select([master],[],[],.1)[0]:
+                try: text+=os.read(master,65536).decode(errors='replace')
+                except OSError as error:
+                    if error.errno!=errno.EIO: raise
+        while select.select([master],[],[],0)[0]:
+            try:
+                data=os.read(master,65536)
+                if not data: break
+                text+=data.decode(errors='replace')
+            except OSError as error:
+                if error.errno!=errno.EIO: raise
+                break
+        assert key not in text and 'PRESERVED_PRIVATE_VALUE' not in text,'secret leaked to terminal'
+        assert not (state/'EXECUTED').exists()
+        assert not list((state/'output').glob('setup-*')),'private temporary files leaked'
+        return process.returncode,text
+    finally:
+        if process.poll() is None:
+            process.terminate();process.wait(timeout=10)
+        os.close(master)
+
+
+def steps(backend='1',method='2',secret=key,requests='1',chat='n',member='owner'):
+    result=[(r'Choose[^\r\n]*: ',backend)]
+    if backend in ['1','2']:
+        result.append((r'Sign-in method[^\r\n]*: ',method))
+    if backend not in ['1','2'] or method=='2':
+        result.append((r'API_KEY[^\r\n]*: ',secret))
+    result += [(r'Model requests per turn[^\r\n]*: ',requests),
+               (r'Output tokens per request[^\r\n]*: ','1'),
+               (r'Bytes per request[^\r\n]*: ','1048576'),
+               (r'Timeout per turn[^\r\n]*: ','1000'),
+               (r'Desk chat\?[^\r\n]*: ',chat)]
+    if chat=='y': result += [(r'Member[^\r\n]*: ',member),(r'Chat turns per process[^\r\n]*: ','1')]
+    result += [(r'Task worker\?[^\r\n]*: ','n'),(r'Memory reviewer\?[^\r\n]*: ','n')]
+    if backend in ['1','2'] and method=='1': result += [(r'Sign in now\?[^\r\n]*: ','n')]
+    return result
+
+
+config=state/'.env'
+for backend,secret_name in [('1','ANTHROPIC_API_KEY'),('2','OPENAI_API_KEY'),('3','GEMINI_API_KEY'),('4','OPENAI_API_KEY')]:
+    config.unlink(missing_ok=True)
+    code,text=run(steps(backend))
+    assert code==0,text
+    assert stat.S_IMODE(config.stat().st_mode)==0o600
+    loaded=subprocess.check_output(['/bin/sh','-eu','-c','. scripts/load-env; env'],cwd=state,env=base,text=True)
+    assert f'{secret_name}={key}\n' in loaded
+    assert not any(k.endswith('_AUTHORIZE') for k in (line.split('=',1)[0] for line in config.read_text().splitlines()))
+    assert not (state/'unused-auth.json').exists()
+config.write_text(config.read_text()+'PRESERVED_TOKEN=PRESERVED_PRIVATE_VALUE\\n-literal\n')
+code,text=run(steps('4',secret=''))
+assert code==0 and 'PRESERVED_TOKEN=PRESERVED_PRIVATE_VALUE\\n-literal\n' in config.read_text(),text
+before=config.read_bytes()
+code,text=run(steps('4',requests=str(2**64)))
+assert code!=0 and config.read_bytes()==before,'invalid limits replaced saved config'
+code,text=run(steps('4',chat='y',member='invalid member'))
+assert code!=0 and config.read_bytes()==before,'invalid member replaced saved config'
+code,text=run([(r'Choose[^\r\n]*: ','1'),(r'Sign-in method[^\r\n]*: ','garbage')])
+assert code!=0 and config.read_bytes()==before
+for backend in ['1','2']:
+    config.unlink()
+    code,text=run(steps(backend,method='1',chat='y'))
+    assert code==0 and 'scripts/desk-chat' in text and 'Not signed in' in text,text
+    assert 'OPERATOR_AUTHORIZE=' not in config.read_text()
+    assert not (state/'unused-auth.json').exists()
+    assert not (state/'home/.nanocode/claude.json').exists()
+(state/'unused-auth.json').write_text('not credential JSON')
+before=config.read_bytes()
+code,text=run(steps('2',method='1')[:-1])
+assert code!=0 and config.read_bytes()==before,'corrupt credentials were treated as absent or replaced saved config'
+print('PASS setup PTY: four backends, hidden literal keys, 0600 atomic save, preserved settings, invalid rollback, skipped subscriptions and no persisted consent/model requests')

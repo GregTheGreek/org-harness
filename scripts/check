@@ -20,6 +20,7 @@ scripts/check-team
 scripts/check-today
 scripts/check-login
 scripts/check-env
+scripts/check-setup
 scripts/check-settings
 scripts/check-tasks
 mkdir -p output

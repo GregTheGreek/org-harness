@@ -62,9 +62,9 @@ pub(crate) async fn run_with_chat(
     )?);
     let token = token();
     let mut team = Team::open(sql.clone(), policy.clone(), token.clone()).await?;
-    let chat_waiting = !foreground_enabled && super::conversation::Launch::awaits_sign_in();
+    let chat_waiting = !foreground_enabled && super::conversation::Launch::awaits_sign_in().await?;
     let mut settings = super::settings::Settings::new(
-        chat_waiting || (foreground_enabled && crate::backend::chatgpt_selected()),
+        chat_waiting || (foreground_enabled && crate::backend::subscription().is_some()),
         chat_waiting,
     );
     let owner = policy.scope.principal().clone();
@@ -100,9 +100,14 @@ pub(crate) async fn run_with_chat(
                     let result = match team.authenticate(&token).await {
                         Ok(principal) => {
                             if principal == owner && settings.take_chat_ready() {
-                                let enabled = match super::conversation::Launch::from_env() {
-                                    Ok(launch) => chat.enable(launch).await,
-                                    Err(error) => Err(error),
+                                let enabled = match nanocode_executor::spawn_blocking(
+                                    super::conversation::Launch::from_env,
+                                )
+                                .await
+                                {
+                                    Ok(Ok(launch)) => chat.enable(launch).await,
+                                    Ok(Err(error)) => Err(error),
+                                    Err(error) => Err(error.into()),
                                 };
                                 if let Err(error) = enabled {
                                     settings.chat_failed(error.to_string());

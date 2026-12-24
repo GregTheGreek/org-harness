@@ -83,6 +83,16 @@ A pending sign-in must finish or expire before sign-out; a running foreground tu
 Other members cannot read Settings or start a sign-in. `scripts/check-settings` covers the rejected-redirect path.
 API-key mode requires `OPENAI_API_KEY` instead.
 
+### Claude subscription
+
+The claude backend can also use a Claude Pro or Max subscription instead of
+`ANTHROPIC_API_KEY`. Set `OPERATOR_AUTH=subscription`, then run
+`target/debug/org-harness-local login claude` or use the Settings tab.
+The SDK stores the credential in `$NANOCODE_HOME/claude.json` (default `~/.nanocode`).
+Anthropic may not support subscription access through third-party clients, and
+it can restrict the account. Requests go to the subscription Messages endpoint
+under the same model, byte, token and request limits. `scripts/setup` offers both routes.
+
 ```sh
 export OPERATOR_BACKEND=codex
 export OPERATOR_AUTH=chatgpt
@@ -127,3 +137,28 @@ The compared pre-change recovery/parity cases and all 16 memory-gate verdicts re
 The new guard mutation canaries pass. No cloud deployment or production acceptance is claimed.
 
 See the [capability ledger](IDEAS.md#backend-portability) for remaining scope.
+
+## Local setup and checks
+
+`scripts/setup` asks for an enabled backend, credentials, limits and optional local
+features. Model defaults come from the pinned Rust SDK. It validates a private
+candidate configuration through Rust before atomically replacing `.env` with mode
+0600; invalid limits or member IDs leave the previous file untouched. Keys are
+read without terminal echo, saved literally, and never printed. Unmanaged settings
+are retained, but their values are hidden. A skipped subscription sign-in leaves
+chat waiting for Settings; it does not start paid work. No consent or retention
+opt-in is written to `.env`.
+
+`--setup-preflight` validates configuration and reports whether a subscription is
+present, without a model request. `--operator-preflight` additionally requires a
+loaded credential. Both retain the per-run disclosure authorization check. Neither
+proves that a key, model, subscription or live provider request will be accepted.
+Settings status uses SDK-owned credential reads without a joined helper thread
+on the desk loop. The subscription endpoint retains exact request-budget checks.
+
+The internal `ORG_HARNESS_ENV_FILE` override lets setup validate its staged file
+through the same literal loader; ordinary launchers default to the repository's
+`.env`. Exported shell values otherwise take precedence. `scripts/check-env`,
+`scripts/check-setup` and `scripts/check-settings` use synthetic inputs, isolated
+credential paths and rejected callbacks. They do not complete provider sign-in,
+refresh a real token or establish provider permission for third-party clients.

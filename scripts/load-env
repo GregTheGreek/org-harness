@@ -2,7 +2,7 @@
 # gitignored .env at the repository root. Variables already in the environment
 # win. Disclosure authorizations and retention opt-ins are per-run consent, so
 # the file may not set them.
-if [ -f .env ]; then
+if [ -f "${ORG_HARNESS_ENV_FILE:-.env}" ]; then
     n=0
     while IFS= read -r line || [ -n "$line" ]; do
         n=$((n + 1))
@@ -26,5 +26,5 @@ if [ -f .env ]; then
         \'*\') value=${value#\'} value=${value%\'} ;;
         esac
         eval "[ -n \"\${$key+set}\" ]" || export "$key=$value"
-    done <.env
+    done <"${ORG_HARNESS_ENV_FILE:-.env}"
 fi

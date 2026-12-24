@@ -186,22 +186,24 @@ async function inviteMember(principal) {
   },null,null);
 }
 function setup(main) {
-  const page=setupPage, account=page.chatgpt, attempt=page.sign_in;
+  const page=setupPage, account=page.account, attempt=page.sign_in, claude=page.provider==='claude', name=claude?'Claude':'ChatGPT';
   main.append(heading('Settings','Model provider sign-in for this desk. Owner only.'));
-  const card=node('div',undefined,'card'); card.append(node('h2','ChatGPT subscription'));
+  const card=node('div',undefined,'card'); card.append(node('h2',claude?'Claude subscription (Pro or Max)':'ChatGPT subscription'));
+  if(page.warning) card.append(node('div',page.warning,'banner'));
   card.append(node('p',account.signed_in?`Signed in${account.email?` as ${account.email}`:''}${account.plan?` · ${account.plan} plan`:''}.`:'Not signed in.'));
   if(attempt.state==='pending') {
-    const link=node('a','Open the ChatGPT sign-in page'); link.href=attempt.authorization_url; link.target='_blank'; link.rel='noopener noreferrer';
-    append(card,node('p','Waiting for the sign-in to finish. The desk receives the redirect on localhost and this page updates. The attempt expires after five minutes.'),link);
+    const link=node('a',`Open the ${name} sign-in page`); link.href=attempt.authorization_url; link.target='_blank'; link.rel='noopener noreferrer';
+    append(card,node('p',`Waiting for the sign-in to finish. The desk receives the redirect on localhost and this page updates. The attempt expires after ${claude?'15':'five'} minutes.`),link);
   } else {
     if(attempt.state==='failed') card.append(node('div',`Sign-in failed: ${attempt.error}`,'banner error'));
     const signIn=async()=>{ setupPage=await api({op:'settings_sign_in'}); render(); if(setupPage.sign_in.state==='pending') window.open(setupPage.sign_in.authorization_url,'_blank','noopener,noreferrer'); };
-    if(account.signed_in) card.append(append(node('div',undefined,'dialog-actions'),button('Re-authenticate',signIn,'primary'),button('Sign out',async()=>{ setupPage=await api({op:'settings_sign_out'}); await refresh(); notify('Signed out. The credential file was removed from this machine.'); })));
-    else card.append(button('Sign in with ChatGPT',signIn,'primary'));
+    if(account.signed_in) card.append(append(node('div',undefined,'dialog-actions'),button('Re-authenticate',signIn,'primary'),button('Sign out',async()=>{ setupPage=await api({op:'settings_sign_out'}); await refresh(); notify(`Signed out of ${name} on this machine.`); })));
+    else card.append(button(`Sign in with ${name}`,signIn,'primary'));
   }
-  card.append(node('p',`Credential file: ${page.credential_file}. Re-authentication replaces it; sign-out removes it. Other clients sharing this file are affected. Already running processes may keep their credential until stopped.`,'section-note'));
+  card.append(node('p',`Credential file: ${page.credential_file}. Re-authentication replaces it; sign-out ${claude?'clears it':'removes it'}. Other clients sharing this file are affected. Already running processes may keep their credential until stopped.`,'section-note'));
   main.append(card);
-  const note=page.chat_error?`Sign-in succeeded, but foreground chat did not start: ${page.chat_error}`:page.chat_waiting?'Foreground chat is configured and starts after you sign in. No restart is needed.':page.subscription_selected?'The codex backend uses this subscription.':`The host configuration selects ${page.backend||'no valid backend'}${page.backend==='codex'?' with an API key':''}. To use this subscription, set OPERATOR_BACKEND=codex and OPERATOR_AUTH=chatgpt, then restart the desk.`;
+  const configure=claude?'OPERATOR_BACKEND=claude and OPERATOR_AUTH=subscription':'OPERATOR_BACKEND=codex and OPERATOR_AUTH=chatgpt';
+  const note=page.chat_error?`Sign-in succeeded, but foreground chat did not start: ${page.chat_error}`:page.chat_waiting?'Foreground chat is configured and starts after you sign in. No restart is needed.':page.subscription_selected?`The ${page.backend} backend uses this subscription.`:`The host configuration selects ${page.backend||'no valid backend'}${page.backend===(claude?'claude':'codex')?' with an API key':''}. To use this subscription, set ${configure}, then restart the desk.`;
   main.append(node('p',note,page.chat_error?'banner error':'section-note'));
   main.append(node('p','Sign-in stores a credential on this machine. It does not select a model, set limits or authorize disclosure of workspace data. Those stay in the host configuration.','section-note'));
 }

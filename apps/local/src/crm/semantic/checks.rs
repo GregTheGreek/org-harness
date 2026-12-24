@@ -171,8 +171,7 @@ fn semantic_timeout_shuts_down_the_native_request_on_all_backends() -> Result<()
         .build()?
         .block_on(async {
             for kind in ["claude", "codex", "antigravity", "pi"] {
-                let mut model = fixture(kind);
-                model.settings.timeout_ms = 50.try_into()?;
+                let model = fixture(kind);
                 let released = Arc::new(AtomicBool::new(false));
                 let calls = Arc::new(AtomicU64::new(0));
                 let client = model.client()?.with_http_layer(Fixture {
@@ -187,8 +186,8 @@ fn semantic_timeout_shuts_down_the_native_request_on_all_backends() -> Result<()
                         .await
                         .is_err()
                 );
-                assert_eq!(calls.load(Ordering::SeqCst), 1);
-                assert!(released.load(Ordering::SeqCst));
+                assert_eq!(calls.load(Ordering::SeqCst), 1, "{kind}");
+                assert!(released.load(Ordering::SeqCst), "{kind}");
             }
             Ok(())
         })
