@@ -12,6 +12,7 @@ cargo build --locked --offline -p org-harness-local
 node --check apps/local/ui/app.js
 for script in apps/local/ui-next/*.js; do node --check "$script"; done
 node checks/today-ui.mjs
+node checks/local-navigation.mjs
 scripts/check-foundation
 scripts/check-review
 scripts/check-catalog

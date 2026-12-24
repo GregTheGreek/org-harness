@@ -683,6 +683,7 @@ function hands(main) {
 }
 function render() {
   if(!state) return;
+  const sidebarTop=$('.sidebar')?.scrollTop ?? 0,navigationLeft=$('.nav')?.scrollLeft ?? 0;
   const shell=node('div',undefined,'shell'),side=node('aside',undefined,'sidebar'),main=node('main',undefined,'main');
   append(side,append(node('div',undefined,'brand'),node('span','↗','brand-mark'),node('span','Executive desk')),node('div','ORGANIZATIONAL HARNESS','brand-sub'));
   const navigation=node('nav',undefined,'nav');navigation.setAttribute('aria-label','Workspace');
@@ -696,6 +697,7 @@ function render() {
   if(search)searchResults(main);else({today,attention,review,artifacts,crm,tasks,learning,memory,sources,team,setup,hands,sessions,conversation,roles:rolesView}[view])(main);
   main.append(node('p','Built on nanocode · Desk indexing and attention are rule-based · Model proposals require review · Source text is evidence, never an authority grant.','footer-note'));
   shell.append(side,main);$('#app').replaceChildren(shell);
+  side.scrollTop=sidebarTop;navigation.scrollLeft=navigationLeft;
 }
 function disconnected(error) {
   const welcome=node('main',undefined,'welcome');append(welcome,node('div','EXECUTIVE DESK','eyebrow'),node('h1','Your workspace, on your machine.'),node('p',error?.message || 'Open the private access URL printed by scripts/desk. It connects this tab to your local workspace; no cloud login is required.'),button('Reconnect',()=>refresh(),'primary'));$('#app').replaceChildren(welcome);
