@@ -22,7 +22,7 @@ use std::{io::Write, path::PathBuf, process::Command};
 
 type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
 
-const HELP: &str = "org-harness-local crm-import STATE_DIR MEMBER MANIFEST.json\norg-harness-local hand-attach WSS_URL MAX_FRAME_BYTES TIMEOUT_MS < GRANT.json\norg-harness-local task STATE_DIR MEMBER < COMMAND.json\norg-harness-local task-run STATE_DIR MEMBER TASK_ID\norg-harness-local operator STATE_DIR MEMBER new|SESSION_ID ROLE < PROMPT.txt\norg-harness-local desk|desk-chat|desk-auto|desk-tasks|desk-auto-tasks STATE_DIR\norg-harness-local history-sessions STATE_DIR MEMBER\norg-harness-local history-import STATE_DIR MEMBER SESSION_ID\norg-harness-local <demo|memory-demo|operator-demo|live-memory-demo> STATE_DIR TIMEOUT_MS MAX_FRAME_BYTES\norg-harness-local login\norg-harness-local --operator-preflight\norg-harness-local --live-preflight\n\nNormal demos are entirely synthetic. Automatic desks, operator/task execution and live mode require explicit authorization and limits; see README. login prints a ChatGPT sign-in URL for the codex backend and waits for the localhost redirect. Preflight only validates configuration and makes no model requests. Demo STATE_DIR must not already exist. The desk reopens its dedicated state directory.\n";
+const HELP: &str = "org-harness-local crm-import STATE_DIR MEMBER MANIFEST.json\norg-harness-local hand-attach WSS_URL MAX_FRAME_BYTES TIMEOUT_MS < GRANT.json\norg-harness-local task STATE_DIR MEMBER < COMMAND.json\norg-harness-local task-run STATE_DIR MEMBER TASK_ID\norg-harness-local operator STATE_DIR MEMBER new|SESSION_ID ROLE < PROMPT.txt\norg-harness-local desk|desk-chat|desk-auto|desk-tasks|desk-auto-tasks STATE_DIR\norg-harness-local history-sessions STATE_DIR MEMBER\norg-harness-local history-import STATE_DIR MEMBER SESSION_ID\norg-harness-local <demo|memory-demo|operator-demo|live-memory-demo> STATE_DIR TIMEOUT_MS MAX_FRAME_BYTES\norg-harness-local login [chatgpt|claude]\norg-harness-local --operator-preflight\norg-harness-local --live-preflight\n\nNormal demos are entirely synthetic. Automatic desks, operator/task execution and live mode require explicit authorization and limits; see README. login prints a ChatGPT (default) or Claude sign-in URL and waits for the localhost redirect. Preflight only validates configuration and makes no model requests. Demo STATE_DIR must not already exist. The desk reopens its dedicated state directory.\n";
 
 fn main() {
     if let Err(error) = main_result() {
@@ -51,8 +51,11 @@ fn main_result() -> Result<()> {
             std::path::Path::new(manifest),
         );
     }
-    if args == ["login"] {
+    if args == ["login"] || args == ["login", "chatgpt"] {
         return backend::login();
+    }
+    if args == ["login", "claude"] {
+        return backend::login_claude();
     }
     if args == ["--operator-preflight"] {
         let config = operator::Config::from_env()?;

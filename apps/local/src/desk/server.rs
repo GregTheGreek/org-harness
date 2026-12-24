@@ -64,7 +64,7 @@ pub(crate) async fn run_with_chat(
     let mut team = Team::open(sql.clone(), policy.clone(), token.clone()).await?;
     let chat_waiting = !foreground_enabled && super::conversation::Launch::awaits_sign_in();
     let mut settings = super::settings::Settings::new(
-        chat_waiting || (foreground_enabled && crate::backend::chatgpt_selected()),
+        chat_waiting || (foreground_enabled && crate::backend::subscription().is_some()),
         chat_waiting,
     );
     let owner = policy.scope.principal().clone();

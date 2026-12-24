@@ -83,6 +83,16 @@ A pending sign-in must finish or expire before sign-out; a running foreground tu
 Other members cannot read Settings or start a sign-in. `scripts/check-settings` covers the rejected-redirect path.
 API-key mode requires `OPENAI_API_KEY` instead.
 
+### Claude subscription
+
+The claude backend can also use a Claude Pro or Max subscription instead of
+`ANTHROPIC_API_KEY`. Set `OPERATOR_AUTH=subscription`, then run
+`target/debug/org-harness-local login claude` or use the Settings tab.
+The SDK stores the credential in `$NANOCODE_HOME/claude.json` (default `~/.nanocode`).
+Anthropic may not support subscription access through third-party clients, and
+it can restrict the account. Requests go to the subscription Messages endpoint
+under the same model, byte, token and request limits. `scripts/setup` offers both routes.
+
 ```sh
 export OPERATOR_BACKEND=codex
 export OPERATOR_AUTH=chatgpt

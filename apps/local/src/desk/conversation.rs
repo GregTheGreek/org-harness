@@ -44,15 +44,16 @@ impl Launch {
     pub(crate) fn from_env_or_sign_in() -> Result<Option<Self>> {
         let launch = Self::load(true)?;
         if launch.is_none() {
-            eprintln!("desk: foreground chat waits for a ChatGPT sign-in in Settings");
+            eprintln!("desk: foreground chat waits for a provider sign-in in Settings");
         }
         Ok(launch)
     }
 
     pub(crate) fn awaits_sign_in() -> bool {
         std::env::var_os("DESK_CHAT_AUTHORIZE").is_some()
-            && crate::backend::chatgpt_selected()
-            && crate::backend::chatgpt_auth_file().is_ok_and(|file| !file.exists())
+            && crate::backend::subscription().is_some_and(|subscription| {
+                crate::backend::signed_in(subscription).is_ok_and(|signed_in| !signed_in)
+            })
     }
 }
 

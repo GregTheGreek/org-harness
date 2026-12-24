@@ -2,6 +2,8 @@
 //! the loopback redirect listener and the credential file.
 use super::backend::Operation;
 use crate::Result;
+use crate::backend::Subscription;
+use nanocode::claude::{ClaudeHomeLogin, subscription::ClaudeSubscription};
 use nanocode::oai::auth::{ChatGptLogin, chatgpt_auth_status, logout_chatgpt};
 use nanocode_sync::Atom;
 use serde_json::{Value, json};
@@ -70,9 +72,14 @@ impl Settings {
 
     pub(crate) async fn handle(&mut self, owner: bool, op: Operation) -> Result<Value> {
         self.authorize(owner, &op)?;
-        let file = crate::backend::chatgpt_auth_file()?;
+        let provider = crate::backend::settings_subscription();
         if matches!(op, Operation::SettingsSignOut {}) {
-            logout_chatgpt(&file)?;
+            match provider {
+                Subscription::ChatGpt => {
+                    logout_chatgpt(&crate::backend::chatgpt_auth_file()?)?;
+                }
+                Subscription::Claude => ClaudeSubscription::home()?.logout().await?,
+            }
             self.attempt.set(Attempt::Idle);
             self.chat_waiting = self.chat_subscription;
             self.chat_error = None;
@@ -80,16 +87,29 @@ impl Settings {
         if matches!(op, Operation::SettingsSignIn {})
             && !matches!(self.attempt.read(Clone::clone), Attempt::Pending(_))
         {
-            let login = ChatGptLogin::start(file.clone()).await?;
-            self.attempt
-                .set(Attempt::Pending(login.authorization_url().to_owned()));
             let attempt = self.attempt.clone();
-            nanocode_executor::spawn(async move {
-                attempt.set(match login.complete().await {
-                    Ok(_) => Attempt::Done,
-                    Err(error) => Attempt::Failed(error.to_string()),
-                });
-            });
+            match provider {
+                Subscription::ChatGpt => {
+                    let login = ChatGptLogin::start(crate::backend::chatgpt_auth_file()?).await?;
+                    attempt.set(Attempt::Pending(login.authorization_url().to_owned()));
+                    nanocode_executor::spawn(async move {
+                        attempt.set(match login.complete().await {
+                            Ok(_) => Attempt::Done,
+                            Err(error) => Attempt::Failed(error.to_string()),
+                        });
+                    });
+                }
+                Subscription::Claude => {
+                    let login = ClaudeHomeLogin::start().await?;
+                    attempt.set(Attempt::Pending(login.authorization_url().to_owned()));
+                    nanocode_executor::spawn(async move {
+                        attempt.set(match login.complete().await {
+                            Ok(_) => Attempt::Done,
+                            Err(error) => Attempt::Failed(error.to_string()),
+                        });
+                    });
+                }
+            }
         }
         let sign_in = match self.attempt.read(Clone::clone) {
             Attempt::Idle => json!({"state":"idle"}),
@@ -97,18 +117,44 @@ impl Settings {
             Attempt::Failed(error) => json!({"state":"failed","error":error}),
             Attempt::Done => json!({"state":"done"}),
         };
-        let chatgpt = match chatgpt_auth_status(&file) {
-            Ok(status) => json!({"signed_in":true,"plan":status.plan,"email":status.email}),
-            Err(_) => json!({"signed_in":false}),
+        let (name, account, file) = match provider {
+            Subscription::ChatGpt => {
+                let file = crate::backend::chatgpt_auth_file()?;
+                let account = match chatgpt_auth_status(&file) {
+                    Ok(status) => json!({"signed_in":true,"plan":status.plan,"email":status.email}),
+                    Err(_) => json!({"signed_in":false}),
+                };
+                ("chatgpt", account, file)
+            }
+            Subscription::Claude => (
+                "claude",
+                json!({"signed_in":crate::backend::signed_in(Subscription::Claude)?}),
+                claude_auth_file()?,
+            ),
         };
         Ok(json!({
             "backend":crate::backend::selected().ok(),
-            "subscription_selected":crate::backend::chatgpt_selected(),
-            "chatgpt":chatgpt,
+            "provider":name,
+            "subscription_selected":crate::backend::subscription() == Some(provider),
+            "account":account,
             "credential_file":file,
+            "warning":(provider == Subscription::Claude).then_some(crate::backend::CLAUDE_SUBSCRIPTION_WARNING),
             "sign_in":sign_in,
             "chat_waiting":self.chat_waiting,
             "chat_error":self.chat_error,
         }))
     }
+}
+
+/// nanocode's Claude credential file, as the SDK resolves it.
+fn claude_auth_file() -> Result<std::path::PathBuf> {
+    let home = match std::env::var_os("NANOCODE_HOME").filter(|path| !path.is_empty()) {
+        Some(path) => std::path::PathBuf::from(path),
+        None => std::path::PathBuf::from(
+            std::env::var_os("HOME")
+                .ok_or("HOME is unset, so the Claude credential file is unknown")?,
+        )
+        .join(".nanocode"),
+    };
+    Ok(home.join("claude.json"))
 }

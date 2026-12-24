@@ -860,3 +860,153 @@ fn catalog_refresh_reaches_native_desks_and_stale_sessions_cannot_dispatch() -> 
             Ok(())
         })
 }
+
+struct SubscriptionToken;
+impl nanocode::claude::ClaudeAuthProvider for SubscriptionToken {
+    fn headers(
+        &self,
+    ) -> nanocode::claude::ClaudeAuthFuture<
+        '_,
+        std::result::Result<
+            nanocode_http::types::header::HeaderMap,
+            nanocode::claude::ClaudeAuthUnavailable,
+        >,
+    > {
+        Box::pin(async {
+            let mut headers = nanocode_http::types::header::HeaderMap::new();
+            headers.insert(
+                "authorization",
+                HeaderValue::from_static("Bearer synthetic-oauth"),
+            );
+            Ok(headers)
+        })
+    }
+}
+struct Captured(nanocode_sync::Atom<Vec<String>>);
+impl Layer for Captured {
+    fn send<'a>(
+        &'a self,
+        request: Request,
+        _: Next<'a>,
+    ) -> BoxFuture<'a, std::result::Result<Response, Error>> {
+        Box::pin(async move {
+            let auth = request
+                .headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_owned();
+            self.0
+                .update(|v| v.push(format!("{} {}", request.url, auth)));
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "content-type",
+                HeaderValue::from_static("text/event-stream"),
+            );
+            let frames = crate::model::answer("synthetic answer");
+            Ok(Response::new(
+                StatusCode::OK,
+                headers,
+                Box::pin(nanocode_sync::stream::once(async move {
+                    Ok(frames.into_bytes())
+                })),
+            ))
+        })
+    }
+}
+async fn subscription_turn(wire: Wire) -> std::result::Result<Vec<String>, String> {
+    use nanocode_agent::input::Prompt;
+    use org_harness::{ContextSnapshot, Revision, SessionBinding, SessionId, TaskId};
+    let policy = Policy::local().map_err(|e| e.to_string())?;
+    let model = ModelSelection::new(nanocode::BackendId::new("claude"), "claude-haiku-5-5");
+    let capture = Arc::new(Captured(nanocode_sync::Atom::new(Vec::new())));
+    struct Shared(Arc<Captured>);
+    impl Layer for Shared {
+        fn send<'a>(
+            &'a self,
+            r: Request,
+            n: Next<'a>,
+        ) -> BoxFuture<'a, std::result::Result<Response, Error>> {
+            self.0.send(r, n)
+        }
+    }
+    let client = Client::from(
+        ClaudeClient::subscription(ClaudeClient::http_client(), Arc::new(SubscriptionToken))
+            .with_request_gzip(false),
+    )
+    .with_http_layer(Budget {
+        wire,
+        requests: Arc::new(AtomicU64::new(0)),
+        limit: NonZeroU64::new(2).unwrap(),
+        bytes: NonZeroUsize::new(2_097_152).unwrap(),
+        output_tokens: NonZeroU32::new(1024).unwrap(),
+        model: model.as_str().into(),
+    })
+    .with_http_layer(Shared(capture.clone()));
+    let session = SessionId::new(nanocode_platform::uuid_v7().to_string()).unwrap();
+    let binding = SessionBinding::new(
+        session.clone(),
+        ContextSnapshot::new(
+            policy.scope.clone(),
+            TaskId::new(session.as_str()).unwrap(),
+            AccountId::new("synthetic").unwrap(),
+            Revision::new("subscription-v1").unwrap(),
+            vec![],
+            "Answer briefly.".into(),
+        )
+        .unwrap(),
+    );
+    let runtime = client
+        .ephemeral(
+            org_harness::prompt::HarnessPolicy::new(&binding).unwrap(),
+            model,
+            NonZeroU32::new(1024).unwrap(),
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    let result = async {
+        let (agent, _events) = runtime
+            .spawn()
+            .session_id(session.as_str())
+            .build()
+            .await
+            .map_err(|e| e.to_string())?;
+        let turn = agent
+            .prompt(Prompt::new("hello"))
+            .await
+            .map_err(|e| e.to_string())?;
+        turn.result()
+            .await
+            .map_err(|e| e.to_string())
+            .map(|r| r.into_final_message())
+    }
+    .await;
+    let _ = runtime.shutdown().await;
+    let answer = result?;
+    assert_eq!(answer, "synthetic answer");
+    Ok(capture.0.get().as_ref().clone())
+}
+#[test]
+fn claude_subscription_requests_pass_only_their_own_budget_gate() {
+    nanocode_executor::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let ok = subscription_turn(
+                Credentials::ClaudeSubscription
+                    .wire(&ModelSelection::new(
+                        nanocode::BackendId::new("claude"),
+                        "claude-haiku-5-5",
+                    ))
+                    .unwrap(),
+            )
+            .await;
+            let api = subscription_turn(Wire::Claude).await;
+            assert_eq!(
+                ok.unwrap(),
+                ["https://api.anthropic.com/v1/messages?beta=true Bearer synthetic-oauth"]
+            );
+            assert!(api.unwrap_err().contains("endpoint or method differs"));
+        });
+}

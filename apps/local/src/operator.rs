@@ -62,12 +62,11 @@ impl Config {
         std::time::Instant::now()
             .checked_add(Duration::from_millis(timeout_ms.get()))
             .ok_or("operator timeout exceeds host clock range")?;
-        if wait_for_sign_in && crate::backend::chatgpt_selected() {
-            match std::fs::metadata(crate::backend::chatgpt_auth_file()?) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                Err(error) => return Err(error.into()),
-                Ok(_) => {}
-            }
+        if wait_for_sign_in
+            && let Some(subscription) = crate::backend::subscription()
+            && !crate::backend::signed_in(subscription)?
+        {
+            return Ok(None);
         }
         let credentials = crate::backend::Credentials::from_env()?;
         credentials.wire(&model)?;
