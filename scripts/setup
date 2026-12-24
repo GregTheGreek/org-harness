@@ -1,0 +1,236 @@
+#!/bin/sh
+# Interactive first-run setup. Writes the gitignored .env that the model-capable
+# scripts load. Never writes consent: authorizations stay on each run's command line.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+[ -t 0 ] || { echo 'scripts/setup is interactive; run it in a terminal' >&2; exit 2; }
+# Current .env values become the defaults, so a rerun edits the settings.
+. scripts/load-env
+scripts/verify-sdk
+if ! cargo build --locked --offline -q -p org-harness-local >/tmp/org-harness-build.$$ 2>&1; then
+    cat /tmp/org-harness-build.$$ >&2
+    rm -f /tmp/org-harness-build.$$
+    exit 1
+fi
+rm -f /tmp/org-harness-build.$$
+bin=target/debug/org-harness-local
+
+b=$(printf '\033[1m') d=$(printf '\033[2m') g=$(printf '\033[32m') c=$(printf '\033[36m') r=$(printf '\033[0m')
+
+ask() { # ask VAR "Question" default
+    printf '  %s %s[%s]%s: ' "$2" "$d" "$3" "$r"
+    read -r answer
+    eval "$1=\${answer:-\$3}"
+}
+number() { # number VAR "Question" default: a positive integer
+    while :; do
+        ask "$1" "$2" "$3"
+        eval "value=\$$1"
+        case $value in '' | 0* | *[!0-9]*) printf '  %sEnter a positive whole number.%s\n' "$c" "$r" ;; *) return ;; esac
+    done
+}
+confirm() { # confirm "Question" default(y|n) -> 0 for yes
+    if [ "$2" = y ]; then hint=Y/n; else hint=y/N; fi
+    printf '  %s %s[%s]%s: ' "$1" "$d" "$hint" "$r"
+    read -r answer
+    case ${answer:-$2} in y | Y | yes) return 0 ;; *) return 1 ;; esac
+}
+secret() { # secret VAR "Name" current
+    if [ -n "$3" ]; then
+        printf '  %s %s[Enter keeps the saved key]%s: ' "$2" "$d" "$r"
+    else
+        printf '  %s: ' "$2"
+    fi
+    trap 'stty echo' EXIT
+    trap 'stty echo; exit 130' INT
+    stty -echo
+    read -r value
+    stty echo
+    trap - EXIT INT
+    value=${value:-$3}
+    [ -n "$value" ] || { printf '\n  %s is required\n' "$2" >&2; exit 2; }
+    printf '%s(hidden, %s characters)%s\n' "$d" "${#value}" "$r"
+    eval "$1=\$value"
+}
+preflight() { # preflight PROVIDER -> 0 when the configuration and credential load
+    OPERATOR_AUTHORIZE="workspace-data-to-$1" sh -c \
+        ". scripts/load-env; exec $bin --operator-preflight" >/tmp/org-harness-preflight.$$ 2>&1
+}
+
+printf '\n%sorg-harness setup%s\n' "$b" "$r"
+printf '%sWrites .env (gitignored). Never writes consent: you pass that per run.%s\n\n' "$d" "$r"
+
+printf '%s1. Backend%s\n' "$b" "$r"
+printf '  1) claude   2) codex   3) antigravity   4) pi\n'
+case ${OPERATOR_BACKEND:-claude} in codex) n=2 ;; antigravity) n=3 ;; pi) n=4 ;; *) n=1 ;; esac
+ask choice 'Choose' "$n"
+# Defaults follow the pinned nanocode: HarnessFamily::default_model for claude and
+# codex, antigravity's DEFAULT_MODEL, and the codex model for pi's OpenAI route.
+case $choice in
+1 | claude) backend=claude provider=anthropic model=claude-opus-5-5 ;;
+2 | codex) backend=codex provider=openai model=gpt-6.2-sol ;;
+3 | antigravity) backend=antigravity provider=google model=gemini-4-neon ;;
+4 | pi) backend=pi provider=openai model=gpt-6.2-sol ;;
+*) echo "  unknown backend: $choice" >&2; exit 2 ;;
+esac
+[ "${OPERATOR_BACKEND:-}" != "$backend" ] || model=${OPERATOR_MODEL:-$model}
+printf '  %sModel: %s (edit OPERATOR_MODEL in .env to change)%s\n\n' "$d" "$model" "$r"
+
+printf '%s2. Credentials%s\n' "$b" "$r"
+auth= key_name= key= login=
+case $backend in
+claude | codex)
+    if [ "$backend" = claude ]; then
+        printf '  1) Claude subscription (Pro or Max; sign in, no key saved)   2) Anthropic API key\n'
+        sub=subscription login=claude key_name=ANTHROPIC_API_KEY
+    else
+        printf '  1) ChatGPT subscription (sign in, no key saved)   2) OpenAI API key\n'
+        sub=chatgpt login=chatgpt key_name=OPENAI_API_KEY
+    fi
+    case ${OPERATOR_AUTH:-$sub} in "$sub") n=1 ;; *) n=2 ;; esac
+    ask method 'Sign-in method' "$n"
+    case $method in 2 | api-key) auth=api-key login= ;; *) auth=$sub key_name= ;; esac
+    ;;
+antigravity) key_name=GEMINI_API_KEY ;;
+*) key_name=OPENAI_API_KEY ;;
+esac
+if [ -n "$key_name" ]; then
+    eval "current=\${$key_name:-}"
+    secret key "$key_name" "$current"
+fi
+echo
+
+printf '%s3. Per-turn limits%s %s(Enter keeps the default; not a dollar cap)%s\n' "$b" "$r" "$d" "$r"
+number max_requests 'Model requests per turn' "${OPERATOR_MAX_REQUESTS:-12}"
+number max_tokens 'Output tokens per request' "${OPERATOR_MAX_OUTPUT_TOKENS:-4096}"
+number max_bytes 'Bytes per request' "${OPERATOR_MAX_REQUEST_BYTES:-2097152}"
+number timeout 'Timeout per turn (ms)' "${OPERATOR_TIMEOUT_MS:-120000}"
+echo
+
+printf '%s4. Optional features%s\n' "$b" "$r"
+chat= tasks= review=
+if confirm 'Desk chat?' "$([ -n "${DESK_CHAT_MEMBER:-}" ] && echo y || echo n)"; then
+    chat=1
+    ask chat_member '  Member' "${DESK_CHAT_MEMBER:-owner}"
+    number chat_turns '  Chat turns per process' "${DESK_CHAT_MAX_TURNS_PER_PROCESS:-20}"
+fi
+if confirm 'Task worker?' "$([ -n "${TASK_WORKER_MEMBER:-}" ] && echo y || echo n)"; then
+    tasks=1
+    ask task_member '  Member' "${TASK_WORKER_MEMBER:-owner}"
+    number task_turns '  Task turns per process' "${TASK_WORKER_MAX_TURNS_PER_PROCESS:-10}"
+    number task_requests '  Model requests per process' "${TASK_WORKER_MAX_REQUESTS_PER_PROCESS:-60}"
+fi
+if confirm 'Memory reviewer?' "$([ -n "${AUTOREVIEW_MEMBER:-}" ] && echo y || echo n)"; then
+    review=1
+    ask review_member '  Member' "${AUTOREVIEW_MEMBER:-owner}"
+    number review_max '  Reviews per process' "${AUTOREVIEW_MAX_REVIEWS_PER_PROCESS:-20}"
+fi
+echo
+
+printf '%s5. Writing .env%s\n' "$b" "$r"
+managed='OPERATOR_BACKEND OPERATOR_MODEL OPERATOR_AUTH ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY
+OPERATOR_MAX_REQUESTS OPERATOR_MAX_OUTPUT_TOKENS OPERATOR_MAX_REQUEST_BYTES OPERATOR_TIMEOUT_MS
+DESK_CHAT_MEMBER DESK_CHAT_MAX_TURNS_PER_PROCESS TASK_WORKER_MEMBER
+TASK_WORKER_MAX_TURNS_PER_PROCESS TASK_WORKER_MAX_REQUESTS_PER_PROCESS AUTOREVIEW_MEMBER
+AUTOREVIEW_INTERVAL_MS AUTOREVIEW_RECHECK_MS AUTOREVIEW_MAX_REVIEWS_PER_PROCESS'
+umask 077
+{
+    echo '# Written by scripts/setup. Rerun it to change these settings.'
+    echo "OPERATOR_BACKEND=$backend"
+    echo "OPERATOR_MODEL=$model"
+    [ -z "$auth" ] || echo "OPERATOR_AUTH=$auth"
+    [ -z "$key_name" ] || echo "$key_name=$key"
+    echo "OPERATOR_MAX_REQUESTS=$max_requests"
+    echo "OPERATOR_MAX_OUTPUT_TOKENS=$max_tokens"
+    echo "OPERATOR_MAX_REQUEST_BYTES=$max_bytes"
+    echo "OPERATOR_TIMEOUT_MS=$timeout"
+    [ -z "$chat" ] || printf 'DESK_CHAT_MEMBER=%s\nDESK_CHAT_MAX_TURNS_PER_PROCESS=%s\n' \
+        "$chat_member" "$chat_turns"
+    [ -z "$tasks" ] || printf 'TASK_WORKER_MEMBER=%s\nTASK_WORKER_MAX_TURNS_PER_PROCESS=%s\nTASK_WORKER_MAX_REQUESTS_PER_PROCESS=%s\n' \
+        "$task_member" "$task_turns" "$task_requests"
+    [ -z "$review" ] || printf 'AUTOREVIEW_MEMBER=%s\nAUTOREVIEW_INTERVAL_MS=%s\nAUTOREVIEW_RECHECK_MS=%s\nAUTOREVIEW_MAX_REVIEWS_PER_PROCESS=%s\n' \
+        "$review_member" "${AUTOREVIEW_INTERVAL_MS:-300000}" "${AUTOREVIEW_RECHECK_MS:-86400000}" "$review_max"
+    # Keep lines setup does not manage, such as OPERATOR_AUTH_FILE or NANOCODE_HOME.
+    if [ -f .env ]; then
+        while IFS= read -r line || [ -n "$line" ]; do
+            key_of=${line#export }
+            key_of=${key_of%%=*}
+            case $line in '' | '#'*) continue ;; esac
+            case " $(echo $managed) " in *" $key_of "*) ;; *) echo "$line" ;; esac
+        done <.env
+    fi
+} >.env.setup
+mv .env.setup .env
+printf '  %s%s%s\n' "$d" "$(ls -l .env | cut -d' ' -f1,9)" "$r"
+sed -n 's/^\([A-Z_]*_API_KEY=\).*/\1********/; /^#/!p' .env | sed 's/^/    /'
+echo
+
+# Load the new file over any old values for the rest of this run.
+unset $managed
+. scripts/load-env
+
+signed=1
+if [ -n "$login" ]; then
+    printf '%s6. Sign-in%s\n' "$b" "$r"
+    if preflight "$provider"; then
+        printf '  %sAlready signed in.%s\n' "$g" "$r"
+    else
+        if confirm 'Sign in now? (No: sign in later from the desk Settings tab)' y; then
+            printf '  %sCtrl-C skips the sign-in.%s\n' "$d" "$r"
+            # A handler, unlike an ignored signal, resets in the child: Ctrl-C stops
+            # the login and setup continues.
+            trap 'echo' INT
+            "$bin" login "$login" 2>&1 | sed 's/^/    /' || true
+            trap - INT
+        fi
+        if preflight "$provider"; then
+            printf '  %sSigned in.%s\n' "$g" "$r"
+        else
+            signed=
+            printf '  %sNot signed in. Sign in later from the desk Settings tab, or rerun scripts/setup.%s\n' "$c" "$r"
+        fi
+    fi
+    echo
+fi
+
+printf '%s7. Preflight%s %s(no model request)%s\n' "$b" "$r" "$d" "$r"
+if [ -z "$signed" ]; then
+    printf '  %sskipped: runs after the sign-in%s\n\n' "$d" "$r"
+elif preflight "$provider"; then
+    printf '  %sok%s %s%s%s\n\n' "$g" "$r" "$d" "$(cat /tmp/org-harness-preflight.$$)" "$r"
+else
+    printf '  failed:\n' >&2
+    sed 's/^/    /' /tmp/org-harness-preflight.$$ >&2
+    rm -f /tmp/org-harness-preflight.$$
+    exit 1
+fi
+rm -f /tmp/org-harness-preflight.$$
+
+start_command() { # start_command SCRIPT CHAT TASKS REVIEW
+    printf '%s  OPERATOR_AUTHORIZE=workspace-data-to-%s \\\n' "$c" "$provider"
+    [ -z "$2" ] || printf '  DESK_CHAT_AUTHORIZE=workspace-data-to-%s \\\n' "$provider"
+    [ -z "$3" ] || printf '  TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-%s \\\n' "$provider"
+    [ -z "$4" ] || printf '  AUTOREVIEW_AUTHORIZE=periodic-workspace-data-to-%s \\\n' "$provider"
+    printf '    scripts/%s ~/org-harness-desk%s\n\n' "$1" "$r"
+}
+if [ -n "$tasks" ] && [ -n "$review" ]; then script=desk-auto-tasks
+elif [ -n "$tasks" ]; then script=desk-tasks
+elif [ -n "$review" ]; then script=desk-auto
+elif [ -n "$chat" ]; then script=desk-chat
+else script=desk; fi
+
+if [ -z "$signed" ] && { [ -n "$tasks" ] || [ -n "$review" ]; }; then
+    printf '%sThe task worker and reviewer start only after sign-in.%s\n' "$b" "$r"
+    if [ -n "$chat" ]; then
+        printf 'Until then, start chat only and sign in from Settings:\n\n'
+        start_command desk-chat 1 '' ''
+    fi
+    printf '%sAfter sign-in, start the full desk:%s\n\n' "$b" "$r"
+    start_command "$script" "$chat" "$tasks" "$review"
+elif [ "$script" = desk ]; then
+    printf '%sDone. Start the desk (no model work):%s\n\n%s  scripts/desk ~/org-harness-desk%s\n\n' "$b" "$r" "$c" "$r"
+else
+    printf '%sDone. Start the desk, giving consent for this run:%s\n\n' "$b" "$r"
+    start_command "$script" "$chat" "$tasks" "$review"
+fi
