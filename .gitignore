@@ -6,6 +6,7 @@
 /apps/cloudflare/node_modules/
 
 .env.*
+!.env.example
 *.sqlite
 *.sqlite-*
 *.db

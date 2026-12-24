@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Exercise the literal local settings loader without credentials or a model."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+loader = root / 'scripts/load-env'
+output = root / 'output'
+output.mkdir(exist_ok=True)
+state = Path(tempfile.mkdtemp(prefix='env-check-', dir=output))
+base = {'PATH': os.environ['PATH'], 'HOME': str(state)}
+
+
+def run(content=None, inherited=None, command=None):
+    path = state / '.env'
+    if content is None:
+        path.unlink(missing_ok=True)
+    else:
+        path.write_text(content)
+    return subprocess.run(
+        ['/bin/sh', '-eu', '-c', '. "$1"; shift; exec "$@"', 'check-env', str(loader),
+         *(command or ['/usr/bin/env'])], cwd=state,
+        env={**base, **(inherited or {})}, capture_output=True, text=True, timeout=30,
+    )
+
+
+result = run()
+assert result.returncode == 0
+payload = 'literal $(touch EXECUTED) `touch EXECUTED` $HOME ; # value=kept'
+result = run('export OPERATOR_BACKEND=codex\nOPERATOR_MODEL="' + payload + '"\nOPENAI_API_KEY=\'synthetic fixture\'')
+assert result.returncode == 0, result.stderr
+assert f'OPERATOR_MODEL={payload}\n' in result.stdout
+assert 'OPENAI_API_KEY=synthetic fixture\n' in result.stdout
+assert not (state/'EXECUTED').exists()
+result = run('OPERATOR_MODEL=file\nOPERATOR_MAX_REQUESTS=12\n', {'OPERATOR_MODEL':'', 'OPERATOR_MAX_REQUESTS':'1'})
+assert 'OPERATOR_MODEL=\n' in result.stdout
+assert 'OPERATOR_MAX_REQUESTS=1\n' in result.stdout
+for key in ['OPERATOR_AUTHORIZE','DESK_CHAT_AUTHORIZE','TASK_WORKER_AUTHORIZE',
+            'AUTOREVIEW_AUTHORIZE','LIVE_AUTHORIZE','HISTORY_IMPORT_AUTHORIZE',
+            'FUTURE_AUTHORIZE','OPERATOR_RECORD_USER_TURNS','AUTOREVIEW_IMPORT_HISTORY']:
+    result = run(f'# fixture\n{key}=yes\n', {key:'inherited'})
+    assert result.returncode == 2 and '.env:2:' in result.stderr, key
+    assert 'yes' not in result.stderr
+for content in ['NO_EQUALS', '=value', '0KEY=value', 'BAD-KEY=value', 'BAD KEY=value']:
+    result = run(content)
+    assert result.returncode == 2 and '.env:1:' in result.stderr, content
+settings = ('OPERATOR_BACKEND=claude\nANTHROPIC_API_KEY=synthetic-not-a-key\n'
+            'OPERATOR_MODEL=claude-haiku-5-5\nOPERATOR_MAX_REQUESTS=1\n'
+            'OPERATOR_MAX_OUTPUT_TOKENS=1\nOPERATOR_MAX_REQUEST_BYTES=1048576\n'
+            'OPERATOR_TIMEOUT_MS=1000\nOPERATOR_AUTH_FILE=' + str(state/'unused.json') + '\n')
+command = [str(root/'target/debug/org-harness-local'), '--operator-preflight']
+result = run(settings, command=command)
+assert result.returncode != 0 and 'OPERATOR_AUTHORIZE' in result.stderr
+result = run(settings, {'OPERATOR_AUTHORIZE':'workspace-data-to-anthropic'}, command)
+assert result.returncode == 0, result.stderr
+assert json.loads(result.stdout)['model_requests_sent'] == 0
+assert not (state/'unused.json').exists()
+print('PASS local env: literal values, shell precedence, invalid syntax, per-run consent and credential-free preflight')
