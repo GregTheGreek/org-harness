@@ -21,3 +21,16 @@ receipt, including old unpatched WASM. Rebuild instead of relabeling artifacts.
 These IDs do not authorize a queued steer. Hosts must persist sender admission and
 recheck current authority before every provider dispatch, including no-tool turns.
 The harness keeps membership, memory and approval rules outside the SDK.
+
+## SQLite security update
+
+`0002-store-sqlite-rusqlite-0.41.patch` moves `nanocode-store-sqlite` and
+`nanocode-sim` from rusqlite 0.38 to 0.41. The bump links libsqlite3-sys 0.39,
+which fixes RUSTSEC-2026-0459 (CVE-2026-119375). Upstream still requires 0.38.
+
+rusqlite 0.41 passes `&mut Wal` to the WAL hook and returns a `Result` from
+`wal_hook`. The store now takes the connection mutably and reports a failed hook
+install as a backend error. The patch also updates nanocode's own `Cargo.lock`.
+
+The Cloudflare agent build resolves `.deps/nanocodex` with the pinned
+nanocode-ts lockfile, so `patches/nanocode-ts` carries the matching lock update.

@@ -18,5 +18,6 @@ import hashlib, json, pathlib, subprocess
 path = pathlib.Path('output/cloudflare-sdk/agent.wasm')
 data = path.read_bytes()
 tree = subprocess.check_output(['git', '-C', '.deps/nanocodex', 'rev-parse', 'HEAD^{tree}'], text=True).strip()
-path.with_name('artifact.json').write_text(json.dumps({'nanocode_ts': pathlib.Path('nanocode-ts.rev').read_text().strip(), 'sdk': pathlib.Path('nanocode.rev').read_text().strip(), 'sdk_tree': tree, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}, indent=2)+'\n')
+ts_tree = subprocess.check_output(['git', '-C', '.deps/nanocode-ts', 'rev-parse', 'HEAD^{tree}'], text=True).strip()
+path.with_name('artifact.json').write_text(json.dumps({'nanocode_ts': pathlib.Path('nanocode-ts.rev').read_text().strip(), 'nanocode_ts_tree': ts_tree, 'sdk': pathlib.Path('nanocode.rev').read_text().strip(), 'sdk_tree': tree, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}, indent=2)+'\n')
 PYRECEIPT
