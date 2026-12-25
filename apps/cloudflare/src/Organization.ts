@@ -27,7 +27,7 @@ export function create<E>(options: create.Options<E>) {
     }
 
     /** Runs one full-desk operation over this organization's storage. The host has already authenticated `principal`. */
-    desk(command: { policy: unknown; principal: string; operation: unknown }): unknown {
+    desk(command: { policy: unknown; principal: string; request: { kind: 'operation'; operation: unknown } | { kind: 'binding'; session: string } }): unknown {
       const limits = options.limits(this.env)
       const valueLimit = options.sqlValueBytes(this.env)
       try {

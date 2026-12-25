@@ -4,7 +4,7 @@
 //! authenticates the member and sends the principal; `Team` then checks current membership on every operation.
 //! Conversation and settings operations are the host's: it serves them with its own chat and sign-in.
 use nanocode_durability_core::Sql;
-use org_harness::{Error, PrincipalId};
+use org_harness::{Error, PrincipalId, SessionId};
 use org_harness_local::hosted::{Operation, Policy, Team};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -15,7 +15,19 @@ use std::{cell::RefCell, sync::Arc};
 pub struct Command {
     pub policy: Policy,
     pub principal: PrincipalId,
-    pub operation: Operation,
+    pub request: Request,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Operation {
+        operation: Box<Operation>,
+    },
+    /// The binding of a foreground session. The host runs that conversation in its own session object.
+    Binding {
+        session: SessionId,
+    },
 }
 
 thread_local! {
@@ -26,7 +38,6 @@ thread_local! {
 /// Runs one desk operation. A refusal is a value, not an error: `denied` separates lost access from a refused request.
 pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Result<Value, Error> {
     let key = serde_json::to_string(&command.policy)?;
-    let snapshot = matches!(command.operation, Operation::Snapshot {});
     let mut team = match TEAM.with_borrow_mut(Option::take) {
         Some((opened, team)) if opened == key => team,
         _ => {
@@ -42,7 +53,17 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             }
         }
     };
-    let result = team.handle(&command.principal, command.operation).await;
+    let mut snapshot = false;
+    let result = match command.request {
+        Request::Operation { operation } => {
+            snapshot = matches!(*operation, Operation::Snapshot {});
+            team.handle(&command.principal, *operation).await
+        }
+        Request::Binding { session } => team
+            .foreground_binding(&command.principal, &session)
+            .await
+            .and_then(|binding| Ok(serde_json::to_value(binding)?)),
+    };
     TEAM.with_borrow_mut(|slot| *slot = Some((key, team)));
     Ok(match result {
         Ok(mut value) => {

@@ -148,6 +148,25 @@ impl Team {
         Ok(())
     }
 
+    /// The registered binding of a member's foreground session, for a host that runs the conversation itself.
+    pub async fn foreground_binding(
+        &self,
+        principal: &PrincipalId,
+        session: &org_harness::SessionId,
+    ) -> Result<org_harness::SessionBinding> {
+        let org = self.directory.load().await?;
+        let access = org.access(principal)?;
+        let binding = org_harness::SessionRegistry::open(self.sql.clone())
+            .await?
+            .load(access.scope(), session)
+            .await?;
+        let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+        if !crate::roles::is_operator_binding(&roles, &binding).await? {
+            return Err("task sessions cannot run foreground messages".into());
+        }
+        Ok(binding)
+    }
+
     pub async fn handle(&mut self, principal: &PrincipalId, op: Operation) -> Result<Value> {
         let mut org = self.directory.load().await?;
         org.access(principal)?;
