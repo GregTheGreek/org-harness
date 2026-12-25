@@ -1,6 +1,8 @@
 use crate::Result;
 use nanocode_durability_core::Sql;
-use org_harness::{actions::*, artifacts::*, desk::*, memory::*, organization::Membership, *};
+use org_harness_runtime::{
+    actions::*, artifacts::*, desk::*, memory::*, organization::Membership, *,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -76,7 +78,7 @@ pub enum Operation {
         revision: Option<u64>,
     },
     RoleSave {
-        role: org_harness::roles::RoleDraft,
+        role: org_harness_runtime::roles::RoleDraft,
     },
     SessionNew {
         role: RoleId,

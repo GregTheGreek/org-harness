@@ -1,7 +1,7 @@
 use super::{Operation, Policy};
 use crate::Result;
 use nanocode_durability_core::{Sql, StoreFuture};
-use org_harness::{PrincipalId, Scope, desk::DeskStore};
+use org_harness_runtime::{PrincipalId, Scope, desk::DeskStore};
 use serde_json::Value;
 use std::sync::Arc;
 

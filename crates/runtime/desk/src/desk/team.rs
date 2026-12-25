@@ -4,7 +4,7 @@ use super::{
 };
 use crate::Result;
 use nanocode_durability_core::Sql;
-use org_harness::{memory::*, organization::*, *};
+use org_harness_runtime::{memory::*, organization::*, *};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -144,7 +144,7 @@ impl Team {
                 let task_error = if matches!(self.admission, Admission::Hosted)
                     || self.automatic_tasks.as_ref() == Some(principal)
                 {
-                    let tasks = org_harness::tasks::ScopedTasks::open(
+                    let tasks = org_harness_runtime::tasks::ScopedTasks::open(
                         self.sql.clone(),
                         org.access(principal)?.scope().clone(),
                         self.policy.workspace_bytes,
@@ -179,11 +179,11 @@ impl Team {
     pub async fn foreground_binding(
         &self,
         principal: &PrincipalId,
-        session: &org_harness::SessionId,
-    ) -> Result<org_harness::SessionBinding> {
+        session: &org_harness_runtime::SessionId,
+    ) -> Result<org_harness_runtime::SessionBinding> {
         let org = self.directory.load().await?;
         let access = org.access(principal)?;
-        let binding = org_harness::SessionRegistry::open(self.sql.clone())
+        let binding = org_harness_runtime::SessionRegistry::open(self.sql.clone())
             .await?
             .load(access.scope(), session)
             .await?;
@@ -223,7 +223,7 @@ impl Team {
 
     pub async fn task_active(&self, principal: &PrincipalId) -> Result<Option<SessionId>> {
         let scope = self.scheduler_scope(principal).await?;
-        let attempts = org_harness::tasks::TaskAttempts::open(
+        let attempts = org_harness_runtime::tasks::TaskAttempts::open(
             self.sql.clone(),
             scope,
             self.policy.workspace_bytes,
@@ -240,14 +240,15 @@ impl Team {
         stale_ms: std::num::NonZeroU32,
     ) -> Result<Value> {
         let scope = self.scheduler_scope(principal).await?;
-        crate::task::schedule(
+        let pass = crate::task::schedule(
             self.sql.clone(),
             scope,
             self.policy.workspace_bytes,
             now,
             stale_ms,
         )
-        .await
+        .await?;
+        Ok(serde_json::to_value(pass)?)
     }
 
     /// Records how an admitted task turn ended. `error` is the reason when the turn did not confirm cleanly.
@@ -255,12 +256,12 @@ impl Team {
         &self,
         principal: &PrincipalId,
         binding: &SessionBinding,
-        attempt: &org_harness::tasks::TaskAttempt,
+        attempt: &org_harness_runtime::tasks::TaskAttempt,
         error: Option<String>,
     ) -> Result<Value> {
         let org = self.directory.load().await?;
         let scope = org.access(principal)?.scope().clone();
-        org_harness::tasks::TaskAttempts::open(
+        org_harness_runtime::tasks::TaskAttempts::open(
             self.sql.clone(),
             scope,
             self.policy.workspace_bytes,
@@ -429,7 +430,7 @@ impl Team {
             }
             Operation::Morning { command } => {
                 let scope = org.access(principal)?.scope().clone();
-                let tasks = org_harness::tasks::ScopedTasks::open(
+                let tasks = org_harness_runtime::tasks::ScopedTasks::open(
                     self.sql.clone(),
                     scope.clone(),
                     self.policy.workspace_bytes,
@@ -437,7 +438,7 @@ impl Team {
                 .await?
                 .list()
                 .await?;
-                let store = org_harness::planning::PlanningStore::open(
+                let store = org_harness_runtime::planning::PlanningStore::open(
                     self.sql.clone(),
                     &scope,
                     self.policy.workspace_bytes,
@@ -523,7 +524,7 @@ impl Team {
                     result["tasks"] = tasks;
                 }
                 if snapshot {
-                    let attempts = org_harness::tasks::TaskAttempts::open(
+                    let attempts = org_harness_runtime::tasks::TaskAttempts::open(
                         self.sql.clone(),
                         org.access(principal)?.scope().clone(),
                         self.policy.workspace_bytes,

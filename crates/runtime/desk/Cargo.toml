@@ -6,11 +6,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-org-harness.workspace = true
+org-harness-runtime.workspace = true
 org-harness-workbench.workspace = true
-nanocode.workspace = true
+nanocode-agent.workspace = true
 nanocode-durability-core.workspace = true
 nanocode-platform.workspace = true
+nanocode-turnlog.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

@@ -1309,10 +1309,11 @@ dependencies = [
 name = "org-harness-desk"
 version = "0.1.0"
 dependencies = [
- "nanocode",
+ "nanocode-agent",
  "nanocode-durability-core",
  "nanocode-platform",
- "org-harness",
+ "nanocode-turnlog",
+ "org-harness-runtime",
  "org-harness-workbench",
  "serde",
  "serde_json",

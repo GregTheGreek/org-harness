@@ -1,5 +1,17 @@
 [workspace]
-members = ["crates/workflows/crm-core", "crates/workflows/crm", "crates/integrations/workbench", "crates/integrations/nanocode", "crates/core/harness", "crates/runtime/harness", "crates/runtime/desk", "crates/backends/claude", "crates/org-harness", "apps/local", "apps/cloudflare/bridge"]
+members = [
+    "crates/core/harness",
+    "crates/runtime/harness",
+    "crates/runtime/desk",
+    "crates/backends/claude",
+    "crates/integrations/nanocode",
+    "crates/integrations/workbench",
+    "crates/workflows/crm-core",
+    "crates/workflows/crm",
+    "crates/org-harness",
+    "apps/local",
+    "apps/cloudflare/bridge",
+]
 exclude = [".deps/nanocode", ".deps/nanocode-ts", ".deps/nanocodex"]
 resolver = "2"
 
@@ -10,37 +22,40 @@ rust-version = "1.97"
 publish = false
 
 [workspace.dependencies]
-org-harness-desk = { path = "crates/runtime/desk" }
-org-harness-crm-core = { path = "crates/workflows/crm-core" }
-org-harness-crm = { path = "crates/workflows/crm" }
-nanocode-tls = { path = ".deps/nanocode/crates/core/tls" }
-nanocode-code-mode = { path = ".deps/nanocode/crates/runtime/code-mode" }
-nanocode-websocket = { path = ".deps/nanocode/crates/core/websocket" }
-org-harness-workbench = { path = "crates/integrations/workbench" }
-nanocode-workspace = { path = ".deps/nanocode/crates/runtime/workspace" }
-nanocode-workspace-fs = { path = ".deps/nanocode/crates/core/workspace-fs" }
-nanocode-shell = { path = ".deps/nanocode/crates/core/shell" }
-org-harness-nanocode = { path = "crates/integrations/nanocode" }
-org-harness-core = { path = "crates/core/harness" }
-org-harness-runtime = { path = "crates/runtime/harness" }
-org-harness-claude = { path = "crates/backends/claude" }
-nanocode-agent-core = { path = ".deps/nanocode/crates/core/agent" }
-nanocode-agent = { path = ".deps/nanocode/crates/runtime/agent", default-features = false }
-nanocode-gates = { path = ".deps/nanocode/crates/runtime/gates" }
-nanocode-gatelog = { path = ".deps/nanocode/crates/core/gatelog" }
-nanocode-log-query-runtime = { path = ".deps/nanocode/crates/runtime/log-query" }
 org-harness = { path = "crates/org-harness" }
+org-harness-claude = { path = "crates/backends/claude" }
+org-harness-core = { path = "crates/core/harness" }
+org-harness-crm = { path = "crates/workflows/crm" }
+org-harness-crm-core = { path = "crates/workflows/crm-core" }
+org-harness-desk = { path = "crates/runtime/desk" }
+org-harness-nanocode = { path = "crates/integrations/nanocode" }
+org-harness-runtime = { path = "crates/runtime/harness" }
+org-harness-workbench = { path = "crates/integrations/workbench" }
+
 nanocode = { path = ".deps/nanocode/crates/nanocode", default-features = false, features = ["code-mode", "log-query"] }
-nanocode-durability-core = { path = ".deps/nanocode/crates/core/durability" }
-nanocode-sys = { path = ".deps/nanocode/crates/core/sys" }
+nanocode-agent = { path = ".deps/nanocode/crates/runtime/agent", default-features = false }
+nanocode-agent-core = { path = ".deps/nanocode/crates/core/agent" }
+nanocode-code-mode = { path = ".deps/nanocode/crates/runtime/code-mode" }
 nanocode-digest = { path = ".deps/nanocode/crates/core/digest" }
+nanocode-durability-core = { path = ".deps/nanocode/crates/core/durability" }
 nanocode-executor = { path = ".deps/nanocode/crates/core/executor" }
-nanocode-sync = { path = ".deps/nanocode/crates/core/sync" }
+nanocode-gatelog = { path = ".deps/nanocode/crates/core/gatelog" }
+nanocode-gates = { path = ".deps/nanocode/crates/runtime/gates" }
 nanocode-http = { path = ".deps/nanocode/crates/core/http" }
+nanocode-log-query-runtime = { path = ".deps/nanocode/crates/runtime/log-query" }
 nanocode-platform = { path = ".deps/nanocode/crates/core/platform" }
+nanocode-shell = { path = ".deps/nanocode/crates/core/shell" }
 nanocode-store-sqlite = { path = ".deps/nanocode/crates/integrations/store-sqlite" }
+nanocode-sync = { path = ".deps/nanocode/crates/core/sync" }
+nanocode-sys = { path = ".deps/nanocode/crates/core/sys" }
+nanocode-tls = { path = ".deps/nanocode/crates/core/tls" }
 nanocode-tool-host = { path = ".deps/nanocode/crates/runtime/tool-host" }
 nanocode-tool-runtime = { path = ".deps/nanocode/crates/integrations/tool-runtime" }
+nanocode-turnlog = { path = ".deps/nanocode/crates/core/turnlog" }
+nanocode-websocket = { path = ".deps/nanocode/crates/core/websocket" }
+nanocode-workspace = { path = ".deps/nanocode/crates/runtime/workspace" }
+nanocode-workspace-fs = { path = ".deps/nanocode/crates/core/workspace-fs" }
+
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

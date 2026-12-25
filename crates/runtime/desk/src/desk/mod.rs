@@ -8,7 +8,7 @@ pub use backend::Operation;
 pub use team::{Team, token};
 
 use crate::Result;
-use org_harness::{OrganizationId, PrincipalId, ProjectId, Scope};
+use org_harness_runtime::{OrganizationId, PrincipalId, ProjectId, Scope};
 use serde::{Deserialize, Serialize};
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 

@@ -1,7 +1,7 @@
 use super::Policy;
 use crate::{Result, roles};
 use nanocode_durability_core::Sql;
-use org_harness::{memory::*, organization::OrganizationStore, *};
+use org_harness_runtime::{memory::*, organization::OrganizationStore, *};
 use serde_json::{Value, json};
 use std::sync::Arc;
 

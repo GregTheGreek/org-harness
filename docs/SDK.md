@@ -146,6 +146,9 @@ file. Only build a capability here when these foundations cannot express it.
   proposals. Semantic memory publication/correction and task acceptance are not
   supplied by a generic transcript store. Current upstream gate-log APIs include
   unreleased opt-in formats; do not silently migrate persisted sessions.
+- **Portable desk** imports `SessionLog` from `nanocode-agent` and wake types
+  from `nanocode-turnlog`. The dependency check runs on the desk crate in
+  isolation so a full application build cannot mask a provider dependency.
 - **Task scheduling** uses nanocode `WakeIndex` and `WakeRider` in the
   organization's SQL transaction. Rust owns task transitions and exact-event
   authority. Cloudflare delivers alarms. A retryable Board lease would allow a

@@ -6,7 +6,7 @@
 //! they were created with.
 use crate::{Result, desk::Policy};
 use nanocode_durability_core::Sql;
-use org_harness::{
+use org_harness_runtime::{
     AccountId, ContextSnapshot, Error, Revision, RoleId, SessionBinding,
     organization::OrganizationStore,
     roles::{RoleDraft, RoleRevision, RoleStore, parse_pin},

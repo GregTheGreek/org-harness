@@ -30,3 +30,15 @@ for entry in ['org-harness-core','org-harness-runtime','org-harness-nanocode','o
         assert 'crm' not in name and 'tellatio' not in name and 'attio' not in name,(entry,name)
         pending.extend(d['name'] for d in packages.get(name,{}).get('dependencies',[]) if d['kind']!='dev' and d['name'] in packages)
 print('PASS foundation dependency boundary: no business workflow dependency')
+
+for target in [[], ['--target', 'wasm32-unknown-unknown']]:
+    tree = subprocess.check_output([
+        'cargo', 'tree', '--locked', '--offline', '-p', 'org-harness-desk',
+        '--edges', 'normal', '--prefix', 'none', '--format', '{p}', *target,
+    ], cwd=root, text=True)
+    names = {line.split()[0] for line in tree.splitlines() if line.strip()}
+    providers = {name for name in names if name.startswith('nanocode-backend-')}
+    providers.update(names & {'nanocode', 'org-harness', 'org-harness-claude', 'org-harness-nanocode'})
+    if providers:
+        raise SystemExit(f"desk depends on provider composition ({target or 'native'}): {sorted(providers)}")
+print('PASS native/WASM desk dependency boundary: no provider adapters or SDK facade')
