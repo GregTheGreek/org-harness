@@ -36,7 +36,8 @@ let current = null;       // selected session ID; null is an unsaved new chat
 let host = {enabled: false};
 let pending = null;       // the submission in flight or unconfirmed; retries reuse its IDs
 let view = 'inbox', held = null; // held: why the open chat was in the inbox, so reading it does not make it vanish
-let member = '', query = '', spacesEnabled = false;
+let member = '', query = '', spacesEnabled = false, owner = false;
+let plan = null;          // the owner's last `settings` reply: the model plan the desk host configured and its sign-in state
 let sending = false, ready = false, reviewed = null, problem = null, authGeneration = 0;
 
 // Pins and read markers are display state for this browser. They hold IDs only, never message text.
@@ -48,6 +49,7 @@ let pins = stored('chat-pins', []), seen = stored('chat-seen', null);
 function lock() {
   authGeneration++; token = null; sessionStorage.removeItem('desk-token');
   chats = []; spaces = []; draftSpace = null; current = null; pending = null; $('#dialog').close?.(); $('#dialog').replaceChildren(); sending = false; ready = false; spacesEnabled = false; held = null; reviewed = null; host = {enabled: false}; member = ''; query = '';
+  owner = false; plan = null; planLink = null; planProblem = null; planBusy = false; planConfirm = null; planCode = ''; clearTimeout(planTimer);
   $('#message').value = ''; $('#search').value = ''; problem = 'Access expired. Open a fresh private desk URL.';
   render();
 }
@@ -98,7 +100,9 @@ const sortChats = () => chats.sort((a, b) => (b.turns.at(-1)?.at_ms || 0) - (a.t
 async function loadChats(quiet = false) {
   try {
     const [snapshot, page] = await Promise.all([api({op: 'snapshot'}), api({op: 'sessions'})]);
-    host = snapshot.foreground || {enabled: false}; member = snapshot.member?.principal || '';
+    host = snapshot.foreground || {enabled: false}; member = snapshot.member?.principal || ''; owner = snapshot.member?.owner === true;
+    // Only the owner may read or change the model plan; other members never send `settings`.
+    if (owner && !plan) await loadPlan();
     // One unreadable chat must not hide the others.
     const loaded = await Promise.all(page.entries.map(({session, space, parent, origin, kind, title}) => api({op: 'conversation', session}).then(r => r.conversation.turns, () => []).then(turns => ({session, space, parent, origin, kind, title, turns}))));
     if (!token) return;
@@ -319,7 +323,7 @@ function renderSidebar() {
 function openDialog(title, ...content) {
   const dialog = $('#dialog'), close = button('Close', () => dialog.close()); close.className = 'plain';
   const head = node('div', 'dialog-head'); head.append(node('h2', undefined, title), close);
-  dialog.replaceChildren(head, ...content); if (!dialog.open) dialog.showModal();
+  dialog.dataset.kind = ''; dialog.replaceChildren(head, ...content); if (!dialog.open) dialog.showModal();
 }
 function dialogForm(fields, label, save) {
   const form = node('form', 'dialog-form'), error = node('div', 'status error'), inputs = {}; error.setAttribute('role', 'alert');
@@ -351,6 +355,112 @@ function showSpace(space) {
   }));
   openDialog(space.name, ...content);
 }
+
+// Model plan: the owner-only `settings`, `settings_sign_in`, `settings_complete` and `settings_sign_out` commands.
+// The desk host fixes the provider, model and any relay; the UI shows what the host reports and never picks a plan.
+let planLink = null, planProblem = null, planBusy = false, planConfirm = null, planCode = '', planTimer = null;
+const PLAN = {chatgpt: 'ChatGPT', codex: 'ChatGPT', claude: 'Claude'};
+// How sign-in finishes depends on the host, and the reply shows which:
+// device: the hosted Worker's ChatGPT plan gives a code to enter at OpenAI, then finishes when `settings` is polled.
+// code: the hosted Worker's Claude plan wants the code Anthropic shows pasted back. Only the hosted vault reports account.state for Claude.
+// redirect: the local desk listens on its own computer for the provider's redirect and finishes by itself.
+const flowOf = p => p.provider === 'codex' ? 'device' : p.provider === 'claude' && typeof p.account?.state === 'string' ? 'code' : 'redirect';
+const planPending = p => p?.sign_in?.state === 'pending' || (flowOf(p) === 'code' && p?.account?.state === 'pending');
+function planState(p) {
+  if (!p) return ['unknown', planProblem ? 'Status unavailable' : 'Checking…'];
+  if (!p.subscription_selected) return host.enabled ? ['ok', 'Uses a key from setup'] : ['off', 'Not using a plan'];
+  if (planPending(p)) return ['wait', 'Signing in…'];
+  if (p.account?.signed_in === null) return ['unknown', 'Status unknown'];
+  if (p.account?.signed_in && p.chat_error) return ['wait', 'Chat did not start'];
+  return p.account?.signed_in ? ['ok', 'Connected'] : ['off', 'Not connected'];
+}
+async function loadPlan() {
+  try { setPlan(await api({op: 'settings'})); } catch (error) { planProblem = error.message; }
+}
+function setPlan(next) {
+  const was = plan?.account?.signed_in === true && !planPending(plan);
+  // The local desk reports a finished sign-in as `done` until its chat loads the credential; one more request does that.
+  // A desk without plan chat keeps `done`, so poll for it only once.
+  const done = next.sign_in?.state === 'done' && plan?.sign_in?.state !== 'done';
+  plan = next;
+  if (next.sign_in?.authorization_url) planLink = next.sign_in.authorization_url;
+  if (!planPending(next)) { planLink = null; planCode = ''; }
+  planProblem = next.sign_in?.state === 'failed' ? next.sign_in.error : null;
+  clearTimeout(planTimer);
+  // Polling lets the host finish the sign-in: the hosted device code exchange runs on `settings`.
+  if (done || (planPending(next) && flowOf(next) !== 'code'))
+    planTimer = setTimeout(() => planCommand('settings'), done ? 0 : Math.max(1000, next.sign_in?.poll_after_ms || 2000));
+  // Chat starts only once the host loads the new credential, so read the snapshot again after a change.
+  if (was !== (next.account?.signed_in === true && !planPending(next)) && ready) loadChats(true).then(() => render());
+}
+async function planCommand(op, extra = {}) {
+  const generation = authGeneration, quiet = op === 'settings';
+  if (!quiet) { planBusy = true; planConfirm = null; planProblem = null; renderPlan(); }
+  try { setPlan(await api({op, ...extra})); }
+  catch (error) { if (generation === authGeneration) planProblem = error.message; }
+  if (generation !== authGeneration) return;
+  planBusy = false; renderPlan(); render();
+}
+function showPlan() { openDialog('Model'); $('#dialog').dataset.kind = 'plan'; renderPlan(); planCommand('settings'); }
+function renderPlan() {
+  const dialog = $('#dialog');
+  if (!dialog.open || dialog.dataset.kind !== 'plan') return;
+  const p = plan, [tone, label] = planState(p), name = !p ? 'Model plan' : p.subscription_selected ? `${PLAN[p.provider] || p.provider} plan` : `${p.backend || 'Configured'} backend`;
+  const head = dialog.querySelector('.dialog-head'), body = node('div', 'plan');
+  const line = node('div', 'plan-state'); line.append(node('span', `led ${tone}`), node('strong', undefined, name), node('span', 'hint', label));
+  if (host.model) line.append(node('span', 'hint', `· ${host.model}`));
+  body.append(line);
+  const say = (text, className = 'hint') => body.append(node('p', className, text));
+  const actions = node('div', 'plan-actions'), act = (text, action, primary) => { const b = button(text, action); b.className = primary ? 'primary' : 'secondary'; b.disabled = planBusy; actions.append(b); return b; };
+  if (p) {
+    const flow = flowOf(p), local = flow === 'redirect', signedIn = p.account?.signed_in;
+    if (flow === 'device') say('ChatGPT replies go through a relay that whoever deployed this host runs separately. This page cannot check it. If replies fail after you connect, ask them to check the relay.', 'hint note');
+    if (p.warning && flow !== 'device') say(p.warning, 'hint note');
+    if (!p.subscription_selected) say(`This desk's chat uses ${p.backend || 'another backend'} with a key from setup, not a plan sign-in. Change that with scripts/setup on the desk's computer, then restart the desk.`);
+    else if (planPending(p)) {
+      if (flow === 'device') {
+        const where = node('p'); inline(where, `Open ${p.sign_in.verification_url} and enter this code:`); body.append(where);
+        const code = node('div', 'plan-code'), copy = iconButton('copy', 'Copy code', async () => { try { await navigator.clipboard.writeText(p.sign_in.user_code); setIcon(copy, 'check'); } catch (_) { copy.title = 'Copy failed'; } });
+        code.append(node('code', undefined, p.sign_in.user_code), copy); body.append(code, working(`Waiting for ChatGPT… The code expires at ${new Date(p.sign_in.expires_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}.`));
+        act('Cancel sign-in', () => planCommand('settings_sign_out'));
+      } else if (flow === 'code') {
+        const steps = node('ol', 'plan-steps');
+        const open = node('li'); if (planLink) { const a = node('a', undefined, 'Open the Anthropic sign-in page'); a.href = planLink; a.target = '_blank'; a.rel = 'noopener noreferrer'; open.append(a, document.createTextNode(' and approve access.')); } else open.textContent = 'This sign-in link was opened earlier. If you no longer have it, start again for a new one.';
+        steps.append(open, node('li', undefined, 'Copy the code Anthropic shows you.'), node('li', undefined, 'Paste it here.')); body.append(steps);
+        const form = node('form', 'dialog-form'), field = node('input'); field.required = true; field.placeholder = 'Paste the code'; field.setAttribute('aria-label', 'Sign-in code'); field.autocomplete = 'off'; field.value = planCode;
+        field.addEventListener('input', () => { planCode = field.value; });
+        const finish = node('button', 'primary', 'Finish'); finish.type = 'submit'; finish.disabled = planBusy; form.append(field, finish);
+        form.addEventListener('submit', e => { e.preventDefault(); planCommand('settings_complete', {code: field.value.trim()}); });
+        body.append(form);
+        act('Start again', () => planCommand('settings_sign_in')); act('Cancel sign-in', () => planCommand('settings_sign_out'));
+      } else {
+        const where = node('p'); const a = node('a', undefined, 'Open the sign-in page'); a.href = planLink || '#'; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        where.append(a, document.createTextNode(` in a browser on the computer running the desk. ${p.provider === 'claude' ? 'Anthropic' : 'OpenAI'} sends you back to the desk there, and this updates by itself.`)); body.append(where, working('Waiting for sign-in…'));
+        say(`Using another computer? Run org-harness-local login${p.provider === 'claude' ? ' claude' : ''} on the desk's computer instead and paste the address the browser ends on. A started sign-in cannot be cancelled here; it expires on its own.`);
+      }
+    } else if (signedIn === null) {
+      say(p.chat_error || p.account?.error?.message || 'The desk cannot confirm the sign-in.', 'status error');
+      act('Check again', () => planCommand('settings'), true); act('Sign in again', () => planCommand('settings_sign_in'));
+    } else if (planConfirm) {
+      say(planConfirm === 'settings_sign_out'
+        ? `Chat stops for everyone on this desk until someone connects again.${local ? ' This removes the credential file below for every program that uses it.' : ''}`
+        : 'This replaces the current sign-in. Chat stops until you finish the new one.');
+      act(planConfirm === 'settings_sign_out' ? 'Disconnect' : 'Reconnect', () => planCommand(planConfirm), true); act('Keep connected', () => { planConfirm = null; renderPlan(); });
+    } else if (signedIn) {
+      if (p.chat_error) say(p.chat_error, 'status error');
+      else if (!host.enabled && !p.chat_waiting) say('Signed in, but this desk was started without chat. Restart it with scripts/desk-chat to use it here.');
+      if (p.account?.email) say(`Signed in as ${p.account.email}${p.account.plan ? ` (${p.account.plan})` : ''}.`);
+      act('Reconnect', () => { planConfirm = 'settings_sign_in'; renderPlan(); }); act('Disconnect', () => { planConfirm = 'settings_sign_out'; renderPlan(); });
+    } else {
+      say(flow === 'device' ? 'Connect a ChatGPT plan. You will get a code to enter on OpenAI\'s site.' : flow === 'code' ? 'Connect a Claude plan. You will sign in on Anthropic\'s site and paste back a code.' : `Connect a ${PLAN[p.provider]} plan. Sign-in opens ${PLAN[p.provider] === 'Claude' ? 'Anthropic' : 'OpenAI'}'s site and must finish in a browser on the computer running the desk.`);
+      act('Connect', () => planCommand('settings_sign_in'), true);
+    }
+    if (local && p.subscription_selected) say(`Credential file: ${p.credential_file}`, 'hint small');
+  }
+  if (planProblem) say(planProblem, 'status error');
+  if (actions.children.length) body.append(actions);
+  dialog.replaceChildren(head, body);
+}
 function render(jump = false) {
   const scroll = $('#scroll'), follow = jump || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
   const chat = chatOf(current), last = lastTurn(), running = isRunning(chat), space = currentSpace();
@@ -361,7 +471,11 @@ function render(jump = false) {
   crumb.textContent = parent ? titleOf(parent) : space ? 'Spaces' : 'Private'; crumb.disabled = !parent || !!pending; crumb.title = parent ? 'Back to the main chat' : '';
   const faces = $('#members'); faces.hidden = !space; faces.replaceChildren(...(space?.members || []).slice(0, 4).map(m => avatar(m.principal)));
   if (space?.members.length > 4) faces.append(node('span', 'more', `+${space.members.length - 4}`));
-  $('#model').textContent = host.enabled ? host.model || '' : '';
+  // The owner's model button opens the plan; others see only the model name.
+  const model = $('#model'), [tone, label] = planState(plan);
+  model.replaceChildren(); model.disabled = !owner; model.className = owner ? 'model-button' : '';
+  if (owner) { model.append(node('span', `led ${tone}`), node('span', undefined, tone === 'ok' && host.model ? host.model : label)); model.title = 'Model plan'; }
+  else model.textContent = host.enabled ? host.model || '' : '';
   $('#new-chat').disabled = !token || !!pending;
   const pin = $('#pin'), isPinned = pins.includes(current);
   pin.hidden = !chat || !!parent; pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
@@ -397,9 +511,10 @@ function render(jump = false) {
   else if (problem) tell(problem, ...(token ? [['Reload', () => loadChats()]] : []));
   else if (space?.role === 'viewer') tell('You can read this space, but not write in it.');
   else if (!ready || (running && !space) || sending) { /* the thread already shows progress */ }
-  else if (!host.enabled) tell('No model is connected, so messages cannot be sent yet.');
+  else if (!host.enabled || (owner && plan?.chat_waiting)) tell('No model is connected, so messages cannot be sent yet.', ...(owner ? [['Connect model', showPlan]] : []));
   else if (host.active && !space) tell('Another chat is still replying.');
-  else if (!host.turns_remaining) tell('The message limit is used up. Restart the desk to continue.');
+  // The hosted Worker sets no per-process message limit, so only a reported 0 blocks sending.
+  else if (host.turns_remaining === 0) tell('The message limit is used up. Restart the desk to continue.');
   else if (needsReview) tell('The last reply stopped early, but some work may have been done. Check it before you continue.', ['Continue', () => { reviewed = last.request; render(); }]);
   else blocked = false;
 
@@ -429,6 +544,7 @@ $('#composer').addEventListener('submit', e => {
 });
 $('#new-chat').addEventListener('click', () => openChat(null));
 for (const name of ['inbox', 'all']) $(`#view-${name}`).addEventListener('click', () => { view = name; query = $('#search').value = ''; $('#search').hidden = true; showSidebar(true); renderSidebar(); });
+$('#model').addEventListener('click', showPlan);
 $('#members').addEventListener('click', () => { const space = currentSpace(); if (space) showSpace(space); });
 $('#crumb').addEventListener('click', () => { const chat = chatOf(current); if (chat?.parent) openChat(chat.parent, chat.space); });
 $('#pin').addEventListener('click', () => { pins = pins.includes(current) ? pins.filter(id => id !== current) : [...pins, current]; store('chat-pins', pins); render(); });

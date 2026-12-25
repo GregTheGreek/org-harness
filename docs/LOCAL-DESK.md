@@ -47,6 +47,13 @@ forwards `POST /api` to the running desk. It prints a private URL with the token
 The client uses `snapshot`, `sessions`, `conversation`, `session_new`,
 `session_create`, `conversation_send` and `conversation_stop`. The desk returns
 `spaces: null`, so the client hides its space controls.
+For the owner, the model button in the chat header shows the configured plan and
+uses `settings`, `settings_sign_in` and `settings_sign_out` to connect, reconnect
+and disconnect it. The provider's redirect returns to this desk's computer, so
+sign-in must finish in a browser there; from another computer use
+`org-harness-local login`. A desk configured with an API key shows that setup owns
+the key. The hosted Worker's device code and Claude code paste use the same
+dialog; see [Configure a plan](CLOUDFLARE.md#configure-a-plan).
 
 ## Where the pieces live
 
