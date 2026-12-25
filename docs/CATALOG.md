@@ -104,8 +104,8 @@ The local desk's authenticated `/api` accepts:
 and `{"op":"catalog_replace","expected":null,"catalog":{...}}` for initial
 admission, or the current revision for replacement. The Rust host chooses the
 member scope and `local-imports` namespace; requests cannot choose another member.
-There is no catalog-editing form yet. The existing session-review UI displays the
-admitted catalog. An API client must satisfy the normal bearer and origin checks.
+There is no catalog-editing form. Session-review commands return the admitted
+catalog. API clients must satisfy the normal bearer and origin checks.
 
 Cloudflare's internal organization RPC accepts `catalog_read`, `catalog_replace`
 with authenticated `scope` and `account`, and `context_review` with `scope` plus

@@ -1,27 +1,23 @@
 # Membership and shared learning
 
 The organizational harness sits above nanocode. `org-harness::organization` is
-portable Rust (native and WASM); `apps/local` owns HTTP credentials and the browser
-UI. Neither layer depends on Cloudflare Durable Objects. The host supplies `Sql`.
+portable Rust (native and WASM); `apps/local` owns HTTP credentials and transport. Neither layer depends on Cloudflare Durable Objects. The host supplies `Sql`.
 
 ## Use it
 
-1. Start `scripts/desk`, open the printed owner URL, then open **Team**.
-2. Add a member with a stable ID, project ID, and separate read/write grants for
-   project and organization memory. All active members can read organization
-   memory. A member currently belongs to one project. The bootstrap owner cannot
-   be edited or revoked through the API.
-3. Issue a member link; open it in a separate browser profile or isolated session.
-   It acts as that member, not as the owner. There is no impersonation selector.
-4. In **Memory**, switch between **Personal**, **Project**, and **Organization**.
-   Readers can inspect shared notes; contributors can create, correct and forget
-   them. Shared edits use the current revision, not last-writer-wins.
-5. Review a learning proposal and choose its audience. Organization is the default
-   for a member with organization write access; otherwise choose an authorized
-   project or personal memory. To publish, review and redact the exact text, then
-   supply shareable evidence and uncertainty. You can also use **Share reviewed
-   copy** on a personal note. A personal preference cannot be published as a shared
-   preference. A separately authored team procedure is a different concept.
+1. Start `scripts/desk` and authenticate JSON commands with the private owner bearer.
+2. Use `team_set` to add a stable member/project ID and explicit project/organization
+   read/write grants. Active members can read organization memory. A member has one
+   current project; the bootstrap owner cannot be changed or revoked through this API.
+3. `team_invite` issues a member bearer. It acts as that member, never as the owner.
+4. Memory commands name an authorized personal, project or organization audience.
+   Writers can create/correct/forget notes; each edit uses the current revision.
+5. Learning publication requires review of the exact audience-safe text, evidence
+   and uncertainty. A personal preference is not silently converted into a shared
+   preference or published with its private source material.
+
+There are no team/memory pages or browser invitation flows. See the
+[local API](LOCAL-DESK.md) for connection details.
 
 Membership changes invalidate that member's access links. Reissuing a link
 invalidates the previous one. Restart invalidates every link, while membership,
@@ -166,7 +162,7 @@ roster/snapshot/export records, and are not stored in the database.
 
 Revocation prevents later API operations and scheduled source passes. It cannot
 recall screenshots, exports, previously rendered data, or a request already
-committed. An unauthorized browser response clears the displayed workspace.
+committed. Clients must clear private cached state when access is revoked.
 
 ## Verification and present limits
 
@@ -183,9 +179,11 @@ it is not a model-backed heartbeat. Optional native model review is a separate
 path with private proposals and human publication, not proof of accurate semantic
 learning or cross-session consolidation. Connected-app onboarding, contact
 reconciliation and writing-style learning remain separate acceptance gaps.
-Shared spaces are core organizational composition, but currently a harness API
-without a desk or hosted UI. Cloudflare explicitly refuses space scopes pending
+Shared spaces are core organizational composition. The
+[hosted workspace](CLOUDFLARE.md#hosted-workspace) supports creation, member changes
+and archive/reopen through the existing Rust rules. It has no shared conversation
+or learning-review surface yet. Cloudflare explicitly refuses space scopes pending
 authenticated admission, space-owned grants and history routing. Member-private
 desks with shared knowledge are not shared conversations. Hosted identity and live
 provider acceptance are not implemented. These are distinct from the shared memory core;
-no successful storage/UI check establishes autonomous executive quality.
+no successful storage/API check establishes autonomous executive quality.

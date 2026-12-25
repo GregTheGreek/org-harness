@@ -1,3 +1,4 @@
+pub mod hosted;
 mod learning;
 mod store;
 mod types;

@@ -7,7 +7,7 @@ It cannot create records, send messages, merge or delete.
 
 Rust owns context selection, evidence checks, Attio request shapes, pagination, review, persistence and readback.
 Nanocode owns the native inference loop and lifecycle hooks.
-The browser only presents canonical state and authenticated commands.
+The HTTP adapter exposes canonical state and authenticated commands; no UI is bundled.
 No new SDK primitive is required.
 
 ## Private context
@@ -104,7 +104,7 @@ Do not change the writer route while an outcome remains uncertain.
 
 ## Desk workflow
 
-1. Open **CRM**, then **Prepare from source**. Read the selected procedure and memory.
+1. Read the selected procedure and memory through the optional CRM API.
 2. Supply the canonical company ID, exact source excerpt, proposed addition and uncertainty.
 3. The adapter checks the company, writable `notes` schema and all list pages within the caller budget.
 4. Inspect the existing notes, exact proposed result, source revisions and private context.
@@ -226,10 +226,10 @@ Reader-side admission revocation is checked on each request. There is no new per
 
 ### Collect, inspect, prepare
 
-1. Open **CRM → Collect live metadata**. Read the actual selected procedure and canonical memory.
+1. Read the actual selected procedure and canonical memory through the optional CRM API.
 2. Choose an approved target and completed UTC day interval (first day inclusive, end day exclusive).
 3. Inspect the saved private receipt. The receipt list survives restart and supports pagination.
-4. Choose **Prepare notes from this receipt**. The company mapping is fixed; cite exact observed metadata and retain its uncertainty.
+4. Prepare notes from the exact receipt through `crm_prepare`. The company mapping is fixed; cite exact observed metadata and retain its uncertainty.
 5. Use the existing exact human review, designated-writer dispatch and readback workflow. Collection grants no write authority.
 
 The model gets `crm_source_targets`, `crm_collect`, `crm_source_list` and `crm_source` only when this attachment is configured.
@@ -254,7 +254,7 @@ Do not use it to supply a routine that requires complete chat-day semantic evide
 Observed-only semantic collection below retains these limits. Complete-day collection uses a stricter reader contract and does not upgrade old receipts.
 
 The local Unix adapter is host-specific; its policy, pagination, receipts and CRM evidence checks are portable Rust.
-Cloudflare source transport and UI attachment are not installed. The existing hand architecture remains the place for a future remote host transport.
+Cloudflare source transport is not installed; presentation is a separate project. The existing hand architecture remains the place for a future remote host transport.
 
 
 ## Ephemeral observed-text summaries
@@ -366,13 +366,13 @@ separate evidence rather than rewriting a validated summary.
 
 The existing review digest, designated writer, dispatch claim and intended-field
 readback remain mandatory. No sends, stage/priority changes, tasks, new records or
-memory publication are enabled. Hosted semantic transport/UI and complete-day
+memory publication are enabled. Hosted semantic transport and complete-day
 routine-writer integration remain unimplemented.
 
 
 ## Confirmed complete-day summaries and writer handoff
 
-**CRM → Collect complete-day summary** uses the same Rust backend, current
+The complete-day collection API uses the same Rust backend, current
 procedure, canonical memory, private receipts and explicit disclosure grant as
 observed-only collection. It does not grant the helper or desk new write authority.
 

@@ -1,3 +1,4 @@
+pub mod hosted;
 mod tools;
 pub use org_harness_core::desk::*;
 pub use tools::{

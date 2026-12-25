@@ -19,8 +19,6 @@ await Esbuild.build({
   absWorkingDir: process.cwd(),
   bundle: true,
   entryPoints: ['checks/review-worker.ts'],
-  loader: { '.html': 'text', '.css': 'text' },
-  plugins: [{ name:'desk-script', setup(build) { build.onResolve({filter:/review\.js\.txt$/}, () => ({path:Path.join(root,'apps/cloudflare/ui/review/review.js'),namespace:'desk-text'})); build.onResolve({filter:/app\.js\.txt$/}, () => ({path:Path.join(root,'apps/cloudflare/ui/app.js'),namespace:'desk-text'})); build.onLoad({filter:/.*/,namespace:'desk-text'}, async args => ({contents:await Fs.readFile(args.path,'utf8'),loader:'text'})); } }],
   external: ['cloudflare:workers', './organization.wasm', './agent.wasm'],
   format: 'esm',
   outfile: Path.join(dir, 'worker.js'),
@@ -146,12 +144,10 @@ try {
  await review({op:'pause',revision:initial.revision},id,'fixture-owner',409)
  await review({op:'pause',revision:first.revision})
  await reviewFixture(id,'alarm');Assert.equal((await reviewFixture(id,'requests')).length,5)
-  if (process.env.REVIEW_UI_HOLD === '1') { console.log('REVIEW_UI_URL='+running.base+'/review/'+id+'/'); await new Promise(() => {}) }
- const ui = await fetch(running.base+'/review/'+id+'/')
- Assert.equal(ui.status,200);Assert.equal(ui.headers.get('cache-control'),'no-store');Assert.match(ui.headers.get('content-security-policy')!,/default-src 'none'/)
- Assert.match(await ui.text(),/Approve and publish/)
- const script = await (await fetch(running.base+'/review/'+id+'/app.js')).text()
- Assert.match(script,/retry_publication/);Assert.doesNotMatch(script,/localStorage|sessionStorage|innerHTML|indexedDB/)
+ for(const asset of ['', 'app.js', 'style.css']) {
+  const response = await fetch(running.base+'/review/'+id+'/'+asset)
+  Assert.equal(response.status,405); Assert.equal(response.headers.get('cache-control'),'no-store')
+ }
  let rs = await review({op:'read'})
  const proposalId = rs.pending[0].id
  const decide = async (op:string,extra:Record<string,unknown>={},status=200) => review({op,revision:rs.revision,id:proposalId,...extra},id,'fixture-owner',status)

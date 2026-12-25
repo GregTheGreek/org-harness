@@ -11,9 +11,6 @@ npm run check:types
 npm run check:runtime
 npm run check:hand-policy
 npm run check:chat-policy
-npm run check:review-ui
-node --check ui/app.js
-node --check ui/review/review.js
 for provider in claude codex antigravity pi; do
   CHECK_PROVIDER="$provider" npm run check:review
   CHECK_PROVIDER="$provider" npm run check:chat

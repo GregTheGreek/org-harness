@@ -9,10 +9,6 @@ cargo clippy --locked --offline --workspace --all-targets --no-deps -- -D warnin
 cargo test --locked --offline --workspace
 cargo check --locked --offline -p org-harness-crm-core -p org-harness-crm -p org-harness-workbench -p org-harness-nanocode -p org-harness-core -p org-harness-runtime -p org-harness-claude -p org-harness -p org-harness-cloudflare --lib --target wasm32-unknown-unknown
 cargo build --locked --offline -p org-harness-local
-node --check apps/local/ui/app.js
-for script in apps/local/ui-next/*.js; do node --check "$script"; done
-node checks/today-ui.mjs
-node checks/local-navigation.mjs
 scripts/check-foundation
 scripts/check-review
 scripts/check-catalog

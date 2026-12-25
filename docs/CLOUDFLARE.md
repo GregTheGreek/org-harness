@@ -185,11 +185,83 @@ not automatic execution. Shared memory grants neither tool permission nor permis
 to accept a task. A reviewable task is not runnable until its human-controlled lifecycle
 allows it.
 
-## Hosted conversation desk
+## Hosted workspace API
+
+`Workspace.create` exposes authenticated JSON commands only. It uses `Desk.create`
+for the HTTPS, same-origin bearer, bounded-body and no-store boundary. No static
+assets or browser credential storage are supplied. Mount it on a host-selected
+`/workspace/api` endpoint; former page, script and style routes are rejected.
+
+The host selects the authenticated member's exact scope, organization stub and
+enabled choices. Each choice has `id`, `label`, an exact `execution` provider/model,
+and an unselected `ContextSnapshot`. Rust adds current personal preferences and the
+admitted account catalog, selected procedures and immutable context digest. Client
+commands cannot supply scope, account, policy, model, catalog or execution grants.
+
+```ts
+const workspace = Workspace.create({
+  authenticate: authenticateHostBearer,
+  requestBytes: env => env.deskRequestBytes,
+  target: async (principal, request, env) => {
+    const admitted = await resolveMemberWorkspace(principal, request, env)
+    if (!admitted) return null
+    return {
+      organization: admitted.organization,
+      scope: admitted.scope,
+      choices: admitted.enabledChoices,
+      open: async ({ binding, execution }) =>
+        provisionPrivateChat(binding, execution, admitted),
+    }
+  },
+})
+```
+
+The resolver and provisioner are host functions, not identity or provisioning
+services supplied by the library. `provisionPrivateChat` must idempotently bind one
+private object to the exact registered binding and backend/model, install its
+configured transport/budgets and `Chat.create`, and return a same-origin conversation
+resource path without query credentials. Clients send commands to that resource's `/api`; the path does not serve a page. `Chat.create` rechecks current authority and actual
+installed contracts before opening. Never map a new ID onto another private object,
+reset an existing budget, silently replace configuration or expose fixture setup RPCs.
+Refresh host choices from the actual enabled configuration on each workspace request.
+
+Rust `desk::hosted::Desk` owns the commands:
+
+- `read`: current private foreground sessions, preference/catalog drift, host
+  choices and only spaces the authenticated member belongs to. Overflow fails
+  explicitly; this catalog is not paginated yet.
+- `new_session` / `review_session`: generate a native UUIDv7 or rereview that exact
+  ID, choice and optional predecessor without starting inference.
+- `create_session`: confirm the exact digest and call `SessionRegistry::prepare`.
+  Changed preferences, catalog, role or account require new review. After a lost
+  response, retry the same ID/digest to recover the receipt, not another session.
+- `open_session`: recheck the stored digest, current preferences/catalog and enabled
+  host choice, then return the registered binding for the host provisioner. Opening
+  neither submits input nor grants publication, sending, learning or task execution.
+- `create_space`, `space_member`, `archive_space`: organization-revision CAS over
+  existing Rust space rules. Active members can create; space/organization owners
+  manage members and archive/reopen. Viewers cannot manage. Revoked members lose
+  access; archived spaces remain visible to their members.
+
+Space creation reserves a `space-<id>` account identifier, not a credential or a
+connected-account grant. A client cannot choose a member's private account. Shared
+conversation admission, per-turn sender records, space-owned grants/execution,
+shared review/history and native-transcript deletion are **not installed**. The
+service's space-scope execution refusal stays in place. Management controls do not
+grant organization-memory publication or access to private transcripts.
+
+The adapter composes session control, not a frontend. Hosted canonical action/task
+review, exact human task answers, binary artifact transport and bounded session/
+transcript paging remain backend gaps. Presentation is a separate project.
+`checks/chat.ts` exercises authenticated workspace-to-native-chat/artifact readback
+and space management over local workerd on all four scripted backends. These checks
+do not establish real identity, deployment, model effectiveness or space execution.
+
+## Hosted conversation API
 
 `Chat.create` belongs to one **private session Durable Object**, alongside its native
-nanocode gate store. `Desk.create` serves the text-only browser UI and authenticated
-read/send/stop HTTP transport. Neither adapter belongs in the shared organization object.
+nanocode gate store. `Desk.create` supplies authenticated JSON
+read/send/stop HTTP transport, not static assets or a browser application. Neither adapter belongs in the shared organization object.
 The Rust `bridge/src/chat.rs` contract reuses `ConversationLog`, `SessionRegistry`
 and nanocode's native gate store. TS drives the native durable inbox; it does not
 implement a model/tool loop or memory policy.
@@ -214,7 +286,7 @@ element. The host then signs the browser in at its edge and no desk token exists
 1. Provision and register an immutable, user-reviewed foreground `SessionBinding`
    through the trusted organization service. Use a native UUIDv7 session ID for Codex.
    Route that session to its own private object. Do not take scope, account, model,
-   operating policy or binding from a browser command. Task-attached sessions are refused
+   operating policy or binding from a client command. Task-attached sessions are refused
    here; they run only through an admitted task event.
 2. Create and retain **one** `Chat.create` promise for the private object's lifetime.
    Supply the pinned application and nanocode WASM modules, the object's SQLite storage,
@@ -226,9 +298,8 @@ element. The host then signs the browser in at its edge and no desk token exists
    must fit the host's signed 32-bit timer range. Also supply normal engine/SQL limits.
    They are caller policy, not library defaults. Persisted turns and dispatch counts
    prevent an object restart or repeated request ID from resetting admission budgets.
-4. Mount `Desk.create` on a host-selected `/desk/<resource>/` route. Pass the three
-   files in `apps/cloudflare/ui` as text assets: `{ html, script, style }`. Bundle them
-   with the application's normal static-asset loader; the UI has no CDN dependency.
+4. Mount `Desk.create` on a host-selected `/desk/<resource>/api` route.
+   The adapter accepts JSON POSTs only; GET/static asset requests return 405.
    The host authenticator verifies a bearer and the target resolver selects an exact
    organization-qualified private session resource. A URL ID alone is not authority.
 
@@ -250,7 +321,6 @@ The HTTP composition mirrors the existing hand-control adapter:
 
 ```ts
 const desk = Desk.create({
-  assets: { html, script, style },
   authenticate: authenticateHostBearer,
   requestBytes: env => env.deskRequestBytes,
   target: async (principal, request, env) => {
@@ -270,8 +340,9 @@ A host can pass the existing `connection.history` and `connection.hand` transpor
 hand-backed Code Mode also requires nanocode `cells`. Setup checks the manifest and
 optional attachment without calling a provider. No disconnected/unsupported hand is
 silently replaced with unrestricted local tools. The text-only foreground checks do
-not establish combined hand/chat browser acceptance; the independent hand checks remain.
+not establish combined hand/chat application acceptance; the independent hand checks remain.
 
+<<<<<<< HEAD
 The current chat command surface is read/send/stop over one provisioned binding.
 It does not list, create or rebind sessions, review canonical tasks/actions, save
 human task answers or serve binary attachments. The separate memory-review page
@@ -280,6 +351,23 @@ admission, unless the host presents the task event that the organization admitte
 (see [hosted execution](TASKS.md#hosted-execution)); manually driven task inference
 fixtures do not establish a scheduled cloud executor. The organization service also explicitly rejects shared-space
 scopes until authenticated sender admission and space-owned grants are composed.
+||||||| parent of c7d9017 (refactor(harness): retain headless controls and remove bundled UI)
+The current chat command surface is read/send/stop over one provisioned binding.
+It does not list, create or rebind sessions, review canonical tasks/actions, save
+human task answers or serve binary attachments. The separate memory-review page
+does not supply those controls. Task-attached sessions are refused by foreground
+admission; manually driven task inference fixtures do not establish a scheduled
+cloud executor. The organization service also explicitly rejects shared-space
+scopes until authenticated sender admission and space-owned grants are composed.
+=======
+The chat command surface is read/send/stop over one provisioned binding. The
+workspace API separately lists, reviews and creates immutable private sessions.
+Hosted action/task review, human answers and binary attachments are not composed
+into these routes. Task-attached sessions remain refused by foreground admission;
+manually driven task fixtures do not establish a scheduled cloud executor. Space
+scopes stay rejected until authenticated sender admission and space-owned grants
+are composed. There is no UI in this repository.
+>>>>>>> c7d9017 (refactor(harness): retain headless controls and remove bundled UI)
 
 ### Private scheduled memory review
 
@@ -317,40 +405,31 @@ same-origin, no-cookie, bounded-body and no-store HTTP boundary to review comman
 Export can be a separately authenticated host route invoking `review.export`.
 The host must route these calls to the correct organization-qualified private
 object; exposing raw organization commands or fixture setup endpoints is unsafe.
-Mount the review assets from `apps/cloudflare/ui/review/` at a trailing-slash route
-with `Desk.create<Env, Principal, Review.Command>`. Supply `index.html` as `html`,
-`review.js` as `script` (served as `app.js`) and `style.css` as `style`. The host's
-`target` returns `{ control: command => privateSession.reviewControl(identity, command) }`;
-that private RPC delegates to `review.control(identity, command)`. Select `identity`
-and the organization-qualified object from authenticated host state, never from
-browser-supplied scope. `checks/review-worker.ts` shows the composition with fixtures;
-its unauthenticated setup routes are test-only and must not be deployed.
+Mount `Desk.create<Env, Principal, Review.Command>` on a private review API route.
+The host's `target` returns `{ control: command => privateSession.reviewControl(identity, command) }`;
+that RPC delegates to `review.control`. Select the identity and organization-qualified
+object from authenticated host state, never client-supplied scope.
+`checks/review-worker.ts` shows fixture composition; its unauthenticated setup
+routes are test-only and must not be deployed.
 
 `Review.create` directly sets or deletes the private object's alarm during its
 transaction. Its alarm delegation shown above is therefore a single-owner composition,
 not an additional independent scheduler. Adding cloud task execution requires one
 composed alarm agenda; a second handler must not overwrite the review deadline.
 
-### Hosted proposal review
+### Hosted proposal review API
 
-1. Connect with a host credential. Inspect the private human excerpt, source session,
-   request, timestamp (or unknown), proposed interpretation and uncertainty.
-2. Choose personal, current-project or organization audience. Shared fields start
-   blank; changing audience clears them. Write a concise, audience-safe title,
-   index summary, complete note, evidence/reason and uncertainty. The UI renders
-   every field as text, not HTML, and never persists credentials in browser storage.
-3. Search that audience's current memory first. Inspect the full note before choosing
-   **Correct this note**. The editor carries the exact target revision and requires
-   a full replacement. Preserve the rule, why and how to apply, rather than only a diff.
-4. **Save private edit** persists the copy in the private session object. It does not
-   publish. **Approve and publish** requires separate explicit confirmation of the
-   saved copy and audience. Rust creates the immutable mutation and request ID;
-   the existing memory store enforces current grants and revision CAS. The model's
-   review toolset has no publication capability.
-5. The saved state includes the exact receipt and verified canonical readback.
-   Concurrent correction conflicts preserve the edited copy but require rereading
-   the current target, saving and approving again. Dismissal removes the private
-   review item; it never deletes canonical memory.
+1. Authenticate and read the private proposal's human excerpt, source session,
+   request, timestamp or omission, interpretation and uncertainty.
+2. Search/inspect the current authorized audience before choosing a correction
+   target. A replacement carries its exact base revision and complete new text.
+3. `edit` saves an audience-specific copy, evidence and uncertainty privately.
+   Shared publication must not automatically copy private source text or identifiers.
+4. `approve` is a separate human command over the saved revision. Rust creates an
+   immutable mutation and request ID; memory CAS enforces current authority. The
+   model reviewer has no publication tool. No frontend confirmation is synthesized.
+5. Read the receipt and canonical note. Stale corrections preserve the private edit
+   but require rereview; dismissing a proposal does not delete canonical memory.
 
 `edit`, `approve`, `dismiss`, `reconcile` and `retry_publication` carry the current
 private review revision and proposal ID. `inspect` and paged `search` take only an
@@ -362,12 +441,12 @@ approval does not grant external-action or hand authority.
 
 Publication intent persists before organization RPC. A lost response, restart or
 revocation leaves it **writing/uncertain**, not editable, dismissed or approved
-again. **Check receipt** is read-only. If no receipt is found, the intent remains
-uncertain; only **Retry exact approved write** resends the same immutable mutation.
+again. `reconcile` is read-only. If no receipt is found, the intent remains
+uncertain; only `retry_publication` resends the same immutable mutation.
 Its request-bound receipt prevents duplicate application, even if a prior call
 arrives late. No alarm or refresh retries publication. Revocation cannot undo an
 already-committed note. A recovered receipt remains valid if the note was later
-changed; the UI distinguishes that current revision from this approval's revision.
+changed; the response distinguishes that current revision from the approval revision.
 
 The hosted review state is now provider-qualified `review-v2`. Existing unversioned
 review records are read without losing pending drafts and upgraded on the next
@@ -430,18 +509,16 @@ Codex, Antigravity and Pi, atomic alarm-write rollback, private storage inspecti
 live-conversation deferral, pause, persistent budgets, revocation and SIGKILL/no
 replay. It uses synthetic provider responses and no credentials or cloud deployment.
 
-### Browser behavior and boundaries
+### API admission and recovery
 
-Open the trailing-slash desk route, enter the host-issued access credential, and
-connect. The page displays scope, provider/model and budgets. It polls public assistant
-text and meaningful execution phases, not reasoning or raw tool inputs/results. All
-content renders as text, never model-authored HTML. Credentials remain in tab memory;
-there is no browser-storage token or prompt persistence. Reloading requires reconnecting.
-Locking the desk clears the visible conversation but does not cancel an active turn.
+Clients submit explicit request IDs and poll authenticated `read` responses for
+public assistant progress, provider/model, budgets and canonical turn state.
+The API has no ambient cookie session and no browser assets. Clients must not
+silently replay writes or treat HTTP success as model or business success.
 
 The desk requires HTTPS outside loopback development. Its API accepts same-origin
 JSON bearer POSTs with bounded bodies and no cookies.
-It rejects foreign origins, query parameters and browser-supplied authority fields;
+It rejects foreign origins, query parameters and client-supplied authority fields;
 responses are no-store with a restrictive content-security policy. Authentication runs
 on every HTTP request. Rust checks exact binding and current organization membership
 before reads, admission, hooks, tools and provider dispatch/release. Revoking a host
@@ -464,15 +541,15 @@ opens the native session again, cancels old inbox entries and continues its hist
 uses cooperative native cancellation, not a CPU-preemption guarantee.
 
 Memory injection and tool decisions still run through the same Rust `HarnessPolicy`.
-A draft remains pending review; this UI neither sends business messages nor approves
+A draft remains pending review; this transport neither sends business messages nor approves
 or publishes memory. Foreground transcripts are not automatically learning sources.
 The organization object receives authorized tool intents, never the chat receipt store.
 
-The hosted UI currently opens an already-provisioned private session. It does not yet
-provide the local desk's reviewed role/session picker, a model picker, a unified chat/review navigation shell,
-attachments or transcript pagination. The complete private projection is byte-bounded;
-overflow is explicit rather than silently truncating it. This is an embeddable hosted
-chat path, not a deployed multi-user login product or a full local-desk port.
+The conversation API opens an already-provisioned private session. Workspace
+commands support reviewed creation/replacement and host-configured backend choices;
+the host still provisions the object. The complete private projection is byte-bounded,
+not paginated; overflow is explicit. Binary attachment transport remains open.
+These are embeddable backend adapters, not a deployed identity service or UI.
 
 ## Host Worker
 
@@ -611,12 +688,10 @@ target/debug/org-harness-local hand-attach \
   wss://your-host.example/your-private-session-hand 2097152 30000 < grant.json
 ```
 
-Alternatively open the local desk's **Hands → Attach hand**, enter the WSS endpoint,
-and paste that same grant. Inspect its exact session/account/scope, expiry and limits,
-then confirm and connect. The desk starts the same Rust native client as the CLI;
-the browser does not run computation or own the WebSocket. Status is Connecting until
-the cloud adapter accepts the catalog, then Connected or Stopped with a recovery hint.
-Use **Refresh status** for immediate updates and **Disconnect hand** to stop it.
+The local `hand_attach` API accepts the same grant after explicit scope/limit
+review and starts the same Rust client. The authenticated snapshot reports Connecting until the host
+accepts the catalog, then Connected or Stopped with a recovery hint; `hand_disconnect`
+stops the owned transport. No browser form is supplied.
 
 The desk accepts at most one active attachment per member. Grant limits must fit its
 configured workbench policy; they are never silently reduced. Other members cannot
@@ -625,9 +700,9 @@ attachment; computations recheck local membership before execution and result re
 The cloud host independently checks its own exact binding, membership and task state.
 Possession of a local member link is not proof of a cloud identity.
 
-Bearer grants are not stored in desk SQL, browser storage, snapshots or exports. The
-form clears submitted grants. Only the current process retains non-secret connection
-metadata. Closing a tab leaves the hand running; stopping or restarting the desk
+Bearer grants are not stored in desk SQL, snapshots or exports.
+Only the current process retains non-secret connection metadata. Disconnecting an
+API client leaves the hand running; stopping or restarting the service
 closes it without reconnecting. A lost HTTP response is uncertain: refresh status
 before retrying. Local disconnect is not cloud grant revocation. Use the desk's
 authenticated cloud controls below to revoke an unused or retained lease. The loopback
@@ -676,26 +751,22 @@ becomes terminal or the configured backend no longer supports hands. Host creden
 revocation is enforced by the authenticator on every control request; it does not
 itself cancel an already-issued hand lease. Explicitly revoke that lease when needed.
 
-In the desk:
+The local API exposes the same Rust host controls:
 
-1. Open **Hands → Connect cloud controls**. Enter the session's HTTPS control endpoint
-   and a credential issued by that host—not a model key or Cloudflare account API token.
-2. Review the authenticated session/account/scope, backend and next-grant limits.
-   **Issue & connect** confirms the expiry, issues once, and connects the Rust hand.
-   The one-use hand bearer never reaches the browser.
-3. **Refresh cloud state** shows the canonical lease. Current lease limits are distinct
-   from the host's policy for the next grant; changing policy does not retrofit a lease.
-4. **Revoke cloud grant** invalidates the reviewed unused or connected lease and stops
-   its transport. Stale revisions and changed policy are refused. A task remains
-   unaccepted, memory unshared and external actions unapproved.
-5. If a response is lost, the desk shows **UNCERTAIN** and does not repeat issuance.
-   Inspect cloud state, then explicitly revoke or issue as appropriate. A lost response
-   after issuance may leave an unused lease; the bearer cannot be recovered.
+1. `hand_host_connect` connects to a reviewed HTTPS session-control endpoint with
+   a host-issued credential, not a model key or Cloudflare account token.
+2. `hand_host_command` with `issue` requires the exact current binding, policy and expiry review;
+   it issues once and connects the native hand. The one-use bearer is not returned.
+3. `hand_host_command` with `inspect` rereads the canonical lease and distinguishes its limits from
+   policy for the next grant. Policy changes do not retrofit existing leases.
+4. `hand_host_command` with `revoke` rejects stale revisions and invalidates the reviewed lease.
+   It does not accept a task, publish memory or approve external actions.
+5. Lost responses remain uncertain. Inspect state before explicit revoke/reissue;
+   an issued-but-lost one-use bearer cannot be recovered or automatically replayed.
 
 The native desk keeps the host credential only in process memory, scoped to the
-local member. It is absent from SQL, snapshots, exports and logs. Forms clear it;
-no browser storage is used. Restart, membership changes, access-link reissue and
-**Forget cloud controls** discard it. Forgetting does not revoke a cloud lease or
+local member. It is absent from SQL, snapshots, exports and logs.
+Restart, membership changes, access-link reissue and `hand_host_forget` discard it. Forgetting does not revoke a cloud lease or
 stop an attached hand. Credential recovery/sign-in remains a host responsibility.
 
 The native HTTP client requires HTTPS except for loopback development, rejects URL
@@ -767,7 +838,7 @@ hand restart does not reconnect or replay dispatched work. After interruption,
 reconcile the native turn; explicitly revoke any retained lease, issue a new grant
 and reconnect. A new connection is not authority to repeat an uncertain operation.
 Authenticated grant issue/inspect/revoke controls exist in the local desk through
-the host-control adapter above. A hosted browser grant-issuance UI, WebSocket
+the host-control adapter above. A hosted grant client, WebSocket
 hibernation, automatic reconnect, production login, external business connector
 and cloud deployment are not supplied here.
 
@@ -808,7 +879,7 @@ and confirm no native gate-log table exists there.
 
 This proves the connected deterministic paths, not live-model effectiveness or full
 end-to-end effectiveness. Mid-flight crash recovery for every hook boundary, compaction behavior,
-production identity/UI acceptance, aggregate paid-execution limits and
+production identity acceptance, aggregate paid-execution limits and
 cloud autonomous task intake still require acceptance. Production task execution
 also needs the native task-event permit at hook and provider-egress boundaries.
 Reconstructing a new permit after an interrupted dispatch must not authorize replay.

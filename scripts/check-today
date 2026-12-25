@@ -79,7 +79,7 @@ def invite(principal):
 try:
     start()
     for path in ['/next','/next/delegation.js','/next/app.js','/next/morning.js','/next/style.css']:
-        request(method='GET',path=path)
+        request(method='GET',path=path,status=404)
     today={'op':'morning','command':{'command':'today','date':'2026-12-23'}}
     commit={'op':'morning','command':{'command':'commit','date':'2026-12-23','revision':0,'focus':{'kind':'typed','text':'PRIVATE_OWNER_GOAL: Στείλε την πρόταση','goal':True},'priorities':[]}}
     assert request(today)['plan'] is None

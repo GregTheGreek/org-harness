@@ -41,6 +41,11 @@ impl From<Limits> for BrainLimits {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Desk {
+        scope: Scope,
+        choices: Vec<org_harness::desk::hosted::Choice>,
+        command: org_harness::desk::hosted::Command,
+    },
     CatalogRead {
         scope: Scope,
         account: org_harness::AccountId,
@@ -180,6 +185,7 @@ pub async fn execute(
     let requested_scope = match &command {
         Command::Initialize { owner } => owner,
         Command::CatalogRead { scope, .. }
+        | Command::Desk { scope, .. }
         | Command::CatalogReplace { scope, .. }
         | Command::ContextReview { scope, .. }
         | Command::MemoryCorrection { scope, .. }
@@ -214,6 +220,30 @@ pub async fn execute(
     let owner = load_owner(&*sql).await?;
     let directory = OrganizationStore::open(sql.clone(), owner.clone(), limits.state_bytes).await?;
     match command {
+        Command::Desk {
+            scope,
+            choices,
+            command,
+        } => {
+            for choice in &choices {
+                serde_json::from_value::<crate::chat::Selection>(serde_json::to_value(
+                    &choice.execution,
+                )?)?;
+            }
+            org_harness::desk::hosted::Desk::new(
+                sql,
+                directory,
+                scope,
+                choices,
+                limits.state_bytes,
+                MemoryLimits {
+                    page_items: limits.page_items,
+                    result_bytes: limits.result_bytes,
+                },
+            )?
+            .execute(command)
+            .await
+        }
         Command::CatalogRead { scope, account } => {
             directory.load().await?.authorize_scope(&scope)?;
             Ok(serde_json::to_value(

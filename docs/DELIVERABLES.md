@@ -1,7 +1,7 @@
 # Deliverables
 
 The operator and task worker can produce saved text, Markdown, CSV and JSON files.
-The desk's **Deliverables** page previews, edits and downloads their exact stored bytes.
+The authenticated artifact API reads and edits their exact stored bytes.
 Saving a task summary alone does not create a file.
 
 ## Workflow
@@ -10,14 +10,14 @@ Saving a task summary alone does not create a file.
 2. The model discovers existing files with `artifacts_list` and reads relevant versions with `artifacts_read`.
 3. `artifacts_write` saves full content, evidence references and explicit uncertainty.
 4. The write returns metadata only after reading back the persisted revision.
-5. Open **Deliverables**, inspect the content and download the selected revision.
+5. Read the exact saved ID/revision through the artifact API and inspect its content.
 
 The model should include the artifact ID and revision in its final handoff or task outcome.
 A digest confirms the stored bytes, not factual correctness or business success.
 Evidence and uncertainty fields are author-supplied claims, not independently verified citations.
 
 The desk also supports manual creation and exact-revision editing without model calls.
-Downloads remain private local files unless someone explicitly shares them outside the harness.
+Exports remain private unless explicitly shared outside the harness.
 
 ## Boundaries
 
@@ -32,8 +32,8 @@ Saving one does not trigger learning, publish a note, approve a message, send co
 The periodic memory reviewer receives no artifact tools.
 Its source coverage does not silently expand to generated material.
 
-Previews render plain text, not executable HTML or Markdown.
-Downloads preserve content, including potentially unsafe spreadsheet formulas.
+No preview UI is bundled. Returned bytes preserve content, including potentially
+unsafe spreadsheet formulas.
 Inspect untrusted content before opening it in another application.
 No arbitrary filesystem paths, remote URLs, shell commands or binary attachments are accepted.
 

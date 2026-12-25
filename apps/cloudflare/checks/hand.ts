@@ -204,9 +204,7 @@ async function deskAttachmentCheck(id: string) {
   try {
     const original = await api({ op: 'snapshot' })
     Assert.equal(original.hand, null)
-    const html = await (await fetch(base + '/app.js')).text()
-    Assert.match(html, /Attach hand/)
-    Assert.match(html, /Disconnect hand/)
+    for(const asset of ['/', '/app.js', '/style.css']) Assert.equal((await fetch(base + asset)).status,404)
     let grant = await issue(owner, id)
     await api({ op: 'hand_attach', endpoint, grant }, 'invalid', 401)
     await api({ op: 'hand_attach', endpoint, grant }, ownerToken, 403, 'https://untrusted.example')

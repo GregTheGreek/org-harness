@@ -1,6 +1,6 @@
-# Local executive desk
+# Local harness API
 
-`org-harness-local desk STATE_DIR` serves member-bound desks on one loopback-only service.
+`org-harness-local desk STATE_DIR` serves member-bound JSON commands on one loopback-only service.
 `scripts/desk [STATE_DIR]` builds and starts it without model/provider calls unless
 foreground chat is separately authorized. Explicit subscription Settings controls
 can inspect SDK-owned credentials without inference. `scripts/desk-auto [STATE_DIR]`
@@ -10,7 +10,34 @@ is a separate, explicitly authorized mode that runs a bounded periodic model rev
 No mode offers a host shell, an arbitrary host filesystem reader, or a send endpoint.
 Operator and task execution offer an offline virtual [workbench](WORKBENCH.md).
 The periodic memory reviewer does not receive that tool.
-Source files are selected in the browser and uploaded as UTF-8. No data is preloaded.
+Source imports are explicit UTF-8 command payloads. No data is preloaded.
+No browser UI or static assets are shipped; `desk` remains the CLI/API name for compatibility.
+
+## Connect without a UI
+
+Run `scripts/desk /path/to/state`, then send JSON to the loopback `/api` endpoint.
+The private `desk-url.txt` connection descriptor contains the origin and a
+`token` fragment. The fragment is not sent over HTTP; pass its value as a bearer.
+This example keeps it out of command-line arguments and logs:
+
+```python
+import http.client, json, urllib.parse
+from pathlib import Path
+url = urllib.parse.urlsplit(Path('/path/to/state/desk-url.txt').read_text().strip())
+token = urllib.parse.parse_qs(url.fragment)['token'][0]
+connection = http.client.HTTPConnection(url.netloc)
+connection.request('POST', '/api', json.dumps({'op': 'snapshot'}), {
+    'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
+})
+response = connection.getresponse()
+print(response.status, response.read().decode())
+connection.close()
+```
+
+The response can contain private workspace data; do not publish it. All GET routes,
+including former `/`, `/next`, script and style paths, return 404. Restart rotates
+credentials. Member credentials are issued through owner-only `team_invite`;
+there is no clickable invitation or sign-in page.
 
 ## Where the pieces live
 
@@ -32,12 +59,11 @@ Scoped tool implementations live in the generic runtime, not the backend or host
   are separate from provider-bound send approvals. The desk cannot claim dispatch.
 - `apps/local/src/desk`: native HTTP service, single owning command worker,
   recovery, timer polling, privacy policy, and filesystem bootstrap.
-- `apps/local/ui`: plain browser UI, no remote resources or frontend dependencies.
-  Imported material is rendered as text, never executable HTML or Markdown.
-- `apps/local` is a library with a thin binary. The desk's operation handler
+- `apps/local` is a library with a thin binary. Its operation handler
   (`hosted::{Team, Operation, Policy}`) also compiles for WebAssembly. Native serving,
   model backends, credentials, CRM egress and local hands stay behind a target gate;
-  a WebAssembly host parses those operations and refuses them.
+  a WebAssembly host parses those operations and refuses unsupported ones.
+
 
 The desk's domain scheduler is not a replacement for nanocode's agent loop or
 `TurnInbox`. Ordinary desk mode makes no model calls unless foreground chat is
@@ -53,7 +79,7 @@ separately authorized importer can copy retained foreground operator user prompt
 assistant replies and sessions from other applications are not imported.
 
 The operator may propose a memory inference grounded in an exact excerpt
-of a current imported document or explicitly captured user prompt. The desk displays the excerpt and the model's
+of a current imported document or explicitly captured user prompt. The API returns the excerpt and the model's
 uncertainty separately; an authorized member must review and accept it. A member
 with organization write access sees organization as the default audience, and can
 select an authorized project or personal audience instead. Shared acceptance
@@ -75,8 +101,8 @@ The first model inference or shared-learning acceptance upgrades that member's d
 Provider sign-in and status are usable independently of model startup; they do not
 authorize inference, task execution or learning. ChatGPT Settings reports a missing
 file as signed out, and malformed/unreadable storage as unavailable with
-`account.signed_in: null` and a redacted `account.error` code/message. The UI does
-not present an error as proof that no credential exists. Status reads never alter
+`account.signed_in: null` and a redacted `account.error` code/message. Clients must
+not interpret an unavailable status as proof that no credential exists. Status reads never alter
 storage, start login, refresh a token or enable inference. Inspect the configured
 file before explicitly choosing recovery. Credential-free checks cover absent,
 malformed, invalid-token, unreadable and synthetic valid storage; general connector
@@ -200,20 +226,20 @@ not total SDK index I/O; the read is also subject to the configured request time
 
 ## Durable behavior
 
-The workspace record has a scope and optimistic revision. A stale browser edit
-fails rather than overwriting another edit. The UI preserves the open form on an
-error; copy any changes you want to keep, cancel, refresh, and review the latest
-version before submitting again. The service serializes host commands through
+The workspace record has a scope and optimistic revision. A stale edit fails
+rather than overwriting another edit. Read current state before resubmitting;
+clients must retain unresolved intent rather than guessing that a failed response
+means no mutation occurred. The service serializes host commands through
 an owning task. SQLite runs blocking work on its SDK worker; an exclusive
 connection protects the database, and a nonblocking OS file lock rejects a second
 desk process promptly. The OS releases ownership on process exit/crash; the lock
 file is not a stale PID lease and must not be deleted while the desk runs.
 
 An import is durable before its automatic source pass. If extraction or recovery
-fails, the import remains and the UI shows the background error; a later pass can
+fails, the import remains and the API reports the background error; a later pass can
 retry. Failed passes do not advance the completed source-revision anchor. Paused
 phases are recorded as paused, not successfully checked. Startup exposes a
-recoverable pass failure instead of preventing access to the UI.
+recoverable pass failure instead of preventing API access.
 
 Learning candidate identities include source ID, heading and exact section text.
 Unchanged candidates retain their accepted/dismissed state. Changed content gets
@@ -235,8 +261,8 @@ leading spaces, outside backtick/tilde fences. It is not a full Markdown parser.
 There is no semantic task equivalence claim, deadline inference, or cross-source
 entity merge. Repeated identical task lines in one source collapse to one item.
 
-Reminders and snooze deadlines are absolute instants. The browser accepts local
-wall time and displays the browser's timezone. No timezone/recurrence inference
+Reminders and snooze deadlines are absolute instants supplied by the caller.
+No timezone/recurrence inference
 or OS notification is involved. While paused, no proactive items appear; resuming
 shows currently due work once, not one duplicate per missed poll. The desk must
 be running; it cannot wake the computer. There is no Cloudflare deployment here.
@@ -246,21 +272,20 @@ attention item uses one stable action ID and links its canonical task; subsequen
 passes show the existing draft, not another proposal. Reviewing the copy does not
 resolve the open loop: completion remains an explicit user decision. A copy endorsement binds the
 action revision and payload digest. It does not change `PendingReview` to
-provider-authorized `Approved`. The UI labels it “Copy approved · not sent.”
+provider-authorized `Approved`. The stored copy endorsement remains distinct from send approval.
 Connecting a real provider later requires current account authority and fresh
 send review; local copy endorsements must never be converted implicitly.
 
 ## Local privacy and security
 
 The service binds `127.0.0.1`, validates Host/Origin/Fetch Metadata, and requires a
-fresh per-process bearer token for every data/API request. The printed URL carries
-the token in its fragment; the UI moves it into tab session storage and clears the
-URL. `desk-url.txt` is a convenience for the local owner. Keep both private. Restart
-rotates the token; reopen the newly printed URL. No CORS access is granted.
+fresh per-process bearer token for every data/API request. The connection descriptor carries
+the token in its fragment; clients extract it and send a bearer header.
+`desk-url.txt` is a convenience for the local owner. Keep both private. Restart
+rotates the token; reread the descriptor. No CORS access is granted.
 
-Static assets contain no workspace data. CSP disallows inline script/style,
-external content, embedding, and form navigation. API paths do not map to files.
-All mutations are JSON POSTs with authentication. Browser edits use expected
+No static assets are served and API paths do not map to files.
+All mutations are JSON POSTs with authentication. Edits use expected
 revisions; no unauthenticated GET can write. Response caching is disabled.
 Request bodies, result bytes, connections and request time are bounded by host
 policy. If a client disconnects after submitting a write, the worker can still
@@ -269,13 +294,12 @@ no effect. The API exposes an error rather than silently truncating large state.
 
 This is a local multi-member preview, not remote authentication or a sandbox
 against the host operator or other processes running as your OS user. SQLite/imports are unencrypted at rest. Use local disk protection
-and restrict the state directory. Browser session storage and exported JSON
-contain local data. Never publish the state directory, access URL or exports.
+and restrict the state directory. Exported JSON contains private local data. Never publish the state directory, access URL or exports.
 
 Forgetting removes the canonical memory body; it does **not** erase source
 imports, learning excerpts, native session snapshots/history, exports or backups.
 Removing a source removes its proposals and attention items, not already accepted
-memories. The UI states these boundaries explicitly. Delete each retained surface
+memories. Delete each retained surface
 you intend to remove. An already accepted-and-forgotten candidate is not promoted
 again by an unchanged import.
 
@@ -295,8 +319,7 @@ It contains the trusted local scope and these explicit default host policies:
 | `connections` | 32 | Concurrent local connections and worker queue capacity |
 
 These are configurable application policies, not protocol guarantees or benchmark
-claims. The UI refreshes due items every 15 seconds while visible and idle. It does
-not replace a form while you are editing. Sources/candidates/attention are currently
+claims. Sources/candidates/attention are currently
 one bounded scope record; the snapshot loads all actions in that scope. This is
 for a local desk, not an unbounded organization-scale database. Remove obsolete
 imports or deliberately raise policy when a bound is reached; nothing is silently
@@ -305,15 +328,15 @@ is labelled non-atomic; it is not a transactional backup or migration importer.
 
 ## Verification
 
-`scripts/check` runs the Rust checks, native/WASM compile, JavaScript syntax check,
+`scripts/check` runs the Rust checks, native/WASM compile,
 real localhost API/restart acceptance (`scripts/check-desk`, `scripts/check-team`), and the existing
 scripted native-runtime integration scenarios. `check-desk` uses isolated local
-state and no credentials. Browser workflows require interactive validation in
-addition to these checks; neither proves model quality or end-to-end effectiveness.
+state and no credentials. These checks do not prove model quality or end-to-end
+effectiveness; presentation acceptance belongs to a separate UI project.
 
 ## Task controls
 
-The Tasks view records work, answers durable questions, edits one-shot external
+The task API records work, answers durable questions, edits one-shot external
 waits and reviews outcomes. Task data remains private to the authenticated member.
 The ordinary server's sweep admits due work but never invokes a task model.
 An explicitly authorized task-worker mode executes queued work for one selected
@@ -343,19 +366,17 @@ assistant statements as historical evidence, not renewed approval or current tru
 
 ## Deliverables
 
-The Deliverables page stores private text, Markdown, CSV and JSON files.
-It supports exact-revision edits, plain-text previews and downloads of current or older versions.
+The artifact API stores private text, Markdown, CSV and JSON files.
+It supports exact-revision reads and edits of current or older versions.
 The operator and task worker use the same Rust store through native tools.
 
 File creation does not grant approval, publish memory or trigger learning.
 See [deliverables](DELIVERABLES.md) for authorization, storage and recovery behavior.
 
-## Today dashboard
+## Planning and durable delegation
 
-Open `/next` on the same loopback desk origin (or replace `/` with `/next` in the
-private access URL). The classic desk at `/` remains the review and recovery UI.
-The dashboard uses the same authenticated Rust service; it does not enable a model,
-task worker, connected account, send or memory publication.
+The `morning` and `tasks` API commands retain personal planning and durable intake.
+They do not enable a model, task worker, connected account, send or publication.
 
 The morning flow records personal goals and local-date plans. Rust ranks current
 scoped tasks, drafts and attention; these are current-status suggestions, not an
@@ -372,16 +393,8 @@ canonical task, even after completion or cancellation; changed payloads under th
 same ID are rejected. A configured, separately authorized worker may then execute
 it through nanocode. External effects and memory publication still require review.
 
-The browser keeps an unresolved intent in tab-local session storage. A reload
-checks the same task ID; it never creates a replacement or automatically retries a
-write. **Check status** is read-only. **Retry same request** explicitly resubmits the
-same durable intake identity, not an uncertain tool execution. Do not delegate a
-replacement while the outcome is unknown. Authentication loss clears displayed
-work, planning drafts and tab-local recovery state and fences late responses.
-Changing the private access link also clears prior-tab recovery content. Inspect
-canonical tasks in the classic desk before recreating work after losing that state.
-
-The dashboard labels unavailable execution and uncertain receipts rather than
-claiming work is running. Submission span is not measured agent work time. Cards
-marked **Sample** are decorative examples, not organization telemetry. Space-based
-multiplayer planning and a hosted Today page are not enabled.
+A caller must retain unresolved delegation IDs. After a lost response, read the
+same task ID; never silently create replacement work or replay uncertain tool
+execution. An explicit same-ID retry recovers the original intake receipt.
+Unavailable execution and unknown outcomes remain distinguishable in canonical
+state. Shared-space planning and hosted planning transport are not installed.

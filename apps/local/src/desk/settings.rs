@@ -122,37 +122,38 @@ impl Settings {
             Subscription::ChatGpt => {
                 let file = crate::backend::chatgpt_auth_file()?;
                 let path = file.clone();
-                let account =
-                    match nanocode_executor::spawn_blocking(move || chatgpt_auth_status(&path))
-                        .await?
+                let account = match nanocode_executor::spawn_blocking(move || {
+                    chatgpt_auth_status(&path)
+                })
+                .await?
+                {
+                    Ok(status) => {
+                        json!({"state":"signed_in","signed_in":true,"plan":status.plan,"email":status.email})
+                    }
+                    Err(ChatGptAuthError::Storage { source, .. })
+                        if source.kind() == std::io::ErrorKind::NotFound =>
                     {
-                        Ok(status) => {
-                            json!({"state":"signed_in","signed_in":true,"plan":status.plan,"email":status.email})
-                        }
-                        Err(ChatGptAuthError::Storage { source, .. })
-                            if source.kind() == std::io::ErrorKind::NotFound =>
-                        {
-                            json!({"state":"missing","signed_in":false})
-                        }
-                        Err(error) => {
-                            let (code, message) = match error {
-                                ChatGptAuthError::InvalidStore { .. }
-                                | ChatGptAuthError::InvalidToken(_) => (
-                                    "invalid_credential",
-                                    "Stored ChatGPT credentials are malformed. Inspect the credential file before explicitly signing in again.",
-                                ),
-                                ChatGptAuthError::Storage { .. } => (
-                                    "credential_unreadable",
-                                    "Stored ChatGPT credentials could not be read. Check the credential file and its permissions, then refresh Settings.",
-                                ),
-                                _ => (
-                                    "credential_status_unavailable",
-                                    "ChatGPT credential status is unavailable. Refresh Settings or inspect the credential file before recovery.",
-                                ),
-                            };
-                            json!({"state":"unavailable","signed_in":null,"error":{"code":code,"message":message}})
-                        }
-                    };
+                        json!({"state":"missing","signed_in":false})
+                    }
+                    Err(error) => {
+                        let (code, message) = match error {
+                            ChatGptAuthError::InvalidStore { .. }
+                            | ChatGptAuthError::InvalidToken(_) => (
+                                "invalid_credential",
+                                "Stored ChatGPT credentials are malformed. Inspect the credential file before explicitly signing in again.",
+                            ),
+                            ChatGptAuthError::Storage { .. } => (
+                                "credential_unreadable",
+                                "Stored ChatGPT credentials could not be read. Check the credential file and its permissions, then refresh Settings.",
+                            ),
+                            _ => (
+                                "credential_status_unavailable",
+                                "ChatGPT credential status is unavailable. Refresh Settings or inspect the credential file before recovery.",
+                            ),
+                        };
+                        json!({"state":"unavailable","signed_in":null,"error":{"code":code,"message":message}})
+                    }
+                };
                 ("chatgpt", account, file)
             }
             Subscription::Claude => (

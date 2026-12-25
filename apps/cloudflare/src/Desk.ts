@@ -10,12 +10,6 @@ export function create<E, Principal, Command = Chat.Command>(options: create.Opt
       if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)))
         return reply(403, { error: 'HTTPS required outside loopback development' })
       if (url.search || url.hash) return reply(400, { error: 'Query parameters are not accepted' })
-      if (request.method === 'GET') {
-        const file = url.pathname.split('/').at(-1)
-        const asset = file === '' ? ['text/html', options.assets.html] : file === 'app.js' ? ['text/javascript', options.assets.script] : file === 'style.css' ? ['text/css', options.assets.style] : null
-        if (!asset) return reply(404, { error: 'Not found' })
-        return new Response(asset[1], { headers: { ...headers, 'content-type': asset[0]! } })
-      }
       if (request.method !== 'POST' || !url.pathname.endsWith('/api')) return reply(405, { error: 'POST to the desk API required' })
       const origin = request.headers.get('origin')
       const site = request.headers.get('sec-fetch-site')
@@ -60,7 +54,6 @@ export function create<E, Principal, Command = Chat.Command>(options: create.Opt
 
 export declare namespace create {
   type Options<E, Principal, Command = Chat.Command> = {
-    assets: { html: string; script: string; style: string }
     authenticate(request: Request, env: E): Principal | null | Promise<Principal | null>
     target(principal: Principal, request: Request, env: E): { control(command: Command): Promise<unknown> } | null | Promise<{ control(command: Command): Promise<unknown> } | null>
     requestBytes(env: E): number

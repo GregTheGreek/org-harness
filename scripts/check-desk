@@ -72,8 +72,8 @@ try:
     initial_token = token
     second = subprocess.run([str(root/'target/debug/org-harness-local'),'desk',str(state)],capture_output=True,timeout=30)
     assert second.returncode != 0, 'two desk processes owned one database'
-    page=request(method='GET',path='/')
-    assert b'<script src="/app.js" defer>' in page and b'local-imports' not in page
+    for path in ['/', '/app.js', '/style.css', '/next', '/next/app.js']:
+        request(method='GET',path=path,status=404)
     request({'op':'snapshot'},headers={'Authorization':'Bearer wrong'},status=401)
     request({'op':'snapshot'},headers={'Origin':'https://elsewhere.example'},status=403)
     request({'op':'snapshot'},headers={'Host':'elsewhere.example'},status=403)

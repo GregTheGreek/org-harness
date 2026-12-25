@@ -4,7 +4,6 @@
   "type": "module",
   "scripts": {
     "check:review": "node checks/review.ts",
-    "check:review-ui": "node checks/review-ui.ts",
     "check:hand": "node checks/hand.ts",
     "check:hand-policy": "node checks/hand-policy.ts",
     "check:inference": "node checks/inference.ts",

@@ -9,12 +9,13 @@ latest revision for new children; existing `task-v1` and catalog-bound `desk-v3`
 tasks keep their original compiled policy. They use the same authorized memory and imported-source tools
 as the foreground operator. Task execution runs through nanocode's native inbox.
 
-## Desk controls
+## Local task API
 
-Open **Tasks** to record a title, rationale, execution context and operating role.
-Recording starts no work. **Start task** makes a durable continuation ready.
+Use the `tasks` API or `scripts/task` to record a title, rationale, execution context
+and operating role. Recording starts no work; explicit `start` makes a durable
+continuation ready.
 
-Use the opt-in automatic desk to execute tasks without leaving the UI. Configure
+Use the opt-in worker to execute tasks while the local API remains available. Configure
 the operator model authorization and per-turn limits in the README, plus:
 
 ```sh
@@ -142,8 +143,8 @@ An unresolved dispatched turn still blocks automatic execution, including newer 
 The automatic worker durably reserves an event before runtime setup. It never
 retries that event, even after setup failure or a restart that leaves a reservation
 unconfirmed. A new explicit human instruction creates a new event; it cannot bypass
-an unresolved native `running` turn. The UI labels a reservation without an active
-matching session as unconfirmed, not proof of active work. Native inbox state and
+an unresolved native `running` turn. A reservation without an active matching session is unconfirmed, not proof of
+active work. Native inbox state and
 canonical task/draft state remain the recovery evidence. Failed turns can leave a
 useful question, draft or outcome; inspect those before giving new instructions.
 
@@ -216,7 +217,7 @@ Current membership, pinned scope/grants, event identity, execution deadline and 
 are checked before each model request and native top-level tool/lifecycle hook.
 Revocation, changed grants/project, cancellation or a newer continuation blocks
 further admission. A scheduling authorization/storage error stops the worker and
-surfaces in the UI. Changing grants requires explicit worker restart. These checks
+surfaces in the worker status. Changing grants requires explicit worker restart. These checks
 are not atomic revocation of a request or multi-tool Code Mode invocation already
 admitted; effects already in flight cannot be recalled. The foreground
 history importer does not mistake programmatic task events for human chat prompts.

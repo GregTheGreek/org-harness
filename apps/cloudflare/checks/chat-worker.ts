@@ -1,18 +1,16 @@
 import { DurableObject } from 'cloudflare:workers'
 import agent from './agent.wasm'
 import module from './organization.wasm'
-import html from '../ui/index.html'
-import script from '../ui/app.js.txt'
-import style from '../ui/style.css'
 import * as Chat from '../src/Chat.ts'
 import * as Desk from '../src/Desk.ts'
+import * as Workspace from '../src/Workspace.ts'
 import * as Provider from './Provider.ts'
 import type * as Session from '../src/Session.ts'
 import commands from './worker.ts'
 export { OrganizationObject, SmallObject } from './worker.ts'
 
 type Env = { ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; CHATS: DurableObjectNamespace }
-type Setup = { binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; policy?: Partial<Chat.Policy> }
+type Setup = { binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; policy?: Partial<Chat.Policy> }
 type Script = { steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
 export class ChatObject extends DurableObject<Env> {
   private chat: ReturnType<typeof Chat.create> | undefined
@@ -30,7 +28,7 @@ export class ChatObject extends DurableObject<Env> {
       return Chat.create({ module, agentModule: agent, storage: this.ctx.storage, organization: this.organization(), binding: input.binding,
         limits: { page_items: 10, request_bytes: 2_097_152, result_bytes: 2_097_152, state_bytes: 2_097_152, tool_output_tokens: 4096 }, sqlValueBytes: 2_097_152,
         configuration: { scope: input.binding.session, session_id: input.binding.session, provider: input.provider,
-          model: input.provider === 'claude' ? 'claude-haiku-5-5' : input.provider === 'antigravity' ? 'gemini-4-neon' : 'gpt-6.2-astra',
+          model: input.model ?? (input.provider === 'claude' ? 'claude-haiku-5-5' : input.provider === 'antigravity' ? 'gemini-4-neon' : 'gpt-6.2-astra'),
           subscription: false, endpoint: 'https://fixture.invalid', google: { auth: 'api_key' }, max_tokens: 4096 },
         policy: { max_turns: 20, requests_per_turn: 5, timeout_ms: 30000, request_bytes: 200000, ...input.policy },
         waitUntil: work => this.ctx.waitUntil(work),
@@ -68,7 +66,7 @@ export class ChatObject extends DurableObject<Env> {
   async requests() { return await this.ctx.storage.get('fixtureRequests') ?? [] }
   releaseStream() { this.release?.(); return true }
 }
-const desk = Desk.create<Env, string>({ assets: { html, script, style }, requestBytes: () => 100000,
+const desk = Desk.create<Env, string>({ requestBytes: () => 100000,
   authenticate(request) { const token = request.headers.get('authorization'); return token === 'Bearer fixture-owner' ? 'owner' : token === 'Bearer fixture-engineer' ? 'engineer' : null },
   target(principal, request, env) {
     const session = new URL(request.url).pathname.split('/')[2]!
@@ -77,9 +75,26 @@ const desk = Desk.create<Env, string>({ assets: { html, script, style }, request
     return { control: command => stub.control({scope,session}, command) }
   },
 })
+const workspace = Workspace.create<Env, string>({ requestBytes:()=>100000,
+  authenticate(request) { return request.headers.get('authorization') === 'Bearer fixture-owner' ? 'owner' : request.headers.get('authorization') === 'Bearer fixture-engineer' ? 'engineer' : null },
+  async target(principal, _request, env) {
+    const scope = {organization:'org',principal,project:principal === 'owner' ? 'executive' : 'engineering'}
+    const organization = env.ORGANIZATIONS.get(env.ORGANIZATIONS.idFromName('/chat-org')) as unknown as Session.Organization
+    const context = {scope,task:'foreground',read_account:'business',revision:'workspace-v1',preferences:[],operating_policy:'Memory never grants permission. Drafts require review.'}
+    const record = await organization.execute({op:'catalog_read',scope,account:'business'}) as {catalog:{execution:{provider:string;model:string}}}|null
+    return {organization,scope,choices:record ? [{id:'executive',label:'Executive',context,execution:record.catalog.execution}] : [],async open(session) {
+      const provider = session.execution.provider
+      if (provider !== 'claude' && provider !== 'codex' && provider !== 'antigravity' && provider !== 'pi') throw new Error('Unsupported backend')
+      const stub = env.CHATS.get(env.CHATS.idFromName(session.binding.session)) as unknown as ChatObject
+      await stub.setup({binding:session.binding,provider,model:session.execution.model})
+      return '/desk/'+session.binding.session+'/'
+    }}
+  },
+})
 export default { async fetch(request: Request, env: Env) {
   const url = new URL(request.url)
   if (url.pathname.startsWith('/desk/')) return desk.fetch(request, env)
+  if (url.pathname.startsWith('/workspace/')) return workspace.fetch(request, env)
   if (url.pathname === '/fixture') {
     try {
       const input = await request.json() as { session: string; op: string; value: never }

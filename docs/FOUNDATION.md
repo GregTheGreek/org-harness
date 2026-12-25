@@ -21,13 +21,15 @@ All three build natively and for WASM without the CRM workflow or a local daemon
 
 The local desk provides member-private conversations and shared organizational
 knowledge, not shared-space conversations. Shared-space membership, sender and
-review contracts exist in Rust; the Cloudflare service rejects space scopes until
+review contracts exist in Rust. The hosted workspace adds space creation,
+membership management and archive/reopen controls, but the service rejects space scopes until
 authenticated host admission, space-owned account grants and history routing exist.
 No contributor's private account or transcript becomes a space resource implicitly.
 
-Hosted foreground text chat and private memory review have separate browser pages.
-They are adapters for a host-provisioned session, not a unified session/task/action
-desk. Cloud task alarms, durable event permits and shared-space execution are not
+Hosted foreground inference and private memory review have authenticated backend APIs.
+No browser UI is bundled; presentation is deferred to a separate project.
+The workspace now prepares reviewed immutable sessions and returns verified bindings
+to the host's private-object provisioner. Hosted action/task control and human-answer routing remain incomplete. Cloud task alarms, durable event permits and shared-space execution are not
 installed. See the [capability ledger](IDEAS.md#implementation-order) for the
 remaining composition and acceptance gates. These gaps do not imply a new inference
 loop, memory database or RBAC engine.
@@ -114,7 +116,7 @@ Cloudflare `Review.ts` composes the Rust controller with nanocode-ts SQL and
 `AgentRuntime`. Review state, proposals and native review transcripts remain in
 the private session object. Rust `memory::hosted::publication` owns saved edits,
 audience-derived spaces, approval intent and receipt validation. The hosted review
-page can search and reread correction targets, then explicitly publish a sanitized
+API can search and reread correction targets, then explicitly publish a sanitized
 copy through the existing scoped memory CAS. Private excerpts never enter that
 mutation automatically. Lost write responses require receipt reconciliation or
 explicit retry of the identical approved mutation; no background replay occurs.

@@ -160,7 +160,7 @@ pub(crate) async fn run_with_chat(
                         {
                             Err((
                                 StatusCode::UNAUTHORIZED,
-                                "Access expired or revoked; request a new member link".into(),
+                                "Access expired or revoked; request a new member credential".into(),
                             ))
                         }
                         Err(_) => Err((
@@ -192,10 +192,10 @@ pub(crate) async fn run_with_chat(
     nanocode_executor::fs::rename(&marker, root.join("desk-url.txt")).await?;
     writeln!(
         std::io::stdout(),
-        "Executive desk: {url}\nExperimental dashboard: http://{host}/next#token={token}\nState: {}\nLocal-only. {} Keep this access URL private. Ctrl-C stops the desk; state survives.",
+        "Harness API: {url}\nState: {}\nLocal-only JSON API; no browser UI. {} Keep this connection descriptor private. Ctrl-C stops the service; state survives.",
         root.display(),
         if automatic {
-            "Model work explicitly enabled; see desk for foreground/task/review limits."
+            "Model work explicitly enabled; inspect the snapshot for foreground/task/review limits."
         } else {
             "No model or provider calls."
         }
@@ -262,44 +262,6 @@ impl Web {
         if !self.permitted(&request) {
             return problem(StatusCode::FORBIDDEN, "Local origin required");
         }
-        if request.method == Method::GET {
-            let (kind, body) = match request.target.as_str() {
-                "/" => (
-                    "text/html; charset=utf-8",
-                    include_str!("../../ui/index.html"),
-                ),
-                "/app.js" => (
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../ui/app.js"),
-                ),
-                "/style.css" => (
-                    "text/css; charset=utf-8",
-                    include_str!("../../ui/style.css"),
-                ),
-                "/next" => (
-                    "text/html; charset=utf-8",
-                    include_str!("../../ui-next/index.html"),
-                ),
-                "/next/delegation.js" => (
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../ui-next/delegation.js"),
-                ),
-                "/next/app.js" => (
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../ui-next/app.js"),
-                ),
-                "/next/morning.js" => (
-                    "text/javascript; charset=utf-8",
-                    include_str!("../../ui-next/morning.js"),
-                ),
-                "/next/style.css" => (
-                    "text/css; charset=utf-8",
-                    include_str!("../../ui-next/style.css"),
-                ),
-                _ => return problem(StatusCode::NOT_FOUND, "Not found"),
-            };
-            return reply(StatusCode::OK, kind, body.as_bytes().to_vec());
-        }
         if request.method != Method::POST || request.target != "/api" {
             return problem(StatusCode::NOT_FOUND, "Not found");
         }
@@ -312,7 +274,7 @@ impl Web {
         else {
             return problem(
                 StatusCode::UNAUTHORIZED,
-                "Open your private member access URL",
+                "Member bearer credential required",
             );
         };
         if request

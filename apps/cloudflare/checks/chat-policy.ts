@@ -7,7 +7,7 @@ import * as Engine from '../src/Engine.ts'
 import * as Desk from '../src/Desk.ts'
 
 let authenticated = 0
-const http = Desk.create({assets:{html:'fixture',script:'',style:''},requestBytes:()=>1024,authenticate:()=>{authenticated++;return 'fixture'},target:()=>({control:async()=>({read:true})})})
+const http = Desk.create({requestBytes:()=>1024,authenticate:()=>{authenticated++;return 'fixture'},target:()=>({control:async()=>({read:true})})})
 const request = (url:string,headers={})=>new Request(url,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer fixture',...headers},body:'{"op":"read"}'})
 Assert.equal((await http.fetch(request('http://hosted.example.test/desk/session/api'),{})).status,403)
 Assert.equal(authenticated,0)
@@ -15,6 +15,12 @@ Assert.equal((await http.fetch(request('https://hosted.example.test/desk/session
 Assert.equal(authenticated,0)
 Assert.equal((await http.fetch(request('https://hosted.example.test/desk/session/api',{origin:'https://hosted.example.test'}),{})).status,200)
 Assert.equal(authenticated,1)
+for(const path of ['', 'app.js', 'style.css']) {
+ const response = await http.fetch(new Request('https://hosted.example.test/desk/session/'+path),{})
+ Assert.equal(response.status,405)
+ Assert.equal(response.headers.get('content-type'),'application/json')
+}
+Assert.equal(authenticated,1,'asset requests never reach authentication or execution')
 const root=Path.resolve('../..'), dir=await Fs.mkdtemp(Path.join(root,'output/chat-policy-'))
 const Module=WebAssembly.Module as unknown as new(bytes:Uint8Array)=>WebAssembly.Module
 const module=new Module(await Fs.readFile(Path.join(root,'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm')))

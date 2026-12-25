@@ -6,8 +6,8 @@ The foundation is portable across hosts and enabled backends. Business workflows
 and connectors are optional adapters, not requirements of the core.
 
 See [the foundation contract](docs/FOUNDATION.md) for crate boundaries and reusable
-ephemeral evidence processing. The local multiplayer desk and hosted conversation
-desk are example hosts. This is not yet a proven end-to-end replacement or a claim
+ephemeral evidence processing. The local JSON service and Cloudflare adapters are example hosts.
+No browser UI is bundled; presentation is a separate project. This is not yet a proven end-to-end replacement or a claim
 of identical model effectiveness.
 
 See the maintained [capability ledger](docs/IDEAS.md) for behavior,
@@ -21,72 +21,32 @@ The operator, periodic reviewer and task worker support Claude, Codex, Antigravi
 Setup rejects unsupported backend capabilities and credential routes rather than dropping policy hooks.
 See [backend setup](docs/BACKENDS.md#local-setup), including existing ChatGPT subscription authentication.
 
-## Use the local desk
+## Use the local backend
 
-After bootstrap (below), run:
+After bootstrap (below), run `scripts/desk /path/to/persistent-state`.
+The compatibility `desk` command starts a loopback JSON API, not a browser app.
+It prints an API connection descriptor and writes `desk-url.txt`; the fragment
+contains a private per-process bearer token, not a web login. Keep it private.
+Send JSON commands to `/api` with `Authorization: Bearer <token>` and
+`Content-Type: application/json`. GET routes serve no UI or workspace data.
+See [the local API contract](docs/LOCAL-DESK.md) for a credential-safe example.
 
-```sh
-scripts/desk
-# Or choose a dedicated, persistent state directory:
-scripts/desk /path/to/your/desk-state
-```
+The backend retains source import, exact-revision memory corrections, private
+learning proposals, attention, canonical draft review, task questions/answers,
+planning, private artifacts, session binding and current membership checks.
+No source data is preloaded. Ordinary mode performs deterministic extraction;
+foreground inference, periodic model review and task execution each need their
+own explicit authorization and budgets. Copy approval is never send authority.
 
-Open the private localhost URL printed by the process. This is an interactive
-application, not the synthetic operator demo. It starts empty and accepts your
-own text/Markdown files or pasted notes. Use the same directory on later runs.
-Do not use your repository or home directory as the state directory.
-
-1. **Sources:** import notes or text exports. Read or update the exact stored
-   document. Updates retain the source identity; importing again creates another
-   source. Binary files, PDFs and connected accounts are not supported here.
-2. **Learning:** each nonempty Markdown heading section (or a whole plain-text
-   note) becomes a source-attributed reference proposal. Review/edit/accept it
-   into authorized organization, project or personal memory, or dismiss it.
-   Organization is the default when you can contribute there. Unchanged sections
-   are not proposed again. A model proposal can instead target an existing note;
-   you review the old and new text and the exact base revision before replacement.
-3. **Memory:** teach preferences/corrections/procedures directly; search, read,
-   edit, and forget canonical notes. A new reference never silently overwrites a preference.
-   Personal, project and organization tabs have explicit read/write permissions.
-   “Share reviewed copy” publishes only the text and evidence you approve; raw
-   imports, private provenance and personal preferences are not automatically shared.
-   These are the same scoped memory primitives available to nanocode sessions.
-4. **Attention:** unchecked Markdown tasks become open loops. Add explicit due
-   reminders; mark done, dismiss, snooze to a chosen time, or reopen. Snoozed and
-   scheduled items become visible when due while the process is running. Code
-   fences, quoted tasks and checked boxes are not treated as open tasks.
-5. **Review:** prepare/edit drafts, approve their exact copy, dismiss, and export
-   text. An edit invalidates the copy review. **Copy approval is not send authority.**
-   Sending is intentionally unavailable; no mock provider is used by the desk.
-6. **Controls:** pause learning and attention independently. Pauses survive
-   imports and restarts. Export sources, current active memories and actions as
-   JSON. For an exact backup, stop the process and copy its whole state directory.
-7. **Team (owner):** add members with a project and separate project/organization
-   read or write access. Issue a private member URL and open it in a separate browser
-   profile. Each member has their own sources, learning, attention and drafts, plus
-   the shared knowledge they can access. Revoke or change membership immediately;
-   prior links stop working. Restart rotates all links; issue fresh member links.
-
-This is a **local collaboration preview**, not hosted organization authentication.
-Member URLs are bearer credentials usable on this machine. The owner can issue
-member links; the host operator can read the database. Do not expose the loopback
-server to a network. See [membership and sharing](docs/ORGANIZATION-MEMORY.md).
-
-The normal desk performs **deterministic local extraction**, not model synthesis: no inferred
-facts/deadlines, semantic consolidation, autonomous drafting, or claimed understanding.
-Task detection surfaces explicit source tasks, not all business obligations. The
-source pass reports only imported-document coverage, never live-account coverage.
-The latest completed source pass is retained; idle polls are not new coverage.
-
-An experimental **Today** dashboard is available at `/next` on the same private
-loopback desk. It adds personal planning and explicit, recoverable task delegation;
-the classic desk remains the approval and recovery interface.
-
-See [the local desk contract](docs/LOCAL-DESK.md) for recovery, privacy and host policy.
+This is a local multi-member API, not hosted identity or an OS-user sandbox.
+Shared organizational knowledge does not expose private sources or transcripts.
+Use a dedicated state directory, not a repository or home directory. Reuse it on
+restart; back it up with the process stopped. [Membership and sharing](docs/ORGANIZATION-MEMORY.md)
+describes revocation, separate audiences and publication boundaries.
 
 ## Source-to-CRM notes
 
-The **CRM** page and native operator can prepare an evidence-backed addition to
+The optional CRM API and native operator can prepare an evidence-backed addition to
 an existing company's relationship notes. Rust reads the selected procedure and
 memory, checks the provider schema and complete list membership, preserves existing
 notes, and requires exact human approval through the designated writer.
@@ -109,17 +69,17 @@ See [workbench](docs/WORKBENCH.md) for limits, supported tools and cloud boundar
 
 ## Deliverables
 
-The **Deliverables** page holds private reports, plans, Markdown documents, CSVs and JSON files.
+The artifact store holds private reports, plans, Markdown documents, CSVs and JSON files.
 An enabled operator or task worker can save a concrete work product instead of leaving only prose in chat.
-Open it to inspect evidence and uncertainty, edit the current revision, or download a saved version.
+Use exact-revision read/write APIs to inspect evidence and uncertainty or export a saved version.
 
 Files retain exact revisions and remain separate from shared memory, message approval and task acceptance.
-Previews never execute HTML or Markdown.
+Artifact content is data, never executable instructions.
 See [deliverables](docs/DELIVERABLES.md) for scope, budgets and recovery boundaries.
 
 ## Attached tasks
 
-The desk's **Tasks** page records work, durable questions, one-shot external waits
+The task API records work, durable questions, one-shot external waits
 and reviewable outcomes. Recording alone starts no model. Answers resume the same
 task and session through nanocode's durable inbox.
 
@@ -133,48 +93,39 @@ See [Attached tasks](docs/TASKS.md) for commands, privacy and recovery boundarie
 
 ## Preferences and private sessions
 
-Open **Sessions** in the desk to review your personal preference notes, see
-which foreground sessions have drifted, and create a separate session. The Rust
-host reviews exact note revisions and rejects a changed profile at confirmation.
-A lost response can be reconciled by reloading Sessions or retrying the same
-session ID and digest; it does not create a second session.
+Rust session commands review personal preference revisions, admitted catalog and
+operating policy before preparing an immutable binding. Changed, added or forgotten
+preferences produce drift; confirmation rejects a stale digest. Retry the same
+session ID and digest to recover a lost creation receipt, never a new identity.
 
-**Review replacement** preserves the old binding and starts a separate conversation.
-It does not copy transcripts, task identity, approvals, connected hands or credentials.
-Shared organizational memory remains available through authorized memory tools;
-personal preferences are never published to the organization automatically.
-Changed, forgotten and newly added preferences appear as drift. Existing sessions
-retain their pinned text, while turn context warns about stale or forgotten notes.
-This cannot erase text already retained in private history or at a model provider.
-Legacy sessions without a complete preference snapshot are labeled explicitly.
-Older builds cannot read the new profile-bearing bindings; retain a workspace
-backup before upgrading if you need to return to an older application version.
+A replacement creates another session without rewriting the old binding or copying
+its transcript, task identity, approvals, hands or credentials. Shared knowledge
+remains available only through authorized memory tools. Personal preferences are
+not automatically published. Retained private/provider history cannot be erased by
+forgetting a canonical memory note.
 
-Creation makes no model call. **Open conversation** starts or continues the session
-inside the running desk through the existing Rust operator. New desk sessions use
-host-issued UUIDv7 identifiers, including when the selected backend is Codex.
-First launch is claimed once. Missing native state never authorizes replay.
-Resume requires the original backend/model; mismatches fail before admission.
-The standalone CLI remains available after stopping the desk.
+Creation makes no model call. Foreground start/continuation uses the original Rust
+backend and model. IDs are host-issued UUIDv7; first start is claimed once and
+missing native state never permits silent replay. Old profile-bearing bindings
+require a compatible reader; keep a stopped-workspace backup before upgrading.
 
-## Hosted conversations
+## Hosted backend
 
-The Cloudflare adapter now provides a text chat UI backed by nanocode's Rust loop.
-It supports authenticated private-session access, polled progress, stop, durable input
-receipts and explicit continuation after interruption. Shared memory and approvals
-retain their Rust boundaries; a conversation is not published as organizational memory.
+The Cloudflare adapters expose authenticated JSON controls backed by nanocode's
+Rust loop: private foreground input/progress/stop, scheduled private memory review,
+explicit saved-copy approval, and reviewed session creation/replacement/open.
+Space creation, membership changes and archive/reopen compose existing Rust rules;
+shared-space execution remains disabled until authenticated sender admission,
+space-owned grants and shared history routing are connected.
 
 Compose `Chat.create` in a private session Durable Object and mount `Desk.create`
-behind the host's verified authenticator. See [host integration](docs/CLOUDFLARE.md#hosted-conversation-desk).
-The repository supplies the adapter and UI, not a deployed login service. A separate
-hosted memory-review page supports edits and approved corrections. Reviewed session
-creation/rebinding, unified chat/task/action review, exact human answers, attachments
-and pagination remain incomplete. Shared-space Rust contracts exist, but hosted
-space admission remains explicitly disabled; member-private desks with shared
-knowledge are not shared conversations. See the
-[open foundation gates](docs/IDEAS.md#current-open-foundation-gates).
+behind the host's authenticator. `Workspace.create` routes host-configured session
+choices and invokes an exact-binding private-object provisioner. No HTML, JS UI,
+CSS, browser credential store or login service is supplied. See
+[host integration](docs/CLOUDFLARE.md#hosted-conversation-api) and the
+[open backend gates](docs/IDEAS.md#current-open-foundation-gates).
 
-## Desk conversations
+## Foreground conversation API
 
 Configure the existing `OPERATOR_*` backend, authorization and per-turn limits
 as described below. Then explicitly enable foreground access for one member:
@@ -189,11 +140,11 @@ scripts/desk-chat output/desk
 The value `20` is an example caller budget, not a built-in allowance.
 With these variables set, `scripts/desk`, `scripts/desk-tasks`, and the automatic
 review desks can also enable chat. Task execution and memory review still need
-their own authorization. Credentials stay in the host, never in the browser.
+their own authorization. Provider credentials stay in the host, not in API responses.
 
-Open **Sessions**, review a new session, then **Open conversation**. The desk
-shows assistant text, tool/compaction status, completion receipts and a stop button.
-Progress uses authenticated polling, not a separate browser inference loop.
+Review/create a session through the API, then use authenticated conversation
+read/send/stop commands. Progress exposes public assistant text, tool/compaction
+status and completion receipts; there is no parallel inference loop.
 Each input and request ID are persisted privately before dispatch. Retrying that
 ID cannot execute another turn. Concurrent foreground submissions are rejected.
 
@@ -208,7 +159,7 @@ Chat does not capture prompts for learning review, publish transcripts, approve 
 or attach hands. Explicitly enabled history review remains a separate workflow.
 The configured workspace byte budget bounds each conversation receipt log; overflow
 fails explicitly. Conversation pagination, file attachments and unified hosted
-session/task/action controls remain open; hosted text chat itself is available.
+task/action controls remain open; hosted text chat and workspace session controls are available.
 
 ## Opt-in foreground operator
 
@@ -268,7 +219,7 @@ adapter exists and passes local workerd checks, but is not deployed. A separate 
 3. Start a new session. The member must already be active in the desk; the local
    machine's operator can choose any member, so this is **not hosted member
    authentication**. Roles are organization data: every desk starts with `executive` and
-   `business-development`, and the owner can add or edit roles on the desk's **Roles** page:
+   `business-development`, and the owner can add or edit roles through the API:
 
    ```sh
    printf '%s' 'Review the imported notes and prepare a follow-up draft.' | \
@@ -466,7 +417,7 @@ acknowledging the outbox, redeliver, and continue the originating session throug
 native `TurnInbox`. Another restart verifies terminal turns are not requeued.
 Finally the demo queries the native historical correction and checks scope isolation.
 
-`review.html` is a read-only preview, not a messaging application. The JSON reports
+No HTML preview is generated. The JSON reports
 beside it hold the measured assertions. The reviewer, source, provider, and model
 decisions are synthetic; the runtime, tools, SQL transactions, hand socket, queue,
 and process restarts are real. Nothing is sent to an external account.
@@ -666,7 +617,7 @@ durable queue admission and outbox acknowledgment. It does not prove real-provid
 reconciliation or recovery during arbitrary mid-tool crashes and compaction.
 
 Explicit corrections and reviewed reference learning persist across tasks. The local
-review UI, incremental imported-source index, deterministic attention, and reminders
+review API, incremental imported-source index, deterministic attention, and reminders
 work without credentials. Live-model memory selection/quality, semantic learning and
 consolidation, real source connectors, provider effects, conversational question/reply
 routing, cloud wakeups, and compaction acceptance remain unverified or unimplemented.
@@ -681,15 +632,14 @@ It accepts nanocode SQL hosts and keeps shared organization state separate from
 native session intake and GateLog. See [Brain composition](docs/BRAIN.md) for
 host responsibilities, remote-hand wiring and the current cloud boundary.
 
-### Desk hand attachment
+### Headless hand attachment
 
-Open **Hands → Connect cloud controls**, authenticate to your host's session endpoint,
-review its exact scope and limits, then **Issue & connect**. Inspect and revoke unused
-or connected leases from the desk. Credentials remain in the Rust process, not the
-browser or database; uncertain responses require refresh, not automatic retry.
-Manual **Attach hand** still accepts a host-issued one-use grant. Both paths use the
-same Rust client. The host supplies authentication and deployment; no production
-login is bundled. See [cloud controls](docs/CLOUDFLARE.md#authenticated-desk-grant-controls)
-and [why the SDK pins currently use forks](docs/SDK.md).
+The native `hand-attach` command accepts a host-issued one-use grant. Local API
+operations also connect authenticated cloud controls, inspect the exact binding
+and limits, issue/connect a hand, and revoke a reviewed lease. Credentials remain
+in Rust process memory; uncertain outcomes require readback, not automatic retry.
+No browser forms or production login are bundled. See
+[cloud controls](docs/CLOUDFLARE.md#authenticated-desk-grant-controls) and
+[SDK pins](docs/SDK.md).
 
 The local desk can collect [ephemeral observed-text CRM summaries](docs/CRM.md#ephemeral-observed-text-summaries) through the enabled Rust backend. Raw messages stay outside durable conversation and memory stores; validated drafts still require exact human CRM review. Observed-only receipts cannot fill a routine plan. The separate [complete-day mode](docs/CRM.md#confirmed-complete-day-summaries-and-writer-handoff) requires two matching raw-history traversals and can fill only an exact pending summary in an existing approved-workflow plan; it never applies that plan. Live reader/provider/writer acceptance remains open.

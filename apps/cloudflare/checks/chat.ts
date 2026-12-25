@@ -19,8 +19,6 @@ await Esbuild.build({
   absWorkingDir: process.cwd(),
   bundle: true,
   entryPoints: ['checks/chat-worker.ts'],
-  loader: { '.html': 'text', '.css': 'text' },
-  plugins: [{ name:'desk-script', setup(build) { build.onResolve({filter:/app\.js\.txt$/}, () => ({path:Path.join(root,'apps/cloudflare/ui/app.js'),namespace:'desk-text'})); build.onLoad({filter:/.*/,namespace:'desk-text'}, async args => ({contents:await Fs.readFile(args.path,'utf8'),loader:'text'})); } }],
   external: ['cloudflare:workers', './organization.wasm', './agent.wasm'],
   format: 'esm',
   outfile: Path.join(dir, 'worker.js'),
@@ -101,8 +99,7 @@ try {
  await admin({op:'member',scope:owner,revision:0,principal:'engineer',membership:{status:'active',project:'engineering',project_access:'read',organization_access:'read'}})
  for(const [session,scope] of [[id,owner],[peer,engineer]] as const){ await admin({op:'register',scope,binding:binding(session,scope)}); await fixture(session,'setup',{binding:binding(session,scope),provider}) }
  await admin({op:'memory_correction',scope:owner,mutation:{space:{visibility:'organization',organization:'org'},id:'shared-rule',expected:null,request:'memory-one',at_ms:1,replacement:{state:'active',note:{title:'Shared current memory',summary:'Use current evidence',document:'CLOUD_SHARED_MEMORY',kind:'reference',provenance:{kind:'inference',sources:[{account:'business',reference:'fixture:note',observed_at_ms:1}],uncertainty:'Synthetic evidence'}}}}})
- Assert.equal((await fetch(running.base+'/desk/'+id+'/')).status,200)
- Assert.match(await (await fetch(running.base+'/desk/'+id+'/app.js')).text(),/crypto.randomUUID/)
+ for(const asset of ['', 'app.js', 'style.css']) Assert.equal((await fetch(running.base+'/desk/'+id+'/'+asset)).status,405)
  await api({op:'read'},id,'bad',401)
  await api({op:'read'},id,'fixture-engineer',409)
  await api({op:'read'},id,'fixture-owner',403,{origin:'https://other.invalid'})
@@ -197,5 +194,76 @@ try {
  let privateRows=0
  for(const file of dbs){const db=new DatabaseSync(Path.join(dir,'storage',file),{readOnly:true});try { const tables=db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as {name:string}[]; if(tables.some(t=>t.name==='org_cloud_host')) { Assert.ok(!tables.some(t=>t.name==='org_conversations'),'chat transcript entered shared organization'); for(const table of tables.filter(t=>t.name.startsWith('org_'))) Assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM '+table.name).all()),/PRIVATE_HOSTED_PROMPT|PEER_PRIVATE_PROMPT/); } if(tables.some(t=>t.name==='org_conversations')) privateRows+=(db.prepare('SELECT COUNT(*) AS n FROM org_conversations').get() as {n:number}).n; } finally{db.close()} }
  Assert.equal(privateRows,4)
+ const workspace = async (command:unknown, token='fixture-owner', status=200, extra:Record<string,string>={}) => {
+   const response = await fetch(running.base+'/workspace/api',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token,...extra},body:JSON.stringify(command)})
+   const value = await response.json() as any
+   Assert.equal(response.status,status,JSON.stringify(value)); Assert.equal(response.headers.get('cache-control'),'no-store'); return value
+ }
+ await workspace({op:'read'},'invalid',401)
+ await workspace({op:'read'},'fixture-owner',403,{origin:'https://foreign.invalid'})
+ await workspace({op:'read',scope:engineer},'fixture-owner',409)
+ await workspace({op:'read'},'fixture-engineer',409)
+ for(const asset of ['', 'app.js', 'style.css']) Assert.equal((await fetch(running.base+'/workspace/'+asset)).status,405)
+ const catalog = {execution:{provider,model:provider==='claude'?'claude-haiku-5-5':provider==='antigravity'?'gemini-4-neon':'gpt-6.2-astra'},accounts:[{id:'business',service:'fixture',label:'Reviewed fixture account',self_identity:'fixture-self',configuration:'fixture-v1',health:{status:'available'}}],capabilities:[],procedures:[{id:'report',revision:'v1',title:'Prepare a report',description:'Save a private artifact',required:[],instructions:'HOSTED_SELECTED_PROCEDURE. Save and read back the exact artifact. Do not send or publish.'}],selected:['report'],writing:null}
+ await admin({op:'catalog_replace',scope:owner,account:'business',expected:null,catalog})
+ const pending=await workspace({op:'new_session',choice:'executive',previous:null})
+ Assert.match(pending.session,/^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[a-f0-9]{4}-[a-f0-9]{12}$/)
+ Assert.match(JSON.stringify(pending.binding),/HOSTED_SELECTED_PROCEDURE/)
+ const creation={op:'create_session',session:pending.session,choice:pending.choice,previous:null,digest:pending.digest}
+ catalog.accounts[0]!.configuration='fixture-v2'
+ await admin({op:'catalog_replace',scope:owner,account:'business',expected:1,catalog})
+ await workspace(creation,'fixture-owner',409)
+ const reviewed=await workspace({op:'review_session',session:pending.session,choice:'executive',previous:null})
+ creation.digest=reviewed.digest
+ await workspace(creation); await workspace(creation)
+ Assert.equal((await workspace({op:'read'})).sessions.length,1)
+ await workspace({op:'open_session',session:pending.session,digest:'stale'},'fixture-owner',409)
+ const route=await workspace({op:'open_session',session:pending.session,digest:creation.digest})
+ Assert.equal(route.url,'/desk/'+pending.session+'/')
+ Assert.equal((await fixture(pending.session,'requests')).length,0,'session creation/open must not authorize inference')
+ const document={title:'Fixture report',summary:'Offline verified artifact',kind:'markdown',body:'# Bounded report\nFixture evidence only.',evidence:'Scripted fixture, not a live source.',uncertainty:'No real model or business acceptance.'}
+ await fixture(pending.session,'script',{steps:[{name:'artifacts_write',input:{id:'workspace-report',expected:null,document}},{name:'artifacts_read',input:{id:'workspace-report',revision:1}},null]})
+ await api(send('workspace-first','PRIVATE_WORKSPACE_CHAT'),pending.session)
+ await until(v=>v.conversation.turns.at(-1)?.state.status==='completed',pending.session)
+ const report=await admin(tool('artifacts_read',{id:'workspace-report',revision:1},pending.session))
+ Assert.match(JSON.stringify(report),/Bounded report/)
+ Assert.match(JSON.stringify(await fixture(pending.session,'requests')),/HOSTED_SELECTED_PROCEDURE/)
+ const oldDigest=creation.digest
+ const newReview=await workspace({op:'new_session',choice:'executive',previous:pending.session})
+ await workspace({op:'create_session',session:newReview.session,choice:newReview.choice,previous:pending.session,digest:newReview.digest})
+ Assert.equal((await workspace({op:'read'})).sessions.find((s:any)=>s.session===pending.session).digest,oldDigest)
+ let state=await workspace({op:'read'})
+ await workspace({op:'create_space',revision:state.revision,id:'research',name:'Research',goal:'Shared evidence'})
+ state=await workspace({op:'read'})
+ Assert.equal(state.spaces[0].execution_available,false)
+ Assert.equal(state.spaces[0].space.account,'space-research')
+ await admin({op:'member',scope:owner,revision:state.revision,principal:'engineer',membership:{status:'active',project:'engineering',project_access:'write',organization_access:'read'}})
+ state=await workspace({op:'read'})
+ await workspace({op:'space_member',revision:state.revision,id:'research',principal:'engineer',role:'viewer'})
+ const spacePeer=await workspace({op:'read'},'fixture-engineer')
+ Assert.equal(spacePeer.sessions.length,0)
+ Assert.equal(spacePeer.spaces[0].can_manage,false)
+ await workspace({op:'archive_space',revision:spacePeer.revision,id:'research',archived:true},'fixture-engineer',409)
+ await workspace({op:'create_space',revision:spacePeer.revision,id:'escape',name:'No',goal:'No',account:'business'},'fixture-owner',409)
+ const shared={organization:'org',principal:'space:research',project:'space:research'}
+ const blocked=await fetch(running.base+'/chat-org',{method:'POST',body:JSON.stringify({op:'register',scope:shared,binding:binding('space-session',shared)})})
+ Assert.equal(blocked.status,400,'management controls must not enable unauthenticated space execution')
+ await workspace({op:'archive_space',revision:spacePeer.revision,id:'research',archived:true})
+ await workspace({op:'archive_space',revision:spacePeer.revision,id:'research',archived:false},'fixture-owner',409)
+ Assert.equal((await workspace({op:'read'},'fixture-engineer')).spaces[0].space.state,'archived')
+ await running.stop(); running=await launch()
+ state=await workspace({op:'read'})
+ Assert.equal(state.sessions.length,2)
+ Assert.equal(state.spaces[0].space.state,'archived')
+ Assert.equal((await api({op:'read'},pending.session)).conversation.turns.length,1)
+ await workspace({op:'archive_space',revision:state.revision,id:'research',archived:false})
+ state=await workspace({op:'read'})
+ await workspace({op:'space_member',revision:state.revision,id:'research',principal:'engineer',role:null})
+ Assert.equal((await workspace({op:'read'},'fixture-engineer')).spaces.length,0)
+ state=await workspace({op:'read'})
+ await admin({op:'member',scope:owner,revision:state.revision,principal:'engineer',membership:{status:'revoked'}})
+ await workspace({op:'read'},'fixture-engineer',409)
+ for(const file of (await Fs.readdir(Path.join(dir,'storage'),{recursive:true})).filter(f=>f.endsWith('.sqlite'))){const db=new DatabaseSync(Path.join(dir,'storage',file),{readOnly:true});try{const tables=db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as {name:string}[];if(tables.some(t=>t.name==='org_cloud_host'))for(const table of tables.filter(t=>t.name.startsWith('org_')))Assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM '+table.name).all()),/PRIVATE_WORKSPACE_CHAT/)}finally{db.close()}}
+ console.log('PASS hosted workspace '+provider+': reviewed session creation/open, stale rejection, artifact readback, replacement, shared-space management/CAS/isolation and cold restart; no space execution enabled')
  console.log('PASS hosted desk '+provider+': authenticated Rust inference, memory, private progress, stop, dedup, revocation, SIGKILL restart/no replay; '+dir)
 } finally { await running.stop() }

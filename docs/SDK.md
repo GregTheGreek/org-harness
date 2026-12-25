@@ -71,3 +71,7 @@ inference loop. The architectural need for the fork is its execution hooks, not
 Cloudflare hosting, hand attachment, SQLite or shared organizational memory.
 The carried SQLite compatibility update remains a build input until incorporated
 into the chosen dependency pins; it does not justify an application-specific SDK.
+Hosted session review and space management also add no SDK primitive: they compose
+the existing session registry, preference snapshot, catalog CAS and organizational
+space rules in Rust. TypeScript authenticates/routes and asks the host to provision
+the exact registered private session; it does not recreate those decisions.
