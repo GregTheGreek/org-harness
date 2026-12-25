@@ -69,13 +69,14 @@ The first model inference or shared-learning acceptance upgrades that member's d
 ### Subscription diagnostics
 
 Provider sign-in and status are usable independently of model startup; they do not
-authorize inference, task execution or learning. Known limitation: ChatGPT Settings
-currently reports `signed_in: false` for every SDK credential-status error,
-including malformed or unreadable storage. Backend preflight distinguishes a
-missing credential file from those errors. A signed-out display therefore does
-not prove that no credential exists. The credential-free malformed-file reproduction
-and required redacted recovery behavior remain open under
-[B12/B19](IDEAS.md#known-diagnostic-gap); no runtime fix is claimed here.
+authorize inference, task execution or learning. ChatGPT Settings reports a missing
+file as signed out, and malformed/unreadable storage as unavailable with
+`account.signed_in: null` and a redacted `account.error` code/message. The UI does
+not present an error as proof that no credential exists. Status reads never alter
+storage, start login, refresh a token or enable inference. Inspect the configured
+file before explicitly choosing recovery. Credential-free checks cover absent,
+malformed, invalid-token, unreadable and synthetic valid storage; general connector
+recovery remains [B12/B19](IDEAS.md#credential-diagnostic-boundary).
 
 ## Roles
 

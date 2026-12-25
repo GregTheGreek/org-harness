@@ -158,10 +158,10 @@ loaded credential. Both retain the per-run disclosure authorization check. Neith
 proves that a key, model, subscription or live provider request will be accepted.
 Settings status uses SDK-owned credential reads without a joined helper thread
 on the desk loop. The subscription endpoint retains exact request-budget checks.
-Known limitation: the ChatGPT Settings status path currently masks malformed or
-unreadable credential storage as signed out, unlike preflight. See the
-[diagnostic gap](IDEAS.md#known-diagnostic-gap); no automatic sign-in or model
-request is authorized by an error or a signed-out display.
+ChatGPT Settings distinguishes a missing credential file from invalid/unreadable
+storage, returning redacted unavailable status instead of false signed-out status.
+See the [diagnostic boundary](IDEAS.md#credential-diagnostic-boundary); no automatic
+sign-in or model request is authorized by an error or a signed-out display.
 
 The internal `ORG_HARNESS_ENV_FILE` override lets setup validate its staged file
 through the same literal loader; ordinary launchers default to the repository's

@@ -2,7 +2,7 @@
 """Smoke: desk Settings sign-in. For ChatGPT and Claude, starts a desk whose chat
 waits for a subscription credential, starts a sign-in through the API, and sends
 a forged redirect. A real sign-in needs a browser and is not covered."""
-import http.client, json, os, subprocess, tempfile, time, urllib.parse
+import base64, http.client, json, os, subprocess, tempfile, time, urllib.parse
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
@@ -104,3 +104,65 @@ for index, (key, value) in enumerate([
     result = subprocess.run([str(root / 'target/debug/org-harness-local'), 'desk', str(destination)], env=invalid, capture_output=True, timeout=10)
     assert result.returncode != 0 and not destination.exists(), (key, result.stderr.decode())
 print('PASS settings: absent credentials do not bypass authorization, model, member or budget validation')
+
+def diagnostic(kind, contents, expected, code=None):
+    destination = Path(tempfile.mkdtemp(prefix=f'settings-status-{kind}-', dir=output))
+    credential = destination / 'credential.json'
+    if kind == 'unreadable':
+        credential.mkdir()
+    elif contents is not None:
+        credential.write_text(contents)
+    environment = {k:v for k,v in os.environ.items() if not k.startswith(('DESK_CHAT_', 'OPERATOR_', 'AUTOREVIEW_', 'TASK_WORKER_'))}
+    environment.update(OPERATOR_BACKEND='codex', OPERATOR_AUTH='chatgpt', OPERATOR_AUTH_FILE=str(credential),
+                       OPERATOR_MODEL='gpt-5.4', OPERATOR_AUTHORIZE='workspace-data-to-openai',
+                       OPERATOR_MAX_REQUESTS='1', OPERATOR_MAX_OUTPUT_TOKENS='1',
+                       OPERATOR_MAX_REQUEST_BYTES='1048576', OPERATOR_TIMEOUT_MS='1000')
+    preflight = subprocess.run([str(root/'target/debug/org-harness-local'), '--setup-preflight'], env=environment, capture_output=True, timeout=10)
+    assert (preflight.returncode == 0) == (expected != 'unavailable'), preflight.stderr.decode()
+    log = (destination/'server.log').open('w')
+    process = subprocess.Popen([str(root/'target/debug/org-harness-local'), 'desk', str(destination/'desk')], stdout=log, stderr=log, env=environment)
+    try:
+        marker = destination/'desk/desk-url.txt'
+        deadline = time.monotonic() + 30
+        while not marker.exists():
+            assert process.poll() is None and time.monotonic() < deadline, 'diagnostic desk did not start'
+            time.sleep(.05)
+        url = urllib.parse.urlparse(marker.read_text().strip())
+        token = urllib.parse.parse_qs(url.fragment)['token'][0]
+        def read(op):
+            connection = http.client.HTTPConnection(url.netloc, timeout=10)
+            connection.request('POST', '/api', json.dumps({'op':op}), {'Authorization':'Bearer '+token, 'Content-Type':'application/json'})
+            response = connection.getresponse()
+            assert response.status == 200
+            value = json.loads(response.read())
+            connection.close()
+            return value
+        for _ in range(2):
+            page = read('settings')
+            account = page['account']
+            assert account['state'] == expected, page
+            assert account['signed_in'] == {'missing':False,'signed_in':True,'unavailable':None}[expected], page
+            assert page['sign_in'] == {'state':'idle'} and not page['chat_waiting']
+            assert read('snapshot')['foreground'] == {'enabled':False}
+            assert 'PRIVATE_FIXTURE_SECRET' not in json.dumps(page)
+            if code:
+                assert account['error']['code'] == code, page
+        if kind == 'unreadable':
+            assert credential.is_dir()
+        elif contents is None:
+            assert not credential.exists()
+        else:
+            assert credential.read_text() == contents, 'status changed the credential'
+        assert not credential.with_suffix('.lock').exists()
+        print(f'PASS settings status ({kind}): {expected}, redacted, unchanged credential, no sign-in or inference')
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+        log.close()
+
+diagnostic('missing', None, 'missing')
+diagnostic('malformed', '{PRIVATE_FIXTURE_SECRET', 'unavailable', 'invalid_credential')
+diagnostic('invalid-token', json.dumps({'tokens':{'id_token':'PRIVATE_FIXTURE_SECRET','access_token':'PRIVATE_FIXTURE_SECRET','refresh_token':'PRIVATE_FIXTURE_SECRET'}}), 'unavailable', 'invalid_credential')
+diagnostic('unreadable', None, 'unavailable', 'credential_unreadable')
+claims = base64.urlsafe_b64encode(json.dumps({'email':'fixture@example.invalid','https://api.openai.com/auth':{'chatgpt_account_id':'fixture-account','chatgpt_plan_type':'fixture'}}).encode()).decode().rstrip('=')
+diagnostic('valid', json.dumps({'tokens':{'id_token':f'e30.{claims}.fixture','access_token':'PRIVATE_FIXTURE_SECRET','refresh_token':'PRIVATE_FIXTURE_SECRET'}}), 'signed_in')

@@ -223,7 +223,7 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 | B09 | Local research CSV is not a CRM synchronization or identity graph. | No research CSV adapter | Intentional | Add only if needed; require explicit semantics and write receipts |
 | B10 | Browser pages belong to sessions; stale handles fail. | Nanocode browser/computer primitives | SDK | Install authorized browser hand, page ownership and takeover integration |
 | B11 | Shared browser cookies are not account isolation. | No browser host exposed | Open | Explicit account/profile isolation and disclosure policy before enabling |
-| B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup/preflight, owner-only subscription controls, host checks and pinned artifacts | Partial | **Finish S2.** Distinguish absent ChatGPT credentials from malformed/unreadable storage in Settings; the current status path hides those errors as signed out (see diagnostic gap below). Make host capability/health diagnostics available before agent startup and on failed hand attachment, with bounded redacted errors and exact configuration identity. Reuse nanocode host execution/health primitives; no desktop login-shell bootstrap or automatic installation. |
+| B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup/preflight, owner-only subscription controls, host checks and pinned artifacts | Partial | **Finish S2.** Settings now distinguishes missing, invalid and unreadable ChatGPT credentials with redacted diagnostics (see diagnostic boundary below). Make host capability/health diagnostics available before agent startup and on failed hand attachment, with bounded redacted errors and exact configuration identity. Reuse nanocode host execution/health primitives; no desktop login-shell bootstrap or automatic installation. |
 | B13 | Credential refresh is account/version-scoped and coalesced. | Nanocode auth/transport primitives | SDK | Organization connector secret ownership, refresh/recovery and redacted diagnostics |
 | B14 | Safe config changes compare reviewed versions and verify health. | No connector installer/config review UI | Open | Versioned reviewable patches and bounded installation repair; not a general planner |
 | B15 | Review UI displays canonical lifecycle and saves current edits. | Local desk review, memory, tasks, reviewed sessions and Rust-native foreground conversation with durable private receipts, polled assistant progress, explicit stop and continuation | Partial | **Finish S2.** Unify hosted chat and memory review with authorized session listing/creation/rebinding, supported-backend selection, canonical tasks/actions and bounded transcript pages. Reuse Rust session/review contracts and expose denied/unavailable states. Host authentication remains an integration requirement; no new identity service. |
@@ -231,7 +231,7 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 | B17 | Migration must inventory assets and distinguish omitted state. | No full reference migration importer | Open | Memory/workflow/preference import with provenance, dry-run and retention policy |
 | B18 | Explicit cheaper-model helpers can isolate bounded judgment or extraction. | Rust ephemeral source summarizer: exact model, one request, byte/token/time budgets, memory-only nanocode session, no tools, validated summary receipt | Partial | **Validate.** Measure existing explicit bounded helpers for task usefulness, confidentiality and cost versus the foreground path before expanding them. Reuse native model/subagent primitives if a concrete advisor case warrants it. Exclude a new advisor framework, automatic cheaper-model routing and a universal critic. |
 | B20 | Keep optional workflows outside the foundation. | Separate `workflows/crm-core` and `workflows/crm` crates; generic `evidence::media` and `evidence::extract`; dependency gate and native/WASM extraction parity | Checked | Additional host adapters must enforce their own source coverage, exact-model capabilities and publication approvals |
-| B19 | Recovery remains usable when agent startup or a connector fails. | Local validated setup, provider sign-in independent of inference and hand controls; no connector recovery session | Partial | **Finish S2.** Preserve credential-storage diagnostics rather than masking them as signed out (B12), then expose the exact failing account/configuration revision and host-directed recovery independently of inference startup; reread health after repair. Autonomous installation or grant-expanding repair is excluded; a separately approved installer is optional host work. |
+| B19 | Recovery remains usable when agent startup or a connector fails. | Local validated setup, provider sign-in independent of inference and hand controls; no connector recovery session | Partial | **Finish S2.** Preserve the checked credential-storage diagnostics (B12), then expose the exact failing account/configuration revision and host-directed recovery independently of inference startup; reread health after repair. Autonomous installation or grant-expanding repair is excluded; a separately approved installer is optional host work. |
 
 ## Optional workflow example: bounded CRM
 
@@ -433,16 +433,17 @@ they are not eleven additional promises to build every desktop feature.
 The shared-space extension separately has 3 Checked and 4 Partial rows. Checked
 means the stated contract, not that its remaining production gate is complete.
 
-### Known diagnostic gap
+### Credential diagnostic boundary
 
-The B12/B19 diagnostic gate remains open: `apps/local/src/desk/settings.rs` converts
-every ChatGPT credential-status error into `signed_in: false`, while preflight distinguishes
-a missing file from malformed or unreadable storage. An isolated malformed-file
-fixture reproduced preflight failure but HTTP 200 with signed-out status in the
-model-disabled desk. No real credential or provider request was used. This audit
-does not fix the bug. The exit gate is a bounded redacted diagnostic, preservation
-of existing settings, and explicit recovery without automatic login, retry,
-provider requests or changed consent.
+The B12/B19 ChatGPT status bug is fixed: Settings distinguishes missing credentials
+(`signed_in: false`) from invalid/unreadable storage (`signed_in: null`, unavailable
+state and redacted error code/message). The UI shows unavailable status, not signed
+out. Isolated absent, malformed JSON, invalid token, directory-as-file and synthetic
+valid-credential fixtures check both preflight and repeated HTTP reads. They verify
+unchanged storage, owner-only controls and no automatic sign-in or inference.
+Existing settings and execution consent are not changed by a status read. This
+closes the named diagnostic bug, not general connector health or recovery; B12/B19
+remain Partial until their independent host diagnostics are composed.
 
 ### Remaining acceptance
 
@@ -488,7 +489,7 @@ driver. All new behavior stays Rust-first; TS transports/renders host decisions.
    registry, action store, private artifacts and hands. Exit with inspect/edit/
    approve, exact human-answer persistence, restart/readback and unsupported-capability
    refusal; keep real writer acceptance separate (A08). Validate F07/F08/A10/T02.
-   First close the B12/B19 diagnostic gap and complete one hosted vertical slice:
+   Preserve the B12/B19 credential diagnostic checks and complete one hosted vertical slice:
    reviewed session and installed capability, useful saved artifact, canonical
    review and exact readback. Separate chat and memory pages do not close this gate.
 3. **Shared-space host composition — alongside S2/S3.** Integrate S01–S07 through

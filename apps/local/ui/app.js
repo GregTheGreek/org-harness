@@ -190,7 +190,8 @@ function setup(main) {
   main.append(heading('Settings','Model provider sign-in for this desk. Owner only.'));
   const card=node('div',undefined,'card'); card.append(node('h2',claude?'Claude subscription (Pro or Max)':'ChatGPT subscription'));
   if(page.warning) card.append(node('div',page.warning,'banner'));
-  card.append(node('p',account.signed_in?`Signed in${account.email?` as ${account.email}`:''}${account.plan?` · ${account.plan} plan`:''}.`:'Not signed in.'));
+  card.append(node('p',account.error?'Credential status unavailable.':account.signed_in?`Signed in${account.email?` as ${account.email}`:''}${account.plan?` · ${account.plan} plan`:''}.`:'Not signed in.'));
+  if(account.error) card.append(node('div',account.error.message,'banner error'));
   if(attempt.state==='pending') {
     const link=node('a',`Open the ${name} sign-in page`); link.href=attempt.authorization_url; link.target='_blank'; link.rel='noopener noreferrer';
     append(card,node('p',`Waiting for the sign-in to finish. The desk receives the redirect on localhost and this page updates. The attempt expires after ${claude?'15':'five'} minutes.`),link);
