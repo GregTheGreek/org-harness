@@ -178,9 +178,14 @@ shared context and retained native tools after knowledge and membership changes.
 The full `scripts/check` also retains the earlier learning/recovery, action and
 native-runtime checks.
 
-Source learning still extracts exact Markdown sections and explicit tasks. It is
-not semantic understanding, connected-app onboarding, transcript consolidation,
-contact reconciliation, writing-style learning, or a complete executive assistant.
-Shared spaces are a harness API without a desk or hosted UI. Hosted identity and live provider
-acceptance are not implemented. These are distinct from the shared memory core;
+The deterministic source sweep extracts exact Markdown sections and explicit tasks;
+it is not a model-backed heartbeat. Optional native model review is a separate
+path with private proposals and human publication, not proof of accurate semantic
+learning or cross-session consolidation. Connected-app onboarding, contact
+reconciliation and writing-style learning remain separate acceptance gaps.
+Shared spaces are core organizational composition, but currently a harness API
+without a desk or hosted UI. Cloudflare explicitly refuses space scopes pending
+authenticated admission, space-owned grants and history routing. Member-private
+desks with shared knowledge are not shared conversations. Hosted identity and live
+provider acceptance are not implemented. These are distinct from the shared memory core;
 no successful storage/UI check establishes autonomous executive quality.

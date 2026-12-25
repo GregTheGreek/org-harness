@@ -1,9 +1,10 @@
 # Local executive desk
 
 `org-harness-local desk STATE_DIR` serves member-bound desks on one loopback-only service.
-`scripts/desk [STATE_DIR]` builds and starts it without reading credentials or
-making model/provider calls. `scripts/desk-auto [STATE_DIR]` is a separate,
-explicitly authorized mode that runs a bounded periodic model reviewer.
+`scripts/desk [STATE_DIR]` builds and starts it without model/provider calls unless
+foreground chat is separately authorized. Explicit subscription Settings controls
+can inspect SDK-owned credentials without inference. `scripts/desk-auto [STATE_DIR]`
+is a separate, explicitly authorized mode that runs a bounded periodic model reviewer.
 `scripts/desk-tasks` runs a bounded task worker without stopping the desk;
 `scripts/desk-auto-tasks` combines both with separate authorizations and budgets.
 No mode offers a host shell, an arbitrary host filesystem reader, or a send endpoint.
@@ -35,11 +36,13 @@ Scoped tool implementations live in the generic runtime, not the backend or host
   Imported material is rendered as text, never executable HTML or Markdown.
 
 The desk's domain scheduler is not a replacement for nanocode's agent loop or
-`TurnInbox`. No model runs in ordinary desk mode; `desk-auto` explicitly enables
-the narrow periodic reviewer. The opt-in task worker uses native inbox admission,
-not a second inference loop, and shares the desk's SQL owner. The separate opt-in
-local operator composes the same
-source tools with member-scoped memory and actions. It uses an isolated code-mode
+`TurnInbox`. Ordinary desk mode makes no model calls unless foreground chat is
+separately authorized; `desk-auto` explicitly enables the narrow periodic reviewer.
+The opt-in task worker uses native inbox admission, not a second inference loop,
+and shares the desk's SQL owner. Foreground chat is a
+separate opt-in using the same native operator inside the running desk. The
+standalone opt-in local operator composes the same source tools with member-scoped
+memory and actions. It uses an isolated code-mode
 hand with bounded scratch computation, no host shell and no provider-send tools. It holds the same workspace lock;
 the desk and operator cannot run concurrently. The operator can search authorized native history, but has no connected providers or hosted identity boundary. Optional capture records new explicit user prompts. A
 separately authorized importer can copy retained foreground operator user prompts;
@@ -62,6 +65,17 @@ invalidates the proposal until it is explicitly grounded against the new revisio
 Pausing learning prevents model proposals as well as automatic excerpt indexing.
 
 The first model inference or shared-learning acceptance upgrades that member's desk record from format 1 to 2. Captured user turns, periodic-review records and targeted updates use format 3. Retained-history import and per-session checkpoints use format 4. This version reads all four; older builds reject unsupported formats. Stop the process and back up the whole state directory before upgrading.
+
+### Subscription diagnostics
+
+Provider sign-in and status are usable independently of model startup; they do not
+authorize inference, task execution or learning. Known limitation: ChatGPT Settings
+currently reports `signed_in: false` for every SDK credential-status error,
+including malformed or unreadable storage. Backend preflight distinguishes a
+missing credential file from those errors. A signed-out display therefore does
+not prove that no credential exists. The credential-free malformed-file reproduction
+and required redacted recovery behavior remain open under
+[B12/B19](IDEAS.md#known-diagnostic-gap); no runtime fix is claimed here.
 
 ## Roles
 

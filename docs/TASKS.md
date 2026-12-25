@@ -233,6 +233,23 @@ Credential-free checks exercise scripted model decisions through the real native
 runtime, Code Mode, SQL inbox and process reopening. They verify mechanics, not
 live model quality, external-source coverage or full end-to-end equivalence.
 
+### Hosted execution
+
+The autonomous worker above is local. Hosted foreground `Chat.create` rejects
+task-attached sessions; manually driven Cloudflare inference checks do not install
+a cloud task scheduler. Hosted execution still needs authenticated durable event
+intake and exact task/event/revision permits at loop hooks and provider egress,
+with persisted budgets, cancellation and restart uncertainty.
+
+The local `TaskPermit` holds a process-local `Instant`. A hosted adapter must
+persist original admission and wall-clock deadline evidence and reconstruct only
+the remaining authority, never serialize that `Instant` or renew a stale event.
+The current memory-review adapter owns its object's alarm slot; task scheduling
+must compose one agenda rather than replace that alarm. See
+[S4](IDEAS.md#implementation-order). Space tasks also need authenticated space
+admission and space-owned account grants; a contributor's private account is not
+an implicit fallback. Dispatched or uncertain work is never silently replayed.
+
 ### Atomic quick delegation
 
 The authenticated local `tasks` command `delegate` takes the same `id`, `role` and

@@ -132,9 +132,12 @@ A bounded synthetic live Codex subscription check created an unapproved draft, t
 An explicit continuation after restart read corrected memory and revised the same draft to revision 2, still pending review.
 Both attempts count. Nothing was sent or accepted. This does not establish general model quality or live verification of other providers.
 
-The SDK-wide gate remains red: a malformed macOS proc-macro library and broader recovery/parity assertions and memory-budget failures remain.
-The compared pre-change recovery/parity cases and all 16 memory-gate verdicts reproduce on the earlier SDK.
-The new guard mutation canaries pass. No cloud deployment or production acceptance is claimed.
+An earlier SDK-wide run reported a malformed macOS proc-macro library, recovery/parity
+assertions and memory-budget failures. The compared recovery/parity cases and all
+16 memory-gate verdicts reproduced on its pre-change baseline; the guard mutation
+canaries passed. This is historical evidence, not a fresh green or red SDK verdict.
+The pinned SDK still needs its separate full release gate. Application fixtures do
+not close that gate, cloud deployment or production acceptance.
 
 See the [capability ledger](IDEAS.md#backend-portability) for remaining scope.
 
@@ -155,6 +158,10 @@ loaded credential. Both retain the per-run disclosure authorization check. Neith
 proves that a key, model, subscription or live provider request will be accepted.
 Settings status uses SDK-owned credential reads without a joined helper thread
 on the desk loop. The subscription endpoint retains exact request-budget checks.
+Known limitation: the ChatGPT Settings status path currently masks malformed or
+unreadable credential storage as signed out, unlike preflight. See the
+[diagnostic gap](IDEAS.md#known-diagnostic-gap); no automatic sign-in or model
+request is authorized by an error or a signed-out display.
 
 The internal `ORG_HARNESS_ENV_FILE` override lets setup validate its staged file
 through the same literal loader; ordinary launchers default to the repository's

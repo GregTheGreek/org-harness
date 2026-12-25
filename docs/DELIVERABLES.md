@@ -82,6 +82,10 @@ It does not expose a public download gateway or deploy hosted user authenticatio
 Local workspace export includes current versions only.
 Stop the desk and back up its complete state directory to preserve every revision.
 Deletion and revision pruning are not implemented.
+Binary upload/download, native conversation attachment continuity and exact-revision
+hand staging are also not installed. Model artifact tools in a hosted session do
+not imply a hosted artifact browser or download gateway. See the
+[S2/S3 gates](IDEAS.md#implementation-order); text storage alone does not close them.
 
 ## Verification
 

@@ -2,6 +2,8 @@
 
 Stable IDs track behavior, owning code, validation and remaining acceptance gates.
 Checked mechanics do not establish model effectiveness or production readiness.
+Reconciled against the implementation on December 24, 2026. No status is promoted
+by this documentation reconciliation.
 
 ## Status meanings
 
@@ -28,8 +30,11 @@ These decisions do not turn Partial into Checked. A mechanical test, a real-mode
 behavioral check and production acceptance are different gates. The excluded
 expansions in each row are not a deferred promise to rebuild the whole desktop
 product. Reopen one only for a concrete required workflow or host capability.
-The implementation order groups overlapping rows into five deliveries, not 26
-independent subsystems. Each delivery includes its relevant validation rows.
+The implementation order groups overlapping rows into five named workstreams,
+with shared-space host composition alongside S2/S3, not 26 independent subsystems.
+Each delivery includes its relevant validation rows. The committed foundation queue
+also includes the selected Open items M09, M18 and the portable part of A09;
+the other Open rows are not implicit build commitments.
 
 ## Architecture rule
 
@@ -92,14 +97,14 @@ account, source-day or business-destination requirement.
 | M03 | Default reusable knowledge to organization scope only with publication authority. | Local and authenticated hosted review UI; explicit audience selection, separate edited copy and Rust approval | Checked | Human sanitization and live deployment remain unverified; no automatic raw transcript publication |
 | M04 | Index first, retrieve relevant bodies, avoid universal note injection. | Memory index pages, `memory_search`, `memory_read` | Checked | Retrieval relevance and semantic recall on real tasks |
 | M05 | Mutable facts require fresh source verification. | Observation/save age, source tools, workflow guidance | Partial | **Validate.** Check that an agent encountering stale memory consults a current authorized source and reports unavailable evidence honestly. Age/provenance guidance already exists. Live reads belong to source adapters, not a new universal freshness oracle. |
-| M06 | Preserve provenance and distinguish inference from observation. | Note provenance, exact source revisions, uncertainty | Checked | Semantic extraction quality and external source identity |
-| M07 | Correct existing concepts, keep index consistent, verify persisted result. | Revision-targeted proposals; hosted full-target inspection, saved edits, CAS correction, index/readback and receipt reconciliation | Checked | Real consolidation, automatic target selection and contradictory evidence handling |
+| M06 | Preserve provenance and distinguish inference from observation. | Note provenance, exact source revisions, uncertainty | Checked | Retained provenance is metadata, not authentication of an external source or proof that an interpretation is true. Semantic extraction quality and external source identity remain unverified. |
+| M07 | Correct existing concepts, keep index consistent, verify persisted result. | Local typed revision-targeted proposals; hosted human-selected target inspection, saved edits, CAS correction, index/readback and receipt reconciliation | Checked | Hosted model proposals do not yet carry typed correction targets (M13). Real consolidation, automatic target selection and contradictory evidence handling remain unverified. |
 | M08 | Prefer no learning over weak guesses; review before publication. | Bounded reviewer, `org_learning_propose`, candidate review | Partial | **Validate.** Assess grounded learning, missed corrections, weak-signal abstention and contradiction handling with human-labeled examples and later authorized real-model runs. Publication controls are implemented; no amount of fixture coverage proves semantic precision/recall. |
 | M09 | Learn narrowly on connection from the exact account. | Imported-source review foundation | Open | Real connection trigger, source capability cut and account-qualified sampling |
 | M10 | Learning and heartbeat activation are independent; opt-out stays disabled. | Independent local toggles; hosted private-session review is paused by default with revision-checked enable/pause controls | Partial | **Finish S5.** Carry the existing independent learning/attention controls through connection events and hosted schedulers. Explicit disablement must survive reconnect, restart and changed accounts. Reuse controls, not another settings service; enabling one cannot enable the other. |
 | M11 | Periodic review consolidates corrections with a lock and incremental cursor. | Portable review controls; Rust `memory::hosted` durable admission, request/attempt budgets and committed-gate cursor; private Cloudflare alarm adapter drives native inference and atomic state/alarm updates | Partial | **Finish S3.** Coordinate bounded reviews over the same authorized member/project/account session catalog with per-session cursors and a consolidated private review queue. Keep private evidence at its authorized owner; only reviewed copies enter shared memory. Resolve overlapping windows, conflicts and interrupted runs; no organization-wide transcript crawler. |
 | M12 | Interrupted review is incomplete, not successfully empty. | Portable and hosted attempt states; explicit acknowledged retry; cursor advances only after successful native receipt and source/memory/finish discipline | Checked | Four-provider offline alarm, budget, pause, timeout/restart and revocation checks; production faults and monetary billing reconciliation remain unverified |
-| M13 | Semantic memory types describe concepts, not the connected app. | Typed preferences/procedures/reference notes and reviewed proposals | Partial | **Finish S3.** Let the reviewer propose a typed existing concept ID/revision plus evidence and conflict rationale after reading it. The member still inspects/approves the replacement. Current hosted targets are manually chosen; avoid automatic merges, preference overwrites or a new vector/knowledge-graph store. |
+| M13 | Semantic memory types describe concepts, not the connected app. | Typed preferences/procedures/reference notes; local reviewer can target an exact existing revision, hosted human editor selects kind/target | Partial | **Finish S3.** Let the hosted reviewer propose a typed existing concept ID/revision plus evidence and conflict rationale after reading it. Its current draft schema has no typed kind/target; a textual conflict in uncertainty is not that contract. The member still inspects/approves the replacement. Avoid automatic merges, preference overwrites or a new vector/knowledge-graph store. |
 | M14 | Do not learn from fabricated human turns or historical instructions as current authority. | Native role-aware export, exact human request/sequence/excerpt grounding, provider-native public-text projection and source-bound review guidance | Partial | **Finish S3.** Cover supported human steers/edits and distinguish host-generated event input from human intent before enabling review of additional session types. Preserve request identity and explicit omissions. No fabricated human messages or automatic ingestion of old private archives. |
 | M15 | Sources may be incomplete, unavailable or checked-empty. | `evidence.rs`, source coverage and pagination checks | Checked | Apply same contract to every live adapter and sweep |
 | M16 | Team references are relevance-scoped and refreshed on use. | Live authorized memory tools instead of reference cache polling | Checked | Hosted read scaling, recovery and relevance selection |
@@ -140,6 +145,10 @@ Shared organizational policy must not silently disappear when the backend change
 
 This extension is separate from the original-research partial-item totals above. A space is shared research ground, like a chat channel: its own name, goal, members and notes, owned by the organization instead of one member or project.
 The generic SDK guard request-identity fix is shared across native and WASM. The harness owns membership, memory scope, review queues and recorded approvers; the host proves who sent each turn and owns connected-account grants.
+This is core organizational composition, not an optional connector. Integrate it
+alongside S2/S3, before autonomous cloud tasks and proactive attention. The current
+Cloudflare service explicitly rejects space scopes until authenticated host
+admission exists. Local member desks sharing knowledge are not shared conversations.
 
 | ID | Capability | Owner / existing implementation | State | Remaining gate |
 | --- | --- | --- | --- | --- |
@@ -158,7 +167,7 @@ The generic SDK guard request-identity fix is shared across native and WASM. The
 | A01 | Prepare a typed durable work product before human approval. | `actions.rs`, `ActionTools`, local desk | Checked | Real platform/account/destination adapters |
 | A02 | Discover canonical actions across sessions before creating another. | Scoped action list/read and metadata index | Checked | Semantic intent deduplication and explicit team visibility policy |
 | A03 | Revise the same ID at the exact revision; edits invalidate review. | Action CAS and edit UI | Checked | Multi-client hosted UI and attachments/account edits |
-| A04 | Reply requires observed conversation and parent-message identity. | Typed `Destination` | Checked | Actual provider threading semantics |
+| A04 | Reply requires structured conversation and parent-message identifiers. | Typed `Destination`; nonempty identifier validation | Checked | An adapter must ground those identifiers in an observed account-bound thread and preview, then verify actual provider threading semantics. Stored strings alone are not an observation receipt. |
 | A05 | Human sees current copy/context; copy approval is not send authority. | Local review UI; exact approval/digest contracts | Partial | **Finish S2.** Expose canonical action read/edit/approval in the authenticated hosted desk, persist current copy first and reject stale revisions/account drift. Show adapter-provided preview context when available. Approval does not install a writer or independently authorize dispatch; no fake send button for an unconfigured route. |
 | A06 | Model cannot approve, send or accept on the user's behalf. | Restricted manifest, separate host command path | Checked | Audit every new connector and UI command against this boundary |
 | A07 | Dismiss only explicit abandonment; never unsend or hide uncertain execution. | `actions_dismiss`, lifecycle restrictions | Checked | Intent quality remains model policy; real provider cancellation is separate |
@@ -214,7 +223,7 @@ The generic SDK guard request-identity fix is shared across native and WASM. The
 | B09 | Local research CSV is not a CRM synchronization or identity graph. | No research CSV adapter | Intentional | Add only if needed; require explicit semantics and write receipts |
 | B10 | Browser pages belong to sessions; stale handles fail. | Nanocode browser/computer primitives | SDK | Install authorized browser hand, page ownership and takeover integration |
 | B11 | Shared browser cookies are not account isolation. | No browser host exposed | Open | Explicit account/profile isolation and disclosure policy before enabling |
-| B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup/preflight, owner-only subscription controls, host checks and pinned artifacts | Partial | **Finish S2.** Make host capability/health diagnostics available before agent startup and on failed hand attachment, with bounded redacted errors and exact configuration identity. Reuse nanocode host execution/health primitives. Do not import a desktop login-shell bootstrap or install tools automatically. |
+| B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup/preflight, owner-only subscription controls, host checks and pinned artifacts | Partial | **Finish S2.** Distinguish absent ChatGPT credentials from malformed/unreadable storage in Settings; the current status path hides those errors as signed out (see diagnostic gap below). Make host capability/health diagnostics available before agent startup and on failed hand attachment, with bounded redacted errors and exact configuration identity. Reuse nanocode host execution/health primitives; no desktop login-shell bootstrap or automatic installation. |
 | B13 | Credential refresh is account/version-scoped and coalesced. | Nanocode auth/transport primitives | SDK | Organization connector secret ownership, refresh/recovery and redacted diagnostics |
 | B14 | Safe config changes compare reviewed versions and verify health. | No connector installer/config review UI | Open | Versioned reviewable patches and bounded installation repair; not a general planner |
 | B15 | Review UI displays canonical lifecycle and saves current edits. | Local desk review, memory, tasks, reviewed sessions and Rust-native foreground conversation with durable private receipts, polled assistant progress, explicit stop and continuation | Partial | **Finish S2.** Unify hosted chat and memory review with authorized session listing/creation/rebinding, supported-backend selection, canonical tasks/actions and bounded transcript pages. Reuse Rust session/review contracts and expose denied/unavailable states. Host authentication remains an integration requirement; no new identity service. |
@@ -222,7 +231,7 @@ The generic SDK guard request-identity fix is shared across native and WASM. The
 | B17 | Migration must inventory assets and distinguish omitted state. | No full reference migration importer | Open | Memory/workflow/preference import with provenance, dry-run and retention policy |
 | B18 | Explicit cheaper-model helpers can isolate bounded judgment or extraction. | Rust ephemeral source summarizer: exact model, one request, byte/token/time budgets, memory-only nanocode session, no tools, validated summary receipt | Partial | **Validate.** Measure existing explicit bounded helpers for task usefulness, confidentiality and cost versus the foreground path before expanding them. Reuse native model/subagent primitives if a concrete advisor case warrants it. Exclude a new advisor framework, automatic cheaper-model routing and a universal critic. |
 | B20 | Keep optional workflows outside the foundation. | Separate `workflows/crm-core` and `workflows/crm` crates; generic `evidence::media` and `evidence::extract`; dependency gate and native/WASM extraction parity | Checked | Additional host adapters must enforce their own source coverage, exact-model capabilities and publication approvals |
-| B19 | Recovery remains usable when agent startup or a connector fails. | Local validated setup, provider sign-in independent of inference and hand controls; no connector recovery session | Partial | **Finish S2.** Expose the exact failing account/configuration revision, redacted diagnostic and host-directed recovery independently of inference startup; reread health after repair. Reuse B12 controls. Autonomous installation or grant-expanding repair is excluded; a separately approved installer is optional host work. |
+| B19 | Recovery remains usable when agent startup or a connector fails. | Local validated setup, provider sign-in independent of inference and hand controls; no connector recovery session | Partial | **Finish S2.** Preserve credential-storage diagnostics rather than masking them as signed out (B12), then expose the exact failing account/configuration revision and host-directed recovery independently of inference startup; reread health after repair. Autonomous installation or grant-expanding repair is excluded; a separately approved installer is optional host work. |
 
 ## Optional workflow example: bounded CRM
 
@@ -350,7 +359,7 @@ private services. Coverage of that bundle does not establish implementation here
 | E13 enrichment to a draft | F01/A09/B06 | Optional domain workflow, not a foundation build commitment; no complete provider-backed implementation, and prepared draft is not sent mail |
 | E14 source-to-CRM correction loop | F01/F02/F04/F08/M05/M07 and W01–W13 | Imported sources, visible-message metadata and validated ephemeral semantic summaries feed exact reviewed notes and intended-field readback against fixtures. Raw messages never enter the foreground conversation or shared memory; model helper storage is memory-only. Confirmed available-history complete-day evidence and summary-only existing-plan handoff are checked offline; reader deployment, full reconciliation, hosted attachment and measured real-model usefulness remain open |
 | E15 negative cases/dormant helpers | N01/N02/N05/P13/B18 | Connector-neutral ephemeral extraction and explicit model futures exist; a separate advisor framework is not planned without a demonstrated need. No invented universal critic or automatic large-output summarizer |
-| E16 existing user procedure | F02/B17 | Finish bounded procedure discovery/selection with provenance; no full desktop migration importer or replacement generic runbook |
+| E16 existing user procedure | F02/B17 | Versioned discovery/selection exists; the host must admit the actual approved procedures with provenance. No full desktop migration importer or replacement generic runbook |
 | E17 conditional modes/private services | T01–T11/B16 | Conditional task mechanics exist; opaque service behavior and ambient capture are not ported |
 | E18 comparative effectiveness | N06/N08/F01/F08 | No matched task comparison establishing equivalent effectiveness |
 
@@ -424,14 +433,27 @@ they are not eleven additional promises to build every desktop feature.
 The shared-space extension separately has 3 Checked and 4 Partial rows. Checked
 means the stated contract, not that its remaining production gate is complete.
 
+### Known diagnostic gap
+
+The B12/B19 diagnostic gate remains open: `apps/local/src/desk/settings.rs` converts
+every ChatGPT credential-status error into `signed_in: false`, while preflight distinguishes
+a missing file from malformed or unreadable storage. An isolated malformed-file
+fixture reproduced preflight failure but HTTP 200 with signed-out status in the
+model-disabled desk. No real credential or provider request was used. This audit
+does not fix the bug. The exit gate is a bounded redacted diagnostic, preservation
+of existing settings, and explicit recovery without automatic login, retry,
+provider requests or changed consent.
+
+### Remaining acceptance
+
 | Priority | Still open | Ledger ownership |
 | --- | --- | --- |
 | Foreground acceptance | One representative useful organizational result against current authorized evidence; observe recovery, stale facts, handoff and readback. No matched effectiveness result exists. | F01/F05/F07/F08, M05/M08, A10, T02, B18; Validate track |
 | Hosted work surface | Reviewed session creation/rebinding/backend selection, unified chat/review/tasks/actions, exact human answers; binary artifacts and hand continuity; connector diagnostics outside inference. | S2: B15/A05/C05, F04/F06/B08, B12/B19; S1 B04 still needs installed-adapter integration |
 | Learning continuity | Hosted compaction with selected context, bounded session catalog/history scanning, authorized cross-session review, supported human-event provenance and typed existing-concept corrections. Then opt-in connection learning and reviewed guide changes. | S3: P11/P12, H06/H07, M11/M13/M14; M09/M18 |
+| Shared organization spaces, alongside S2/S3 | Authenticated sender admission/rechecks and hosted history, space-owned account grants, task execution and UI, plus host deletion of native transcripts. Never inherit a contributor's private accounts, preferences or transcripts. | S01–S07; Checked library contracts still need presentation/host composition |
 | Autonomous cloud tasks | Durable event intake and per-event permits at tools and provider egress, persistent budgets/deadlines, cancel/restart/unknown-outcome handling and one scheduling owner. | S4: T10/T11/C01/C10 |
 | Useful proactive attention | Scoped handoff, real source coverage checkpoints, material-change suppression, independent pause/reconnect behavior and separately reviewed recurrence. | S5: F09/M10/C06/C07/C08/C11 |
-| Shared organization spaces | Authenticated hosted admission/history, space account grants, task execution and UI, plus host deletion of native transcripts. Private-to-shared authority must not be inferred. | S04–S07; S01–S03 still need presentation/host composition |
 
 This ordering retains the source synthesis's foreground-first finding. No source
 text authorizes a live connector, publication, spend or deployment. Model quality,
@@ -453,7 +475,10 @@ driver. All new behavior stays Rust-first; TS transports/renders host decisions.
    next-call refresh, missing/denied capabilities and untrusted-result boundaries.
    Scripted native and hosted checks demonstrate selected procedures, account
    context, schema/model rejection, stale blocking and effective replacement.
-   Remaining: connect B04 to an installed source adapter and validate a useful
+   Remaining: connect B04 to an installed source adapter: approved procedure,
+   exact account, installed operation, bounded observation with IDs/provenance/
+   omissions, reachable detail and truthful coverage. The hosted fixture's imported
+   source reader is not a live authenticated connector. Validate a useful
    representative foreground result (F01/F05/M05); no extra planner. New procedure
    versions are the shared substrate for M18, not a new knowledge service.
 2. **S2 — A usable hosted desk and work products.** Finish B15, A05/A09, C05,
@@ -463,7 +488,17 @@ driver. All new behavior stays Rust-first; TS transports/renders host decisions.
    registry, action store, private artifacts and hands. Exit with inspect/edit/
    approve, exact human-answer persistence, restart/readback and unsupported-capability
    refusal; keep real writer acceptance separate (A08). Validate F07/F08/A10/T02.
-3. **S3 — Context continuity and trustworthy learning.** Finish P11/P12, H06/H07,
+   First close the B12/B19 diagnostic gap and complete one hosted vertical slice:
+   reviewed session and installed capability, useful saved artifact, canonical
+   review and exact readback. Separate chat and memory pages do not close this gate.
+3. **Shared-space host composition — alongside S2/S3.** Integrate S01–S07 through
+   authenticated sender admission and rechecks, shared review/history UI, space-owned
+   account grants and native-transcript deletion. Never infer space access from
+   organization-memory access or inherit private member resources. Carry this scope
+   through S4's worker before enabling space task execution. Exit with two-member,
+   revoked/queued sender, private-resource isolation, archive and deletion checks;
+   keep the host's current space-scope refusal until these admission paths exist.
+4. **S3 — Context continuity and trustworthy learning.** Finish P11/P12, H06/H07,
    M11/M13/M14, then opt-in M09 and proposed guide corrections M18 using S1/S2.
    Complete the supported human/event provenance and bounded history contracts
    before broadening review to other session types. Coordinate only authorized
@@ -472,13 +507,17 @@ driver. All new behavior stays Rust-first; TS transports/renders host decisions.
    all-supported-backend compaction, pagination, revocation, contradiction, overlap
    and restart cases; retain explicit unsupported-history gaps. Validate M08/H08;
    no archive reconstruction, new vector database or shared transcript repository.
-4. **S4 — Durable cloud task execution.** Finish T10/T11/C01/C10 over existing
+5. **S4 — Durable cloud task execution.** Finish T10/T11/C01/C10 over existing
    nanocode inbox/hooks and task permits. Persist host event admission before wake,
    preserve budget/deadline evidence across cold starts, and check current authority
-   at both tool and model boundaries. Exit with question/answer, cancel, duplicate
+   at both tool and model boundaries. The local permit contains a process-local
+   `Instant`; persist original admission/deadline evidence and reconstruct only
+   remaining authority, not a fresh lease. Compose one alarm owner with the current
+   review adapter, which directly sets/deletes the object's alarm; do not overwrite
+   it with an independent scheduler. Exit with question/answer, cancel, duplicate
    events, missed schedule, process loss and unknown-outcome recovery checks. No
    second TS executor, stale-event authority renewal or automatic replay.
-5. **S5 — Useful opt-in attention and recurrence.** Finish F09/M10/C06/C07/C08/C11
+6. **S5 — Useful opt-in attention and recurrence.** Finish F09/M10/C06/C07/C08/C11
    only after the foreground and S4 paths work: stable handoff, canonical backlog,
    per-source coverage/checkpoints, durable suppression and explicitly reviewed
    recurrence. Exit with unchanged/changed backlog, unavailable sources, independent

@@ -166,8 +166,13 @@ retain their Rust boundaries; a conversation is not published as organizational 
 
 Compose `Chat.create` in a private session Durable Object and mount `Desk.create`
 behind the host's verified authenticator. See [host integration](docs/CLOUDFLARE.md#hosted-conversation-desk).
-The repository supplies the adapter and UI, not a deployed login service. Hosted
-session creation, full review pages, attachments and pagination remain incomplete.
+The repository supplies the adapter and UI, not a deployed login service. A separate
+hosted memory-review page supports edits and approved corrections. Reviewed session
+creation/rebinding, unified chat/task/action review, exact human answers, attachments
+and pagination remain incomplete. Shared-space Rust contracts exist, but hosted
+space admission remains explicitly disabled; member-private desks with shared
+knowledge are not shared conversations. See the
+[open foundation gates](docs/IDEAS.md#current-open-foundation-gates).
 
 ## Desk conversations
 
@@ -202,7 +207,8 @@ Native history still owns the full conversation and tool record, including CLI t
 Chat does not capture prompts for learning review, publish transcripts, approve drafts,
 or attach hands. Explicitly enabled history review remains a separate workflow.
 The configured workspace byte budget bounds each conversation receipt log; overflow
-fails explicitly. Pagination, file attachments and the hosted chat UI remain open.
+fails explicitly. Conversation pagination, file attachments and unified hosted
+session/task/action controls remain open; hosted text chat itself is available.
 
 ## Opt-in foreground operator
 
@@ -581,9 +587,11 @@ The host owns pumping `TurnInbox`, surfacing failed/cancelled turns, and reconne
 the hand. It must not replace this receiver with an in-memory notification and
 retain the same acknowledgment rule.
 
-The demo relays every revision to expose recovery behavior. Production wake
-coalescing, notification suppression, questions, provider replies, and timers are
-not wired. There is no unattended background scheduler or external provider adapter.
+The action-event demo relays every revision to expose recovery behavior. It does
+not wire provider reply watchers, production action-event wake coalescing or an
+external sender. The separate local task worker supports durable questions and
+one-shot timers; hosted memory review has its own alarm adapter. Neither is a
+hosted autonomous task executor or a recurring external-action scheduler.
 
 ## Ownership
 

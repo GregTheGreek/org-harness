@@ -17,6 +17,21 @@ All three build natively and for WASM without the CRM workflow or a local daemon
 - Optional workflow crates own vendor schemas, source protocols and business
   procedures. They cannot grant memory publication or external-action authority.
 
+## Host composition
+
+The local desk provides member-private conversations and shared organizational
+knowledge, not shared-space conversations. Shared-space membership, sender and
+review contracts exist in Rust; the Cloudflare service rejects space scopes until
+authenticated host admission, space-owned account grants and history routing exist.
+No contributor's private account or transcript becomes a space resource implicitly.
+
+Hosted foreground text chat and private memory review have separate browser pages.
+They are adapters for a host-provisioned session, not a unified session/task/action
+desk. Cloud task alarms, durable event permits and shared-space execution are not
+installed. See the [capability ledger](IDEAS.md#implementation-order) for the
+remaining composition and acceptance gates. These gaps do not imply a new inference
+loop, memory database or RBAC engine.
+
 ## Ephemeral evidence
 
 `evidence::media` defines a format, caller policy, attachment and strict complete
@@ -108,3 +123,10 @@ action, publication or subagent capability is installed in the model reviewer. S
 updates are transactional; interrupted work requires explicit retry acknowledgment.
 Read `docs/CLOUDFLARE.md` for host composition and remaining export limitations.
 Native/WASM contracts and four-backend fixtures do not prove model learning quality.
+
+The hosted schedule currently reviews one bound source session, not an authorized
+cross-session catalog. Local proposals can target an existing memory revision;
+hosted model drafts have no typed kind/target fields, so the human editor selects
+the correction target. Supported human prompts retain their identity; native
+steers/edits currently produce explicit omissions and prevent a complete review.
+Neither a successful turn nor a retained provenance field proves correct learning.

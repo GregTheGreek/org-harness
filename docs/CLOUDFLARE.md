@@ -256,6 +256,14 @@ optional attachment without calling a provider. No disconnected/unsupported hand
 silently replaced with unrestricted local tools. The text-only foreground checks do
 not establish combined hand/chat browser acceptance; the independent hand checks remain.
 
+The current chat command surface is read/send/stop over one provisioned binding.
+It does not list, create or rebind sessions, review canonical tasks/actions, save
+human task answers or serve binary attachments. The separate memory-review page
+does not supply those controls. Task-attached sessions are refused by foreground
+admission; manually driven task inference fixtures do not establish a scheduled
+cloud executor. The organization service also explicitly rejects shared-space
+scopes until authenticated sender admission and space-owned grants are composed.
+
 ### Private scheduled memory review
 
 `Review.create` is a host adapter, not a second inference loop. Rust
@@ -269,6 +277,8 @@ reviewer creates a fresh Rust UUIDv7 native session per attempt, so it never lea
 recursively from its own transcript. Raw source text, exported context, model
 responses and proposals stay private. Only authorized memory reads and explicitly
 approved audience-specific copies reach the organization object.
+The cursor belongs to this one source session. An authorized cross-session review
+coordinator with per-session cursors is not installed.
 
 ```ts
 const review = Review.create({
@@ -298,6 +308,11 @@ that private RPC delegates to `review.control(identity, command)`. Select `ident
 and the organization-qualified object from authenticated host state, never from
 browser-supplied scope. `checks/review-worker.ts` shows the composition with fixtures;
 its unauthenticated setup routes are test-only and must not be deployed.
+
+`Review.create` directly sets or deletes the private object's alarm during its
+transaction. Its alarm delegation shown above is therefore a single-owner composition,
+not an additional independent scheduler. Adding cloud task execution requires one
+composed alarm agenda; a second handler must not overwrite the review deadline.
 
 ### Hosted proposal review
 
@@ -375,6 +390,11 @@ bytes already delivered to a provider, but prevent subsequent authorized work.
 publication, send, approval, hand or subagent tool. Unapproved proposals do not update existing
 notes. Publishing a sanitized copy or applying a revision-targeted correction still
 requires a separate explicit human approval path.
+
+The hosted model's draft schema contains excerpt/title/summary/document/uncertainty,
+not a typed memory kind or existing target ID/revision. It can describe a conflict
+in uncertainty; the human editor still selects and reads the correction target.
+The local review tool's typed target support is not hosted model-target parity.
 
 Export includes human/assistant roles, source session and request IDs, gate/entry
 positions, recorded gate timestamps (or `null` when absent), committed cursor bounds
@@ -687,8 +707,10 @@ Runtime disposal, lease expiry or disconnection closes the attachment. Object or
 hand restart does not reconnect or replay dispatched work. After interruption,
 reconcile the native turn; explicitly revoke any retained lease, issue a new grant
 and reconnect. A new connection is not authority to repeat an uncertain operation.
-No WebSocket hibernation, automatic reconnect, production login, cloud grant-issuance UI,
-external business connector or cloud deployment is supplied here.
+Authenticated grant issue/inspect/revoke controls exist in the local desk through
+the host-control adapter above. A hosted browser grant-issuance UI, WebSocket
+hibernation, automatic reconnect, production login, external business connector
+and cloud deployment are not supplied here.
 
 ## Verification boundary
 

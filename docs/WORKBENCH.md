@@ -52,6 +52,12 @@ The Cloudflare adapter requires Code Mode hand routing.
 After inspecting the returned files, use `artifacts_write` to preserve a private deliverable, then read that exact revision.
 Nothing becomes memory automatically. Saving a deliverable neither approves an external action nor accepts a task.
 
+Inputs and outputs are currently inline UTF-8 bodies, not durable artifact
+references. Code Mode can carry results between tools within an invocation, but
+there is no hand contract for staging an exact stored artifact revision or
+attaching an output by reference across calls/restarts. The S2 continuity gate
+requires that authorized binding, not a persistent terminal or host filesystem.
+
 ## Caller limits
 
 The reusable integration requires explicit positive limits. It has no unlimited default.
