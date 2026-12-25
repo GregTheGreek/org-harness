@@ -106,6 +106,7 @@ try {
   Assert.equal(malformed.status, 400)
   Assert.equal(malformed.headers.get('cache-control'), 'no-store')
   Assert.equal((await malformed.json() as { error: string }).error, 'Invalid operation or fields')
+  await api({ op: ['memory_review'] }, owner, 400)
   await api({ op: 'settings' }, owner, 415, { 'content-type': 'text/plain' })
   await api({ op: 'settings', extra: true }, owner, 409)
   await api({ op: 'settings_sign_out' }, owner, 403, { origin: 'https://foreign.invalid' })

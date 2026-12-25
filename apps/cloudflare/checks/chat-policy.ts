@@ -21,11 +21,20 @@ for(const path of ['', 'app.js', 'style.css']) {
  Assert.equal(response.headers.get('content-type'),'application/json')
 }
 Assert.equal(authenticated,1,'asset requests never reach authentication or execution')
+const privateUrl = 'https://hosted.example.test/desk/session/api'
+const headers = { 'content-type': 'application/json', authorization: 'Bearer fixture' }
+const post = (body: BodyInit) => http.fetch(new Request(privateUrl, { method: 'POST', headers, body }), {})
+Assert.equal((await post(new Uint8Array([0xc3]))).status, 400)
+Assert.equal((await post(JSON.stringify('é'.repeat(511)))).status, 200)
+Assert.equal((await post(JSON.stringify('é'.repeat(512)))).status, 413)
 const root=Path.resolve('../..'), dir=await Fs.mkdtemp(Path.join(root,'output/chat-policy-'))
 const Module=WebAssembly.Module as unknown as new(bytes:Uint8Array)=>WebAssembly.Module
 const module=new Module(await Fs.readFile(Path.join(root,'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm')))
 const db=new DatabaseSync(':memory:')
 const limits={page_items:10,request_bytes:2097152,result_bytes:2097152,state_bytes:2097152,tool_output_tokens:4096}
+Assert.throws(() => Engine.create({ module, limits, chat: true, alarm: true,
+  sql: { transaction() { throw new Error('Unexpected SQL call') } },
+}), /Select one organization WASM endpoint/)
 const engine=Engine.create({module,chat:true,limits,sql:{transaction(_kind,_op,statements){return statements.map(([query,...params])=>{const stmt=db.prepare(query.replace(/\$([0-9]+)/g,'?$1'));stmt.setReturnArrays(true);return stmt.all(...params as (string|number|null)[]) as unknown as (string|number|null)[][]})}}})
 const scope={organization:'org',principal:'owner',project:'executive'},identity={scope,session:'session'}
 const binding={session:'session',context:{scope,task:'session',read_account:'business',revision:'fixture-v1',preferences:[],operating_policy:'Memory never grants permission'}}

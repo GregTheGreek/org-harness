@@ -1,3 +1,4 @@
+import * as Body from './Body.ts'
 import type * as Chat from './Chat.ts'
 
 export function create<E, Principal, Command = Chat.Command>(options: create.Options<E, Principal, Command>) {
@@ -23,23 +24,10 @@ export function create<E, Principal, Command = Chat.Command>(options: create.Opt
       if (principal === null) return reply(401, { error: 'Host credential expired or revoked' })
       const limit = options.requestBytes(env)
       if (!Number.isSafeInteger(limit) || limit <= 0) return reply(503, { error: 'Invalid request policy' })
-      const reader = request.body?.getReader()
-      if (!reader) return reply(400, { error: 'Command required' })
-      let text = ''
-      try {
-        let bytes = 0
-        const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false })
-        for (;;) {
-          const next = await reader.read()
-          if (next.done) break
-          bytes += next.value.byteLength
-          if (bytes > limit) { await reader.cancel(); return reply(413, { error: 'Message exceeds host byte policy' }) }
-          text += decoder.decode(next.value, { stream: true })
-        }
-        text += decoder.decode()
-      } catch { return reply(400, { error: 'Invalid message encoding' }) }
+      const body = await Body.read(request, limit, { tooLarge: 'Message exceeds host byte policy', invalid: 'Invalid message encoding' })
+      if ('error' in body) return reply(body.status, { error: body.error })
       let command: Command
-      try { command = JSON.parse(text) as Command }
+      try { command = JSON.parse(body.text) as Command }
       catch { return reply(400, { error: 'Invalid message JSON' }) }
       try {
         const target = await options.target(principal, request, env)

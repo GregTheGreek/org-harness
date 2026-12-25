@@ -1,3 +1,4 @@
+import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
 import type * as Contracts from '../../../output/cloudflare-sdk/Contracts.js'
 
 export type Limits = {
@@ -30,7 +31,53 @@ type SqlRequest = {
 
 type Reply = { status: 'ok'; value: unknown } | { status: 'error'; message: string }
 
+const endpoints = ['alarm', 'chat', 'desk', 'hand', 'history'] as const
+type Endpoint = typeof endpoints[number] | 'organization' | { review: Contracts.ModelProvider }
+
 export function create(options: create.Options): create.ReturnType {
+  const selected: Endpoint[] = endpoints.filter(name => options[name])
+  if (options.review) selected.push({ review: options.review.provider })
+  if (selected.length > 1) throw new Error('Select one organization WASM endpoint')
+  return open(options, selected[0] ?? 'organization')
+}
+
+export declare namespace create {
+  type Options = Partial<Record<typeof endpoints[number], boolean>> & {
+    review?: { provider: Contracts.ModelProvider }
+    limits: Limits
+    module: WebAssembly.Module
+    sql: Contracts.SqlHost
+  }
+  type ReturnType = { execute(command: unknown): unknown }
+}
+
+export function bind(options: bind.Options, endpoint: Endpoint) {
+  const { storage } = options
+  const sql = Sql.create(storage, { valueLimit: options.sqlValueBytes })
+  const config = { module: options.module, limits: { ...options.limits }, sql }
+  let engine: create.ReturnType | undefined
+  const execute = (command: unknown) => {
+    try {
+      const current = engine ??= open(config, endpoint)
+      return storage.transactionSync(() => current.execute(command))
+    } catch (error) {
+      engine = undefined
+      throw error
+    }
+  }
+  return { sql, execute }
+}
+
+export declare namespace bind {
+  type Options = {
+    limits: Limits
+    module: WebAssembly.Module
+    sqlValueBytes: number
+    storage: DurableObjectStorage
+  }
+}
+
+function open(options: Pick<create.Options, 'module' | 'limits' | 'sql'>, endpoint: Endpoint): create.ReturnType {
   for (const [name, value] of Object.entries(options.limits)) {
     if (!Number.isSafeInteger(value) || value <= 0 || value > 0xffff_ffff)
       throw new Error(`invalid ${name} policy`)
@@ -73,6 +120,8 @@ export function create(options: create.Options): create.ReturnType {
   })
   exports = instance.exports as unknown as Exports
   exports.initialize()
+  const name = typeof endpoint === 'object' ? 'review' : endpoint
+  const run = name === 'organization' ? exports.execute : exports[`${name}_execute` as const]
 
   return {
     execute(command) {
@@ -80,7 +129,7 @@ export function create(options: create.Options): create.ReturnType {
       if (encoded.byteLength > options.limits.request_bytes) throw new Error('organization request exceeds host policy')
       const request = encoder.encode(JSON.stringify({
         command,
-        ...(options.review ? { provider: options.review.provider } : {}),
+        ...(typeof endpoint === 'object' ? { provider: endpoint.review } : {}),
         limits: {
           page_items: options.limits.page_items,
           result_bytes: options.limits.result_bytes,
@@ -91,13 +140,7 @@ export function create(options: create.Options): create.ReturnType {
       if (request.byteLength > 0xffff_ffff) throw new Error('organization request exceeds the WASM32 ABI')
       const pointer = exports.input(request.byteLength)
       new Uint8Array(exports.memory.buffer, pointer, request.byteLength).set(request)
-      if (options.alarm) exports.alarm_execute()
-      else if (options.review) exports.review_execute()
-      else if (options.chat) exports.chat_execute()
-      else if (options.desk) exports.desk_execute()
-      else if (options.hand) exports.hand_execute()
-      else if (options.history) exports.history_execute()
-      else exports.execute()
+      run()
       const length = exports.output_length()
       if (length > options.limits.result_bytes) throw new Error('organization response exceeds host policy')
       const reply = JSON.parse(decoder.decode(new Uint8Array(exports.memory.buffer, exports.output(), length))) as Reply
@@ -106,9 +149,4 @@ export function create(options: create.Options): create.ReturnType {
       return reply.value
     },
   }
-}
-
-export declare namespace create {
-  type Options = { alarm?: boolean; review?: { provider: Contracts.ModelProvider }; chat?: boolean; desk?: boolean; hand?: boolean; history?: boolean; limits: Limits; module: WebAssembly.Module; sql: Contracts.SqlHost }
-  type ReturnType = { execute(command: unknown): unknown }
 }

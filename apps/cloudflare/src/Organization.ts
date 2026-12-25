@@ -1,43 +1,31 @@
 import { DurableObject } from 'cloudflare:workers'
-import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
 import * as Engine from './Engine.ts'
 
 export function create<E>(options: create.Options<E>) {
   return class Organization extends DurableObject<E> {
-    #engine: { policy: string; runtime: Engine.create.ReturnType } | undefined
-    #desk: Engine.create.ReturnType | undefined
+    #cached: { policy: string; organization: Engine.create.ReturnType; desk: Engine.create.ReturnType } | undefined
 
-    execute(command: unknown): unknown {
+    #engines() {
       const limits = options.limits(this.env)
-      const valueLimit = options.sqlValueBytes(this.env)
-      const policy = JSON.stringify([limits, valueLimit])
-      try {
-        if (this.#engine?.policy !== policy) {
-          this.#engine = {
-            policy,
-            runtime: Engine.create({ limits, module: options.module, sql: Sql.create(this.ctx.storage, { valueLimit }) }),
-          }
+      const sqlValueBytes = options.sqlValueBytes(this.env)
+      const policy = JSON.stringify([limits, sqlValueBytes])
+      if (this.#cached?.policy !== policy) {
+        const config = { module: options.module, storage: this.ctx.storage, limits, sqlValueBytes }
+        this.#cached = {
+          policy,
+          organization: Engine.bind(config, 'organization'),
+          desk: Engine.bind(config, 'desk'),
         }
-        const engine = this.#engine.runtime
-        return this.ctx.storage.transactionSync(() => engine.execute(command))
-      } catch (error) {
-        this.#engine = undefined
-        throw error
       }
+      return this.#cached
     }
 
-    /** Runs one full-desk operation over this organization's storage. The host has already authenticated `principal`. */
+    execute(command: unknown): unknown {
+      return this.#engines().organization.execute(command)
+    }
+
     desk(command: { policy: unknown; principal: string; automatic?: string; request: { kind: string; [field: string]: unknown } }): unknown {
-      const limits = options.limits(this.env)
-      const valueLimit = options.sqlValueBytes(this.env)
-      try {
-        this.#desk ??= Engine.create({ desk: true, limits, module: options.module, sql: Sql.create(this.ctx.storage, { valueLimit }) })
-        const engine = this.#desk
-        return this.ctx.storage.transactionSync(() => engine.execute(command))
-      } catch (error) {
-        this.#desk = undefined
-        throw error
-      }
+      return this.#engines().desk.execute(command)
     }
 
     override fetch(): Promise<Response> {

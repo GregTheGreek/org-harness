@@ -16,10 +16,13 @@ inference loop through nanocode-ts. It also supplies authenticated hosted conver
 | Native session, inference and hand transport | Nanocode Rust SDK |
 | Callback marshaling and Cloudflare host I/O | Thin nanocode-ts bindings |
 
-The TypeScript layer supplies synchronous SQL, clock and randomness. It does not
-rewrite prompts, reproduce task transitions, implement a memory algorithm or add
-a second inference loop. The application binding lives outside nanocode's reusable crates.
-The adapter uses a pinned nanocode-ts SQL module, not a copied implementation.
+The TypeScript layer supplies synchronous SQL, the host clock and randomness.
+[`Engine.bind`](../apps/cloudflare/src/Engine.ts) pairs one Rust endpoint with
+nanocode-ts `Sql.create` and runs each command inside a storage transaction.
+A failed command discards its WASM instance. Changing host limits refreshes both
+organization and desk bindings. Private session and organization storage stay
+separate. The [Rust bridge](../apps/cloudflare/bridge/src/wasm.rs) decodes each
+typed command and refuses unexpected suspension without replaying the operation.
 
 Lifecycle callback failures reach Rust unchanged. The SDK blocks failed
 `UserPromptSubmit`, `PreCompact`, `Stop` and `SubagentStop` hooks. Observational
@@ -419,7 +422,7 @@ coordinator with per-session cursors is not installed.
 
 For a standalone reviewer that owns the object's only alarm, use the default
 scheduler. When embedding alongside tasks, pass the same `Alarm.create` scheduler
-to `Review.create` and the session's task handler as in `host/Worker.ts`.
+to `Review.create` and the session's task handler as in [`SessionObject.ts`](../apps/cloudflare/host/SessionObject.ts).
 
 ```ts
 const review = Review.create({
@@ -582,9 +585,16 @@ These are embeddable backend adapters, not a deployed identity service or UI.
 
 ## Host Worker
 
-`apps/cloudflare/host` is one deployable Worker for one organization. It supplies what
-the adapters leave to the host. It is small on purpose: every organization rule stays
-in the Rust handler and the organization service.
+One Worker serves one organization. The deployment entry point and Durable
+Object class names are stable.
+
+| Module | Responsibility |
+| --- | --- |
+| [Worker.ts](../apps/cloudflare/host/Worker.ts) | Verify Access identity, enforce HTTP boundaries and route commands |
+| [Host.ts](../apps/cloudflare/host/Host.ts) | Select object names, host limits and owner scope |
+| [DirectoryObject.ts](../apps/cloudflare/host/DirectoryObject.ts) | Resolve owner membership and deliver organization task alarms |
+| [SessionObject.ts](../apps/cloudflare/host/SessionObject.ts) | Bind one private session, connect chat and review, deliver alarms and acknowledge exact requests |
+| [Organization.ts](../apps/cloudflare/src/Organization.ts) | Bind the Rust organization and desk endpoints to the organization's SQL store |
 
 - **Sign-in:** Cloudflare Access protects the hostname. The Worker also verifies the
   Access token itself (signature, issuer, audience, expiry) on every request. It has

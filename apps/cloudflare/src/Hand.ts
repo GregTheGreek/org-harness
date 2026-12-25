@@ -1,5 +1,4 @@
 import * as Remote from '../../../output/cloudflare-sdk/Remote.js'
-import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
 import type * as Contracts from '../../../output/cloudflare-sdk/Contracts.js'
 import * as Engine from './Engine.ts'
 import type { Identity, Policy, Command } from './HandControl.ts'
@@ -8,8 +7,7 @@ import type { Organization } from './Session.ts'
 export function create(options: create.Options): create.ReturnType {
   if (!Number.isSafeInteger(options.timeoutMs) || options.timeoutMs <= 0)
     throw new Error('hand timeout must be a positive integer')
-  const engine = Engine.create({ ...options, hand: true, sql: Sql.create(options.storage, { valueLimit: options.sqlValueBytes }) })
-  const execute = (command: unknown) => options.storage.transactionSync(() => engine.execute(command))
+  const { execute } = Engine.bind(options, 'hand')
   const authorize = async (command: unknown) => {
     const result = await options.organization.execute(command) as { authorized?: boolean }
     if (result.authorized !== true) throw new Error('hand authorization was not confirmed')
@@ -147,12 +145,8 @@ export function create(options: create.Options): create.ReturnType {
 export type Configuration = Pick<Contracts.AgentConfiguration, 'provider' | 'hands' | 'attached_hands' | 'code_mode' | 'host_cells' | 'claude_orchestration' | 'codex_orchestration' | 'hand_tools'>
 
 export declare namespace create {
-  type Options = {
-    limits: Engine.Limits
-    module: WebAssembly.Module
+  type Options = Engine.bind.Options & {
     organization: Organization
-    sqlValueBytes: number
-    storage: DurableObjectStorage
     timeoutMs: number
   }
   type ReturnType = {

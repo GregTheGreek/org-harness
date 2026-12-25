@@ -11,21 +11,22 @@ Date.now = () => now
 const dir = await Fs.mkdtemp(Path.join(root, 'output/host-task-contract-'))
 const out = Path.join(dir, 'worker.mjs')
 const esbuild = createRequire(Path.join(root, 'apps/cloudflare/package.json'))('esbuild')
-await esbuild.build({ absWorkingDir: root, entryPoints: ['apps/cloudflare/host/Worker.ts'], outfile: out, bundle: true, platform: 'node', format: 'esm', logLevel: 'silent', plugins: [{name:'host-contract-mocks',setup(build){
+await esbuild.build({ absWorkingDir: root, stdin: {
+  contents: "export { SessionObject, DirectoryObject } from './host/Worker.ts'; export * as Organization from './src/Organization.ts'; export * as Host from './host/Host.ts'",
+  resolveDir: Path.join(root, 'apps/cloudflare'), loader: 'ts',
+}, outfile: out, bundle: true, platform: 'node', format: 'esm', logLevel: 'silent', plugins: [{name:'host-contract-mocks',setup(build){
   build.onResolve({filter:/^cloudflare:workers$/},()=>({path:'cloudflare',namespace:'mock'}))
   build.onResolve({filter:/\/(agent|organization)\.wasm$/},()=>({path:'wasm',namespace:'mock'}))
   build.onResolve({filter:/\/src\/Chat\.ts$/},()=>({path:'chat',namespace:'mock'}))
-  build.onResolve({filter:/\/src\/Organization\.ts$/},()=>({path:'organization',namespace:'mock'}))
   build.onResolve({filter:/\/Model\.ts$/},()=>({path:'model',namespace:'mock'}))
   build.onLoad({filter:/.*/,namespace:'mock'},args=>({contents: {
     cloudflare: 'export class DurableObject {constructor(ctx,env){this.ctx=ctx;this.env=env}}',
     wasm: 'export default globalThis.organizationModule',
     chat: 'export async function create(options){globalThis.chatCount++; return globalThis.createChat(options)}',
-    organization: 'export const create=()=>class {}',
     model: 'export class PlanVault {}; export const configuration=(_,{provider,model})=>({provider,model,max_tokens:4096}); export const account=()=>({}); export const dispatch=()=>async(request,signal,timing,before)=>{await before();signal.throwIfAborted();globalThis.physicalCount++;return new Response(\"ok\")}',
   }[args.path], loader:'js'}))
 }}]})
-const {SessionObject,DirectoryObject}=await import(pathToFileURL(out))
+const {SessionObject,DirectoryObject,Organization,Host}=await import(pathToFileURL(out))
 const clone = value => value === undefined ? undefined : structuredClone(value)
 class Storage {
   rows=new Map(); alarm=null; db=new DatabaseSync(':memory:')
@@ -35,7 +36,11 @@ class Storage {
     const rows=stmt.all(...params)
     return {raw:()=>rows.values(),toArray:()=>rows}
   }}
-  transactionSync(fn){return fn()}
+  transactionSync(fn){
+    this.db.exec('SAVEPOINT tx')
+    try {const result=fn();this.db.exec('RELEASE tx');return result}
+    catch(error){this.db.exec('ROLLBACK TO tx;RELEASE tx');throw error}
+  }
   async get(key){return clone(this.rows.get(key))}
   async put(key,value){this.rows.set(key,clone(value))}
   async delete(key){return this.rows.delete(key)}
@@ -48,6 +53,30 @@ class Storage {
 const run = {binding:{session:'private-session',context:{scope:{organization:'org',principal:'owner',project:'main'},task:'task'}},event:{revision:1},attempt:{task:'task',session:'private-session',revision:1,state:{status:'reserved',started_at_ms:100}},request:'task-1',prompt:'Execute approved task'}
 const envBase={ORGANIZATION:'org',OWNER_PROJECT:'main',MODEL_PROVIDER:'claude',MODEL:'model',OWNER_EMAIL:'owner@example.test',READ_ACCOUNT:'imports',CONTEXT_REVISION:'v1',OPERATING_POLICY:'Review required'}
 function context(){return {storage:new Storage(), waitUntil(promise){promise.catch(()=>{})}}}
+{
+  let limits={...Host.limits}
+  const OrganizationObject=Organization.create({
+    module:globalThis.organizationModule, limits:()=>limits, sqlValueBytes:()=>Host.sqlValueBytes,
+  })
+  const org=new OrganizationObject(context(),envBase)
+  const snapshot={policy:Host.deskPolicy(envBase),principal:'owner',request:{kind:'operation',operation:{op:'snapshot'}}}
+  assert.equal(org.desk(snapshot).ok.member.principal,'owner')
+  limits={...limits,request_bytes:1}
+  assert.throws(()=>org.desk(snapshot),/request exceeds host policy/)
+  limits=Host.limits
+  assert.equal(org.desk(snapshot).ok.member.principal,'owner')
+  const desk=operation=>org.desk({...snapshot,request:{kind:'operation',operation}})
+  const before=desk({op:'team'}).ok
+  const add={op:'team_set',revision:before.revision,principal:'peer',
+    membership:{status:'active',project:'peer',project_access:'write',organization_access:'read'}}
+  limits={...Host.limits,result_bytes:1}
+  assert.throws(()=>desk(add),/response exceeds host policy/)
+  limits=Host.limits
+  assert.deepEqual(desk({op:'team'}).ok,before)
+  assert.ok('ok' in desk(add))
+  assert.equal(desk({op:'team'}).ok.members.peer.status,'active')
+  console.log('pass cached desk honors changed limits and rolls back mutation when the reply exceeds policy')
+}
 function fixture(desk=async()=>({ok:{finished:true}})){
   const ctx=context(),done=[]
   const env={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({desk,execute:async()=>({})})},DIRECTORY:{idFromName:x=>x,get:()=>({taskDone:async(...args)=>done.push(args)})}}

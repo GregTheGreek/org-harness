@@ -1,3 +1,4 @@
+import * as Body from './Body.ts'
 import type { Scope } from './Session.ts'
 
 export type Identity = { scope: Scope; session: string }
@@ -22,23 +23,10 @@ export function create<E, Principal>(options: create.Options<E, Principal>) {
       if (principal === null) return reply(401, { error: 'Host credential expired or revoked' })
       const max = options.requestBytes(env)
       if (!Number.isSafeInteger(max) || max <= 0) return reply(503, { error: 'Invalid host byte policy' })
-      const reader = request.body?.getReader()
-      if (!reader) return reply(400, { error: 'Command required' })
-      let text = ''
-      try {
-        const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false })
-        let bytes = 0
-        for (;;) {
-          const next = await reader.read()
-          if (next.done) break
-          bytes += next.value.byteLength
-          if (bytes > max) { await reader.cancel(); return reply(413, { error: 'Command exceeds host byte policy' }) }
-          text += decoder.decode(next.value, { stream: true })
-        }
-        text += decoder.decode()
-      } catch { return reply(400, { error: 'Invalid command body' }) }
+      const body = await Body.read(request, max, { tooLarge: 'Command exceeds host byte policy', invalid: 'Invalid command body' })
+      if ('error' in body) return reply(body.status, { error: body.error })
       let command: Command
-      try { command = JSON.parse(text) as Command }
+      try { command = JSON.parse(body.text) as Command }
       catch { return reply(400, { error: 'Invalid command JSON' }) }
       try {
         const target = await options.target(principal, request, env)

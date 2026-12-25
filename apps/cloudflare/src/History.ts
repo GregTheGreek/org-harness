@@ -1,10 +1,8 @@
-import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
 import * as Engine from './Engine.ts'
 import type { Organization } from './Session.ts'
 
 export function create(options: create.Options): create.ReturnType {
-  const engine = Engine.create({ ...options, history: true, sql: Sql.create(options.storage, { valueLimit: options.sqlValueBytes }) })
-  const execute = (command: unknown) => options.storage.transactionSync(() => engine.execute(command))
+  const { execute } = Engine.bind(options, 'history')
   const authorize = async (command: unknown) => {
     const value = await options.organization.execute(command) as { authorized?: boolean }
     if (value.authorized !== true) throw new Error('history authorization was not confirmed')
@@ -24,12 +22,8 @@ export function create(options: create.Options): create.ReturnType {
 }
 
 export declare namespace create {
-  type Options = {
-    limits: Engine.Limits
-    module: WebAssembly.Module
+  type Options = Engine.bind.Options & {
     organization: Organization
-    sqlValueBytes: number
-    storage: DurableObjectStorage
   }
   type ReturnType = {
     bind(binding: unknown): Promise<void>

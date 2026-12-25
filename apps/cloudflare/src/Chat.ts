@@ -1,6 +1,5 @@
 import * as AgentRuntime from '../../../output/cloudflare-sdk/AgentRuntime.js'
 import type * as Contracts from '../../../output/cloudflare-sdk/Contracts.js'
-import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
 import * as Engine from './Engine.ts'
 import * as Turn from './Turn.ts'
 import * as Session from './Session.ts'
@@ -17,15 +16,7 @@ export async function create(options: create.Options) {
   options = { ...options, configuration: structuredClone(options.configuration), binding: structuredClone(options.binding), policy: structuredClone(options.policy), limits: { ...options.limits } }
   if (!Number.isSafeInteger(options.configuration.max_tokens) || options.configuration.max_tokens <= 0)
     throw new Error('Positive provider output-token policy required')
-  const sql = Sql.create(options.storage, { valueLimit: options.sqlValueBytes })
-  let engine: Engine.create.ReturnType | undefined
-  const execute = (command: unknown) => {
-    try {
-      engine ??= Engine.create({ ...options, module: options.module, chat: true, sql })
-      const current = engine
-      return options.storage.transactionSync(() => current.execute(command))
-    } catch (error) { engine = undefined; throw error }
-  }
+  const { sql, execute } = Engine.bind(options, 'chat')
   const process = crypto.randomUUID()
   const identity: Identity = { scope: options.binding.context.scope, session: options.binding.session }
   const authorize = async (who = identity, event?: unknown) => {
@@ -133,16 +124,12 @@ export async function create(options: create.Options) {
 }
 
 export declare namespace create {
-  type Options = {
-    module: WebAssembly.Module
+  type Options = Engine.bind.Options & {
     agentModule: WebAssembly.Module
-    storage: DurableObjectStorage
     organization: Session.Organization
     binding: { session: string; context: { scope: Session.Scope }; [field: string]: unknown }
     configuration: Contracts.AgentConfiguration & { provider: Contracts.ModelProvider; model: string; max_tokens: number }
     policy: Policy
-    limits: Engine.Limits
-    sqlValueBytes: number
     dispatch: Turn.ProviderDispatch
     cells?: Contracts.RuntimeOptions['cells']
     connection?: Pick<Session.connect.Options, 'hand' | 'history'>

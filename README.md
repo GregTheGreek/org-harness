@@ -553,6 +553,8 @@ Recurring external actions still require separate scheduling and approval.
 - `crates/runtime/harness`: backend-generic history policy and native-session
   continuation, scoped tool adapters and fresh turn-context assembly through
   nanocode's existing APIs.
+- `crates/runtime/desk` owns the shared team API, task admission and private alarm
+  decisions. It uses nanocode's agent and turnlog crates directly.
 - `crates/backends/claude`: Claude-specific composition; retains the pinned native
   upstream prompt and adds the organizational policy separately.
 - `crates/integrations/nanocode`: portable guarded composition for any supported native backend.
@@ -561,6 +563,8 @@ Recurring external actions still require separate scheduling and approval.
 - `crates/org-harness`: compatibility facade re-exporting those crates.
 - `packs/executive`: supplemental operating guidance. The library accepts other policy packs.
 - `apps/local`: local review desk, bounded provider adapters, task/review workers, SQLite host and scripted checks.
+- `apps/cloudflare` contains the Rust WASM bridge, host adapters and an example
+  Worker. See [Cloudflare ownership](docs/CLOUDFLARE.md#ownership) for the individual boundaries.
 - `.deps/nanocode`: isolated SDK checkout pinned by `nanocode.rev`, plus the patches in `patches/nanocode` that bootstrap applies. Do not edit it.
 
 Nanocode owns inference, transcript, tool execution, and durable session recovery.

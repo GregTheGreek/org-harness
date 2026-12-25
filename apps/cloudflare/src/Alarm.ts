@@ -1,4 +1,3 @@
-import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
 import * as Engine from './Engine.ts'
 
 type Command =
@@ -9,24 +8,19 @@ type Command =
 type Result = { dispatch: 'task' | 'review' | null; next_due_ms: number | null }
 
 export function create(options: create.Options) {
-  const sql = Sql.create(options.storage, { valueLimit: options.sqlValueBytes })
-  let engine: Engine.create.ReturnType | undefined
+  const { execute } = Engine.bind(options, 'alarm')
   return async (transaction: DurableObjectTransaction, command: Command) => {
-    try {
-      engine ??= Engine.create({ module: options.module, limits: options.limits, sql, alarm: true })
-      const input = command.op === 'review' && options.taskPending
-        ? { ...command, task_pending: await options.taskPending(transaction) } : command
-      const { dispatch, next_due_ms } = engine.execute(input) as Result
-      if (next_due_ms === null) await transaction.deleteAlarm()
-      else await transaction.setAlarm(next_due_ms)
-      return dispatch
-    } catch (error) { engine = undefined; throw error }
+    const input = command.op === 'review' && options.taskPending
+      ? { ...command, task_pending: await options.taskPending(transaction) } : command
+    const { dispatch, next_due_ms } = execute(input) as Result
+    if (next_due_ms === null) await transaction.deleteAlarm()
+    else await transaction.setAlarm(next_due_ms)
+    return dispatch
   }
 }
 
 export declare namespace create {
-  type Options = {
-    storage: DurableObjectStorage; sqlValueBytes: number; limits: Engine.Limits; module: WebAssembly.Module
+  type Options = Engine.bind.Options & {
     taskPending?(transaction: DurableObjectTransaction): Promise<boolean>
   }
 }
