@@ -15,6 +15,9 @@ use std::{cell::RefCell, sync::Arc};
 pub struct Command {
     pub policy: Policy,
     pub principal: PrincipalId,
+    /// The member whose tasks the host runs itself. That member cannot admit or tick tasks by hand.
+    #[serde(default)]
+    pub automatic: Option<PrincipalId>,
     pub request: Request,
 }
 
@@ -27,6 +30,14 @@ pub enum Request {
     /// The binding of a foreground session. The host runs that conversation in its own session object.
     Binding {
         session: SessionId,
+    },
+    /// Admits at most one runnable task for a host-run turn.
+    TaskAdmit {},
+    /// Records how an admitted task turn ended.
+    TaskFinish {
+        binding: Box<org_harness::SessionBinding>,
+        attempt: Box<org_harness::tasks::TaskAttempt>,
+        error: Option<String>,
     },
 }
 
@@ -53,6 +64,7 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             }
         }
     };
+    team.automatic_tasks(command.automatic);
     let mut snapshot = false;
     let result = match command.request {
         Request::Operation { operation } => {
@@ -63,6 +75,15 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             .foreground_binding(&command.principal, &session)
             .await
             .and_then(|binding| Ok(serde_json::to_value(binding)?)),
+        Request::TaskAdmit {} => team.task_admit(&command.principal).await,
+        Request::TaskFinish {
+            binding,
+            attempt,
+            error,
+        } => {
+            team.task_finish(&command.principal, &binding, &attempt, error)
+                .await
+        }
     };
     TEAM.with_borrow_mut(|slot| *slot = Some((key, team)));
     Ok(match result {
