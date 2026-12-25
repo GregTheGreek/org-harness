@@ -167,6 +167,80 @@ impl Team {
         Ok(binding)
     }
 
+    /// Admits at most one runnable task of `principal` for a host-run turn. The rules are the native task worker's:
+    /// a running task, no attempt at its revision, and one reserved attempt. A reserved attempt is never replayed.
+    pub async fn task_admit(&self, principal: &PrincipalId) -> Result<Value> {
+        use org_harness::tasks::{ScopedTasks, TaskAttempts, TaskState};
+        let org = self.directory.load().await?;
+        let scope = org.access(principal)?.scope().clone();
+        let bytes = self.policy.workspace_bytes;
+        let tasks = ScopedTasks::open(self.sql.clone(), scope.clone(), bytes).await?;
+        let attempts = TaskAttempts::open(self.sql.clone(), scope.clone(), bytes).await?;
+        let now = super::now()?;
+        crate::task::advance_due(&tasks, now).await?;
+        let previous = attempts.list().await?;
+        let listed = tasks.list().await?;
+        // The next time a waiting follow-up becomes due. The host wakes then; it does not poll.
+        let next_due_ms = listed
+            .iter()
+            .filter_map(|task| match task.state() {
+                TaskState::WaitingForFollowup { run_at_ms, .. } => Some(*run_at_ms),
+                _ => None,
+            })
+            .min();
+        let Some(task) = listed.into_iter().find(|task| {
+            matches!(task.state(), TaskState::Running { .. })
+                && !previous.iter().any(|attempt| {
+                    &attempt.task == task.binding().context().task()
+                        && attempt.revision >= task.revision()
+                })
+        }) else {
+            return Ok(json!({"task":null,"next_due_ms":next_due_ms}));
+        };
+        let event = tasks
+            .latest_event(task.binding())
+            .await?
+            .ok_or(Error::NotFound)?;
+        if event.revision != task.revision() {
+            return Err(Error::RevisionConflict.into());
+        }
+        let attempt = match attempts.reserve(&tasks, &task, now).await {
+            Ok(Some(attempt)) => attempt,
+            Ok(None) | Err(Error::RevisionConflict) => {
+                return Ok(json!({"task":null,"next_due_ms":next_due_ms}));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        for pending in tasks.pending_events(task.binding()).await? {
+            tasks.acknowledge_event(task.binding(), &pending).await?;
+        }
+        let (request, prompt) = org_harness::tasks::task_event_turn(&scope, &event)?;
+        Ok(
+            json!({"task":{"binding":task.binding(),"event":event,"attempt":attempt,"request":request,"prompt":prompt},"next_due_ms":next_due_ms}),
+        )
+    }
+
+    /// Records how an admitted task turn ended. `error` is the reason when the turn did not confirm cleanly.
+    pub async fn task_finish(
+        &self,
+        principal: &PrincipalId,
+        binding: &SessionBinding,
+        attempt: &org_harness::tasks::TaskAttempt,
+        error: Option<String>,
+    ) -> Result<Value> {
+        let org = self.directory.load().await?;
+        let scope = org.access(principal)?.scope().clone();
+        org_harness::tasks::TaskAttempts::open(
+            self.sql.clone(),
+            scope,
+            self.policy.workspace_bytes,
+        )
+        .await?
+        .finish(binding, attempt, error.map_or(Ok(()), Err), super::now()?)
+        .await?;
+        Ok(json!({"finished":true}))
+    }
+
     pub async fn handle(&mut self, principal: &PrincipalId, op: Operation) -> Result<Value> {
         let mut org = self.directory.load().await?;
         org.access(principal)?;

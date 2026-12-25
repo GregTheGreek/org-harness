@@ -106,6 +106,11 @@ pub enum SessionCommand {
     ConversationAuthorize {
         binding: Box<SessionBinding>,
     },
+    /// A task turn admitted for one task event. The rule is the native `TaskPermit::check`.
+    TaskTurnAuthorize {
+        binding: Box<SessionBinding>,
+        event: Box<org_harness::tasks::TaskEvent>,
+    },
     HandManage {
         binding: Box<SessionBinding>,
     },
@@ -411,6 +416,22 @@ pub async fn execute(
                         )),
                         Err(error) => Err(error),
                     }
+                }
+                SessionCommand::TaskTurnAuthorize {
+                    binding: attached,
+                    event,
+                } => {
+                    brain.authorize().await?;
+                    if *attached != binding {
+                        return Err(Error::BindingConflict);
+                    }
+                    let current = brain.tasks().check_event(&binding, &event).await?;
+                    if current.state().terminal()
+                        || brain.tasks().latest_event(&binding).await?.as_ref() != Some(&*event)
+                    {
+                        return Err(Error::RevisionConflict);
+                    }
+                    Ok(json!({"authorized":true}))
                 }
                 SessionCommand::HandManage { binding: attached } => {
                     if *attached != binding {

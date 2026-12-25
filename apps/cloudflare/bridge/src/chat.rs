@@ -1,6 +1,7 @@
 use crate::Limits;
 use nanocode::gates::log::{GateStore, Session, SqlGates};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
+use org_harness::tasks::TaskEvent;
 use org_harness::{
     Error, RequestId, Scope, SessionBinding, SessionId, SessionRegistry, SessionStart,
     conversation::{ConversationLog, Stage, StopReason, TurnState},
@@ -50,6 +51,9 @@ pub enum Input {
         prompt: String,
         after: Option<RequestId>,
         acknowledge: Option<RequestId>,
+        /// Present for a task turn: the task event that the organization admitted.
+        #[serde(default)]
+        event: Option<TaskEvent>,
     },
     Stop {
         request: RequestId,
@@ -65,6 +69,9 @@ pub enum Command {
     },
     Authorization {
         identity: Identity,
+        /// The admitted event of a task turn that has no stored execution yet.
+        #[serde(default)]
+        event: Option<TaskEvent>,
     },
     Control {
         identity: Identity,
@@ -111,6 +118,8 @@ struct Execution {
     request_bytes: u32,
     stopping: bool,
     native_started: bool,
+    #[serde(default)]
+    event: Option<TaskEvent>,
 }
 
 pub async fn execute(
@@ -167,10 +176,18 @@ pub async fn execute(
     let log = ConversationLog::open(sql.clone(), state.binding.clone(), limits.state_bytes).await?;
     match command {
         Command::Bind { .. } => unreachable!(),
-        Command::Authorization { identity } => {
+        Command::Authorization { identity, event } => {
             identity_check(&state, &identity)?;
+            // A task turn is authorized for its admitted event only. Any other use of the session is a conversation.
+            let event = event.or_else(|| state.execution.as_ref().and_then(|e| e.event.clone()));
+            let command = match event {
+                Some(event) => {
+                    json!({"op":"task_turn_authorize","binding":state.binding,"event":event})
+                }
+                None => json!({"op":"conversation_authorize","binding":state.binding}),
+            };
             Ok(
-                json!({"op":"session","scope":identity.scope,"session":identity.session,"command":{"op":"conversation_authorize","binding":state.binding}}),
+                json!({"op":"session","scope":identity.scope,"session":identity.session,"command":command}),
             )
         }
         Command::Control {
@@ -229,6 +246,7 @@ pub async fn execute(
                     prompt,
                     after,
                     acknowledge,
+                    event,
                 } => {
                     if let Some(old) = conversation.turns.iter().find(|t| t.request == request) {
                         if old.prompt != prompt {
@@ -276,10 +294,12 @@ pub async fn execute(
                             request_bytes: policy.request_bytes.get(),
                             stopping: false,
                             native_started: false,
+                            event: event.clone(),
                         });
                         save(&*sql, limits, &state).await?;
-                        dispatch =
-                            Some(json!({"request":request,"prompt":prompt,"deadline_ms":deadline}));
+                        dispatch = Some(
+                            json!({"request":request,"prompt":prompt,"deadline_ms":deadline,"event":event}),
+                        );
                     }
                 }
             }
