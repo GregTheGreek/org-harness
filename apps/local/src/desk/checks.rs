@@ -998,3 +998,137 @@ fn workflows_list_real_triggers_and_persist_only_their_switches() -> Result<()> 
         Ok(())
     })
 }
+
+#[test]
+fn activity_shows_recorded_origins_and_only_work_the_member_may_see_now() -> Result<()> {
+    use org_harness::{organization::*, tasks::*};
+    runtime()?.block_on(async {
+        let sql = sql()?;
+        let policy = Policy::local()?;
+        let mut team = team::Team::open(sql.clone(), policy.clone(), "owner-token".into()).await?;
+        let owner = policy.scope.principal().clone();
+        let bob = PrincipalId::new("bob")?;
+        let directory =
+            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
+                .await?;
+        let mut org = directory.load().await?;
+        let active = Membership::Active {
+            project: ProjectId::new("bob-project")?,
+            project_access: Access::Write,
+            organization_access: Access::Read,
+        };
+        org.set_member(&owner, bob.clone(), active)?;
+        let space_id = SpaceId::new("launch")?;
+        let space = org.create_space(
+            &owner,
+            space_id.clone(),
+            "Launch".into(),
+            "Ship it".into(),
+            AccountId::new("launch-account")?,
+        )?;
+        org.set_space_member(&owner, &space_id, bob.clone(), Some(SpaceRole::Viewer))?;
+        directory.save(&org).await?;
+        let bind = |scope: &Scope, task: &str, session: &str| -> Result<SessionBinding> {
+            Ok(SessionBinding::new(
+                SessionId::new(session)?,
+                ContextSnapshot::new(
+                    scope.clone(),
+                    TaskId::new(task)?,
+                    AccountId::new("local-imports")?,
+                    Revision::new("task-v1")?,
+                    vec![],
+                    "policy".into(),
+                )?,
+            ))
+        };
+        let details = |title: &str| TaskDetails {
+            title: title.into(),
+            rationale: "Because".into(),
+            description: "Do it".into(),
+        };
+        // Bob's own private task sits in his scope and must never reach the owner.
+        let bob_scope = org.access(&bob)?.scope().clone();
+        ScopedTasks::open(sql.clone(), bob_scope.clone(), policy.workspace_bytes)
+            .await?
+            .create_from(
+                bind(&bob_scope, "bob-private", "bob-task")?,
+                details("BOB_PRIVATE"),
+                &bind(&bob_scope, "foreground", "bob-chat")?,
+            )
+            .await?;
+        let mine =
+            ScopedTasks::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        mine.create_from(
+            bind(&policy.scope, "from-chat", "child-session")?,
+            details("From chat"),
+            &bind(&policy.scope, "foreground", "parent-chat")?,
+        )
+        .await?;
+        // A chat session from another scope cannot be named as an origin.
+        assert!(
+            mine.create_from(
+                bind(&policy.scope, "forged", "forged-session")?,
+                details("Forged"),
+                &bind(&bob_scope, "foreground", "bob-chat")?,
+            )
+            .await
+            .is_err()
+        );
+        mine.create(
+            bind(&policy.scope, "by-hand", "hand-session")?,
+            details("By hand"),
+        )
+        .await?;
+        ScopedTasks::open(sql.clone(), space.clone(), policy.workspace_bytes)
+            .await?
+            .create_from(
+                bind(&space, "space-task", "space-task-session")?,
+                details("Space work"),
+                &bind(&space, "foreground", "space-chat")?,
+            )
+            .await?;
+
+        let view = team.handle(&owner, Operation::Activity {}).await?;
+        let text = view.to_string();
+        assert!(
+            !text.contains("BOB_PRIVATE") && !text.contains("bob-chat"),
+            "{text}"
+        );
+        let places = view["places"].as_array().unwrap();
+        assert_eq!(places.len(), 2);
+        assert_eq!(places[0]["kind"], "private");
+        let private = places[0]["tasks"].as_array().unwrap();
+        let task = |id: &str| private.iter().find(|t| t["id"] == id).unwrap().clone();
+        assert_eq!(private.len(), 2);
+        assert_eq!(task("from-chat")["origin"], "parent-chat");
+        assert_eq!(task("from-chat")["session"], "child-session");
+        assert!(task("by-hand")["origin"].is_null());
+        assert_eq!(places[1]["space"], "launch");
+        assert_eq!(places[1]["tasks"][0]["origin"], "space-chat");
+        assert!(!places[1].to_string().contains("From chat"));
+
+        // A viewer sees the space's work and none of the owner's private work.
+        let theirs = team.handle(&bob, Operation::Activity {}).await?;
+        let text = theirs.to_string();
+        assert!(
+            !text.contains("From chat") && !text.contains("parent-chat"),
+            "{text}"
+        );
+        assert_eq!(theirs["places"][0]["tasks"][0]["id"], "bob-private");
+        assert_eq!(theirs["places"][1]["role"], "viewer");
+        assert_eq!(theirs["places"][1]["tasks"][0]["id"], "space-task");
+
+        // Removal takes effect on the next read.
+        let mut org = directory.load().await?;
+        org.set_space_member(&owner, &space_id, bob.clone(), None)?;
+        directory.save(&org).await?;
+        let removed = team.handle(&bob, Operation::Activity {}).await?;
+        assert_eq!(removed["places"].as_array().unwrap().len(), 1);
+        assert!(!removed.to_string().contains("Space work"));
+        let mut org = directory.load().await?;
+        org.set_member(&owner, bob.clone(), Membership::Revoked)?;
+        directory.save(&org).await?;
+        assert!(team.handle(&bob, Operation::Activity {}).await.is_err());
+        Ok(())
+    })
+}

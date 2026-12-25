@@ -1,3 +1,4 @@
+mod activity;
 pub mod backend;
 pub mod host;
 mod morning;

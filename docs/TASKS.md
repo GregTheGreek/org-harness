@@ -76,6 +76,9 @@ the same canonical task, including after reopening the operator. Changed creatio
 arguments conflict instead of overwriting. Different sessions or request IDs are
 not semantic deduplication; list and reconcile first. New tasks use the current
 version-2 role pack, including when recorded by a legacy foreground session.
+The task records the calling session as its origin in the same transaction, so
+the desk's `activity` read can show which chat or task started it. Tasks created
+another way have no origin.
 
 Recording creates no continuation event and consumes no task-worker execution
 budget. Start remains an explicit human action in the desk or credential-free

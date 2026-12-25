@@ -139,7 +139,7 @@ impl TaskCatalog {
                     Ok(current) => current,
                     Err(Error::NotFound) => match self
                         .tasks
-                        .create(binding.clone(), args.details.clone())
+                        .create_from(binding.clone(), args.details.clone(), &self.binding)
                         .await
                     {
                         Ok(current) => current,

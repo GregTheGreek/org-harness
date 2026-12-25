@@ -137,6 +137,20 @@ Ticket fixes, dependency advisories and CRM or BD intake are `template` entries.
 No integration exists for them, so they have no control, never run and refuse
 `workflow_set`.
 
+## Activity
+
+The Activity view (`activity.js`) shows the work agents started. It reads the
+`activity` operation, which returns the caller's private tasks and the tasks of
+each space they belong to now, grouped by place. Membership is rechecked on every
+read, so a member removed from a space stops seeing its tasks and a revoked member
+gets nothing. Each entry has the task's details, lifecycle state, latest run
+receipt and `origin`: the session that recorded it with `create_task`, or null for
+tasks recorded by hand, delegated by a host or recorded before origins were kept.
+The view nests a task under its origin chat, or under the task whose own session
+recorded it, and draws no other parent. It shows no transcripts or model reasoning
+and is read-only. Open it from the rail, or from a chat or space header, which
+filters it to that chat or space. A space task's origin opens the space's chat.
+
 ## Where the pieces live
 
 The public `org-harness` facade re-exports the core domain, generic runtime and

@@ -561,7 +561,7 @@ function renderPlan() {
 function render(jump = false) {
   const scroll = $('#scroll'), follow = jump || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
   const chat = chatOf(current), last = lastTurn(), running = isRunning(chat), space = currentSpace();
-  markSeen(); renderSidebar();
+  markSeen(); renderSidebar(); window.activity?.sync();
 
   const parent = chat?.parent && rootOf(chat), crumb = $('#crumb');
   $('#title').textContent = chat ? titleOf(chat) : 'New chat';
@@ -701,5 +701,8 @@ setInterval(async () => {
 setInterval(() => { for (const [e, at] of times) e.textContent = ago(at); }, 30000);
 
 for (const e of document.querySelectorAll('[data-icon]')) setIcon(e, e.dataset.icon);
+// The activity view (activity.js) is separate; it reads through this API and opens chats here.
+window.chatApp = {api, markdown, titleOf, chats: () => chats, signedIn: () => !!token, open: openChat,
+  where: () => ({session: current, space: chatOf(current)?.space || null})};
 if (!token) problem = 'Open a private desk URL to sign in.';
 render(); if (token) loadChats();

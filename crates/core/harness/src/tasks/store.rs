@@ -1,6 +1,8 @@
 use super::*;
 #[path = "delegation.rs"]
 mod delegation;
+#[path = "lineage.rs"]
+mod lineage;
 use crate::{Scope, TaskId};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use std::{
@@ -47,6 +49,10 @@ impl ScopedTasks {
                     sql: delegation::SCHEMA,
                     params: vec![],
                 },
+                SqlStatement {
+                    sql: lineage::SCHEMA,
+                    params: vec![],
+                },
             ],
         )
         .await?;
@@ -74,6 +80,7 @@ impl ScopedTasks {
                 revision: 1,
                 state: TaskState::Recorded {},
             },
+            None,
             None,
         )
         .await
@@ -187,13 +194,14 @@ impl ScopedTasks {
             }),
             _ => None,
         };
-        self.save(expected, task, event).await
+        self.save(expected, task, event, None).await
     }
     async fn save(
         &self,
         expected: u64,
         task: Task,
         event: Option<TaskEvent>,
+        origin: Option<&SessionId>,
     ) -> Result<Task, Error> {
         task.validate()?;
         task.binding.authorize(&self.scope)?;
@@ -217,6 +225,12 @@ impl ScopedTasks {
             statements.push(SqlStatement {
                 sql: EVENT,
                 params: vec![&scope, id, &revision, value, &encoded],
+            });
+        }
+        if let Some(origin) = origin {
+            statements.push(SqlStatement {
+                sql: lineage::RECORD,
+                params: vec![&scope, id, origin.as_str(), &encoded],
             });
         }
         let rows = self

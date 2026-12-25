@@ -593,6 +593,7 @@ pub async fn purge(
         "DELETE FROM org_action_outbox WHERE scope = $1",
         "DELETE FROM org_task_delegations WHERE scope = $1",
         "DELETE FROM org_tasks WHERE scope = $1",
+        "DELETE FROM org_task_origins WHERE scope = $1",
         "DELETE FROM org_task_outbox WHERE scope = $1",
         "DELETE FROM org_task_attempts WHERE scope = $1",
         "DELETE FROM org_task_attempt_finishes WHERE scope = $1",

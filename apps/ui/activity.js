@@ -1,0 +1,259 @@
+'use strict';
+// Activity: the work agents started, by where it lives and what started it. Reads the desk's `activity`
+// operation, which returns only the caller's private tasks and the tasks of spaces they belong to now.
+// It shows task details, lifecycle and run receipts, never transcripts or model reasoning, and draws a
+// parent only where the desk recorded one. The chat app lends it `window.chatApp`; nothing else is shared.
+(() => {
+  const app = window.chatApp;
+  if (!app) return;
+  const $ = selector => document.querySelector(selector);
+  const node = (tag, className, text) => { const e = document.createElement(tag); if (className) e.className = className; if (text !== undefined) e.textContent = text; return e; };
+  const ICONS = {
+    tree: '<circle cx="6" cy="5.5" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="18" cy="19" r="2"/><path d="M6 7.5V17a2 2 0 0 0 2 2h8M6 10a2 2 0 0 0 2 2h8"/>',
+    lock: '<rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
+    knot: '<ellipse cx="12" cy="8.5" rx="3.4" ry="5.5"/><ellipse cx="12" cy="8.5" rx="3.4" ry="5.5" transform="rotate(120 12 12)"/><ellipse cx="12" cy="8.5" rx="3.4" ry="5.5" transform="rotate(240 12 12)"/>',
+    chat: '<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5v-3.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/>',
+    person: '<circle cx="12" cy="8" r="3.5"/><path d="M5 19.5c1-3.5 3.8-5 7-5s6 1.5 7 5"/>',
+    close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
+    arrow: '<path d="M9 6l6 6-6 6"/>',
+  };
+  const icon = (name, className = 'act-icon') => { const e = node('span', className); e.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`); return e; };
+  const button = (className, action, ...children) => { const b = node('button', className); b.type = 'button'; b.append(...children); b.addEventListener('click', action); return b; };
+
+  let open = false, data = null, problem = null, loading = false, loadedAt = 0;
+  let filter = 'all', focus = null, selected = null; // filter: 'all' | 'private' | space ID; focus: a chat session, or null
+
+  // What a person needs to know about each lifecycle state, in their words.
+  function statusOf(task) {
+    const {state, attempt} = task, status = state.status;
+    // The worker runs each revision once: a run that ended without a new state waits for a person.
+    const run = attempt?.revision === task.revision && attempt.state.status;
+    if (status === 'running') return run === 'reserved' ? ['run', 'Running'] : run === 'failed' ? ['needs', 'Run failed'] : run === 'finished' ? ['wait', 'Run ended'] : ['run', 'Queued'];
+    if (status === 'waiting_for_input') return ['needs', 'Needs your answer'];
+    if (status === 'waiting_for_followup') return ['wait', `Check-in ${when(state.run_at_ms)}`];
+    if (status === 'reviewable') return ['review', 'Ready for review'];
+    if (status === 'completed') return ['done', 'Done'];
+    if (status === 'cancelled') return ['off', 'Cancelled'];
+    return ['idle', 'Not started'];
+  }
+  const ORDER = {needs: 0, review: 1, run: 2, wait: 3, idle: 4, done: 5, off: 6};
+  const rank = task => ORDER[statusOf(task)[0]] + (failed(task) ? -0.5 : 0);
+  const failed = task => task.attempt?.state.status === 'failed';
+  function when(ms) {
+    const d = new Date(ms), today = new Date().toDateString() === d.toDateString();
+    return today ? `at ${d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}` : `on ${d.toLocaleDateString([], {month: 'short', day: 'numeric'})}`;
+  }
+  function ago(ms) {
+    const minutes = Math.floor((Date.now() - ms) / 60000);
+    if (minutes < 1) return 'just now';
+    if (minutes < 60) return `${minutes}m ago`;
+    if (minutes < 1440) return `${Math.floor(minutes / 60)}h ago`;
+    return new Date(ms).toLocaleDateString([], {month: 'short', day: 'numeric'});
+  }
+  function lastRun(task) {
+    const a = task.attempt?.state;
+    if (!a) return ['recorded', 'running'].includes(task.state.status) ? 'Not run yet' : '';
+    if (a.status === 'reserved') return `Run started ${ago(a.started_at_ms)}`;
+    if (a.status === 'finished') return `Last run finished ${ago(a.finished_at_ms)}`;
+    return `Last run failed ${ago(a.finished_at_ms)}`;
+  }
+  const pill = task => { const [tone, label] = statusOf(task), p = node('span', `act-pill ${tone}`); if (tone === 'run' && label === 'Running') p.append(node('span', 'spin')); p.append(document.createTextNode(label)); return p; };
+  const placeName = place => place.kind === 'private' ? 'Private' : place.name;
+  const placeKey = place => place.kind === 'private' ? 'private' : place.space;
+
+  // Parents come only from recorded origins: the chat that recorded a task, or the task whose own session did.
+  function treeOf(place) {
+    const bySession = new Map(place.tasks.map(t => [t.session, t]));
+    const children = new Map(), chats = new Map(), loose = [];
+    for (const task of place.tasks) {
+      const parent = task.origin && bySession.get(task.origin);
+      if (parent && parent !== task) children.set(parent.id, [...(children.get(parent.id) || []), task]);
+      else if (task.origin) chats.set(task.origin, [...(chats.get(task.origin) || []), task]);
+      else loose.push(task);
+    }
+    const sort = list => list.sort((a, b) => rank(a) - rank(b) || a.details.title.localeCompare(b.details.title));
+    for (const list of [...children.values(), ...chats.values(), loose]) sort(list);
+    const groups = [...chats].map(([session, tasks]) => ({session, tasks})).sort((a, b) => Math.min(...a.tasks.map(rank)) - Math.min(...b.tasks.map(rank)));
+    return {groups, loose, children, bySession};
+  }
+  const chatTitle = session => { const chat = app.chats().find(c => c.session === session); return chat ? app.titleOf(chat) : null; };
+  // Where an origin session opens: a private chat by its own session; in a space, the agent's session is not
+  // a chat of its own, so it opens the space's chat.
+  function originOf(place, session) {
+    const key = place.kind === 'space' ? `space:${place.space}` : session, chat = app.chats().find(c => c.session === key);
+    const title = place.kind === 'space' ? `${place.name} chat` : chat && app.titleOf(chat);
+    return {title: title || 'A chat not in your list', open: chat ? () => goChat(key) : null};
+  }
+  const find = id => { for (const place of data?.places || []) { const task = place.tasks.find(t => t.id === id); if (task) return {place, task}; } return null; };
+  // Every task under a task, by recorded origin, for counts and focus.
+  function descendants(place, task, tree = treeOf(place)) { const kids = tree.children.get(task.id) || []; return kids.flatMap(k => [k, ...descendants(place, k, tree)]); }
+
+  async function load() {
+    if (loading || !app.signedIn()) return;
+    loading = true;
+    const before = JSON.stringify([data, problem]);
+    try { data = await app.api({op: 'activity'}); problem = null; } catch (error) { problem = error.message; }
+    loading = false; loadedAt = Date.now();
+    // Redraw only on change, so focus, hover and scrolling survive the refresh.
+    if (JSON.stringify([data, problem]) === before) return;
+    if (selected && !find(selected)) selected = null; // access ended or the task was removed
+    if (filter !== 'all' && !(data?.places || []).some(p => placeKey(p) === filter)) { filter = 'all'; focus = null; }
+    render();
+  }
+
+  // The view sits in place of the chat; the sidebar stays, so choosing a chat there leaves this view.
+  const view = node('main', 'activity'); view.id = 'activity'; view.hidden = true; view.setAttribute('aria-label', 'Activity');
+  $('main.chat').after(view);
+  const tab = button('rail-tab', () => (open ? hide() : show())); tab.id = 'view-activity'; tab.title = 'Activity'; tab.setAttribute('aria-label', 'Activity'); tab.append(icon('tree', ''));
+  $('.rail nav').append(tab);
+  const here = button('act-here', () => { const where = app.where(); show(where.space ? {filter: where.space} : where.session ? {filter: 'private', focus: where.session} : {}); });
+  here.id = 'activity-here'; here.append(icon('tree', ''), node('span', 'act-count'));
+  $('#pin').before(here);
+  for (const selector of ['#chats', '#new-chat']) $(selector).addEventListener('click', e => { if (open && e.target.closest('.row-link, #new-chat')) hide(); }, true);
+
+  function show(options = {}) {
+    // Only one page replaces the chat at a time: leave Workflows the way Inbox does.
+    if (document.body.dataset.page === 'workflows') $('#view-inbox').click();
+    filter = options.filter || 'all'; focus = options.focus || null; selected = null; open = true;
+    $('main.chat').hidden = true; view.hidden = false; render(); load();
+  }
+  // Workflows hides the chat itself, so closing here must not show it again.
+  $('#view-workflows')?.addEventListener('click', () => { if (open) { open = false; view.hidden = true; render(); } });
+  function hide() { open = false; view.hidden = true; $('main.chat').hidden = false; render(); }
+  function goChat(session) { hide(); app.open(session); }
+
+  function render() {
+    tab.className = `rail-tab${open ? ' on' : ''}`; tab.setAttribute('aria-pressed', String(open));
+    // The chat app marks the list the sidebar shows; while this view is open, only Activity is marked.
+    for (const other of document.querySelectorAll('#view-inbox, #view-all')) other.classList.toggle('on', !open && other.getAttribute('aria-pressed') === 'true');
+    renderHere();
+    if (!open) return;
+    const head = node('header', 'chat-head act-head');
+    if ($('#sidebar').hidden) head.append(button('icon', () => { $('#show-side').click(); render(); }, icon('arrow', '')));
+    head.append(node('h1', undefined, 'Activity'));
+    const close = button('icon', hide, icon('close', '')); close.title = 'Back to chat'; close.setAttribute('aria-label', 'Back to chat'); head.append(close);
+    const chips = node('div', 'act-chips'), chip = (key, label, extra = {}) => {
+      const on = filter === key && (extra.focus || null) === focus, b = button(`act-chip${on ? ' on' : ''}`, () => { filter = key; focus = extra.focus || null; selected = null; render(); });
+      if (extra.icon) b.append(icon(extra.icon)); b.append(document.createTextNode(label)); b.setAttribute('aria-pressed', String(on)); chips.append(b);
+    };
+    chip('all', 'Everything');
+    for (const place of data?.places || []) chip(placeKey(place), placeName(place), {icon: place.kind === 'private' ? 'lock' : 'knot'});
+    if (focus) chip('private', `From “${chatTitle(focus) || 'this chat'}”`, {icon: 'chat', focus});
+    const body = node('div', 'act-body'), list = node('div', 'act-list'), detail = node('aside', 'act-detail');
+    list.append(chips);
+    if (problem) list.append(node('div', 'status error', problem));
+    else if (!data) list.append(node('div', 'none', 'Loading…'));
+    else renderPlaces(list);
+    body.append(list);
+    const picked = selected && find(selected);
+    if (picked) { renderDetail(detail, picked.place, picked.task); body.append(detail); body.classList.add('with-detail'); }
+    const scrolled = [...view.querySelectorAll('.act-list, .act-detail')].map(e => [e.className, e.scrollTop]);
+    view.replaceChildren(head, body);
+    for (const [name, top] of scrolled) { const e = view.querySelector(`.${name.split(' ')[0]}`); if (e) e.scrollTop = top; }
+  }
+
+  function renderPlaces(list) {
+    const places = data.places.filter(p => filter === 'all' || placeKey(p) === filter);
+    let shown = 0;
+    for (const place of places) {
+      const tree = treeOf(place), section = node('section', 'act-place'), head = node('div', 'act-place-head');
+      head.append(icon(place.kind === 'private' ? 'lock' : 'knot'), node('h2', undefined, placeName(place)));
+      head.append(node('span', 'hint', place.kind === 'private' ? 'Only you can see this' : `Shared with everyone in this space${place.role === 'viewer' ? ' · you can view' : ''}${place.state === 'archived' ? ' · archived' : ''}`));
+      section.append(head);
+      let groups = tree.groups, loose = tree.loose;
+      if (focus && place.kind === 'private') { groups = groups.filter(g => g.session === focus); loose = []; }
+      for (const group of groups) section.append(renderGroup(place, tree, group));
+      if (loose.length) {
+        const g = node('div', 'act-group'), origin = node('div', 'act-origin muted');
+        origin.append(icon('person'), node('span', 'act-origin-name', 'No recorded origin'), node('span', 'hint', 'Recorded by hand, by a host, or before origins were kept'));
+        g.append(origin, renderTasks(place, tree, loose)); section.append(g);
+      }
+      if (!groups.length && !loose.length) section.append(node('div', 'none', focus ? 'This chat has not started any tasks.' : 'No agent work here yet.'));
+      shown += groups.length + loose.length;
+      list.append(section);
+    }
+    if (!places.length) list.append(node('div', 'none', 'Nothing to show.'));
+    return shown;
+  }
+  function renderGroup(place, tree, group) {
+    const g = node('div', 'act-group'), target = originOf(place, group.session);
+    const origin = target.open ? button('act-origin', target.open) : node('div', 'act-origin');
+    origin.append(icon('chat'), node('span', 'act-origin-name', target.title), node('span', 'hint', `started ${group.tasks.length} task${group.tasks.length === 1 ? '' : 's'}`));
+    if (target.open) { origin.title = 'Open this chat'; origin.append(icon('arrow', 'act-icon go')); }
+    g.append(origin, renderTasks(place, tree, group.tasks));
+    return g;
+  }
+  function renderTasks(place, tree, tasks) {
+    const list = node('div', 'act-tree');
+    for (const task of tasks) {
+      const branch = node('div', 'act-branch'), row = button(`act-task${selected === task.id ? ' on' : ''}`, () => { selected = selected === task.id ? null : task.id; render(); });
+      const text = node('span', 'act-task-text'), kids = tree.children.get(task.id) || [];
+      const detail = [lastRun(task), kids.length ? `${kids.length} sub-task${kids.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+      text.append(node('span', 'name', task.details.title)); if (detail) text.append(node('span', 'detail', detail));
+      row.append(text, pill(task)); row.setAttribute('aria-expanded', String(selected === task.id));
+      if (failed(task)) row.classList.add('failed');
+      branch.append(row);
+      if (kids.length) branch.append(renderTasks(place, tree, kids));
+      list.append(branch);
+    }
+    return list;
+  }
+
+  function renderDetail(pane, place, task) {
+    const tree = treeOf(place), parent = task.origin && tree.bySession.get(task.origin), {state} = task;
+    const head = node('div', 'act-detail-head'), crumbs = node('div', 'act-crumbs');
+    crumbs.append(icon(place.kind === 'private' ? 'lock' : 'knot'), node('span', undefined, placeName(place)));
+    const add = (label, action) => { crumbs.append(node('span', 'slash', '/')); crumbs.append(action ? button('act-crumb', action, document.createTextNode(label)) : node('span', undefined, label)); };
+    if (parent) add(parent.details.title, () => { selected = parent.id; render(); });
+    else if (task.origin) { const target = originOf(place, task.origin); add(target.title, target.open); }
+    const close = button('icon', () => { selected = null; render(); }, icon('close', '')); close.title = 'Close'; close.setAttribute('aria-label', 'Close details');
+    head.append(crumbs, close);
+    pane.append(head, node('h2', 'act-title', task.details.title));
+    const line = node('div', 'act-line'); line.append(pill(task), node('span', 'hint', lastRun(task))); pane.append(line);
+    pane.append(node('p', 'act-scope', place.kind === 'private' ? 'Only you can see this task.' : `Everyone in ${place.name} can see this task.`));
+    const block = (label, text, className = '') => { const b = node('div', `act-block ${className}`); b.append(node('div', 'act-label', label)); b.append(typeof text === 'string' ? app.markdown(text) : text); pane.append(b); };
+    if (state.status === 'waiting_for_input') block('The agent asked', state.question, 'needs');
+    if (state.status === 'waiting_for_followup') block(`Next check-in ${when(state.run_at_ms)}`, state.instruction);
+    if (state.status === 'reviewable') block('Result, waiting for review', state.summary, 'result');
+    if (state.status === 'completed') block(`Result${state.accepted_by ? `, accepted by ${state.accepted_by}` : ''}`, state.summary, 'result');
+    if (state.status === 'cancelled') block('Cancelled', state.reason);
+    if (state.status === 'running') {
+      const cause = state.cause;
+      if (cause.kind === 'input_answered') block(`Resumed after ${cause.answered_by || 'your'} answer`, `**${cause.question}**\n\n${cause.answer}`);
+      if (cause.kind === 'user_followup') block('Resumed with a follow-up', cause.message);
+      if (cause.kind === 'followup_due') block('Resumed for a scheduled check-in', cause.instruction);
+    }
+    if (failed(task)) block('Last run failed', task.attempt.state.reason, 'failed');
+    block('Why', task.details.rationale);
+    block('Instructions', task.details.description);
+    const kids = tree.children.get(task.id) || [];
+    if (kids.length) {
+      const subs = node('div', 'act-subs');
+      for (const kid of kids) { const b = button('act-sub', () => { selected = kid.id; render(); }, node('span', 'name', kid.details.title), pill(kid)); subs.append(b); }
+      block(`Started ${kids.length} sub-task${kids.length === 1 ? '' : 's'}`, subs);
+    }
+    pane.append(node('p', 'hint act-foot', 'Shows the task, its state and run receipts. Transcripts and model reasoning stay out of this view.'));
+  }
+
+  // The header button shows how much work the open chat or space started.
+  function renderHere() {
+    for (const other of document.querySelectorAll('#view-inbox, #view-all')) if (open) other.classList.remove('on');
+    if (!app.signedIn() && (data || open)) { data = null; selected = null; problem = null; if (open) { hide(); return; } } // signed out: drop what was read
+    const where = app.where(), count = here.querySelector('.act-count');
+    let n = 0, label = 'Activity';
+    if (where.space) { n = data?.places.find(p => p.space === where.space)?.tasks.length || 0; label = 'Work in this space'; }
+    else if (where.session) {
+      const place = data?.places.find(p => p.kind === 'private');
+      if (place) { const tree = treeOf(place); n = (tree.groups.find(g => g.session === where.session)?.tasks || []).reduce((sum, t) => sum + 1 + descendants(place, t, tree).length, 0); }
+      label = 'Work this chat started';
+    }
+    here.hidden = !app.signedIn() || open || !(where.space || where.session);
+    count.textContent = n ? String(n) : ''; here.title = label; here.setAttribute('aria-label', `${label}${n ? `: ${n}` : ''}`);
+    here.classList.toggle('live', !!n);
+  }
+
+  // Keep counts current, and follow running work closely while the view is open.
+  setInterval(() => { if (!document.hidden && app.signedIn() && Date.now() - loadedAt > (open ? 3000 : 10000)) load(); }, 1000);
+  window.activity = {sync: renderHere};
+  if (app.signedIn()) load();
+})();

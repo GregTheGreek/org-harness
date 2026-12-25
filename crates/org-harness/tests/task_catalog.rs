@@ -168,6 +168,10 @@ fn catalog_record_edit_withdraw_and_reopen_never_start_work() -> Result {
                 .await?
                 .0
         );
+        // The recording session is the task's origin, recorded once across retries.
+        let origins = tasks.origins().await?;
+        assert_eq!(origins.len(), 1);
+        assert_eq!(origins[&recorded.id].as_str(), "session");
         let current = tasks.read(&recorded.id).await?;
         assert!(tasks.pending_events(current.binding()).await?.is_empty());
         let revised = json!({"id":recorded.id,"revision":1,"details":details("Revised title")});

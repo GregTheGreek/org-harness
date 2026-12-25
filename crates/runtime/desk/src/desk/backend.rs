@@ -176,6 +176,8 @@ pub enum Operation {
         space: SpaceId,
         request: RequestId,
     },
+    /// Agent-started work the caller may see; see `activity.rs`.
+    Activity {},
     Settings {},
     SettingsSignIn {},
     SettingsSignOut {},
@@ -374,6 +376,7 @@ impl Backend {
             | Operation::HandAttach { .. }
             | Operation::HandDisconnect { .. }
             | Operation::Tasks { .. }
+            | Operation::Activity {}
             | Operation::Morning { .. }
             | Operation::Team {}
             | Operation::Workflows {}
