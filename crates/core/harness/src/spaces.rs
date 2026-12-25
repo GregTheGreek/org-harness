@@ -226,6 +226,26 @@ impl SpaceTurns {
         Ok(())
     }
 
+    /// The session's open turn, if any, so a host can close one that a restart
+    /// left open. It checks no access; `authorize` does.
+    pub async fn open_turn(&self, session: &SessionId) -> Result<Option<SpaceTurn>, Error> {
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "space_turns.open",
+                &[SqlStatement {
+                    sql: CURRENT,
+                    params: vec![session.as_str()],
+                }],
+            )
+            .await?;
+        rows.first()
+            .and_then(|rows| rows.first())
+            .map(|row| decode(row.first().and_then(Option::as_deref)))
+            .transpose()
+    }
+
     /// The sender of a recorded turn.
     pub async fn read(&self, session: &SessionId, request: &RequestId) -> Result<SpaceTurn, Error> {
         let rows = self
@@ -311,7 +331,9 @@ impl SpaceTurns {
 }
 
 const MESSAGES: &str = "CREATE TABLE IF NOT EXISTS org_space_messages (space TEXT NOT NULL, seq INTEGER NOT NULL, request TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY(space, seq), UNIQUE(space, request))";
-const POST: &str = "INSERT INTO org_space_messages (space, seq, request, record) SELECT $1, COALESCE((SELECT MAX(seq) FROM org_space_messages WHERE space = $1), 0) + 1, $2, $3 WHERE true ON CONFLICT(space, request) DO NOTHING";
+// `$4` is the newest message a pick answers: the post is refused when a later
+// message already asked the agent, so a stale pick never answers the wrong question.
+const POST: &str = "INSERT INTO org_space_messages (space, seq, request, record) SELECT $1, COALESCE((SELECT MAX(seq) FROM org_space_messages WHERE space = $1), 0) + 1, $2, $3 WHERE NOT EXISTS (SELECT 1 FROM org_space_messages WHERE space = $1 AND seq > CAST($4 AS INTEGER) AND json_extract(record, '$.mention') = 1) ON CONFLICT(space, request) DO NOTHING";
 const POSTED: &str =
     "SELECT CAST(seq AS TEXT), record FROM org_space_messages WHERE space = $1 AND request = $2";
 const PAGE: &str = "SELECT CAST(seq AS TEXT), record FROM org_space_messages WHERE space = $1 AND seq > CAST($2 AS INTEGER) ORDER BY seq LIMIT CAST($3 AS INTEGER)";
@@ -323,6 +345,14 @@ struct Posted {
     sender: PrincipalId,
     text: String,
     at_ms: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mention: bool,
+}
+
+/// Whether a message asks the space's agent: it names `@agent` as a word.
+pub fn mentions_agent(text: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '@' || c == '-' || c == '_'))
+        .any(|word| word.eq_ignore_ascii_case("@agent"))
 }
 
 /// A message one member wrote in a space's shared chat. `seq` orders the
@@ -334,6 +364,9 @@ pub struct SpaceMessage {
     pub sender: PrincipalId,
     pub text: String,
     pub at_ms: i64,
+    /// The message asks the space's agent to answer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mention: bool,
 }
 
 /// One page of a space's history after a known message. `next` is set when more
@@ -369,7 +402,8 @@ impl SpaceMessages {
 
     /// Appends `text` from `sender`. Retrying the same request with the same
     /// sender and text returns the recorded message; anything else under that
-    /// request ID is a conflict.
+    /// request ID is a conflict. With `after`, the post is refused when a
+    /// message after that `seq` already mentions the agent.
     #[allow(clippy::too_many_arguments)]
     pub async fn post(
         &self,
@@ -378,6 +412,7 @@ impl SpaceMessages {
         request: RequestId,
         sender: PrincipalId,
         text: String,
+        after: Option<u64>,
         now_ms: i64,
         max_bytes: NonZeroUsize,
     ) -> Result<SpaceMessage, Error> {
@@ -398,10 +433,12 @@ impl SpaceMessages {
         let posted = Posted {
             request,
             sender,
+            mention: mentions_agent(&text),
             text,
             at_ms: now_ms,
         };
         let encoded = serde_json::to_string(&posted)?;
+        let after = after.map_or(i64::MAX.to_string(), |seq| seq.to_string());
         let rows = self
             .sql
             .transaction(
@@ -409,7 +446,7 @@ impl SpaceMessages {
                 &[
                     SqlStatement {
                         sql: POST,
-                        params: vec![&key, posted.request.as_str(), &encoded],
+                        params: vec![&key, posted.request.as_str(), &encoded, &after],
                     },
                     SqlStatement {
                         sql: POSTED,
@@ -418,10 +455,11 @@ impl SpaceMessages {
                 ],
             )
             .await?;
-        let row = rows
-            .get(1)
-            .and_then(|rows| rows.first())
-            .ok_or(Error::InvalidRecord)?;
+        let row = rows.get(1).and_then(|rows| rows.first()).ok_or_else(|| {
+            Error::InvalidInput(
+                "someone asked the agent again since; answer the newer question".into(),
+            )
+        })?;
         let stored = message(row)?;
         if stored.request != posted.request
             || stored.sender != posted.sender
@@ -500,6 +538,7 @@ fn message(row: &[Option<String>]) -> Result<SpaceMessage, Error> {
         sender: posted.sender,
         text: posted.text,
         at_ms: posted.at_ms,
+        mention: posted.mention,
     })
 }
 
@@ -532,6 +571,15 @@ pub async fn purge(
     MemoryStore::open(sql.clone()).await?;
     SpaceTurns::open(sql.clone()).await?;
     SpaceMessages::open(sql.clone()).await?;
+    sql.run(
+        SqlAccess::Schema,
+        "conversation_schema",
+        &[SqlStatement {
+            sql: crate::conversation::SCHEMA,
+            params: vec![],
+        }],
+    )
+    .await?;
     crate::catalog::CatalogStore::open(sql.clone(), space.clone(), account.clone(), max_bytes)
         .await?;
     let registry = SessionRegistry::open(sql.clone()).await?;
@@ -573,6 +621,7 @@ pub async fn purge(
             "DELETE FROM org_harness_sessions WHERE session_id = $1",
             "DELETE FROM org_space_turns WHERE session = $1",
             "DELETE FROM org_space_steers WHERE session = $1",
+            "DELETE FROM org_conversations WHERE session = $1",
         ] {
             statements.push(SqlStatement {
                 sql,

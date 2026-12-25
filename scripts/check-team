@@ -264,8 +264,14 @@ try:
     assert answer['seq']==first['seq']+1
     history=as_member(reader3,{'op':'space_messages','space':space})
     assert [(m['sender'],m['text']) for m in history['messages']]==[('other',hello['text']),('writer','On it.')] and history['next'] is None
+    assert all('reply' not in m for m in history['messages'])
     assert as_member(writer2,{'op':'space_messages','space':space,'after':first['seq']})['messages']==[answer]
     as_member(reader3,{'op':'space_send','space':space,'request':'viewer','text':'Viewers only read'},409)
+    asked=as_member(other2,{'op':'space_send','space':space,'request':'ask','text':'@agent summarize this'})
+    assert asked['mention'] is True
+    ask=[m for m in as_member(writer2,{'op':'space_messages','space':space})['messages'] if m['request']=='ask'][0]
+    assert ask['reply']=={'status':'unavailable'}, ask
+    as_member(writer2,{'op':'space_stop','space':space,'request':'ask'},409)
     seen=as_member(writer2,{'op':'snapshot'})
     assert [s['id'] for s in seen['spaces']]==[space] and not seen['spaces'][0]['can_manage']
     assert not seen['foreground']['enabled'] and not seen['task_worker']['enabled'] and not seen['model_review']['enabled']
@@ -285,7 +291,7 @@ try:
     stop();start()
     other3=invite('other')
     after_restart=as_member(other3,{'op':'space_messages','space':space})['messages']
-    assert [m['request'] for m in after_restart]==['m1','m2'] and after_restart[1]['sender']=='writer'
+    assert [m['request'] for m in after_restart]==['m1','m2','ask'] and after_restart[1]['sender']=='writer'
     assert [m['principal'] for m in as_member(other3,{'op':'snapshot'})['spaces'][0]['members']]==['other','reader']
     (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_http_multimember','provider_calls':0,'checks':['space_chat_attribution','space_nonmember_refused','space_removal_and_revocation','space_history_restart','owner_only_membership','private_sources_learning_actions','reviewed_shared_knowledge','organization_learning_across_projects','shared_learning_requires_write','private_evidence_not_automatically_shared','principal_attribution','project_isolation','read_only_grants','stale_shared_edit','shared_forget_no_stale_resurrection','separate_copy_retention','revocation','link_rotation','restart_membership_persistence','project_reassignment','private_deliverable_versions','artifact_revocation','artifact_restart']},indent=2)+'\n')
     print(f'PASS: member isolation, reviewed sharing, live corrections, grants, revocation, restart. Evidence: {state}')

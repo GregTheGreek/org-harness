@@ -62,6 +62,8 @@ impl Launch {
 struct Permit {
     directory: OrganizationStore,
     binding: SessionBinding,
+    /// The member who sent the turn and their membership when it started.
+    member: PrincipalId,
     membership: Membership,
     stopped: AtomicBool,
     deadline: std::time::Instant,
@@ -79,8 +81,15 @@ impl TurnAuthorization for Permit {
                 return Err(Error::AccessDenied);
             }
             let org = self.directory.load().await?;
-            org.authorize_scope(binding.context().scope())?;
-            if org.members.get(binding.context().scope().principal()) != Some(&self.membership) {
+            let scope = binding.context().scope();
+            org.authorize_scope(scope)?;
+            if org.members.get(&self.member) != Some(&self.membership) {
+                return Err(Error::AccessDenied);
+            }
+            // In a space, the sender must still be a contributor of the open space.
+            if org.space_of(scope).is_some() {
+                org.space_contributor(scope, &self.member)?;
+            } else if scope.principal() != &self.member {
                 return Err(Error::AccessDenied);
             }
             Ok(())
@@ -204,6 +213,379 @@ impl Chat {
         };
         json!({"enabled":true,"backend":config.model.model.family().as_str(),"model":config.model.model.as_str(),"turns_remaining":config.turns.get() - self.attempted,"max_requests":config.model.requests,"max_output_tokens":config.model.output_tokens,"timeout_ms":config.model.timeout_ms,"active":self.active.as_ref().filter(|active| !active.finished.load(Ordering::SeqCst)).map(|active| json!({"session":active.session,"request":active.request}))})
     }
+    /// Admits and runs one turn in `binding`, a member's private session or,
+    /// with `space`, a space's session whose sender `permit` rechecks.
+    #[allow(clippy::too_many_arguments)]
+    async fn start(
+        &mut self,
+        binding: SessionBinding,
+        role: RoleId,
+        request: RequestId,
+        prompt: String,
+        after: Option<RequestId>,
+        acknowledge: Option<RequestId>,
+        log: ConversationLog,
+        permit: Arc<Permit>,
+        space: Option<org_harness::spaces::SpaceTurns>,
+    ) -> Result<()> {
+        let config = self.launch.as_ref().ok_or("No model is connected")?;
+        permit.check(&binding).await?;
+        let client =
+            (config.client)()?.with_http_layer(org_harness::prompt::AuthorizedRequests::new(
+                binding.clone(),
+                permit.clone(),
+                config.model.budget()?,
+            ));
+        let socket = crate::run::policy(
+            config.model.timeout_ms.get(),
+            config.model.request_bytes.get(),
+        )?;
+        let (_, admitted) = log
+            .admit(
+                request.clone(),
+                prompt.clone(),
+                after.as_ref(),
+                acknowledge.as_ref(),
+                &self.process,
+                super::now()?,
+            )
+            .await?;
+        if !admitted {
+            return Err(Error::RevisionConflict.into());
+        }
+        if let Some(turns) = &space {
+            let org = permit.directory.load().await?;
+            if let Err(error) = turns
+                .admit(
+                    &org,
+                    &binding,
+                    request.clone(),
+                    permit.member.clone(),
+                    super::now()?,
+                )
+                .await
+            {
+                log.finish(&request, Err(StopReason::Failed)).await?;
+                return Err(error.into());
+            }
+        }
+        self.attempted += 1;
+        let output = Arc::new(Output {
+            log,
+            request: request.clone(),
+            answer: Atom::new(None),
+            max_bytes: self.policy.workspace_bytes.get(),
+        });
+        let (stop, cancel) = oneshot::channel();
+        let finished = Arc::new(AtomicBool::new(false));
+        self.active = Some(Active {
+            session: binding.session().clone(),
+            request: request.clone(),
+            permit: permit.clone(),
+            stop: Some(stop),
+            finished: finished.clone(),
+        });
+        let input = operator::Execution::Conversation {
+            session: Some(binding.session().clone()),
+            role,
+            prompt,
+            request: request.as_str().into(),
+            output: output.clone(),
+            authorization: permit.clone(),
+            cancel: Some(cancel),
+            timeout: Duration::from_millis(config.model.timeout_ms.get()),
+            space: space.as_ref().map(|_| Box::new(binding.clone())),
+        };
+        let root = self.root.clone();
+        let policy = self.policy.clone();
+        let sql = self.sql.clone();
+        let member = config.member.clone();
+        let model = config.model.clone();
+        let binding = binding.clone();
+        nanocode_executor::spawn(async move {
+            let result = operator::execute_open(
+                &root,
+                policy,
+                member,
+                input,
+                client,
+                model.model,
+                model.output_tokens,
+                socket,
+                sql,
+            )
+            .await;
+            let reason = if permit.stopped.load(Ordering::SeqCst) {
+                StopReason::Cancelled
+            } else {
+                StopReason::Failed
+            };
+            let answer = match result {
+                Ok(()) => output.answer.read(Clone::clone).ok_or(reason),
+                Err(error) => {
+                    eprintln!(
+                        "foreground turn stopped; inspect private native history before continuing: {error}"
+                    );
+                    Err(reason)
+                }
+            };
+            if let Err(error) = output.log.finish(&output.request, answer).await {
+                eprintln!("foreground receipt did not confirm: {error}");
+                if let Err(error) = output
+                    .log
+                    .finish(&output.request, Err(StopReason::Failed))
+                    .await
+                {
+                    eprintln!("foreground interruption receipt unavailable: {error}");
+                }
+            }
+            if let Some(turns) = space
+                && let Err(error) = turns.finish(&binding, &output.request).await
+            {
+                eprintln!("space turn did not close: {error}");
+            }
+            finished.store(true, Ordering::SeqCst);
+        });
+        Ok(())
+    }
+    /// The space's own agent session, created and prepared on the first mention.
+    /// It reads the space's account, never a member's.
+    async fn space_binding(&self, scope: &Scope, account: &AccountId) -> Result<SessionBinding> {
+        let registry = SessionRegistry::open(self.sql.clone()).await?;
+        if let Some(session) = registry
+            .sessions(scope, self.policy.workspace_bytes)
+            .await?
+            .into_iter()
+            .next()
+        {
+            return Ok(registry.load(scope, &session).await?);
+        }
+        let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+        let role = crate::roles::latest(&roles, &RoleId::new("executive")?).await?;
+        let session = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
+        let binding = SessionBinding::new(
+            session.clone(),
+            ContextSnapshot::new(
+                scope.clone(),
+                TaskId::new(session.as_str())?,
+                account.clone(),
+                role.revision,
+                vec![],
+                role.policy,
+            )?,
+        );
+        registry.prepare(&binding).await?;
+        Ok(binding)
+    }
+
+    /// Colleagues' messages since the agent's last reply, oldest first, ending
+    /// with the mention it answers.
+    async fn space_prompt(
+        &self,
+        org: &Organization,
+        scope: &Scope,
+        sender: &PrincipalId,
+        seq: u64,
+        previous: Option<&RequestId>,
+    ) -> Result<String> {
+        let (_, space) = org.space_of(scope).ok_or(Error::NotFound)?;
+        let window = u64::from(self.policy.memory_page_items.get());
+        let page = org_harness::spaces::SpaceMessages::open(self.sql.clone())
+            .await?
+            .page(
+                org,
+                scope,
+                sender,
+                seq.saturating_sub(window),
+                self.policy.memory_page_items,
+                self.policy.request_bytes,
+            )
+            .await?;
+        let mut lines = std::collections::VecDeque::new();
+        for message in page.messages.iter().filter(|m| m.seq <= seq) {
+            if Some(&message.request) == previous {
+                lines.clear();
+                continue;
+            }
+            lines.push_back(format!("{}: {}", message.sender.as_str(), message.text));
+        }
+        let head = format!(
+            "You are the agent in the shared space \"{}\" (goal: {}). Colleagues talk to each other here and mention @agent when they want you. These are their messages since your last reply, oldest first:\n\n",
+            space.name, space.goal
+        );
+        let tail = format!(
+            "\n\nAnswer {}'s last message for everyone in the space.",
+            sender.as_str()
+        );
+        let budget = self.policy.request_bytes.get();
+        while head.len() + tail.len() + lines.iter().map(|l| l.len() + 1).sum::<usize>() > budget {
+            if lines.len() <= 1 {
+                return Err("the mention exceeds the configured request byte budget".into());
+            }
+            lines.pop_front();
+        }
+        Ok(format!(
+            "{head}{}{tail}",
+            lines.into_iter().collect::<Vec<_>>().join("\n")
+        ))
+    }
+
+    /// Asks the space's agent to answer `message`, a contributor's post that
+    /// mentions it. The post stands either way: an error only means the agent
+    /// does not answer, and the message shows the reply as unavailable.
+    pub(crate) async fn space_mention(
+        &mut self,
+        sender: &PrincipalId,
+        space: &SpaceId,
+        message: &Value,
+    ) -> Result<()> {
+        let config = self.launch.as_ref().ok_or("no model is connected")?;
+        if self.attempted >= config.turns.get() {
+            return Err("foreground process turn budget exhausted".into());
+        }
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|active| !active.finished.load(Ordering::SeqCst))
+        {
+            return Err("the agent is answering another message".into());
+        }
+        let request = RequestId::new(message["request"].as_str().ok_or(Error::InvalidRecord)?)?;
+        let seq = message["seq"].as_u64().ok_or(Error::InvalidRecord)?;
+        let directory = OrganizationStore::open(
+            self.sql.clone(),
+            self.policy.scope.clone(),
+            self.policy.workspace_bytes,
+        )
+        .await?;
+        let org = directory.load().await?;
+        let scope = Scope::space(org.organization.clone(), space);
+        org.space_contributor(&scope, sender)?;
+        let (_, record) = org.space_of(&scope).ok_or(Error::NotFound)?;
+        let binding = self.space_binding(&scope, &record.account).await?;
+        let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+        let role = crate::roles::for_binding(&roles, &binding).await?.id;
+        let log = ConversationLog::open(
+            self.sql.clone(),
+            binding.clone(),
+            self.policy.workspace_bytes,
+        )
+        .await?;
+        let current = log.recover(&self.process).await?;
+        if current.turns.iter().any(|turn| turn.request == request) {
+            return Ok(());
+        }
+        let turns = org_harness::spaces::SpaceTurns::open(self.sql.clone()).await?;
+        // A restart can leave the space turn open after its reply stopped.
+        if let Some(open) = turns.open_turn(binding.session()).await?
+            && !current.turns.iter().any(|turn| {
+                turn.request == open.request && matches!(turn.state, TurnState::Running { .. })
+            })
+        {
+            turns.finish(&binding, &open.request).await?;
+        }
+        let last = current.turns.last();
+        let after = last.map(|turn| turn.request.clone());
+        // The interrupted reply stays visible to everyone in the space; a new
+        // mention continues without replaying it.
+        let acknowledge = last
+            .filter(|turn| matches!(turn.state, TurnState::Interrupted { .. }))
+            .map(|turn| turn.request.clone());
+        let prompt = self
+            .space_prompt(&org, &scope, sender, seq, after.as_ref())
+            .await?;
+        validate_selection(&self.root, self.sql.clone(), &binding, &config.model.model).await?;
+        let permit = Arc::new(Permit {
+            directory,
+            binding: binding.clone(),
+            member: sender.clone(),
+            membership: org.members.get(sender).ok_or(Error::AccessDenied)?.clone(),
+            stopped: AtomicBool::new(false),
+            deadline: std::time::Instant::now()
+                .checked_add(Duration::from_millis(config.model.timeout_ms.get()))
+                .ok_or("chat timeout exceeds host clock range")?,
+        });
+        self.start(
+            binding,
+            role,
+            request,
+            prompt,
+            after,
+            acknowledge,
+            log,
+            permit,
+            Some(turns),
+        )
+        .await
+    }
+
+    /// Stops the agent's running reply in a space. Any contributor can.
+    pub(crate) async fn space_stop(
+        &mut self,
+        principal: &PrincipalId,
+        space: &SpaceId,
+        request: &RequestId,
+    ) -> Result<Value> {
+        let org = OrganizationStore::open(
+            self.sql.clone(),
+            self.policy.scope.clone(),
+            self.policy.workspace_bytes,
+        )
+        .await?
+        .load()
+        .await?;
+        let scope = Scope::space(org.organization.clone(), space);
+        org.space_contributor(&scope, principal)
+            .map_err(|_| "no such space, or you cannot do that in it; ask its owner")?;
+        let sessions = SessionRegistry::open(self.sql.clone())
+            .await?
+            .sessions(&scope, self.policy.workspace_bytes)
+            .await?;
+        let active = self
+            .active
+            .as_mut()
+            .filter(|a| {
+                sessions.contains(&a.session)
+                    && &a.request == request
+                    && !a.finished.load(Ordering::SeqCst)
+            })
+            .ok_or("This reply is no longer running.")?;
+        active.permit.stopped.store(true, Ordering::SeqCst);
+        if let Some(stop) = active.stop.take() {
+            let _ = stop.send(());
+        }
+        Ok(json!({"stop_requested":true,"request":request}))
+    }
+
+    /// Marks a space reply that a previous desk process left running as
+    /// interrupted, so members do not wait on it.
+    pub(crate) async fn space_recover(&self, space: &SpaceId) -> Result<()> {
+        let org = OrganizationStore::open(
+            self.sql.clone(),
+            self.policy.scope.clone(),
+            self.policy.workspace_bytes,
+        )
+        .await?
+        .load()
+        .await?;
+        let scope = Scope::space(org.organization.clone(), space);
+        let registry = SessionRegistry::open(self.sql.clone()).await?;
+        for session in registry
+            .sessions(&scope, self.policy.workspace_bytes)
+            .await?
+        {
+            ConversationLog::open(
+                self.sql.clone(),
+                registry.load(&scope, &session).await?,
+                self.policy.workspace_bytes,
+            )
+            .await?
+            .recover(&self.process)
+            .await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn handle(&mut self, principal: &PrincipalId, op: Operation) -> Result<Value> {
         let session = match &op {
             Operation::Conversation { session }
@@ -298,6 +680,7 @@ impl Chat {
                 let permit = Arc::new(Permit {
                     directory,
                     binding: binding.clone(),
+                    member: principal.clone(),
                     membership: org
                         .members
                         .get(principal)
@@ -308,101 +691,19 @@ impl Chat {
                         .checked_add(Duration::from_millis(config.model.timeout_ms.get()))
                         .ok_or("chat timeout exceeds host clock range")?,
                 });
-                permit.check(&binding).await?;
-                let client = (config.client)()?.with_http_layer(
-                    org_harness::prompt::AuthorizedRequests::new(
-                        binding.clone(),
-                        permit.clone(),
-                        config.model.budget()?,
-                    ),
-                );
-                let socket = crate::run::policy(
-                    config.model.timeout_ms.get(),
-                    config.model.request_bytes.get(),
-                )?;
-                let (_, admitted) = log
-                    .admit(
-                        request.clone(),
-                        prompt.clone(),
-                        after.as_ref(),
-                        acknowledge.as_ref(),
-                        &self.process,
-                        super::now()?,
-                    )
-                    .await?;
-                if !admitted {
-                    return Err(Error::RevisionConflict.into());
-                }
-                self.attempted += 1;
-                let output = Arc::new(Output {
-                    log,
-                    request: request.clone(),
-                    answer: Atom::new(None),
-                    max_bytes: self.policy.workspace_bytes.get(),
-                });
-                let (stop, cancel) = oneshot::channel();
-                let finished = Arc::new(AtomicBool::new(false));
-                self.active = Some(Active {
-                    session: binding.session().clone(),
-                    request: request.clone(),
-                    permit: permit.clone(),
-                    stop: Some(stop),
-                    finished: finished.clone(),
-                });
-                let input = operator::Execution::Conversation {
-                    session: Some(binding.session().clone()),
-                    role: crate::roles::for_binding(&roles, &binding).await?.id,
+                let role = crate::roles::for_binding(&roles, &binding).await?.id;
+                self.start(
+                    binding,
+                    role,
+                    request.clone(),
                     prompt,
-                    request: request.as_str().into(),
-                    output: output.clone(),
-                    authorization: permit.clone(),
-                    cancel: Some(cancel),
-                    timeout: Duration::from_millis(config.model.timeout_ms.get()),
-                };
-                let root = self.root.clone();
-                let policy = self.policy.clone();
-                let sql = self.sql.clone();
-                let member = principal.clone();
-                let model = config.model.clone();
-                nanocode_executor::spawn(async move {
-                    let result = operator::execute_open(
-                        &root,
-                        policy,
-                        member,
-                        input,
-                        client,
-                        model.model,
-                        model.output_tokens,
-                        socket,
-                        sql,
-                    )
-                    .await;
-                    let reason = if permit.stopped.load(Ordering::SeqCst) {
-                        StopReason::Cancelled
-                    } else {
-                        StopReason::Failed
-                    };
-                    let answer = match result {
-                        Ok(()) => output.answer.read(Clone::clone).ok_or(reason),
-                        Err(error) => {
-                            eprintln!(
-                                "foreground turn stopped; inspect private native history before continuing: {error}"
-                            );
-                            Err(reason)
-                        }
-                    };
-                    if let Err(error) = output.log.finish(&output.request, answer).await {
-                        eprintln!("foreground receipt did not confirm: {error}");
-                        if let Err(error) = output
-                            .log
-                            .finish(&output.request, Err(StopReason::Failed))
-                            .await
-                        {
-                            eprintln!("foreground interruption receipt unavailable: {error}");
-                        }
-                    }
-                    finished.store(true, Ordering::SeqCst);
-                });
+                    after,
+                    acknowledge,
+                    log,
+                    permit,
+                    None,
+                )
+                .await?;
                 Ok(json!({"request":request,"accepted":true,"replayed":false}))
             }
             _ => Err("not a conversation operation".into()),

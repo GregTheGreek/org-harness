@@ -76,15 +76,15 @@ const hasLiveThreads = chat => threadsOf(chat).some(isRunning);
 const rootOf = chat => chat && (chatOf(chat.parent) || chat);
 const spaceOf = id => spaces.find(s => s.id === id);
 const currentSpace = () => spaceOf(chatOf(current)?.space);
-// A space's chat is people talking to each other. The desk records who wrote what and runs no model for it.
+// A space's chat is people talking to each other. Only a message that mentions @agent asks the agent; its reply rides on that message.
 const spaceKey = id => `space:${id}`;
 const isSpaceChat = chat => chat?.kind === 'space';
-// Reads a space's messages after the ones already shown, page by page.
+// Reads a space's messages after the ones already shown, page by page, again from the first reply still running.
 async function spaceTurns(id, known = []) {
-  const turns = [...known];
-  for (let after = known.at(-1)?.seq || 0; ;) {
+  const live = known.findIndex(t => t.state.status === 'running'), turns = live < 0 ? [...known] : known.slice(0, live);
+  for (let after = turns.at(-1)?.seq || 0; ;) {
     const page = await api({op: 'space_messages', space: id, after});
-    turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, prompt: m.text, at_ms: m.at_ms, seq: m.seq, state: {status: 'completed'}})));
+    turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, prompt: m.text, at_ms: m.at_ms, seq: m.seq, mention: !!m.mention, state: m.reply || {status: 'completed'}})));
     if (page.next == null) return turns;
     after = page.next;
   }
@@ -152,7 +152,9 @@ async function submit() {
   sending = true; problem = null; render(true);
   try {
     if (job.space) {
-      await api({op: 'space_send', space: job.space, request: job.request, text: job.prompt});
+      // A picked suggestion names the message it answers, so a newer question to the agent makes it stale.
+      const answered = job.choice ? chatOf(job.session)?.turns.find(t => t.request === job.answering)?.seq : undefined;
+      await api({op: 'space_send', space: job.space, request: job.request, text: job.prompt, ...(answered ? {after: answered} : {})});
       pending = null;
       await loadChat(job.session);
       return;
@@ -182,7 +184,8 @@ async function discard() {
   render(true);
 }
 async function stop(turn) {
-  try { await api({op: 'conversation_stop', session: current, request: turn.request}); await loadChat(current); }
+  const space = isSpaceChat(chatOf(current)) && chatOf(current).space;
+  try { await api(space ? {op: 'space_stop', space, request: turn.request} : {op: 'conversation_stop', session: current, request: turn.request}); await loadChat(current); }
   catch (error) { problem = error.message; }
   render();
 }
@@ -259,6 +262,7 @@ function renderChoices(offer) {
     return b;
   }));
 }
+const UNAVAILABLE = 'The agent did not answer: no model is connected here, it was busy with another reply, or this host does not run agents in spaces. Mention @agent again to retry.';
 const REASON = {cancelled: 'You stopped this reply.', failed: 'This reply failed before it finished.', host_restarted: 'The desk restarted before this reply finished.'};
 
 // Small Markdown subset, built as DOM nodes so model output can never inject markup.
@@ -430,7 +434,7 @@ function dialogForm(fields, label, save) {
   return form;
 }
 function newSpace() {
-  openDialog('New space', node('p', 'hint', 'A shared chat for colleagues, like a channel. Members see its whole history. The agent does not read or answer here. Your private chats stay private.'),
+  openDialog('New space', node('p', 'hint', 'A shared chat for colleagues, like a channel. Members see its whole history. Mention @agent to ask the agent; it answers for everyone. Your private chats stay private.'),
     dialogForm([['name', 'Name', 'Bridge round'], ['goal', 'Goal', 'What are we trying to get done?']], 'Create space', async ({name, goal}) => {
       const made = await api({op: 'space_create', name, goal});
       await loadChats(); $('#dialog').close(); openChat(spaceKey(made.id));
@@ -592,6 +596,7 @@ function render(jump = false) {
       thread.append(node('div', 'status error', REASON[reason] || 'This reply did not finish.'));
       if (partial) { const more = node('details', 'partial'); more.append(node('summary', undefined, 'Show what it wrote before stopping'), markdown(partial)); thread.append(more); }
     }
+    if (status === 'unavailable') thread.append(node('div', 'status', UNAVAILABLE));
     const started = chat ? threadsOf(chat).filter(c => c.origin === turn.request) : [];
     if (started.length) { const cards = node('div', 'thread-cards'); cards.append(...started.map(threadCard)); thread.append(cards); }
     if (shown) thread.append(meta(answer));
@@ -626,7 +631,7 @@ function render(jump = false) {
   const typed = !!$('#message').value.trim();
   // In a space, others keep writing while the agent works, so Stop shows only when the box is empty.
   const stops = running && !(space && typed) && space?.role !== 'viewer';
-  $('#message').placeholder = parent ? 'Message this thread' : space ? 'Message everyone; type @name to get someone\'s attention' : 'Type a message';
+  $('#message').placeholder = parent ? 'Message this thread' : space ? 'Message everyone, or type @agent to ask the agent' : 'Type a message';
   const send = setIcon($('#send'), stops ? 'stop' : 'up');
   send.title = stops ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
   send.disabled = stops ? false : blocked || !typed;

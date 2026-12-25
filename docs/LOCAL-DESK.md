@@ -78,8 +78,8 @@ removes people with `space_member {space, principal, role}`, where `role` is
 request, text}`; every member reads with `space_messages {space, after}`, which
 pages oldest first by `seq`. `snapshot` lists only the caller's spaces under `spaces`.
 
-Messages are people talking to each other: posting runs no model and starts no
-turn. Each post records its sender and rechecks current space and organization
+Messages are people talking to each other: an ordinary post runs no model and
+starts no turn. Each post records its sender and rechecks current space and organization
 membership, so removed or revoked members lose the history at once. A retry with
 the same `request` and text returns the recorded message. A refused space operation
 answers 409 without saying whether the space exists; only lost sign-in answers 401.
@@ -88,7 +88,30 @@ the open space every second and other spaces every few seconds by polling.
 
 To try it with two people, the owner adds a member with `team_set` and issues
 their link with `team_invite`, then each person opens the preview URL with their
-own `#token=`. The agent does not read or answer in spaces yet.
+own `#token=`.
+
+### The agent in a space
+
+A contributor's message that names `@agent` as a word asks the space's agent.
+`space_messages` marks it `mention: true` and adds `reply`, shaped like a
+conversation turn's `state`: `running` with `stage` and `partial`, `completed`
+with `answer`, `interrupted` with `reason`, or `unavailable` when no agent took
+it. Any contributor can stop a running reply with `space_stop {space, request}`.
+
+The agent runs in the space's own session, created on the first mention, with
+the space's account, organization memory and the space's notes, never a member's
+private memory, preferences, transcripts or connectors. Its prompt holds the
+colleagues' messages since its last reply. The harness records the sender of each
+turn and rechecks, before every provider request and tool call, that the sender
+is still an active member and a contributor of the open space; removing or
+revoking them stops the reply. The desk runs one model turn at a time, so a
+mention during another reply posts as `unavailable`; mention again to retry. An
+interrupted reply stays visible and the next mention continues without replaying it.
+
+It needs foreground chat enabled (`DESK_CHAT_AUTHORIZE` and a model) and shares
+that process's turn budget. A picked suggestion sends `after` with the `seq` of the
+message it answers; the post is refused only when a newer message has asked the
+agent since, not when colleagues have kept talking.
 
 ## Where the pieces live
 

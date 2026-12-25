@@ -136,7 +136,26 @@ pub(crate) async fn run_with_chat(
                                     | Operation::ConversationStop { .. }
                             ) {
                                 chat.handle(&principal, op).await
+                            } else if let Operation::SpaceStop { space, request } = &op {
+                                chat.space_stop(&principal, space, request).await
+                            } else if let Operation::SpaceSend { space, .. } = &op {
+                                // The post stands on its own; a mention then asks the agent.
+                                let space = space.clone();
+                                let posted = team.handle(&principal, op).await;
+                                if let Ok(message) = &posted
+                                    && message["mention"] == true
+                                    && let Err(error) =
+                                        chat.space_mention(&principal, &space, message).await
+                                {
+                                    eprintln!("desk: the space agent did not answer: {error}");
+                                }
+                                posted
                             } else {
+                                if let Operation::SpaceMessages { space, .. } = &op
+                                    && let Err(error) = chat.space_recover(space).await
+                                {
+                                    eprintln!("desk: space reply recovery failed: {error}");
+                                }
                                 team.handle(&principal, op).await
                             };
                             result.map(|mut value| {

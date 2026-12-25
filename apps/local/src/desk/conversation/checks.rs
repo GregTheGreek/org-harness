@@ -432,3 +432,141 @@ fn foreground_unconfirmed_admission_is_uncertain_not_replayed() -> Result<()> {
             Ok(())
         })
 }
+
+struct SpaceScript {
+    calls: Arc<AtomicU64>,
+    release: Arc<AtomicBool>,
+}
+impl HttpTransport for SpaceScript {
+    fn post(
+        &self,
+        request: HttpRequest,
+    ) -> HttpFuture<'_, std::result::Result<HttpResponse, HttpError>> {
+        Box::pin(async move {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            let wire = request.body;
+            assert!(
+                !wire.contains("PINNED_PRIVATE_STYLE"),
+                "a space never sees a member's private memory"
+            );
+            if n == 0 {
+                assert!(wire.contains("maya: Morning, the term sheet is in"));
+                assert!(wire.contains("maya: @agent what should we check first?"));
+            }
+            while n >= 1 && !self.release.load(Ordering::SeqCst) {
+                nanocode_executor::yield_now().await;
+            }
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "content-type",
+                HeaderValue::from_static("text/event-stream"),
+            );
+            let text = model::answer(if n == 0 {
+                "Check the liquidation preference first."
+            } else {
+                "Late answer"
+            });
+            Ok(HttpResponse::new(
+                StatusCode::OK,
+                headers,
+                Box::pin(nanocode_sync::stream::once(
+                    async move { Ok(text.into_bytes()) },
+                )),
+            ))
+        })
+    }
+}
+
+async fn reply(url: &str, token: &str, space: &str, request: &str, status: &str) -> Result<Value> {
+    nanocode_platform::timeout(Duration::from_secs(20), async {
+        loop {
+            let page = api(
+                url,
+                token,
+                json!({"op":"space_messages","space":space}),
+                StatusCode::OK,
+            )
+            .await?;
+            if let Some(message) = page["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["request"] == request)
+                && message["reply"]["status"] == status
+            {
+                return Ok(message.clone());
+            }
+            nanocode_executor::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?
+}
+
+#[test]
+fn space_agent_answers_only_mentions_from_current_contributors() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(Box::pin(async {
+        let root = root()?;
+        let policy = Policy::local()?;
+        let calls = Arc::new(AtomicU64::new(0));
+        let release = Arc::new(AtomicBool::new(false));
+        let mut config = launch(&policy, calls.clone(), release.clone());
+        let (script_calls, script_release) = (calls.clone(), release.clone());
+        config.client = Arc::new(move || {
+            Ok(nanocode::ClaudeClient::messages_api("https://api.anthropic.com/v1", "synthetic-not-a-key", Duration::from_secs(15), Duration::from_secs(15))?
+                .with_transport(SpaceScript { calls: script_calls.clone(), release: script_release.clone() })
+                .into())
+        });
+        let dir = root.clone();
+        let _server = crate::run::AbortOnDrop(nanocode_executor::spawn(async move { super::super::server::run_with_chat(&dir, policy, None, None, Some(config)).await }));
+        let access = nanocode_platform::timeout(Duration::from_secs(15), async { loop { if let Ok(url) = nanocode_executor::fs::read_to_string(root.join("desk-url.txt")).await { break url; } nanocode_executor::yield_now().await; } }).await?;
+        let (url, owner) = access.trim().split_once("/#token=").unwrap();
+        api(url, owner, json!({"op":"memory_write","id":"style","request":"style","at_ms":1,"title":"Style","summary":"Personal style","document":"PINNED_PRIVATE_STYLE","kind":"preference"}), StatusCode::OK).await?;
+        for member in ["maya", "dave"] {
+            let revision = api(url, owner, json!({"op":"team"}), StatusCode::OK).await?["revision"].clone();
+            api(url, owner, json!({"op":"team_set","revision":revision,"principal":member,"membership":{"status":"active","project":"research","project_access":"write","organization_access":"read"}}), StatusCode::OK).await?;
+        }
+        let invite = |member: &'static str| async move {
+            let revision = api(url, owner, json!({"op":"team"}), StatusCode::OK).await?["revision"].clone();
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(api(url, owner, json!({"op":"team_invite","revision":revision,"principal":member}), StatusCode::OK).await?["token"].as_str().unwrap().to_owned())
+        };
+        let (maya, dave) = (invite("maya").await?, invite("dave").await?);
+        let space = api(url, owner, json!({"op":"space_create","name":"Bridge round","goal":"Close the round"}), StatusCode::OK).await?["id"].as_str().unwrap().to_owned();
+        api(url, owner, json!({"op":"space_member","space":space,"principal":"maya","role":"contributor"}), StatusCode::OK).await?;
+
+        // Ordinary posts stay human-only.
+        let chatter = api(url, &maya, json!({"op":"space_send","space":space,"request":"m1","text":"Morning, the term sheet is in"}), StatusCode::OK).await?;
+        assert!(chatter.get("mention").is_none());
+        let asked = api(url, &maya, json!({"op":"space_send","space":space,"request":"m2","text":"@agent what should we check first?"}), StatusCode::OK).await?;
+        assert_eq!(asked["mention"], true);
+        let answered = reply(url, owner, &space, "m2", "completed").await?;
+        assert_eq!(answered["reply"]["answer"], "Check the liquidation preference first.");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let page = api(url, &maya, json!({"op":"space_messages","space":space}), StatusCode::OK).await?;
+        assert!(page["messages"][0].get("reply").is_none(), "{page}");
+        assert!(!api(url, owner, json!({"op":"sessions"}), StatusCode::OK).await?.to_string().contains("term sheet"));
+
+        // A pick answering m2 still lands after more chatter, not after a newer mention.
+        api(url, owner, json!({"op":"space_send","space":space,"request":"m3","text":"Agreed"}), StatusCode::OK).await?;
+        api(url, &maya, json!({"op":"space_send","space":space,"request":"pick","text":"Liquidation preference","after":asked["seq"]}), StatusCode::OK).await?;
+
+        // Nonmembers can neither ask nor stop the agent.
+        api(url, &dave, json!({"op":"space_send","space":space,"request":"d1","text":"@agent let me in"}), StatusCode::CONFLICT).await?;
+        api(url, &dave, json!({"op":"space_stop","space":space,"request":"m2"}), StatusCode::CONFLICT).await?;
+
+        // Removing the sender mid-reply stops the reply.
+        let held = api(url, &maya, json!({"op":"space_send","space":space,"request":"m4","text":"@agent and the board seat?"}), StatusCode::OK).await?;
+        reply(url, owner, &space, "m4", "running").await?;
+        api(url, &maya, json!({"op":"space_send","space":space,"request":"stale","text":"Liquidation preference","after":asked["seq"]}), StatusCode::CONFLICT).await?;
+        api(url, owner, json!({"op":"space_member","space":space,"principal":"maya","role":null}), StatusCode::OK).await?;
+        release.store(true, Ordering::SeqCst);
+        let stopped = reply(url, owner, &space, "m4", "interrupted").await?;
+        assert_ne!(stopped["reply"].get("answer"), Some(&json!("Late answer")), "{held}");
+        api(url, &maya, json!({"op":"space_send","space":space,"request":"m5","text":"@agent still there?"}), StatusCode::CONFLICT).await?;
+
+        // Other contributors can still ask once the stopped reply is over.
+        api(url, owner, json!({"op":"space_send","space":space,"request":"m6","text":"@agent wrap up"}), StatusCode::OK).await?;
+        let wrapped = reply(url, owner, &space, "m6", "completed").await?;
+        assert_eq!(wrapped["reply"]["answer"], "Late answer");
+        Ok(())
+    }))
+}

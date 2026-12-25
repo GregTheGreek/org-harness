@@ -54,6 +54,9 @@ pub struct Conversation {
     pub turns: Vec<Turn>,
 }
 
+pub(crate) const SCHEMA: &str =
+    "CREATE TABLE IF NOT EXISTS org_conversations (session TEXT PRIMARY KEY, body TEXT NOT NULL)";
+
 #[derive(Clone)]
 pub struct ConversationLog {
     sql: Arc<dyn Sql + Send + Sync>,
@@ -74,9 +77,15 @@ impl ConversationLog {
         {
             return Err(Error::BindingConflict);
         }
-        sql.run(SqlAccess::Schema, "conversation_schema", &[SqlStatement {
-            sql: "CREATE TABLE IF NOT EXISTS org_conversations (session TEXT PRIMARY KEY, body TEXT NOT NULL)", params: vec![],
-        }]).await?;
+        sql.run(
+            SqlAccess::Schema,
+            "conversation_schema",
+            &[SqlStatement {
+                sql: SCHEMA,
+                params: vec![],
+            }],
+        )
+        .await?;
         Ok(Self {
             sql,
             binding,

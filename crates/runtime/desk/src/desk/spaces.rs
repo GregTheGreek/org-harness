@@ -1,11 +1,14 @@
 //! Shared spaces in the desk: members create a space, add colleagues and chat in
 //! it. Messages are people talking to each other; posting one runs no model.
+//! A message that mentions `@agent` asks the space's agent, which a host with a
+//! model answers in the space's own session; its reply rides on that message.
 //! The organization's existing space rules decide every operation.
 use super::Policy;
 use crate::Result;
 use nanocode_durability_core::Sql;
 use org_harness_runtime::{
-    AccountId, Error, PrincipalId, RequestId, Scope, SpaceId,
+    AccountId, Error, PrincipalId, RequestId, Scope, SessionRegistry, SpaceId,
+    conversation::{ConversationLog, TurnState},
     organization::{Organization, OrganizationStore, SpaceRole},
     spaces::SpaceMessages,
 };
@@ -99,11 +102,12 @@ pub async fn messages(
     space: &SpaceId,
     after: Option<u64>,
 ) -> Result<Value> {
-    let page = SpaceMessages::open(sql)
+    let scope = Scope::space(org.organization.clone(), space);
+    let page = SpaceMessages::open(sql.clone())
         .await?
         .page(
             org,
-            &Scope::space(org.organization.clone(), space),
+            &scope,
             principal,
             after.unwrap_or(0),
             policy.memory_page_items,
@@ -111,9 +115,48 @@ pub async fn messages(
         )
         .await
         .map_err(refused)?;
-    Ok(serde_json::to_value(page)?)
+    let replies = replies(sql, policy, &scope).await?;
+    let mut value = serde_json::to_value(&page)?;
+    for (message, item) in page.messages.iter().zip(
+        value["messages"]
+            .as_array_mut()
+            .ok_or(Error::InvalidRecord)?,
+    ) {
+        if message.mention {
+            item["reply"] = match replies.get(&message.request) {
+                Some(TurnState::Running { stage, partial, .. }) => {
+                    json!({"status":"running","stage":stage,"partial":partial})
+                }
+                Some(state) => serde_json::to_value(state)?,
+                // No host with a model took the mention: none is connected,
+                // the agent was busy, or the host runs no agent in spaces.
+                None => json!({"status":"unavailable"}),
+            };
+        }
+    }
+    Ok(value)
 }
 
+/// The agent's turns in a space's sessions, by the request of the message that
+/// asked for each.
+async fn replies(
+    sql: Arc<dyn Sql + Send + Sync>,
+    policy: &Policy,
+    scope: &Scope,
+) -> Result<std::collections::BTreeMap<RequestId, TurnState>> {
+    let registry = SessionRegistry::open(sql.clone()).await?;
+    let mut replies = std::collections::BTreeMap::new();
+    for session in registry.sessions(scope, policy.workspace_bytes).await? {
+        let binding = registry.load(scope, &session).await?;
+        let log = ConversationLog::open(sql.clone(), binding, policy.workspace_bytes).await?;
+        for turn in log.load().await?.turns {
+            replies.insert(turn.request, turn.state);
+        }
+    }
+    Ok(replies)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn send(
     sql: Arc<dyn Sql + Send + Sync>,
     policy: &Policy,
@@ -122,6 +165,7 @@ pub async fn send(
     space: &SpaceId,
     request: RequestId,
     text: String,
+    after: Option<u64>,
 ) -> Result<Value> {
     let message = SpaceMessages::open(sql)
         .await?
@@ -131,6 +175,7 @@ pub async fn send(
             request,
             principal.clone(),
             text,
+            after,
             super::now()?,
             policy.request_bytes,
         )

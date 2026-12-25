@@ -115,8 +115,13 @@ pub async fn for_binding(store: &RoleStore, binding: &SessionBinding) -> Result<
         return LegacyRole::for_binding(binding);
     };
     let role = BoundRole::pinned(&store.read(&id, Some(revision)).await?)?;
+    // A space's session reads only that space's own account.
+    let account = match context.scope().principal().as_str().strip_prefix("space:") {
+        Some(space) => format!("space-{space}"),
+        None => "local-imports".into(),
+    };
     if context.operating_policy() == role.policy
-        && context.read_account().as_str() == "local-imports"
+        && context.read_account().as_str() == account
         && context.preferences().is_empty()
         && (context.catalog().is_some() || context.procedures().is_empty())
     {

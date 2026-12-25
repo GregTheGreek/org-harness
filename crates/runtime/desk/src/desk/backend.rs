@@ -163,6 +163,12 @@ pub enum Operation {
         space: SpaceId,
         request: RequestId,
         text: String,
+        /// For a picked suggestion: the `seq` of the message the agent answered.
+        after: Option<u64>,
+    },
+    SpaceStop {
+        space: SpaceId,
+        request: RequestId,
     },
     Settings {},
     SettingsSignIn {},
@@ -369,7 +375,8 @@ impl Backend {
             | Operation::SpaceCreate { .. }
             | Operation::SpaceMember { .. }
             | Operation::SpaceMessages { .. }
-            | Operation::SpaceSend { .. } => Err(Error::AccessDenied.into()),
+            | Operation::SpaceSend { .. }
+            | Operation::SpaceStop { .. } => Err(Error::AccessDenied.into()),
             Operation::Snapshot {} => {
                 let state = self.desk.load().await?;
                 let actions = self.actions.list(self.max_bytes).await?;

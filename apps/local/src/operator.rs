@@ -278,6 +278,9 @@ pub(crate) enum Execution {
         authorization: Arc<dyn org_harness::TurnAuthorization>,
         cancel: Option<nanocode_sync::oneshot::Receiver<()>>,
         timeout: Duration,
+        /// A space's own registered session, for a turn a member asked of the
+        /// space's agent. `request` is then the space turn the harness rechecks.
+        space: Option<Box<SessionBinding>>,
     },
     Foreground {
         session: Option<SessionId>,
@@ -332,7 +335,36 @@ pub(crate) fn execute_open(
             &input,
             Execution::Task { .. } | Execution::AutomaticTask { .. }
         );
+        let space = match &input {
+            Execution::Conversation {
+                space: Some(binding),
+                request,
+                ..
+            } => Some((
+                binding.as_ref().clone(),
+                org_harness::RequestId::new(request)?,
+            )),
+            _ => None,
+        };
         let (mut binding, fresh) = match &input {
+            Execution::Conversation {
+                space: Some(binding),
+                role,
+                ..
+            } => {
+                if binding
+                    .context()
+                    .scope()
+                    .principal()
+                    .as_str()
+                    .starts_with("space:")
+                    && crate::roles::for_binding(&roles, binding).await?.id == *role
+                {
+                    (binding.as_ref().clone(), false)
+                } else {
+                    return Err("not a space session for this role".into());
+                }
+            }
             Execution::Task { binding } | Execution::AutomaticTask { binding, .. } => {
                 binding.authorize(&scope)?;
                 if binding.context().revision().as_str() != "task-v1"
@@ -410,21 +442,23 @@ pub(crate) fn execute_open(
                     .await?,
             );
         }
-        let brain = Arc::new(
-            org_harness::brain::Brain::open(
-                sql.clone(),
-                policy.scope.clone(),
-                binding.clone(),
-                org_harness::brain::BrainLimits {
-                    state_bytes: policy.workspace_bytes,
-                    memory: MemoryLimits {
-                        page_items: policy.memory_page_items,
-                        result_bytes: policy.request_bytes,
-                    },
+        let mut brain = org_harness::brain::Brain::open(
+            sql.clone(),
+            policy.scope.clone(),
+            binding.clone(),
+            org_harness::brain::BrainLimits {
+                state_bytes: policy.workspace_bytes,
+                memory: MemoryLimits {
+                    page_items: policy.memory_page_items,
+                    result_bytes: policy.request_bytes,
                 },
-            )
-            .await?,
-        );
+            },
+        )
+        .await?;
+        if let Some((_, request)) = &space {
+            brain = brain.for_space_turn(request.clone());
+        }
+        let brain = Arc::new(brain);
         let desk = brain.desk().clone();
         let mut prompt_context = org_harness::prompt::HarnessPolicy::from_brain(brain.clone())?;
         if let Execution::AutomaticTask { authorization, .. }
@@ -435,7 +469,7 @@ pub(crate) fn execute_open(
         }
         let role = crate::roles::for_tasks(&roles, &binding).await?;
         let factory: Arc<dyn org_harness::tasks::TaskBindingFactory> =
-            if binding.context().catalog().is_some() {
+            if binding.context().catalog().is_some() || space.is_some() {
                 Arc::new(crate::task::PinnedBindingFactory(binding.context().clone()))
             } else {
                 Arc::new(crate::task::BindingFactory {
@@ -460,7 +494,9 @@ pub(crate) fn execute_open(
         } else {
             None
         };
-        if let Some(config) = crate::crm::Config::load().await?
+        // A space never uses a member's connectors.
+        if space.is_none()
+            && let Some(config) = crate::crm::Config::load().await?
             && let Some(service) = config
                 .service(
                     sql.clone(),
@@ -488,7 +524,9 @@ pub(crate) fn execute_open(
         );
         let prepared = !task_mode
             && !fresh
-            && registry.start_state(&scope, binding.session()).await?
+            && registry
+                .start_state(binding.context().scope(), binding.session())
+                .await?
                 == Some(org_harness::SessionStart::Prepared);
         if prepared && logs.facts().holds(binding.session().as_str()).await? {
             return Err("prepared session already has native state; refusing to replay it".into());

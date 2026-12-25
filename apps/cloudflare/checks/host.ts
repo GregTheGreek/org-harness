@@ -115,6 +115,12 @@ try {
   const history = (await api({ op: 'space_messages', space }, member)).messages as Message[]
   Assert.deepEqual(history.map(m => [m.sender, m.text]), [['member', hello.text], ['owner', 'Reviewing now']])
   Assert.deepEqual((await api({ op: 'space_messages', space, after: first.seq })).messages, [reply])
+  // The host Worker runs no agent in spaces yet, so a mention posts and says so.
+  const asked = await api({ op: 'space_send', space, request: 'h3', text: '@agent summarize' }, member)
+  Assert.equal(asked.mention, true)
+  const mention = ((await api({ op: 'space_messages', space, after: reply.seq })).messages as (Message & { reply?: unknown })[])[0]
+  Assert.deepEqual(mention?.reply, { status: 'unavailable' })
+  await api({ op: 'space_stop', space, request: 'h3' }, member, 409)
   Assert.deepEqual((await api({ op: 'snapshot' })).spaces.map((s: { id: string }) => s.id), [space])
   await api({ op: 'space_messages', space }, token('stranger@example.test'), 403)
   const team = await api({ op: 'team' })
@@ -124,7 +130,7 @@ try {
   await api({ op: 'space_member', space, principal: 'owner', role: null }, member)
   await api({ op: 'space_messages', space }, owner, 409)
   Assert.deepEqual((await api({ op: 'snapshot' })).spaces, [])
-  Assert.equal(((await api({ op: 'space_messages', space }, member)).messages as Message[]).length, 2)
+  Assert.equal(((await api({ op: 'space_messages', space }, member)).messages as Message[]).length, 3)
   console.log('PASS hosted spaces: two Access identities, attributed shared history, nonmember, removal and revocation refused, no model call')
   for (const op of ['settings', 'settings_sign_in', 'settings_sign_out', 'settings_complete']) await api({ op, ...(op === 'settings_complete' ? { code: 'synthetic' } : {}) }, member, 403)
   const malformed = await fetch(base + '/api', { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': owner }, body: '{' })
