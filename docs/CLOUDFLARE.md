@@ -194,6 +194,21 @@ The Rust `bridge/src/chat.rs` contract reuses `ConversationLog`, `SessionRegistr
 and nanocode's native gate store. TS drives the native durable inbox; it does not
 implement a model/tool loop or memory policy.
 
+### Full desk handler
+
+The bridge also exports the local desk's own operation handler (`desk_execute`),
+compiled from `apps/local`. `Organization.desk()` runs one desk operation over the
+organization object's SQL for a principal that the host already authenticated. The
+handler still checks current membership on every operation. CRM egress and local
+hands are refused. Conversation and provider sign-in operations stay with the host:
+a `binding` request returns a member's registered foreground binding, after the same
+access and operator-role checks as the native conversation handler, so the host can
+run that conversation with `Chat.create` in a private session object.
+
+`apps/local/ui` and `apps/local/ui-next` accept `data-session="edge"` on the document
+element. The host then signs the browser in at its edge and no desk token exists.
+No host Worker, route, identity mapping or deployment is supplied here.
+
 ### Host integration
 
 1. Provision and register an immutable, user-reviewed foreground `SessionBinding`
