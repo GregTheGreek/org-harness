@@ -179,14 +179,23 @@ impl Team {
         let now = super::now()?;
         crate::task::advance_due(&tasks, now).await?;
         let previous = attempts.list().await?;
-        let Some(task) = tasks.list().await?.into_iter().find(|task| {
+        let listed = tasks.list().await?;
+        // The next time a waiting follow-up becomes due. The host wakes then; it does not poll.
+        let next_due_ms = listed
+            .iter()
+            .filter_map(|task| match task.state() {
+                TaskState::WaitingForFollowup { run_at_ms, .. } => Some(*run_at_ms),
+                _ => None,
+            })
+            .min();
+        let Some(task) = listed.into_iter().find(|task| {
             matches!(task.state(), TaskState::Running { .. })
                 && !previous.iter().any(|attempt| {
                     &attempt.task == task.binding().context().task()
                         && attempt.revision >= task.revision()
                 })
         }) else {
-            return Ok(json!({"task":null}));
+            return Ok(json!({"task":null,"next_due_ms":next_due_ms}));
         };
         let event = tasks
             .latest_event(task.binding())
@@ -197,7 +206,9 @@ impl Team {
         }
         let attempt = match attempts.reserve(&tasks, &task, now).await {
             Ok(Some(attempt)) => attempt,
-            Ok(None) | Err(Error::RevisionConflict) => return Ok(json!({"task":null})),
+            Ok(None) | Err(Error::RevisionConflict) => {
+                return Ok(json!({"task":null,"next_due_ms":next_due_ms}));
+            }
             Err(error) => return Err(error.into()),
         };
         for pending in tasks.pending_events(task.binding()).await? {
@@ -205,7 +216,7 @@ impl Team {
         }
         let (request, prompt) = org_harness::tasks::task_event_turn(&scope, &event)?;
         Ok(
-            json!({"task":{"binding":task.binding(),"event":event,"attempt":attempt,"request":request,"prompt":prompt}}),
+            json!({"task":{"binding":task.binding(),"event":event,"attempt":attempt,"request":request,"prompt":prompt},"next_due_ms":next_due_ms}),
         )
     }
 
