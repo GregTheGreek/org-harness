@@ -207,7 +207,7 @@ run that conversation with `Chat.create` in a private session object.
 
 `apps/local/ui` and `apps/local/ui-next` accept `data-session="edge"` on the document
 element. The host then signs the browser in at its edge and no desk token exists.
-No host Worker, route, identity mapping or deployment is supplied here.
+[The host Worker](#host-worker) composes this handler with sign-in and routes.
 
 ### Host integration
 
@@ -473,6 +473,48 @@ provide the local desk's reviewed role/session picker, a model picker, a unified
 attachments or transcript pagination. The complete private projection is byte-bounded;
 overflow is explicit rather than silently truncating it. This is an embeddable hosted
 chat path, not a deployed multi-user login product or a full local-desk port.
+
+## Host Worker
+
+`apps/cloudflare/host` is one deployable Worker for one organization. It supplies what
+the adapters leave to the host. It is small on purpose: every organization rule stays
+in the Rust handler and the organization service.
+
+- **Sign-in:** Cloudflare Access protects the hostname. The Worker also verifies the
+  Access token itself (signature, issuer, audience, expiry) on every request. It has
+  no `workers.dev` URL. The Access application must exist first.
+- **Members:** the configured owner email becomes the owner on first sign-in. `members`
+  in the settings maps other emails to a principal and a project; the Worker adds such
+  a member one time, with the Team view's defaults. A member that the owner revoked
+  stays revoked. Every other email is refused.
+- **Pages:** `/` serves `apps/local/ui` and `/next` serves `apps/local/ui-next`, both
+  with the edge-session mark. `/api` runs each desk operation through
+  `Organization.desk()`.
+- **Conversations:** a desk session runs in its own session object, with the binding
+  that the desk registered.
+- **Tasks:** the directory object owns the only task alarm. It admits the owner's
+  runnable tasks one at a time through `Team::task_admit`, and each turn runs inside
+  its session object's alarm, so it needs no client. A session object's alarm slot has
+  that one use here: this host does not install the memory reviewer. A turn stops at
+  10 minutes. A session object that does not report back in 20 minutes is taken as
+  lost; its attempt stays reserved and never replays.
+- **Model:** the owner connects a Claude plan from the desk's Settings view. The SDK's
+  sealed plan vault (a Durable Object) stores it. `host/Model.ts` is the only place
+  that adds the credential to a request. A ChatGPT plan needs the SDK's relay
+  container and is not wired.
+
+Build the SDK and the release bridge first. Then, with Node 26 and the `cf` CLI:
+
+```sh
+cd apps/cloudflare
+cp host/deploy.example.json host/deploy.local.json   # edit it; Git ignores it
+node host/deploy.mjs --dry-run                       # build and check, no upload
+node host/deploy.mjs                                 # build and deploy
+```
+
+The script creates `host/.secrets.json` with a random `PLAN_SECRET` one time. Git
+ignores it. If the file is lost, connect the plan again. No provider-backed check
+drives a task turn on this host yet.
 
 ## Private history
 
