@@ -8,15 +8,8 @@ use std::{
     sync::Arc,
 };
 
-// CRM egress and local hands are native. A WebAssembly host still parses these operations, then refuses them.
-#[cfg(not(target_family = "wasm"))]
-type CrmCommand = crate::crm::Command;
-#[cfg(target_family = "wasm")]
 type CrmCommand = Value;
-#[cfg(not(target_family = "wasm"))]
-type HandGrant = crate::hand_attach::Grant;
-#[cfg(target_family = "wasm")]
-type HandGrant = Value;
+type HandGrant = org_harness_workbench::control::Grant;
 
 pub struct Backend {
     pub desk: DeskStore,
@@ -256,7 +249,7 @@ impl Backend {
             };
             let outcome = match self.memory.commit(mutation).await {
                 Ok(receipt) => LearningState::Saved { receipt },
-                Err(Error::RevisionConflict | Error::RequestConflict) => LearningState::Blocked { reason: "A conflicting memory already exists. Open Memory and review it; nothing was overwritten.".into() },
+                Err(Error::RevisionConflict | Error::RequestConflict) => LearningState::Blocked { reason: "A conflicting memory already exists. Inspect memory and review it; nothing was overwritten.".into() },
                 Err(Error::AccessDenied) => LearningState::Blocked { reason: "Access changed; the write outcome could not be checked. Ask an authorized member to inspect shared memory before retrying.".into() },
                 Err(error) => return Err(error.into()),
             };

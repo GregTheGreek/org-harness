@@ -17,7 +17,7 @@ nanocode-durability-core.workspace = true
 nanocode-platform.workspace = true
 nanocode-tool-host.workspace = true
 org-harness.workspace = true
-org-harness-local = { path = "../../local" }
+org-harness-desk.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

@@ -127,7 +127,7 @@ pub async fn review(
     let digest = binding.context_digest()?;
     if let Some(expected) = expected {
         if expected != digest {
-            return Err("Preferences, role or effective catalog changed after review. Close this dialog and review a new session; nothing was rebound.".into());
+            return Err("Preferences, role or effective catalog changed after review. Review a new session; nothing was rebound.".into());
         }
         let latest = OrganizationStore::open(sql, policy.scope.clone(), policy.workspace_bytes)
             .await?

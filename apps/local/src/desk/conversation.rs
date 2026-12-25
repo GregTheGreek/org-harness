@@ -1,4 +1,4 @@
-use super::{Policy, backend::Operation};
+use super::{Operation, Policy};
 use crate::{Result, operator};
 use nanocode_store_sqlite::Sqlite;
 use nanocode_sync::{Atom, oneshot};

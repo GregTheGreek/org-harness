@@ -2,7 +2,7 @@
 
 `apps/cloudflare` hosts the existing Rust organizational brain in a SQLite-backed
 Durable Object. `Session.connect` binds that behavior to nanocode's Rust
-inference loop through nanocode-ts. It also supplies an authenticated hosted conversation desk. Production identity, session provisioning and deployment remain host responsibilities.
+inference loop through nanocode-ts. It also supplies authenticated hosted conversation APIs. Production identity, session provisioning and deployment remain host responsibilities.
 
 ## Ownership
 
@@ -268,8 +268,8 @@ implement a model/tool loop or memory policy.
 
 ### Full desk handler
 
-The bridge also exports the local desk's own operation handler (`desk_execute`),
-compiled from `apps/local`. `Organization.desk()` runs one desk operation over the
+The bridge exports the shared portable operation handler (`desk_execute`) from
+`org-harness-desk`, not the native application. `Organization.desk()` runs one desk operation over the
 organization object's SQL for a principal that the host already authenticated. The
 handler still checks current membership on every operation. CRM egress and local
 hands are refused. Conversation and provider sign-in operations stay with the host:
@@ -277,9 +277,10 @@ a `binding` request returns a member's registered foreground binding, after the 
 access and operator-role checks as the native conversation handler, so the host can
 run that conversation with `Chat.create` in a private session object.
 
-`apps/local/ui` and `apps/local/ui-next` accept `data-session="edge"` on the document
-element. The host then signs the browser in at its edge and no desk token exists.
-[The host Worker](#host-worker) composes this handler with sign-in and routes.
+This is a private RPC over the same Rust handler, not a public authenticated route.
+[The host Worker](#host-worker) supplies verified principal mapping and JSON routing.
+No presentation is bundled. The generic workspace API remains the narrower path
+for host-configured account/backend choices and space management.
 
 ### Host integration
 

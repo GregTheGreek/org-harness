@@ -59,10 +59,15 @@ Scoped tool implementations live in the generic runtime, not the backend or host
   are separate from provider-bound send approvals. The desk cannot claim dispatch.
 - `apps/local/src/desk`: native HTTP service, single owning command worker,
   recovery, timer polling, privacy policy, and filesystem bootstrap.
-- `apps/local` is a library with a thin binary. Its operation handler
-  (`hosted::{Team, Operation, Policy}`) also compiles for WebAssembly. Native serving,
-  model backends, credentials, CRM egress and local hands stay behind a target gate;
-  a WebAssembly host parses those operations and refuses unsupported ones.
+- `org-harness-desk` (`crates/runtime/desk`) owns the common `Team`, `Operation`,
+  `Policy`, role/session binding and task commands. Native and WASM use this one
+  implementation; it has no CRM, credential or network-hand dependency.
+- `apps/local` is a library with a thin binary. Its compatibility
+  `hosted::{Team, Operation, Policy}` exports remain available. The native `Team`
+  adds a host adapter for CRM, hand transport and local reviewer recovery. Common
+  Rust admission precedes host dispatch and rechecks exact scope before releasing
+  results; membership changes revoke host attachments. A hostless controller
+  refuses native effects. Conversation and provider settings remain host controls.
 
 
 The desk's domain scheduler is not a replacement for nanocode's agent loop or

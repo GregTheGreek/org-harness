@@ -12,7 +12,7 @@ out.mkdir(parents=True, exist_ok=True)
 workspace = tomllib.loads((root / 'Cargo.toml').read_text())
 source = json.dumps(str(root / 'checks/catalog-portable.rs'))
 manifest = ['[workspace]', '[package]', 'name="catalog-portable"', 'version="0.0.0"', 'edition="2024"', '[lib]', 'crate-type=["cdylib"]', f'path={source}', '[[bin]]', 'name="catalog-portable"', f'path={source}', '[dependencies]', 'serde_json="1"']
-for name in ['org-harness', 'nanocode', 'nanocode-durability-core', 'nanocode-tool-host', 'nanocode-http']:
+for name in ['org-harness', 'org-harness-desk', 'nanocode', 'nanocode-durability-core', 'nanocode-tool-host', 'nanocode-http']:
     manifest.append(f'{name}={{path={json.dumps(str(root/workspace["workspace"]["dependencies"][name]["path"]))}}}')
 manifest.append("[target.'cfg(not(target_family = \"wasm\"))'.dependencies]")
 for name in ['nanocode-executor', 'nanocode-store-sqlite']:

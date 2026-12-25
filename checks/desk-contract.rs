@@ -1,0 +1,388 @@
+use nanocode_durability_core::Sql;
+use org_harness::{
+    catalog::{Catalog, ExecutionProfile},
+    memory::Access,
+    organization::{Membership, OrganizationStore},
+    *,
+};
+use org_harness_desk::{
+    Operation, Policy, Team,
+    desk::host::{Context, FutureResult, Host},
+};
+use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+type Result<T> = org_harness_desk::Result<T>;
+
+#[derive(Default)]
+struct Calls {
+    dispatch: AtomicUsize,
+    revoke: AtomicUsize,
+    recover: AtomicUsize,
+    fail_revoke: AtomicBool,
+}
+struct Probe(Arc<Calls>);
+impl Host for Probe {
+    fn recover<'a>(&'a mut self, _: &'a desk::DeskStore, _: &'a Policy) -> FutureResult<'a, ()> {
+        self.0.recover.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    }
+    fn handle(&mut self, context: Context, operation: Operation) -> FutureResult<'_, Value> {
+        self.0.dispatch.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move {
+            let Operation::Crm { command } = operation else {
+                return Err("unexpected probe operation".into());
+            };
+            assert_eq!(context.scope.principal(), &context.principal);
+            let membership = if command["revoke"] == true {
+                Some(Membership::Revoked)
+            } else {
+                command["project"]
+                    .as_str()
+                    .map(|project| Membership::Active {
+                        project: ProjectId::new(project).unwrap(),
+                        project_access: Access::Read,
+                        organization_access: Access::Read,
+                    })
+            };
+            if let Some(membership) = membership {
+                let store = OrganizationStore::open(
+                    context.sql,
+                    context.policy.scope.clone(),
+                    context.policy.workspace_bytes,
+                )
+                .await?;
+                let mut org = store.load().await?;
+                org.set_member(
+                    context.policy.scope.principal(),
+                    context.principal,
+                    membership,
+                )?;
+                store.save(&org).await?;
+            }
+            Ok(json!({"private_host_result":true}))
+        })
+    }
+    fn revoke<'a>(&'a mut self, _: &'a PrincipalId) -> FutureResult<'a, ()> {
+        self.0.revoke.fetch_add(1, Ordering::SeqCst);
+        let fail = self.0.fail_revoke.load(Ordering::SeqCst);
+        Box::pin(async move {
+            if fail {
+                Err("probe cleanup failed".into())
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+async fn call(team: &mut Team, principal: &PrincipalId, operation: Value) -> Result<Value> {
+    team.handle(principal, serde_json::from_value(operation)?)
+        .await
+}
+
+pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
+    let mut policy = Policy::local()?;
+    policy.scope = Scope::new(
+        OrganizationId::new("portable-desk")?,
+        PrincipalId::new("owner")?,
+        ProjectId::new("project")?,
+    );
+    let owner = policy.scope.principal().clone();
+    let peer = PrincipalId::new("peer")?;
+    let calls = Arc::new(Calls::default());
+    let mut team = Team::with_host(
+        sql.clone(),
+        policy.clone(),
+        "owner-token".into(),
+        Box::new(Probe(calls.clone())),
+    )
+    .await?;
+    assert_eq!(calls.recover.load(Ordering::SeqCst), 1);
+    assert_eq!(team.authenticate("owner-token").await?, owner);
+    assert!(team.authenticate("unknown").await.is_err());
+    assert!(
+        call(&mut team, &peer, json!({"op":"crm","command":{}}))
+            .await
+            .is_err()
+    );
+    assert_eq!(calls.dispatch.load(Ordering::SeqCst), 0);
+    let directory =
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+    let membership = || Membership::Active {
+        project: policy.scope.project().clone(),
+        project_access: Access::Read,
+        organization_access: Access::Read,
+    };
+    team.handle(
+        &owner,
+        Operation::TeamSet {
+            revision: directory.load().await?.revision,
+            principal: peer.clone(),
+            membership: membership(),
+        },
+    )
+    .await?;
+    let invite = team
+        .handle(
+            &owner,
+            Operation::TeamInvite {
+                revision: directory.load().await?.revision,
+                principal: peer.clone(),
+            },
+        )
+        .await?;
+    assert_eq!(
+        team.authenticate(invite["token"].as_str().unwrap()).await?,
+        peer
+    );
+    assert_eq!(
+        call(&mut team, &peer, json!({"op":"crm","command":{}})).await?["private_host_result"],
+        true
+    );
+    assert_eq!(calls.dispatch.load(Ordering::SeqCst), 1);
+    assert!(
+        team.handle(
+            &peer,
+            Operation::TeamSet {
+                revision: directory.load().await?.revision,
+                principal: peer.clone(),
+                membership: membership(),
+            }
+        )
+        .await
+        .is_err()
+    );
+    let note = json!({"op":"memory_write","audience":"personal","id":"preference","expected":null,"request":"memory-write","at_ms":1,"title":"Preference","summary":"Be precise","document":"Prefer source-grounded answers","kind":"preference"});
+    call(&mut team, &owner, note.clone()).await?;
+    assert!(
+        call(
+            &mut team,
+            &peer,
+            json!({"op":"memory_read","audience":"personal","id":"preference"})
+        )
+        .await
+        .is_err()
+    );
+    let mut shared = note.clone();
+    shared["audience"] = "organization".into();
+    shared["kind"] = "reference".into();
+    assert!(call(&mut team, &owner, shared).await.is_err());
+    let draft = call(&mut team, &owner, json!({"op":"draft","id":"draft","recipient":"review-only","body":"Review this exact copy","attention":null})).await?;
+    let revision = draft["revision"].as_u64().ok_or("missing draft revision")?;
+    assert!(
+        call(
+            &mut team,
+            &peer,
+            json!({"op":"endorse","id":"draft","revision":revision})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        call(
+            &mut team,
+            &owner,
+            json!({"op":"endorse","id":"draft","revision":revision+1})
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(
+        call(
+            &mut team,
+            &owner,
+            json!({"op":"endorse","id":"draft","revision":revision})
+        )
+        .await?["send_authorized"],
+        false
+    );
+    team.handle(
+        &owner,
+        Operation::CatalogReplace {
+            expected: None,
+            catalog: Box::new(Catalog {
+                execution: ExecutionProfile {
+                    provider: "codex".into(),
+                    model: "fixture-model".into(),
+                },
+                accounts: vec![],
+                capabilities: vec![],
+                procedures: vec![],
+                selected: vec![],
+                writing: None,
+            }),
+        },
+    )
+    .await?;
+    let session = "01a29970-b4fd-7569-bbcb-214eb1e7e611";
+    let review = call(
+        &mut team,
+        &owner,
+        json!({"op":"session_review","session":session,"role":"executive","previous":null}),
+    )
+    .await?;
+    let create = json!({"op":"session_create","session":session,"role":"executive","previous":null,"digest":review["digest"]});
+    call(&mut team, &owner, create.clone()).await?;
+    call(&mut team, &owner, create).await?;
+    let binding = team
+        .foreground_binding(&owner, &SessionId::new(session)?)
+        .await?;
+    assert_eq!(binding.context().read_account().as_str(), "local-imports");
+    assert!(
+        team.foreground_binding(&peer, binding.session())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        team.handle(&peer, Operation::Sessions {}).await?["entries"],
+        json!([])
+    );
+    assert_eq!(
+        team.handle(&owner, Operation::Sessions {}).await?["entries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let revision = directory.load().await?.revision;
+    calls.fail_revoke.store(true, Ordering::SeqCst);
+    assert!(
+        team.handle(
+            &owner,
+            Operation::TeamInvite {
+                revision,
+                principal: peer.clone()
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        team.authenticate(invite["token"].as_str().unwrap())
+            .await
+            .is_err()
+    );
+    calls.fail_revoke.store(false, Ordering::SeqCst);
+    let replacement = team
+        .handle(
+            &owner,
+            Operation::TeamInvite {
+                revision,
+                principal: peer.clone(),
+            },
+        )
+        .await?;
+    calls.fail_revoke.store(true, Ordering::SeqCst);
+    assert!(
+        team.handle(
+            &owner,
+            Operation::TeamSet {
+                revision,
+                principal: peer.clone(),
+                membership: membership()
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        team.authenticate(replacement["token"].as_str().unwrap())
+            .await
+            .is_err()
+    );
+    calls.fail_revoke.store(false, Ordering::SeqCst);
+    let replacement = team
+        .handle(
+            &owner,
+            Operation::TeamInvite {
+                revision: directory.load().await?.revision,
+                principal: peer.clone(),
+            },
+        )
+        .await?;
+    calls.fail_revoke.store(true, Ordering::SeqCst);
+    let before = calls.revoke.load(Ordering::SeqCst);
+    assert!(
+        call(
+            &mut team,
+            &peer,
+            json!({"op":"crm","command":{"project":"moved"}})
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(calls.revoke.load(Ordering::SeqCst), before + 1);
+    assert!(
+        team.authenticate(replacement["token"].as_str().unwrap())
+            .await
+            .is_err()
+    );
+    calls.fail_revoke.store(false, Ordering::SeqCst);
+    team.handle(
+        &owner,
+        Operation::TeamSet {
+            revision: directory.load().await?.revision,
+            principal: peer.clone(),
+            membership: membership(),
+        },
+    )
+    .await?;
+    let before = calls.revoke.load(Ordering::SeqCst);
+    assert!(
+        call(
+            &mut team,
+            &peer,
+            json!({"op":"crm","command":{"revoke":true}})
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(calls.revoke.load(Ordering::SeqCst), before + 1);
+    assert!(
+        team.authenticate(invite["token"].as_str().unwrap())
+            .await
+            .is_err()
+    );
+    let before = calls.dispatch.load(Ordering::SeqCst);
+    assert!(
+        call(&mut team, &peer, json!({"op":"crm","command":{}}))
+            .await
+            .is_err()
+    );
+    assert_eq!(calls.dispatch.load(Ordering::SeqCst), before);
+    drop(team);
+    let mut team = Team::open(sql, policy, "replacement-token".into()).await?;
+    assert!(team.authenticate("owner-token").await.is_err());
+    assert!(
+        call(&mut team, &owner, json!({"op":"crm","command":{}}))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        team.foreground_binding(&owner, binding.session()).await?,
+        binding
+    );
+    assert_eq!(
+        team.handle(&owner, Operation::Snapshot {}).await?["hand"],
+        Value::Null
+    );
+    assert_eq!(
+        call(
+            &mut team,
+            &owner,
+            json!({"op":"memory_read","audience":"personal","id":"preference"})
+        )
+        .await?["state"]["note"]["document"],
+        "Prefer source-grounded answers"
+    );
+    assert!(
+        serde_json::from_value::<Operation>(json!({"op":"snapshot","principal":"owner"})).is_err()
+    );
+    Ok(
+        json!({"hostless_refuses_native_effects":true,"admission_before_host":true,"host_recovery_and_revoke":true,"scope_drift_withholds_result":true,"revocation_withholds_result":true,"private_memory_and_sessions":true,"shared_publication_requires_review":true,"offline_endorsement_not_send":true,"immutable_binding_restart":true,"strict_operation":true,"failed_cleanup_cannot_keep_links":true}),
+    )
+}

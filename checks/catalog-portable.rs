@@ -1,5 +1,15 @@
 #[path = "catalog-contract.rs"]
 mod contract;
+#[path = "desk-contract.rs"]
+mod desk_contract;
+
+async fn verify(
+    sql: std::sync::Arc<dyn nanocode_durability_core::Sql + Send + Sync>,
+) -> Result<serde_json::Value, Box<dyn std::error::Error + Send + Sync>> {
+    let mut result = contract::verify(sql.clone()).await?;
+    result["headless_controls"] = desk_contract::verify(sql).await?;
+    Ok(result)
+}
 
 #[cfg(not(target_family = "wasm"))]
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -12,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 std::path::Path::new(&path),
                 nanocode_store_sqlite::Synchronous::Full,
             )?);
-            let result = contract::verify(sql.clone()).await?;
+            let result = verify(sql.clone()).await?;
             sql.close().await?;
             println!("{}", serde_json::to_string(&result)?);
             Ok(())
@@ -87,7 +97,7 @@ mod wasm {
     #[unsafe(no_mangle)]
     pub extern "C" fn execute() -> *const u8 {
         nanocode::platform::install(Rc::new(Platform)).expect("platform");
-        let future = super::contract::verify(Arc::new(HostSql));
+        let future = super::verify(Arc::new(HostSql));
         let Poll::Ready(result) = std::pin::pin!(future)
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))

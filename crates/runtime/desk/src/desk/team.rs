@@ -1,0 +1,495 @@
+use super::{
+    Policy,
+    backend::{Backend, Operation},
+};
+use crate::Result;
+use nanocode_durability_core::Sql;
+use org_harness::{memory::*, organization::*, *};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::Arc};
+
+pub struct Team {
+    host: Box<dyn super::host::Host>,
+    automatic_tasks: Option<PrincipalId>,
+    directory: OrganizationStore,
+    memory: MemoryStore,
+    sql: Arc<dyn Sql + Send + Sync>,
+    policy: Policy,
+    tokens: BTreeMap<String, PrincipalId>,
+    desks: BTreeMap<PrincipalId, Backend>,
+}
+
+pub fn token() -> String {
+    format!(
+        "{}{}",
+        nanocode_platform::uuid_v4().simple(),
+        nanocode_platform::uuid_v4().simple()
+    )
+}
+
+impl Team {
+    pub async fn open(
+        sql: Arc<dyn Sql + Send + Sync>,
+        policy: Policy,
+        owner_token: String,
+    ) -> Result<Self> {
+        Self::with_host(sql, policy, owner_token, Box::new(super::host::Unavailable)).await
+    }
+
+    pub async fn with_host(
+        sql: Arc<dyn Sql + Send + Sync>,
+        policy: Policy,
+        owner_token: String,
+        host: Box<dyn super::host::Host>,
+    ) -> Result<Self> {
+        let directory =
+            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
+                .await?;
+        let org = directory.load().await?;
+        if org.revision == 0 {
+            directory.save(&org).await?;
+        }
+        let mut this = Self {
+            host,
+            automatic_tasks: None,
+            directory,
+            memory: MemoryStore::open(sql.clone()).await?,
+            sql,
+            tokens: BTreeMap::from([(owner_token, policy.scope.principal().clone())]),
+            policy,
+            desks: BTreeMap::new(),
+        };
+        let org = this.directory.load().await?;
+        for (principal, membership) in &org.members {
+            if matches!(membership, Membership::Active { .. }) {
+                let desk = this.desk(principal, &org).await?.desk.clone();
+                this.host.recover(&desk, &this.policy).await?;
+            }
+        }
+        this.sweep().await?;
+        Ok(this)
+    }
+
+    pub fn automatic_tasks(&mut self, member: Option<PrincipalId>) {
+        self.automatic_tasks = member;
+    }
+
+    pub async fn authenticate(&self, token: &str) -> Result<PrincipalId> {
+        let principal = self.tokens.get(token).ok_or(Error::AccessDenied)?;
+        self.directory.load().await?.access(principal)?;
+        Ok(principal.clone())
+    }
+
+    async fn desk(&mut self, principal: &PrincipalId, org: &Organization) -> Result<&mut Backend> {
+        let access = org.access(principal)?;
+        let scope = access.scope().clone();
+        if self
+            .desks
+            .get(principal)
+            .is_some_and(|desk| desk.actions.scope() != &scope)
+        {
+            self.desks.remove(principal);
+        }
+        if !self.desks.contains_key(principal) {
+            let desk = Backend::open(
+                self.sql.clone(),
+                scope,
+                self.policy.workspace_bytes,
+                self.policy.memory_page_items,
+            )
+            .await?;
+            self.desks.insert(principal.clone(), desk);
+        }
+        let desk = self.desks.get_mut(principal).ok_or(Error::NotFound)?;
+        desk.memory = self.memory.scoped(access);
+        Ok(desk)
+    }
+
+    pub async fn sweep(&mut self) -> Result<()> {
+        let org = self.directory.load().await?;
+        for (principal, membership) in &org.members {
+            if matches!(membership, Membership::Active { .. }) {
+                let task_error = if self.automatic_tasks.as_ref() == Some(principal) {
+                    let tasks = org_harness::tasks::ScopedTasks::open(
+                        self.sql.clone(),
+                        org.access(principal)?.scope().clone(),
+                        self.policy.workspace_bytes,
+                    )
+                    .await?;
+                    crate::task::advance_due(&tasks, super::now()?).await.err()
+                } else {
+                    crate::task::apply(
+                        &self.policy,
+                        self.sql.clone(),
+                        principal,
+                        crate::task::Command::Tick {},
+                        super::now()?,
+                    )
+                    .await
+                    .err()
+                };
+                let desk = self.desk(principal, &org).await?;
+                let sweep_error = desk.sweep().await.err();
+                let errors: Vec<_> = task_error
+                    .into_iter()
+                    .chain(sweep_error)
+                    .map(|error| error.to_string())
+                    .collect();
+                desk.background_error = (!errors.is_empty()).then(|| errors.join("; "));
+            }
+        }
+        Ok(())
+    }
+
+    /// The registered binding of a member's foreground session, for a host that runs the conversation itself.
+    pub async fn foreground_binding(
+        &self,
+        principal: &PrincipalId,
+        session: &org_harness::SessionId,
+    ) -> Result<org_harness::SessionBinding> {
+        let org = self.directory.load().await?;
+        let access = org.access(principal)?;
+        let binding = org_harness::SessionRegistry::open(self.sql.clone())
+            .await?
+            .load(access.scope(), session)
+            .await?;
+        let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+        if !crate::roles::is_operator_binding(&roles, &binding).await? {
+            return Err("task sessions cannot run foreground messages".into());
+        }
+        Ok(binding)
+    }
+
+    pub async fn task_admit(&self, principal: &PrincipalId) -> Result<Value> {
+        use org_harness::tasks::{ScopedTasks, TaskAttempts, TaskState};
+        let org = self.directory.load().await?;
+        let scope = org.access(principal)?.scope().clone();
+        let bytes = self.policy.workspace_bytes;
+        let tasks = ScopedTasks::open(self.sql.clone(), scope.clone(), bytes).await?;
+        let attempts = TaskAttempts::open(self.sql.clone(), scope.clone(), bytes).await?;
+        let now = super::now()?;
+        crate::task::advance_due(&tasks, now).await?;
+        let previous = attempts.list().await?;
+        let listed = tasks.list().await?;
+        // The next time a waiting follow-up becomes due. The host wakes then; it does not poll.
+        let next_due_ms = listed
+            .iter()
+            .filter_map(|task| match task.state() {
+                TaskState::WaitingForFollowup { run_at_ms, .. } => Some(*run_at_ms),
+                _ => None,
+            })
+            .min();
+        let Some(task) = listed.into_iter().find(|task| {
+            matches!(task.state(), TaskState::Running { .. })
+                && !previous.iter().any(|attempt| {
+                    &attempt.task == task.binding().context().task()
+                        && attempt.revision >= task.revision()
+                })
+        }) else {
+            return Ok(json!({"task":null,"next_due_ms":next_due_ms}));
+        };
+        let event = tasks
+            .latest_event(task.binding())
+            .await?
+            .ok_or(Error::NotFound)?;
+        if event.revision != task.revision() {
+            return Err(Error::RevisionConflict.into());
+        }
+        let attempt = match attempts.reserve(&tasks, &task, now).await {
+            Ok(Some(attempt)) => attempt,
+            Ok(None) | Err(Error::RevisionConflict) => {
+                return Ok(json!({"task":null,"next_due_ms":next_due_ms}));
+            }
+            Err(error) => return Err(error.into()),
+        };
+        for pending in tasks.pending_events(task.binding()).await? {
+            tasks.acknowledge_event(task.binding(), &pending).await?;
+        }
+        let (request, prompt) = org_harness::tasks::task_event_turn(&scope, &event)?;
+        Ok(
+            json!({"task":{"binding":task.binding(),"event":event,"attempt":attempt,"request":request,"prompt":prompt},"next_due_ms":next_due_ms}),
+        )
+    }
+
+    /// Records how an admitted task turn ended. `error` is the reason when the turn did not confirm cleanly.
+    pub async fn task_finish(
+        &self,
+        principal: &PrincipalId,
+        binding: &SessionBinding,
+        attempt: &org_harness::tasks::TaskAttempt,
+        error: Option<String>,
+    ) -> Result<Value> {
+        let org = self.directory.load().await?;
+        let scope = org.access(principal)?.scope().clone();
+        org_harness::tasks::TaskAttempts::open(
+            self.sql.clone(),
+            scope,
+            self.policy.workspace_bytes,
+        )
+        .await?
+        .finish(binding, attempt, error.map_or(Ok(()), Err), super::now()?)
+        .await?;
+        Ok(json!({"finished":true}))
+    }
+
+    pub async fn handle(&mut self, principal: &PrincipalId, op: Operation) -> Result<Value> {
+        let mut org = self.directory.load().await?;
+        org.access(principal)?;
+        let owner = principal == &org.owner;
+        match op {
+            Operation::CatalogRead {} => {
+                let scope = org.access(principal)?.scope().clone();
+                Ok(serde_json::to_value(
+                    catalog::CatalogStore::open(
+                        self.sql.clone(),
+                        scope,
+                        AccountId::new("local-imports")?,
+                        self.policy.workspace_bytes,
+                    )
+                    .await?
+                    .read()
+                    .await?,
+                )?)
+            }
+            Operation::CatalogReplace { expected, catalog } => {
+                let scope = org.access(principal)?.scope().clone();
+                let store = catalog::CatalogStore::open(
+                    self.sql.clone(),
+                    scope,
+                    AccountId::new("local-imports")?,
+                    self.policy.workspace_bytes,
+                )
+                .await?;
+                Ok(serde_json::to_value(
+                    store.replace(expected, *catalog).await?,
+                )?)
+            }
+
+            op @ (Operation::Crm { .. }
+            | Operation::HandHostConnect { .. }
+            | Operation::HandHostForget { .. }
+            | Operation::HandHostCommand { .. }
+            | Operation::HandAttach { .. }
+            | Operation::HandDisconnect { .. }) => {
+                let scope = org.access(principal)?.scope().clone();
+                let context = super::host::Context {
+                    sql: self.sql.clone(),
+                    policy: self.policy.clone(),
+                    principal: principal.clone(),
+                    scope: scope.clone(),
+                };
+                let result = self.host.handle(context, op).await;
+                let current = self.directory.load().await?;
+                if !current
+                    .access(principal)
+                    .is_ok_and(|access| access.scope() == &scope)
+                {
+                    self.tokens.retain(|_, p| p != principal);
+                    self.desks.remove(principal);
+                    self.host.revoke(principal).await?;
+                    return Err(Error::AccessDenied.into());
+                }
+                result
+            }
+            Operation::Conversation { .. }
+            | Operation::ConversationSend { .. }
+            | Operation::ConversationStop { .. } => {
+                Err("Conversation operations require the foreground host".into())
+            }
+            Operation::Settings {}
+            | Operation::SettingsSignIn {}
+            | Operation::SettingsSignOut {} => {
+                Err("Settings operations require the desk host".into())
+            }
+            Operation::Roles {} => {
+                let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+                Ok(json!({"roles":roles.list().await?,"editable":owner}))
+            }
+            Operation::RoleRead { id, revision } => {
+                let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+                Ok(serde_json::to_value(roles.read(&id, revision).await?)?)
+            }
+            Operation::RoleSave { role } => {
+                let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
+                let saved = roles.publish(&org, principal, role, super::now()?).await?;
+                Ok(serde_json::to_value(saved)?)
+            }
+            Operation::SessionNew { role, previous } => {
+                super::sessions::review(
+                    self.sql.clone(),
+                    &self.policy,
+                    principal,
+                    SessionId::new(nanocode_platform::uuid_v7().to_string())?,
+                    role,
+                    previous,
+                    None,
+                )
+                .await
+            }
+            Operation::Sessions {} => {
+                super::sessions::list(self.sql.clone(), &self.policy, principal).await
+            }
+            Operation::SessionReview {
+                session,
+                role,
+                previous,
+            } => {
+                super::sessions::review(
+                    self.sql.clone(),
+                    &self.policy,
+                    principal,
+                    session,
+                    role,
+                    previous,
+                    None,
+                )
+                .await
+            }
+            Operation::SessionCreate {
+                session,
+                role,
+                previous,
+                digest,
+            } => {
+                super::sessions::review(
+                    self.sql.clone(),
+                    &self.policy,
+                    principal,
+                    session,
+                    role,
+                    previous,
+                    Some(digest),
+                )
+                .await
+            }
+            Operation::Tasks { command } => {
+                if self.automatic_tasks.as_ref() == Some(principal)
+                    && matches!(
+                        command,
+                        crate::task::Command::Admit { .. } | crate::task::Command::Tick {}
+                    )
+                {
+                    return Err("Automatic worker owns task admission while this desk is running; use task state and execution receipts instead".into());
+                }
+                crate::task::apply(
+                    &self.policy,
+                    self.sql.clone(),
+                    principal,
+                    command,
+                    super::now()?,
+                )
+                .await
+            }
+            Operation::Morning { command } => {
+                let scope = org.access(principal)?.scope().clone();
+                let tasks = org_harness::tasks::ScopedTasks::open(
+                    self.sql.clone(),
+                    scope.clone(),
+                    self.policy.workspace_bytes,
+                )
+                .await?
+                .list()
+                .await?;
+                let store = org_harness::planning::PlanningStore::open(
+                    self.sql.clone(),
+                    &scope,
+                    self.policy.workspace_bytes,
+                )
+                .await?;
+                let desk = self.desk(principal, &org).await?;
+                let state = desk.desk.load().await?;
+                let actions = desk.actions.list(desk.max_bytes).await?;
+                let inputs = super::morning::Inputs {
+                    tasks: &tasks,
+                    desk: &state,
+                    actions: &actions,
+                    now_ms: super::now()?,
+                };
+                Ok(super::morning::apply(&store, &inputs, command).await?)
+            }
+            Operation::Team {} => {
+                if !owner {
+                    return Err(Error::AccessDenied.into());
+                }
+                Ok(serde_json::to_value(org)?)
+            }
+            Operation::TeamSet {
+                revision,
+                principal: target,
+                membership,
+            } => {
+                if !owner {
+                    return Err(Error::AccessDenied.into());
+                }
+                if revision != org.revision {
+                    return Err(Error::RevisionConflict.into());
+                }
+                org.set_member(principal, target.clone(), membership)?;
+                self.directory.save(&org).await?;
+                self.tokens.retain(|_, p| p != &target);
+                self.desks.remove(&target);
+                self.host.revoke(&target).await?;
+                Ok(json!({"ok":true,"previous_links_revoked":true}))
+            }
+            Operation::TeamInvite {
+                revision,
+                principal: target,
+            } => {
+                if !owner {
+                    return Err(Error::AccessDenied.into());
+                }
+                if revision != org.revision {
+                    return Err(Error::RevisionConflict.into());
+                }
+                if target == org.owner {
+                    return Err(Error::AccessDenied.into());
+                }
+                org.access(&target)?;
+                self.tokens.retain(|_, p| p != &target);
+                self.desks.remove(&target);
+                self.host.revoke(&target).await?;
+                let token = token();
+                self.tokens.insert(token.clone(), target);
+                Ok(
+                    json!({"token":token,"expires":"process_restart_or_reissue_or_membership_change"}),
+                )
+            }
+            op => {
+                let snapshot = matches!(op, Operation::Snapshot {});
+                let tasks = if snapshot {
+                    Some(
+                        crate::task::apply(
+                            &self.policy,
+                            self.sql.clone(),
+                            principal,
+                            crate::task::Command::List {},
+                            super::now()?,
+                        )
+                        .await?,
+                    )
+                } else {
+                    None
+                };
+                let desk = self.desk(principal, &org).await?;
+                let mut result = desk.handle(op).await?;
+                if let Some(tasks) = tasks {
+                    result["tasks"] = tasks;
+                }
+                if snapshot {
+                    let attempts = org_harness::tasks::TaskAttempts::open(
+                        self.sql.clone(),
+                        org.access(principal)?.scope().clone(),
+                        self.policy.workspace_bytes,
+                    )
+                    .await?;
+                    result["task_attempts"] = serde_json::to_value(attempts.list().await?)?;
+                    let host = self.host.snapshot(principal);
+                    result["hand_host"] = host.hand_host;
+                    result["hand"] = host.hand;
+                    result["member"] = json!({"principal":principal,"owner":owner,"directory_revision":org.revision,"membership":org.members[principal]});
+                }
+                Ok(result)
+            }
+        }
+    }
+}

@@ -21,7 +21,7 @@ subprocess.run(['node', str(root/'checks/foundation-portable.mjs'), str(root/'ta
 
 metadata=json.loads(subprocess.check_output(['cargo','metadata','--offline','--no-deps','--format-version','1'],cwd=root))
 packages={p['name']:p for p in metadata['packages']}
-for entry in ['org-harness-core','org-harness-runtime','org-harness-nanocode','org-harness','org-harness-cloudflare']:
+for entry in ['org-harness-core','org-harness-runtime','org-harness-nanocode','org-harness','org-harness-cloudflare','org-harness-desk']:
     pending=[entry]; seen=set()
     while pending:
         name=pending.pop()

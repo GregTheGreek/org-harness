@@ -1,11 +1,11 @@
 //! The full desk's operation handler for a hosted organization.
 //!
-//! The handler is the local desk's own `Team`, compiled for WebAssembly, over the organization's SQL. The host
+//! The handler is the portable Rust `Team`, shared with the local host, over the organization's SQL. The host
 //! authenticates the member and sends the principal; `Team` then checks current membership on every operation.
 //! Conversation and settings operations are the host's: it serves them with its own chat and sign-in.
 use nanocode_durability_core::Sql;
 use org_harness::{Error, PrincipalId, SessionId};
-use org_harness_local::hosted::{Operation, Policy, Team};
+use org_harness_desk::{Operation, Policy, Team};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{cell::RefCell, sync::Arc};

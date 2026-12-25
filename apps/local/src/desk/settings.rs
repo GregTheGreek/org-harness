@@ -1,6 +1,6 @@
 //! Owner-only provider sign-in for the desk. The SDK owns the OAuth exchange,
 //! the loopback redirect listener and the credential file.
-use super::backend::Operation;
+use super::Operation;
 use crate::Result;
 use crate::backend::Subscription;
 use nanocode::claude::{ClaudeHomeLogin, subscription::ClaudeSubscription};

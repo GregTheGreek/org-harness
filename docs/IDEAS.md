@@ -3,7 +3,7 @@
 Stable IDs track behavior, owning code, validation and remaining acceptance gates.
 Checked mechanics do not establish model effectiveness or production readiness.
 Reconciled against the implementation on December 24, 2026. Credential diagnostics,
-hosted session APIs and space management are checked below; remaining host and
+hosted session APIs, portable headless control parity and space management are checked below; remaining host and
 effectiveness gates stay explicit. No UI is bundled. Presentation is deferred
 to a separate project; removing it does not remove human approval requirements.
 
@@ -40,10 +40,18 @@ the other Open rows are not implicit build commitments.
 
 ## Architecture rule
 
+The [SDK reuse map](SDK.md#reuse-boundary-across-the-upstream-organization) covers
+all 19 inspected public upstream repositories. Reuse their existing primitives
+before adding code here; preserve destination-repository API/design conventions.
+Source availability does not establish licensing, installed compatibility or a
+passed acceptance gate. The minimal generic native-hook fork remains necessary;
+new platform reuse must retain that contract rather than move policy into TS.
+
+
 | Layer | Existing primitives | Application responsibility |
 | --- | --- | --- |
 | Nanocode Rust core/runtime | SQL, gate log, query projection, lifecycle hooks, inbox, subagents, Code Mode, hands | Add a generic primitive only when these cannot express the contract. No application-specific policy in the SDK. |
-| Rust organizational harness | `Brain`, scoped stores, `HarnessPolicy`, backend adapters, task permits, history policy | Memory, source authority, executive guidance, review, task and attention semantics |
+| Rust organizational harness | `Brain`, scoped stores, `HarnessPolicy`, portable `org-harness-desk` controls, backend adapters, task permits, history policy | Memory, source authority, executive guidance, review, task and attention semantics |
 | Cloudflare host | Nanocode-ts SQL and native runtime bridge, Durable Object storage/RPC | Authenticated admission, object routing, secrets, deadlines, scheduling and transport. Decisions remain in Rust. |
 | Presentation (separate project) | None bundled | Future clients consume canonical commands and receipts. Human approval cannot be inferred from client text or model output. |
 
@@ -226,7 +234,7 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 | B10 | Browser pages belong to sessions; stale handles fail. | Nanocode browser/computer primitives | SDK | Install authorized browser hand, page ownership and takeover integration |
 | B11 | Shared browser cookies are not account isolation. | No browser host exposed | Open | Explicit account/profile isolation and disclosure policy before enabling |
 | B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup/preflight, owner-only subscription controls, host checks and pinned artifacts | Partial | **Finish S2.** Settings now distinguishes missing, invalid and unreadable ChatGPT credentials with redacted diagnostics (see diagnostic boundary below). Make host capability/health diagnostics available before agent startup and on failed hand attachment, with bounded redacted errors and exact configuration identity. Reuse nanocode host execution/health primitives; no desktop login-shell bootstrap or automatic installation. |
-| B13 | Credential refresh is account/version-scoped and coalesced. | Nanocode auth/transport primitives | SDK | Organization connector secret ownership, refresh/recovery and redacted diagnostics |
+| B13 | Credential refresh is account/version-scoped and coalesced. | Nanocode auth/transport and maintained nanocode-ts Plans/PlanVault/Egress | SDK | Host-selected identity and redacted diagnostics; count each physical retry against budget/current authority. Do not use catch-to-false subscription checks as health or silently change account/model. Archived egress is not the preferred new dependency. |
 | B14 | Safe config changes compare reviewed versions and verify health. | No connector installer or autonomous configuration writer | Open | Versioned reviewable patches and bounded installation repair; not a general planner |
 | B15 | Review UI displays canonical lifecycle and saves current edits. | Browser UIs, generated previews, static routes and UI-only checks removed; canonical Rust review/edit/approval APIs retained | Intentional | Presentation is explicitly deferred to a separate project. Future clients must render canonical lifecycle, persist current edits and obtain distinct human approval. This row is not backend parity or a foundation build commitment. |
 | B16 | Ambient suggestions are optional capture, not the foreground executor. | No ambient OS capture | Open | Explicit consent, bounded observation, grounded proposals and privacy controls |
@@ -335,7 +343,9 @@ output, not a demonstrated useful organizational result.
 
 Space creation reserves an account identifier only. No shared-session sender intake,
 space grant, shared review/history or transcript deletion is installed; space scopes
-remain rejected. Host authentication/provisioning, canonical task/action HTTP routing,
+remain rejected. The full Rust local operation handler also compiles to WASM through the private
+`Organization.desk` RPC; this alone is not authenticated public routing.
+Host authentication/provisioning, canonical task/action HTTP routing,
 attachments and session/transcript paging remain backend gates, not fixture successes.
 Browser assets, static routes, presentation checks and generated HTML previews
 are removed. They are recoverable from git history, not maintained in this scope.
@@ -511,7 +521,10 @@ driver. All new behavior stays Rust-first; TS transports host decisions; it does
    and exact-binding provisioning. Add hosted action/task read/edit/approval and
    exact human-answer receipts, bounded artifact transport and independent health
    diagnostics. B15/presentation is outside this scope. Reuse upstream host/egress
-   components where they satisfy these contracts; do not add another auth service.
+   components where they satisfy these contracts; prefer maintained Plans/PlanVault/
+   Egress after a matched SDK-pair qualification, not archived egress or copied
+   unlicensed host templates. Preserve unavailable status and physical-attempt
+   budgets. Do not add another auth service.
    Exit with native/WASM stale-review, revocation, restart, exact readback and
    unsupported-capability cases. Keep actual writer acceptance and useful results
    separate from scripted workspace-to-artifact success.
@@ -533,8 +546,12 @@ driver. All new behavior stays Rust-first; TS transports host decisions; it does
    all-supported-backend compaction, pagination, revocation, contradiction, overlap
    and restart cases; retain explicit unsupported-history gaps. Validate M08/H08;
    no archive reconstruction, new vector database or shared transcript repository.
+   Use native log/query/compaction APIs; respect persisted-format rollout gates.
 5. **S4 — Durable cloud task execution.** Finish T10/T11/C01/C10 over existing
-   nanocode inbox/hooks and task permits. Persist host event admission before wake,
+   nanocode inbox/hooks and task permits. Evaluate existing Board/Dispatcher and
+   maintained App/Split/Objects as one dispatch/host substrate before building any
+   queue. Keep worker completion distinct from human-accepted task completion.
+   Persist host event admission before wake,
    preserve budget/deadline evidence across cold starts, and check current authority
    at both tool and model boundaries. The local permit contains a process-local
    `Instant`; persist original admission/deadline evidence and reconstruct only
@@ -554,6 +571,8 @@ driver. All new behavior stays Rust-first; TS transports host decisions; it does
 organizational tasks with the same starting evidence, instructions, capability
 set and authority. Count every attempt, failure, intervention and incomplete
 result; inspect the first substantive divergence and fix that. Evaluate learning
-quality and B18 helper usefulness/cost separately. Credential-free checks establish
-mechanics only. No live account query, spend, publication, writer activation or
+quality and B18 helper usefulness/cost separately. Reuse external nanoeval task/attempt tooling and the existing durability
+workloads when applicable, with a bounded harness adapter rather than another
+evaluator fleet. Preserve every attempt and full expense, not upstream selective
+retry/denominator defaults. Credential-free checks establish mechanics only. No live account query, spend, publication, writer activation or
 production deployment is authorized merely by a Finish decision in this ledger.

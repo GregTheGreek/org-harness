@@ -4,6 +4,11 @@ The foundation is an organizational overlay on nanocode, not a connector or a
 particular business workflow. Use `org-harness` for native-loop composition, or
 `org-harness-core` and `org-harness-runtime` for the contracts and orchestration.
 All three build natively and for WASM without the CRM workflow or a local daemon.
+The optional `org-harness-desk` control library composes them for member-bound JSON
+commands; both hosts share its Rust Team/session/role/task implementation. Its
+explicit host extension isolates native I/O and optional workflows from the
+portable control dependency graph. Cloudflare depends on this library, not the
+native application. Existing local `hosted` exports remain compatible.
 
 ## Ownership
 
@@ -74,7 +79,12 @@ No storage migration is required. No SDK fork change is needed for this split.
 same ephemeral extraction decisions natively and in WASM, including invalid
 content, denied admission, revocation before release, partial output and redacted
 provider failure. The workflow's own parity and integration checks remain
-separate; none establish live model effectiveness.
+separate; none establish live model effectiveness. `scripts/check-catalog` also
+compares the common headless controller natively and in WASM: host admission and
+recovery/revoke callbacks, scope drift and revocation during dispatch, private
+memory/session isolation, reviewed publication, offline endorsement without send
+authority, immutable bindings and restart. The dependency gate includes the
+portable control library and Cloudflare without exempting native CRM edges.
 
 ## Memory review and conversational context
 

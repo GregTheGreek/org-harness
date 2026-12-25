@@ -14,6 +14,7 @@ name = "org-harness-local"
 path = "src/main.rs"
 
 [dependencies]
+org-harness-desk.workspace = true
 org-harness-workbench.workspace = true
 org-harness.workspace = true
 nanocode-agent.workspace = true

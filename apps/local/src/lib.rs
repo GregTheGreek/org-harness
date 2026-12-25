@@ -29,9 +29,11 @@ mod operator;
 mod operator_demo;
 #[cfg(not(target_family = "wasm"))]
 mod review;
+#[cfg(not(target_family = "wasm"))]
 mod roles;
 #[cfg(not(target_family = "wasm"))]
 mod run;
+#[cfg(not(target_family = "wasm"))]
 mod task;
 #[cfg(not(target_family = "wasm"))]
 mod task_worker;
@@ -39,6 +41,7 @@ mod task_worker;
 #[cfg(not(target_family = "wasm"))]
 use std::{io::Write, path::PathBuf, process::Command};
 
+#[cfg(not(target_family = "wasm"))]
 type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
 
 #[cfg(not(target_family = "wasm"))]

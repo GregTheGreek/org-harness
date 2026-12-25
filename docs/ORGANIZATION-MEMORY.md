@@ -180,7 +180,7 @@ path with private proposals and human publication, not proof of accurate semanti
 learning or cross-session consolidation. Connected-app onboarding, contact
 reconciliation and writing-style learning remain separate acceptance gaps.
 Shared spaces are core organizational composition. The
-[hosted workspace](CLOUDFLARE.md#hosted-workspace) supports creation, member changes
+[hosted workspace](CLOUDFLARE.md#hosted-workspace-api) supports creation, member changes
 and archive/reopen through the existing Rust rules. It has no shared conversation
 or learning-review surface yet. Cloudflare explicitly refuses space scopes pending
 authenticated admission, space-owned grants and history routing. Member-private
