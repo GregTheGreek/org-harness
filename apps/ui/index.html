@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat · Organizational harness</title>
+<link rel="stylesheet" href="/next/style.css">
+<script src="/next/app.js" defer></script>
+</head>
+<body>
+<div class="rail">
+  <nav aria-label="Views">
+    <button type="button" id="view-inbox" aria-label="Inbox" title="Inbox"><span data-icon="inbox"></span><span id="unread" hidden></span></button>
+    <button type="button" id="view-all" aria-label="All chats" title="All chats"><span data-icon="chats"></span></button>
+  </nav>
+  <span class="avatar" id="me"></span>
+</div>
+<aside class="sidebar" id="sidebar">
+  <header class="side-head">
+    <h2 id="view-title">Inbox</h2>
+    <button class="icon" type="button" id="search-toggle" aria-label="Search chats" title="Search chats" data-icon="search"></button>
+    <button class="icon" type="button" id="new-chat" aria-label="New chat" title="New chat" data-icon="compose"></button>
+    <button class="icon" type="button" id="hide-side" aria-label="Hide sidebar" title="Hide sidebar" data-icon="panel"></button>
+  </header>
+  <input id="search" type="search" placeholder="Search chats" aria-label="Search chats" hidden>
+  <nav id="chats" aria-label="Chats"></nav>
+</aside>
+<main class="chat">
+  <header class="chat-head">
+    <button class="icon" type="button" id="show-side" aria-label="Show sidebar" title="Show sidebar" data-icon="panel" hidden></button>
+    <button class="crumb" type="button" id="crumb">Private</button><span class="slash">/</span><h1 id="title">New chat</h1>
+    <span id="model"></span>
+    <button type="button" id="members" aria-label="Space members" title="Space members" hidden></button>
+    <button class="icon" type="button" id="pin" aria-label="Pin chat" data-icon="pin" hidden></button>
+  </header>
+  <div class="scroll" id="scroll"><div class="thread" id="thread" role="log" aria-label="Messages"></div></div>
+  <div class="foot">
+    <div class="card">
+      <div id="notice" role="status"></div>
+      <form id="composer">
+        <textarea id="message" rows="1" placeholder="Type a message" aria-label="Message"></textarea>
+        <button type="submit" id="send" aria-label="Send"></button>
+      </form>
+    </div>
+  </div>
+</main>
+<dialog id="dialog"></dialog>
+</body>
+</html>
