@@ -4,8 +4,8 @@ Stable IDs track behavior, owning code, validation and remaining acceptance gate
 Checked mechanics do not establish model effectiveness or production readiness.
 Reconciled against the implementation on December 25, 2026. Credential diagnostics,
 hosted session APIs, portable headless control parity and space management are checked below; remaining host and
-effectiveness gates stay explicit. No UI is bundled. Presentation is deferred
-to a separate project; removing it does not remove human approval requirements.
+effectiveness gates stay explicit. The host serves no UI. The separate static
+source under `apps/ui` has no execution authority. Human approval remains required.
 
 ## Status meanings
 
@@ -193,13 +193,13 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 | T02 | Persist the underlying job, rationale, success criteria and constraints. | Task catalog and role guidance | Partial | **Validate.** Inspect real task records for the underlying job, rationale, constraints and measurable success criteria. Persistence and role guidance exist; add prompting changes only for observed formulation failures, not a second planning service. |
 | T03 | Record, revise and dismiss canonical unstarted tasks across sessions. | `tasks/catalog.rs`, native CLI and local task API | Checked | Cross-department task visibility if explicitly authorized |
 | T04 | Recording is not starting; human start is a separate boundary. | Recorded/running lifecycle and separate start command | Intentional | Preserve stricter start approval rather than copying a single-user design’s model `start_work` |
-| T05 | Questions persist and answers resume the exact task. | Typed input request, answer event, native inbox | Checked | Hosted authenticated answer admission; never fabricate a human answer. |
+| T05 | Questions persist and answers resume the exact task. | Typed requests, exact answers and same-session hosted Codex continuation | Checked | Shared-space sender admission remains separate. |
 | T06 | Update/delete a pending question without losing identity. | Exact question ID/revision and reassessment event | Checked | Multiple simultaneous requests are not implemented |
 | T07 | One-shot external follow-up is distinct from recurring automation. | Due/update/cancel state and same-session continuation | Checked | Real awaited-reply watcher; multiple concurrent slots |
 | T08 | Stop only after durable question, follow-up or reviewable handoff. | Native Rust Stop hook and task state | Checked | Stronger business completion is a separate acceptance gate |
-| T09 | Reviewable is not human-accepted completion. | Human acceptance command, no model acceptance tool | Checked | Host-authenticated human acceptance and real workflow validation; presentation is separate. |
-| T10 | Autonomous execution should not require stopping the desk. | Local bounded task worker; headless host directory/session alarms over admitted events | Partial | **Finish S4.** Drive existing task inboxes from Cloudflare alarms/events with durable admission, caller quotas, cancellation and explicit interrupted-attempt recovery. Prove the desk stays usable and the native loop is the only executor. Never replay uncertain work after process loss. |
-| T11 | Per-event permits survive state changes without renewing old authority. | Rust `TaskPermit`, local checks and hosted exact-event hook/egress checks | Partial | **Finish S4.** Qualify the installed hosted event/revision checks across restart and cancellation. Persist admission/deadline evidence across object restarts; do not serialize a process-local Instant or mint fresh authority from a stale event. Test cancellation and revocation between each boundary. |
+| T09 | Reviewable is distinct from human acceptance. | Hosted owner acceptance after review and refusal for an unrelated member | Checked | Validate real workflow decisions. |
+| T10 | Autonomous execution should not require stopping the desk. | Local worker, Rust owner pass, SDK wake index and private native inbox | Partial | **Finish S4.** Add aggregate caller quotas, external event intake and deployed crash and cancellation checks. |
+| T11 | Per-event permits survive state changes without renewing old authority. | Exact reserved revision, latest event, original admission time and stored deadline. Rust rejects late success. | Partial | **Finish S4.** Exercise revocation and cancellation between every hosted dispatch boundary, including cold starts. |
 
 ## Continuation and attention
 
@@ -209,12 +209,12 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 | C02 | One owner delivers native background-task notifications. | Nanocode native task/subagent runtime | SDK | App-level long background-work acceptance without duplicate reentry |
 | C03 | Never replay dispatched or uncertain effects because a lease expired. | Action reconciliation, task worker attempt records | Checked | Production faults at every remote boundary |
 | C04 | Reply waits match exact messages, can cancel, and distinguish timeout. | One-shot task timer only | Open | Provider-specific watch/match/cancel/expiry lifecycle |
-| C05 | Human/browser waits are not inactivity failures. | Durable task questions | Partial | **Finish S2.** Expose durable questions and exact-answer receipts through authenticated hosted commands; S4 consumes the answer event for autonomous resumption. Preserve waiting versus execution timeout and sender identity. Optional browser takeover is a host hand, not a foundation UI or unlimited execution budget. |
+| C05 | Human/browser waits are not inactivity failures. | Durable hosted questions and authenticated same-session answers | Partial | **Finish S2.** Foreground handoff and shared-space sender identity remain open. |
 | C06 | Fresh heartbeat uses stable handoff, recent activity and account map. | Local deterministic attention and source state | Partial | **Finish S5.** Run an opt-in, bounded native attention turn using stable scoped handoff, recent authorized activity and the S1 account catalog. Consult canonical tasks/actions and propose useful work. No mandatory foreground prepass, shared private transcripts or automatic sending. |
 | C07 | Advance sweep anchors only with truthful coverage/effect receipts. | Explicit local source coverage | Partial | **Finish S5.** Persist per-source sweep checkpoints only from truthful coverage receipts; incomplete/unavailable sources retain their prior anchor. Separate successful inference from covered sources and verified effects. Do not advance every source because the model produced a final answer. |
 | C08 | Suppress unchanged backlog; changes may resurface it. | Local attention snooze/dismiss/source-revision behavior | Partial | **Finish S5.** Reconcile stable source/task/action IDs and revisions with snooze/dismiss reasons before resurfacing work. Check unchanged versus materially changed backlog. Semantic similarity may assist review, but must not silently suppress unrelated obligations or require a model call for every notification. |
 | C09 | Explicit pause survives restart; learning and attention remain independent. | Persistent local settings | Checked | Hosted scheduler obeys pauses and source/member revocation |
-| C10 | Resume/coalesce missed schedules without duplicate execution. | Local due-task transition and stable inbox IDs | Partial | **Finish S4.** The example host directory owns task scheduling; qualify coalesced due occurrences, retain cancellation and distinguish queued/dispatched/terminal receipts across restart. Preserve caller time/occurrence policy. No duplicate scheduler in TS and no lease-expiry replay. |
+| C10 | Resume/coalesce missed schedules without duplicate execution. | One-shot wake, persisted reservation deadline and exact settlement after lost admission. Concurrent earlier alarms survive. | Partial | **Finish S4.** Qualify missed occurrences across deployment and cancellation. Recurrence requires its own approval. |
 | C11 | Automation dispatched, terminal and effect-verified are distinct. | Native inbox and action/task states | Partial | **Finish S5.** Add explicitly approved recurrence around S4 task execution with visible occurrence, dispatch, terminal and effect states. Keep recurrence approval separate from external-action approval. Exclude a general workflow/DAG builder and do not treat enqueue as completed automation. |
 | C12 | Mobile capture is an optional scoped input with idempotent sweep. | No mobile capture service | Open | Authorized intake, pending/read/swept state and selective review |
 
@@ -307,6 +307,7 @@ controls. The full private Rust control RPC retains action/task operations and h
 | Bounded CRM notes | `apps/local/src/crm/checks.rs`: source/context drift, schema/pagination/account checks, exact review, loopback HTTP, native inference, readback and no replay. `scripts/check-crm-parity`: native/WASM state and request contracts. |
 | Hosted memory review and export | `scripts/check-review`: shared native/WASM privacy, role, completion and budget contract; `apps/cloudflare/checks/review.ts`: all four native backends, real workerd alarms, atomic alarm rollback, no automatic replay after SIGKILL, private proposals, approval/readback reconciliation and mid-request revocation; `checks/review-contract.rs`: saved edits, exact correction targets, explicit audience and stale approvals; removed asset routes are refused. |
 | Headless host admission and credentials | `apps/cloudflare/checks/host.ts`: actual Access-authenticated Worker routes with synthetic identity/vault, no assets, owner-only JSON controls and unsupported setup rejection; `host-tasks.mjs`: mocked transport settlement-only retries, sent restart, exact acknowledgments and no replay (not native task inference); `host-controls.ts`: redacted state, explicit SDK sign-in, cancellation, post-injection authorization and no hidden retry. These are not deployed Access or provider acceptance. |
+| Hosted task execution | `checks/desk-contract.rs` compares native/WASM reservation recovery, changed timeout policy and newer follow-ups. `host-tasks.mjs` injects lost replies and races. `host.ts --codex` runs workerd alarms, Rust inference, a durable answer, timed follow-up and owner-only acceptance against synthetic provider responses. |
 | Hosted foreground conversation | `apps/cloudflare/bridge/src/chat.rs`, `checks/chat-policy.ts` (native/WASM command parity), `checks/chat.ts`: four-backend workerd HTTP, public partial output, current memory, pending-review drafts, exact scope, stop, timeout, persistent budgets and SIGKILL/no-replay; no static UI routes are served. |
 | Local configuration and sign-in | `scripts/check-env`: literal values, precedence and per-run consent; `scripts/check-setup`: isolated PTY, four backends, hidden keys, atomic 0600 save, invalid rollback and skipped sign-in; `scripts/check-settings`: owner-only controls, rejected callbacks and absent-credential gates; native subscription request/budget fixture. No real sign-in, refresh or provider acceptance is implied. |
 | SDK artifact integrity | `scripts/check-sdk-patches`: fresh, prior-prefix and complete patch trees, idempotence, and rejection of dirty/unknown trees or invalid series before mutation. Bootstrap verifies matching native/WASM Rust trees and the wrapper tree; external agent receipts bind both trees and exact bytes. These checks do not close the SDK release or production gate. |
@@ -548,21 +549,14 @@ driver. All new behavior stays Rust-first; TS transports host decisions; it does
    and restart cases; retain explicit unsupported-history gaps. Validate M08/H08;
    no archive reconstruction, new vector database or shared transcript repository.
    Use native log/query/compaction APIs; respect persisted-format rollout gates.
-5. **S4 — Durable cloud task execution.** Finish T10/T11/C01/C10 over existing
-   nanocode inbox/hooks and task permits. Evaluate existing Board/Dispatcher and
-   maintained App/Split/Objects as one dispatch/host substrate before building any
-   queue. The example host now supplies one directory task alarm, private session
-   execution and durable settlement-only retries; its task alarm remains separate
-   from opt-in memory review and is not a qualified production scheduler. Keep worker completion distinct from human-accepted task completion.
-   Persist host event admission before wake,
-   preserve budget/deadline evidence across cold starts, and check current authority
-   at both tool and model boundaries. The local permit contains a process-local
-   `Instant`; persist original admission/deadline evidence and reconstruct only
-   remaining authority, not a fresh lease. Compose one alarm owner with the current
-   review adapter, which directly sets/deletes the object's alarm; do not overwrite
-   it with an independent scheduler. Exit with question/answer, cancel, duplicate
-   events, missed schedule, process loss and unknown-outcome recovery checks. No
-   second TS executor, stale-event authority renewal or automatic replay.
+5. **S4 — Durable cloud task execution.** The owner path uses the SDK wake
+   index in organization SQL and the native inbox inside the private session.
+   Only settlement may retry after uncertain dispatch. Keep the task and review
+   alarm owners separate until a single agenda can preserve both deadlines.
+   Remaining work includes authenticated external event intake, caller quotas,
+   missed schedules and cancellation or revocation at each dispatch boundary.
+   Verify with process loss and deployed recovery before enabling shared-space
+   execution. Preserve explicit human acceptance and external-effect review.
 6. **S5 — Useful opt-in attention and recurrence.** Finish F09/M10/C06/C07/C08/C11
    only after the foreground and S4 paths work: stable handoff, canonical backlog,
    per-source coverage/checkpoints, durable suppression and explicitly reviewed

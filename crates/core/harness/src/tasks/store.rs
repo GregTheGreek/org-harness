@@ -287,8 +287,21 @@ impl ScopedTasks {
         if &event.session != binding.session() || &event.task != binding.context().task() {
             return Err(Error::WrongSession);
         }
+        if self.event_at(binding, event.revision).await? != *event {
+            return Err(Error::InvalidRecord);
+        }
+        Ok(task)
+    }
+
+    pub async fn event_at(
+        &self,
+        binding: &SessionBinding,
+        revision: u64,
+    ) -> Result<TaskEvent, Error> {
+        binding.authorize(&self.scope)?;
+        let task = binding.context().task();
         let scope = serde_json::to_string(&self.scope)?;
-        let revision = event.revision.to_string();
+        let encoded = revision.to_string();
         let rows = self
             .sql
             .run(
@@ -296,16 +309,20 @@ impl ScopedTasks {
                 "tasks.event",
                 &[SqlStatement {
                     sql: EVENT_READ,
-                    params: vec![&scope, event.task.as_str(), &revision],
+                    params: vec![&scope, task.as_str(), &encoded],
                 }],
             )
             .await?;
         let stored: TaskEvent = serde_json::from_str(first(&rows).ok_or(Error::NotFound)?)?;
-        if &stored != event {
+        if &stored.session != binding.session()
+            || &stored.task != task
+            || stored.revision != revision
+        {
             return Err(Error::InvalidRecord);
         }
-        Ok(task)
+        Ok(stored)
     }
+
     pub async fn acknowledge_event(
         &self,
         binding: &SessionBinding,

@@ -553,12 +553,14 @@ in the Rust handler and the organization service.
   return 404. The Access edge may use its own sign-in; no harness UI is bundled.
 - **Conversations:** a desk session runs in its own session object, with the binding
   that the desk registered.
-- **Tasks:** the directory object owns the only task alarm. It admits the owner's
-  runnable tasks one at a time through `Team::task_admit`, and each turn runs inside
-  its session object's alarm, so it needs no client. A session object's alarm slot has
-  that one use here: this host does not install the memory reviewer. A turn stops at
-  10 minutes. A session object that does not report back in 20 minutes is taken as
-  lost; its attempt stays reserved and never replays.
+- **Tasks** — the directory routes a single owner alarm to Rust
+  [task scheduling](TASKS.md#hosted-execution). The organization stores
+  reservations and nanocode wake deadlines. The private session executes the
+  exact inbox request. The turn budget is ten minutes from reservation.
+  After twenty minutes an unconfirmed reservation can only settle. The directory
+  retains no new copy of the prompt. Legacy settlement records drain through
+  the same exact-request acknowledgment. The example host leaves the separate
+  memory reviewer disabled.
 - **Model** — the owner connects one Claude or ChatGPT plan for this organization.
   Member and task turns use that plan. The SDK vault seals it, and the selected
   model stays fixed for each private session. Switching models requires a new

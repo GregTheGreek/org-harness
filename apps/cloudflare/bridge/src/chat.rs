@@ -1,7 +1,7 @@
 use crate::Limits;
 use nanocode::gates::log::{GateStore, Session, SqlGates};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
-use org_harness::tasks::TaskEvent;
+use org_harness::tasks::{ResumeCause, TaskEvent, task_event_turn};
 use org_harness::{
     Error, RequestId, Scope, SessionBinding, SessionId, SessionRegistry, SessionStart,
     conversation::{ConversationLog, Stage, StopReason, TurnState},
@@ -54,6 +54,7 @@ pub enum Input {
         /// Present for a task turn: the task event that the organization admitted.
         #[serde(default)]
         event: Option<Box<TaskEvent>>,
+        started_at_ms: Option<u64>,
     },
     Stop {
         request: RequestId,
@@ -244,10 +245,38 @@ pub async fn execute(
                 Input::Send {
                     request,
                     prompt,
-                    after,
-                    acknowledge,
+                    mut after,
+                    mut acknowledge,
                     event,
+                    started_at_ms,
                 } => {
+                    if let Some(event) = &event {
+                        let (expected, text) = task_event_turn(&identity.scope, event)?;
+                        if event.session != identity.session
+                            || &event.task != state.binding.context().task()
+                            || expected != request
+                            || text != prompt
+                            || after.is_some()
+                            || acknowledge.is_some()
+                            || started_at_ms.is_none()
+                        {
+                            return Err(Error::RequestConflict);
+                        }
+                        if let Some(last) = conversation.turns.last() {
+                            after = Some(last.request.clone());
+                            if matches!(last.state, TurnState::Interrupted { .. })
+                                && matches!(
+                                    event.cause,
+                                    ResumeCause::UserFollowup { .. }
+                                        | ResumeCause::InputAnswered { .. }
+                                )
+                            {
+                                acknowledge = after.clone();
+                            }
+                        }
+                    } else if started_at_ms.is_some() {
+                        return Err(Error::RequestConflict);
+                    }
                     if let Some(old) = conversation.turns.iter().find(|t| t.request == request) {
                         if old.prompt != prompt {
                             return Err(Error::RequestConflict);
@@ -270,9 +299,17 @@ pub async fn execute(
                             return Err(Error::InvalidInput("native session state is missing or unexpected; create a reviewed replacement".into()));
                         }
                         let now = nanocode_platform::unix_millis();
-                        let deadline = now
+                        let deadline = started_at_ms
+                            .unwrap_or(now)
                             .checked_add(u64::from(policy.timeout_ms.get()))
                             .ok_or(Error::InvalidRecord)?;
+                        if deadline <= now || started_at_ms.is_some_and(|start| start > now) {
+                            return Err(Error::RevisionConflict);
+                        }
+                        let recover = conversation.turns.last().and_then(|turn| {
+                            matches!(turn.state, TurnState::Interrupted { .. })
+                                .then_some(&turn.request)
+                        });
                         log.admit(
                             request.clone(),
                             prompt.clone(),
@@ -298,7 +335,7 @@ pub async fn execute(
                         });
                         save(&*sql, limits, &state).await?;
                         dispatch = Some(
-                            json!({"request":request,"prompt":prompt,"deadline_ms":deadline,"event":event}),
+                            json!({"request":request,"prompt":prompt,"deadline_ms":deadline,"event":event,"recover":recover}),
                         );
                     }
                 }
@@ -391,10 +428,11 @@ pub async fn execute(
             } else {
                 Err(StopReason::Failed)
             };
+            let completed = answer.is_ok();
             log.finish(&request, answer).await?;
             state.execution = None;
             save(&*sql, limits, &state).await?;
-            Ok(json!({"finished":true}))
+            Ok(json!({"finished":true,"completed":completed}))
         }
     }
 }

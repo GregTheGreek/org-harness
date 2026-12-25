@@ -90,6 +90,30 @@ impl TaskAttempts {
         self.encode(&attempts)?;
         Ok(attempts)
     }
+    pub async fn reserved_at(&self, binding: &SessionBinding, revision: u64) -> Result<i64, Error> {
+        binding.authorize(&self.scope)?;
+        let scope = serde_json::to_string(&self.scope)?;
+        let task = binding.context().task();
+        let rev = revision.to_string();
+        let rows = self.sql.run(SqlAccess::Read, "tasks.attempts.reserved", &[SqlStatement {
+            sql: "SELECT record FROM org_task_attempts WHERE scope = $1 AND id = $2 AND revision = $3",
+            params: vec![&scope, task.as_str(), &rev],
+        }]).await?;
+        let attempt: TaskAttempt =
+            serde_json::from_str(first(&rows).ok_or(Error::RevisionConflict)?)?;
+        if &attempt.task != task
+            || &attempt.session != binding.session()
+            || attempt.revision != revision
+        {
+            return Err(Error::InvalidRecord);
+        }
+        let AttemptState::Reserved { started_at_ms } = attempt.state else {
+            return Err(Error::RevisionConflict);
+        };
+        super::time(started_at_ms)?;
+        Ok(started_at_ms)
+    }
+
     pub async fn reserve(
         &self,
         tasks: &ScopedTasks,

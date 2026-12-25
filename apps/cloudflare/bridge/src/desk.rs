@@ -33,6 +33,10 @@ pub enum Request {
     },
     /// Admits at most one runnable task for a host-run turn.
     TaskAdmit {},
+    TaskActive {},
+    TaskPass {
+        stale_ms: std::num::NonZeroU32,
+    },
     /// Records how an admitted task turn ended.
     TaskFinish {
         binding: Box<org_harness::SessionBinding>,
@@ -76,6 +80,18 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             .await
             .and_then(|binding| Ok(serde_json::to_value(binding)?)),
         Request::TaskAdmit {} => team.task_admit(&command.principal).await,
+        Request::TaskActive {} => team
+            .task_active(&command.principal)
+            .await
+            .map(|session| json!(session)),
+        Request::TaskPass { stale_ms } => Ok(team
+            .task_pass(
+                &command.principal,
+                org_harness_desk::desk::now().map_err(|_| Error::InvalidRecord)?,
+                stale_ms,
+            )
+            .await
+            .map_err(|error| Error::InvalidInput(error.to_string()))?),
         Request::TaskFinish {
             binding,
             attempt,
@@ -91,7 +107,9 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             if snapshot {
                 // The native server adds these from its own chat, task worker and reviewer. A host overrides them.
                 value["foreground"] = json!({"enabled":false});
-                value["task_worker"] = json!({"enabled":false});
+                if value.get("task_worker").is_none() {
+                    value["task_worker"] = json!({"enabled":false});
+                }
                 value["model_review"] = json!({"enabled":false});
             }
             json!({"ok":value})

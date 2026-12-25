@@ -195,54 +195,59 @@ impl Team {
     }
 
     pub async fn task_admit(&self, principal: &PrincipalId) -> Result<Value> {
-        use org_harness::tasks::{ScopedTasks, TaskAttempts, TaskState};
         let org = self.directory.load().await?;
         let scope = org.access(principal)?.scope().clone();
-        let bytes = self.policy.workspace_bytes;
-        let tasks = ScopedTasks::open(self.sql.clone(), scope.clone(), bytes).await?;
-        let attempts = TaskAttempts::open(self.sql.clone(), scope.clone(), bytes).await?;
-        let now = super::now()?;
-        crate::task::advance_due(&tasks, now).await?;
-        let previous = attempts.list().await?;
-        let listed = tasks.list().await?;
-        // The next time a waiting follow-up becomes due. The host wakes then; it does not poll.
-        let next_due_ms = listed
-            .iter()
-            .filter_map(|task| match task.state() {
-                TaskState::WaitingForFollowup { run_at_ms, .. } => Some(*run_at_ms),
-                _ => None,
-            })
-            .min();
-        let Some(task) = listed.into_iter().find(|task| {
-            matches!(task.state(), TaskState::Running { .. })
-                && !previous.iter().any(|attempt| {
-                    &attempt.task == task.binding().context().task()
-                        && attempt.revision >= task.revision()
-                })
-        }) else {
-            return Ok(json!({"task":null,"next_due_ms":next_due_ms}));
-        };
-        let event = tasks
-            .latest_event(task.binding())
-            .await?
-            .ok_or(Error::NotFound)?;
-        if event.revision != task.revision() {
-            return Err(Error::RevisionConflict.into());
+        if self.automatic_tasks.as_ref() == Some(principal) {
+            return Err(Error::AccessDenied.into());
         }
-        let attempt = match attempts.reserve(&tasks, &task, now).await {
-            Ok(Some(attempt)) => attempt,
-            Ok(None) | Err(Error::RevisionConflict) => {
-                return Ok(json!({"task":null,"next_due_ms":next_due_ms}));
-            }
-            Err(error) => return Err(error.into()),
-        };
-        for pending in tasks.pending_events(task.binding()).await? {
-            tasks.acknowledge_event(task.binding(), &pending).await?;
-        }
-        let (request, prompt) = org_harness::tasks::task_event_turn(&scope, &event)?;
-        Ok(
-            json!({"task":{"binding":task.binding(),"event":event,"attempt":attempt,"request":request,"prompt":prompt},"next_due_ms":next_due_ms}),
+        crate::task::admit(
+            self.sql.clone(),
+            scope,
+            self.policy.workspace_bytes,
+            super::now()?,
         )
+        .await
+    }
+
+    async fn scheduler_scope(&self, principal: &PrincipalId) -> Result<Scope> {
+        let org = self.directory.load().await?;
+        let scope = org.access(principal)?.scope().clone();
+        if !matches!(self.admission, Admission::Hosted)
+            || self.automatic_tasks.as_ref() != Some(principal)
+            || scope != self.policy.scope
+        {
+            return Err(Error::AccessDenied.into());
+        }
+        Ok(scope)
+    }
+
+    pub async fn task_active(&self, principal: &PrincipalId) -> Result<Option<SessionId>> {
+        let scope = self.scheduler_scope(principal).await?;
+        let attempts = org_harness::tasks::TaskAttempts::open(
+            self.sql.clone(),
+            scope,
+            self.policy.workspace_bytes,
+        )
+        .await?;
+        Ok(crate::task::reservation(&attempts.list().await?)
+            .map(|(attempt, _)| attempt.session.clone()))
+    }
+
+    pub async fn task_pass(
+        &self,
+        principal: &PrincipalId,
+        now: i64,
+        stale_ms: std::num::NonZeroU32,
+    ) -> Result<Value> {
+        let scope = self.scheduler_scope(principal).await?;
+        crate::task::schedule(
+            self.sql.clone(),
+            scope,
+            self.policy.workspace_bytes,
+            now,
+            stale_ms,
+        )
+        .await
     }
 
     /// Records how an admitted task turn ended. `error` is the reason when the turn did not confirm cleanly.
@@ -524,7 +529,15 @@ impl Team {
                         self.policy.workspace_bytes,
                     )
                     .await?;
-                    result["task_attempts"] = serde_json::to_value(attempts.list().await?)?;
+                    let attempts = attempts.list().await?;
+                    if matches!(self.admission, Admission::Hosted)
+                        && self.automatic_tasks.as_ref() == Some(principal)
+                    {
+                        let active = crate::task::reservation(&attempts)
+                            .map(|(attempt, _)| &attempt.session);
+                        result["task_worker"] = json!({"enabled":true,"active":active.is_some(),"active_session":active,"scheduling_failed":false});
+                    }
+                    result["task_attempts"] = serde_json::to_value(attempts)?;
                     let host = self.host.snapshot(principal);
                     result["hand_host"] = host.hand_host;
                     result["hand"] = host.hand;

@@ -1,4 +1,5 @@
 import * as Assert from 'node:assert/strict'
+import * as Turn from '../src/Turn.ts'
 import * as Settings from '../host/Settings.ts'
 import * as Transport from '../host/PlanTransport.ts'
 import type * as Plans from '../../../.deps/nanocode-ts/src/plans/Plans.ts'
@@ -109,3 +110,28 @@ onInject = () => current.abort()
 await Assert.rejects(dispatch(codex, current.signal, timing, check))
 Assert.equal(relayed, 1)
 console.log('PASS Claude and Codex controls: redaction, route validation, post-injection authority, destination restriction, cancellation and no hidden retry')
+
+const input: Turn.drive.Options = { request: 'new', prompt: 'next', session: 'private', metadata: {}, recover: null,
+  signal: new AbortController().signal, check: async () => {} }
+const pendingTurn = (request_id: string) => ({ report: { request_id, status: 'running' } })
+const receipt = { request_id: 'new', status: 'completed' }
+let pending = [pendingTurn('prior')]
+const cancelled: string[] = []
+let submissions = 0
+let driven: unknown = { finished: { report: receipt } }
+const runtime = {
+  pending: async () => pending,
+  cancel: async (_session: string, id: string) => { cancelled.push(id); pending = [] },
+  submit: async () => { submissions++; return { submitted: 'accepted' } },
+  drive: async () => driven,
+} as unknown as Parameters<typeof Turn.drive>[0]
+await Assert.rejects(Turn.drive(runtime, input), /requires review/)
+await Assert.rejects(Turn.drive(runtime, { ...input, recover: 'other' }), /requires review/)
+Assert.deepEqual(cancelled, [])
+Assert.equal(submissions, 0)
+Assert.deepEqual(await Turn.drive(runtime, { ...input, recover: 'prior' }), receipt)
+Assert.deepEqual(cancelled, ['prior'])
+for (driven of [{ retry: true }, { idle: true }, { busy: true }, { resumed: 'foreign' }, { finished: pendingTurn('foreign') }])
+  await Assert.rejects(Turn.drive(runtime, input), /Native execution is incomplete|Unexpected native/)
+Assert.equal(submissions, 6)
+console.log('PASS shared inbox adapter refuses unrelated pending work, mismatched receipts and unconfirmed dispatch without resubmission')

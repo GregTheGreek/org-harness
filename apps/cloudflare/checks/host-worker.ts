@@ -25,7 +25,7 @@ export class MockPlans extends DurableObject<FixtureEnv> {
 let jwks = ''
 let keyReads = 0
 let blockedFetches = 0
-let relayed = 0
+let relayed = 0, taskRequests = 0
 globalThis.fetch = async (input: RequestInfo | URL) => {
   const url = input instanceof Request ? input.url : String(input)
   if (url === 'https://fixture-access.invalid/cdn-cgi/access/certs') {
@@ -48,8 +48,27 @@ globalThis.fetch = async (input: RequestInfo | URL) => {
       throw new Error('Incorrect relay request')
     const body = await input.text()
     const payload = JSON.parse(body)
-    if (payload.store !== false || payload.model !== 'gpt-6.2-astra' || payload.max_output_tokens !== 8192 || !body.includes('Inspect authorized context') ||
+    if (payload.store !== false || payload.model !== 'gpt-6.2-astra' || payload.max_output_tokens !== 8192 ||
         !body.includes('memory') || body.includes('PRIVATE_')) throw new Error('Incorrect native model request')
+    if (body.includes('Continue the host-bound task')) {
+      if (body.includes('Inspect authorized context')) throw new Error('Private foreground transcript in task')
+      const calls = [
+        { name: 'current_task_read', input: {} },
+        { name: 'request_current_task_input_from_user', input: { revision: 2, message: 'Which release?' } },
+        null,
+        { name: 'current_task_read', input: {} },
+        { name: 'schedule_current_task_follow_up', input: { revision: 4, run_at_ms: Date.now() + 2500, instruction: 'Check the evidence once and report a draft.' } },
+        null,
+        { name: 'current_task_read', input: {} },
+        { name: 'current_task_outcome', input: { revision: 6, summary: 'Release A. Draft only.' } },
+        null,
+      ]
+      const call = calls[taskRequests++]
+      if (taskRequests === 7 && !body.includes('followup_due')) throw new Error('Missing scheduled event')
+      if (call === undefined || (taskRequests === 4 && !body.includes('Release A'))) throw new Error('Unexpected task continuation')
+      return Provider.response(call, 'codex')
+    }
+    if (!body.includes('Inspect authorized context')) throw new Error('Missing foreground prompt')
     relayed++
     if (relayed === 1) return Provider.response({ name: 'memory_read', input: { id: 'shared-rule' } }, 'codex')
     if (relayed === 3 && !body.includes('Continue with the reviewed note')) throw new Error('Missing follow-up')
@@ -69,7 +88,7 @@ export default {
       await plans.configure(await request.json() as PlanFixture)
       return Response.json({ configured: true })
     }
-    if (url.pathname === '/__fixture/codex-metrics') return Response.json({ relayed, blockedFetches })
+    if (url.pathname === '/__fixture/codex-metrics') return Response.json({ relayed, taskRequests, blockedFetches })
     if (url.pathname === '/__fixture/unrelayed') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, RELAY_SECRET: '' })
     if (url.pathname === '/__fixture/metrics') return Response.json({ keyReads, blockedFetches, planOperations: await plans.operations() })
     if (url.pathname === '/__fixture/unsupported') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, MODEL_PROVIDER: 'pi' })

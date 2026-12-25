@@ -165,8 +165,38 @@ try {
     await api({ ...turn, request: 'follow-up', after: 'first', prompt: 'Continue with the reviewed note' })
     await completed(1)
     await api({ op: 'conversation', session }, member, 409)
+    const id = 'release'
+    const task = (command: object) => api({ op: 'tasks', command: { id, ...command } })
+    const delegated = await task({ command: 'delegate', role: 'executive',
+      details: { title: 'Review release', rationale: 'Confirm scope', description: 'Ask which release. Draft only.' } })
+    async function settled(status: string) {
+      const deadline = Date.now() + 30000
+      for (;;) {
+        const page = await api({ op: 'snapshot' })
+        const attempt = page.task_attempts[0]
+        Assert.notEqual(attempt?.state.status, 'failed', JSON.stringify(attempt))
+        if (!page.task_worker.active && page.tasks[0]?.state.status === status) {
+          Assert.equal(attempt.state.status, 'finished')
+          Assert.equal(attempt.session, delegated.binding.session)
+          return page.tasks[0]
+        }
+        if (Date.now() >= deadline) throw new Error('Hosted task timeout ' + JSON.stringify([attempt, page.tasks[0]?.state]))
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+    }
+    const question = await settled('waiting_for_input')
+    Assert.equal(question.state.question, 'Which release?')
+    Assert.equal((await api({ op: 'snapshot' }, member)).task_attempts.length, 0)
+    await task({ command: 'change', revision: question.revision, change: { command: 'answer', request: question.state.request, answer: 'Release A' } })
+    const scheduled = await settled('waiting_for_followup')
+    const reviewed = await settled('reviewable')
+    Assert.ok(Date.now() >= scheduled.state.run_at_ms)
+    Assert.equal(reviewed.state.summary, 'Release A. Draft only.')
+    await api({ op: 'tasks', command: { command: 'change', id, revision: reviewed.revision, change: { command: 'accept' } } }, member, 409)
+    Assert.equal((await task({ command: 'change', revision: reviewed.revision, change: { command: 'accept' } })).state.status, 'completed')
+    console.log('PASS hosted task alarms: delegation, durable question, owner answer, same-session alarm continuation, review and owner acceptance')
     Assert.equal((await api({ op: 'settings_sign_out' })).account.signed_in, false)
-    Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, blockedFetches: 0 })
+    Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, taskRequests: 9, blockedFetches: 0 })
     console.log('PASS hosted Codex: actual Worker, sealed PlanVault device flow, Rust/WASM conversation, SDK relay client and sign-out with synthetic upstream responses')
   } else {
     for (const state of ['authenticated', 'signed_out', 'pending', 'expired', 'account_on_hold', 'exchange_uncertain', 'validating']) {

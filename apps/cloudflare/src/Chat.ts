@@ -2,15 +2,15 @@ import * as AgentRuntime from '../../../output/cloudflare-sdk/AgentRuntime.js'
 import type * as Contracts from '../../../output/cloudflare-sdk/Contracts.js'
 import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
 import * as Engine from './Engine.ts'
+import * as Turn from './Turn.ts'
 import * as Session from './Session.ts'
 
 export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
 export type Command = { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown } | { op: 'stop'; request: string }
-type Dispatch = { request: string; prompt: string; deadline_ms: number; event?: unknown }
+type Dispatch = { request: string; prompt: string; deadline_ms: number; recover: string | null; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
-type ProviderDispatch = (...args: [...Parameters<Contracts.RuntimeOptions['dispatch']>, beforePhysicalDispatch: () => Promise<void>]) => ReturnType<Contracts.RuntimeOptions['dispatch']>
 type Active = { request: string; abort: AbortController; done: Promise<void>; runtime?: AgentRuntime.AgentRuntime }
 
 export async function create(options: create.Options) {
@@ -30,8 +30,9 @@ export async function create(options: create.Options) {
   const identity: Identity = { scope: options.binding.context.scope, session: options.binding.session }
   const authorize = async (who = identity, event?: unknown) => {
     const command = execute({ op: 'authorization', identity: who, ...(event ? { event } : {}) })
-    const result = await options.organization.execute(command) as { authorized?: boolean }
+    const result = await options.organization.execute(command) as { authorized?: boolean; started_at_ms?: number }
     if (result.authorized !== true) throw new Error('Conversation authority was not confirmed')
+    return result.started_at_ms
   }
   execute({ op: 'bind', binding: options.binding, selection: { provider: options.configuration.provider, model: options.configuration.model } })
   await authorize(identity, options.event)
@@ -69,10 +70,7 @@ export async function create(options: create.Options) {
       const runtime = job.runtime
       await check()
       await runtime.open({
-        ...options.configuration,
-        subagents: false, codesign: false, code_mode: false, host_cells: false,
-        claude_orchestration: 'direct', codex_orchestration: 'direct', headless: options.configuration.provider === 'codex',
-        ...connection.configuration, scope: identity.session,
+        ...Turn.configuration(options.configuration, identity.session), ...connection.configuration, scope: identity.session,
       }, {
         ...connection.options,
         ...(options.cells ? { cells: options.cells } : {}),
@@ -86,28 +84,11 @@ export async function create(options: create.Options) {
           await check()
           return result
         } },
-        dispatch: async (request, signal, timing) => {
-          await check()
-          command('dispatch', { bytes: request.length })
-          const response = await options.dispatch(request, AbortSignal.any([signal, job.abort.signal]), timing, check)
-          try { await check(); return response }
-          catch (error) { await response.body?.cancel(); throw error }
-        },
+        dispatch: Turn.dispatch({ send: options.dispatch, signal: job.abort.signal, check,
+          charge: bytes => command('dispatch', { bytes }) }),
       })
-      await check()
-      for (const pending of await runtime.pending(identity.session))
-        await runtime.cancel(identity.session, pending.report.request_id, {})
-      const submitted = await runtime.submit(identity.session, { request_id: input.request, prompt: input.prompt, metadata: input.event ?? {} })
-      if (submitted.submitted !== 'accepted') throw new Error('Native admission is uncertain; do not replay')
-      for (;;) {
-        await check()
-        const driven = await runtime.drive(input.request)
-        if (driven.retry) throw new Error('Interrupted native execution requires review')
-        if (driven.finished) { report = driven.finished.report; break }
-        if (driven.idle) throw new Error('Native execution ended without a receipt')
-        if (driven.waiting) await runtime.changed(job.abort.signal)
-      }
-      await check()
+      report = await Turn.drive(runtime, { session: identity.session, request: input.request, metadata: input.event ?? {}, recover: input.recover,
+        prompt: input.prompt, check, signal: job.abort.signal })
     } catch {
       report = null
       job.abort.abort()
@@ -115,7 +96,7 @@ export async function create(options: create.Options) {
     } finally {
       clearTimeout(timer)
       await job.runtime?.dispose().catch(() => {})
-      try { command('finish', { report }) }
+      try { if (!(command('finish', { report }) as { completed: boolean }).completed) report = null }
       catch { report = null; command('finish', { report: null }) }
       options.finished?.(input.request, report)
     }
@@ -123,10 +104,11 @@ export async function create(options: create.Options) {
   return {
     async control(who: Identity, command: Command) {
       const event = command.op === 'stop' ? undefined : command.event
-      await authorize(who, event)
+      const started_at_ms = await authorize(who, event)
       if (command.op === 'read') command = { op: 'read' }
       if (command.op === 'send' && active && command.request !== active.request) throw new Error('Previous execution is still settling')
-      const result = execute({ op: 'control', identity: who, process, policy: options.policy, active: active?.request ?? null, command }) as Reply
+      const result = execute({ op: 'control', identity: who, process, policy: options.policy, active: active?.request ?? null,
+        command: command.op === 'send' ? { ...command, started_at_ms } : command }) as Reply
       if (result.dispatch) {
         if (active) throw new Error('Previous native execution is still settling')
         const job: Active = { request: result.dispatch.request, abort: new AbortController(), done: Promise.resolve() }
@@ -161,7 +143,7 @@ export declare namespace create {
     policy: Policy
     limits: Engine.Limits
     sqlValueBytes: number
-    dispatch: ProviderDispatch
+    dispatch: Turn.ProviderDispatch
     cells?: Contracts.RuntimeOptions['cells']
     connection?: Pick<Session.connect.Options, 'hand' | 'history'>
     waitUntil(promise: Promise<unknown>): void

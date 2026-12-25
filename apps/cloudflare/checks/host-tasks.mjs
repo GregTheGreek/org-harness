@@ -67,10 +67,36 @@ console.log('pass lost directory acknowledgment survives restart without executi
 const dirCtx=context();const directory=new DirectoryObject(dirCtx,envBase);await dirCtx.storage.put('taskRun',{session:run.binding.session,task:{...run,request:'new-task'},state:'waiting',started_ms:Date.now()});await directory.taskDone(run.binding.session,run.request);assert.equal((await dirCtx.storage.get('taskRun')).task.request,'new-task')
 console.log('pass stale same-session acknowledgment cannot release a different request')
 const ambiguousCtx=context(),ambiguousSessionCtx=context();let firstAdmission=true;let settlementAttempts=0
-const ambiguousEnv={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({execute:async()=>({}),desk:async command=>command.request.kind==='task_admit'?{ok:{task:firstAdmission?(firstAdmission=false,run):null,next_due_ms:null}}:(++settlementAttempts,{ok:{finished:true}})})},SESSIONS:{idFromName:x=>x,get:()=>({provision:(...args)=>ambiguousSession.provision(...args),startTask:async(...args)=>{await ambiguousSession.startTask(...args);throw new Error('response lost after accepted handoff')},settleTask:(...args)=>ambiguousSession.settleTask(...args)})},DIRECTORY:{idFromName:x=>x,get:()=>ambiguousDirectory}}
+const ambiguousEnv={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({execute:async()=>({}),desk:async command=>command.request.kind==='task_pass'?{ok:{state:firstAdmission?'start':'idle',task:firstAdmission?(firstAdmission=false,run):null,next_due_ms:Date.now()+2000}}:(++settlementAttempts,{ok:{finished:true}})})},SESSIONS:{idFromName:x=>x,get:()=>({provision:(...args)=>ambiguousSession.provision(...args),startTask:async(...args)=>{await ambiguousSession.startTask(...args);throw new Error('response lost after accepted handoff')},settleTask:(...args)=>ambiguousSession.settleTask(...args)})},DIRECTORY:{idFromName:x=>x,get:()=>ambiguousDirectory}}
 const ambiguousDirectory=new DirectoryObject(ambiguousCtx,ambiguousEnv),ambiguousSession=new SessionObject(ambiguousSessionCtx,ambiguousEnv)
-const beforeAmbiguous=globalThis.chatCount;await ambiguousDirectory.alarm();assert.equal((await ambiguousCtx.storage.get('taskRun')).state,'settling');assert.equal((await ambiguousSessionCtx.storage.get('taskRun')).state,'settling');await ambiguousSession.alarm();assert.equal(globalThis.chatCount,beforeAmbiguous);assert.equal(settlementAttempts,1);assert.equal(await ambiguousCtx.storage.get('taskRun'),undefined)
+const beforeAmbiguous=globalThis.chatCount;await ambiguousDirectory.alarm();assert.equal(await ambiguousCtx.storage.get('taskRun'),undefined);assert.equal((await ambiguousSessionCtx.storage.get('taskRun')).state,'settling');await ambiguousSession.alarm();assert.equal(globalThis.chatCount,beforeAmbiguous);assert.equal(settlementAttempts,1);assert.equal(await ambiguousCtx.storage.get('taskRun'),undefined)
 console.log('pass ambiguous startup settles through Session only and never resubmits')
+const lost=context(), recovered=[]
+let passes=0
+const expiry=Date.now()+600000
+const recoveryEnv={...envBase,
+  ORGANIZATIONS:{idFromName:x=>x,get:()=>({desk:async({request})=>{
+    assert.equal(request.kind,'task_pass')
+    if (++passes===1) throw new Error('lost admission response')
+    if (passes===2) return {ok:{state:'waiting',next_due_ms:expiry}}
+    if (passes===3) return {ok:{state:'settle',task:run}}
+    if (passes===4) await recovery.wake()
+    return {ok:{state:'idle',next_due_ms:null}}
+  }})},
+  SESSIONS:{idFromName:x=>x,get:()=>({settleTask:async task=>recovered.push(task),startTask:async()=>assert.fail('reservation replayed')})}}
+const recovery=new DirectoryObject(lost,recoveryEnv)
+await assert.rejects(recovery.alarm(),/lost admission/)
+assert.ok(lost.storage.alarm>0 && lost.storage.alarm<expiry)
+await new DirectoryObject(lost,recoveryEnv).alarm()
+assert.equal(lost.storage.alarm,expiry)
+await recovery.alarm()
+assert.deepEqual(recovered,[run])
+await recovery.alarm()
+assert.ok(lost.storage.alarm>0 && lost.storage.alarm<expiry)
+await recovery.alarm()
+assert.equal(lost.storage.alarm,null)
+assert.equal(lost.storage.rows.size,0)
+console.log('pass lost admission preserves retry alarm, settles only, keeps racing wake, and stores no task copy')
 let entered,release;const started=new Promise(resolve=>entered=resolve),blocked=new Promise(resolve=>release=resolve)
 globalThis.createChat=async options=>({control:async(_,command)=>{if(command.op==='read')return{conversation:{turns:[]}};entered();await blocked;await options.dispatch({},new AbortController().signal,undefined,async()=>{});return{}},dispose:async()=>{}})
 const race=fixture();await setup(race);await race.session.startTask(run);const running=race.session.alarm();await started;await race.session.settleTask(run,'Startup response uncertain');release();await running;assert.equal(globalThis.physicalCount,0)

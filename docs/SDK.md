@@ -16,6 +16,10 @@ this application:
 | `d147e46dc` | Extends Rust failure blocking to Stop/SubagentStop, preserving upstream lifecycle receipts and interrupted-callback non-replay. |
 | `915d7b5e3` | `LoopGuard` supplies TurnStart context and checks Resume, BeforeTool and TurnStop inside the native Claude, Codex, Antigravity and Pi loops. |
 
+[Upstream proposal #1635](https://github.com/nanocodexyz/nanocode/pull/1635)
+covers generic loop guards and lifecycle failure handling. The harness keeps its
+verified pins until a compatible Rust and wrapper pair passes the same checks.
+
 Inspected upstream still has no `LoopGuard` or equivalent all-backend contract.
 Its Claude lifecycle error branch blocks UserPromptSubmit and PreCompact, but
 turns Stop/SubagentStop callback failures into diagnostics. A completion callback
@@ -142,12 +146,17 @@ file. Only build a capability here when these foundations cannot express it.
   proposals. Semantic memory publication/correction and task acceptance are not
   supplied by a generic transcript store. Current upstream gate-log APIs include
   unreleased opt-in formats; do not silently migrate persisted sessions.
-- **Task scheduling:** `Board`/Dispatcher/TurnInbox are candidates for the single
-  SDK-owned dispatch substrate, not a second business-task lifecycle. Worker
-  `Done` is not human-accepted `Completed`. Keep exact event permits, deadlines,
-  human questions, reviewable outcomes and uncertain-effect reconciliation in
-  Rust. Board leases cannot renew revoked authority. Do not import an app-wide
-  role-to-tool permission matrix.
+- **Task scheduling** uses nanocode `WakeIndex` and `WakeRider` in the
+  organization's SQL transaction. Rust owns task transitions and exact-event
+  authority. Cloudflare delivers alarms. A retryable Board lease would allow a
+  second dispatch after expiry, so the single-owner path uses the existing
+  reservation and settlement receipts.
+- **Session execution** shares one host binding for chat, tasks and review.
+  `AgentRuntime.submit` and `drive` use nanocode's Rust inbox with the admitted
+  request ID. The pinned `Session.ask` generates a new ID and drains pending
+  work. Here an unexpected pending request, refusal or mismatched receipt stops
+  the turn. Only a specifically acknowledged interrupted request can be cancelled
+  before a new submission. Review keeps its own private cursor and approval state.
 - **Capability setup:** reject enabled backends missing required hooks, tool/hand
   contracts or subagent support. Four advertised providers do not establish
   feature parity; inspected native wrappers/services have narrower subagent or

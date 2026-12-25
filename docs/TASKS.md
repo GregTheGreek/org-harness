@@ -236,53 +236,47 @@ live model quality, external-source coverage or full end-to-end equivalence.
 
 ### Hosted execution
 
-The autonomous worker above is local. A host can run one admitted task turn:
+The [host Worker](CLOUDFLARE.md#host-worker) runs the owner's tasks without an
+open client. Recording a task does not start it. An explicit start, delegation,
+answer or follow-up produces the event that can authorize a new turn.
 
-- `Team::task_admit` applies the local worker's admission rules: a running task, no
-  attempt at its revision, and one reserved attempt. It returns the task's latest
-  event with the stable request ID and prompt of `task_event_turn`, which the native
-  inbox also uses. A reserved attempt is never replayed.
-- Hosted `Chat.create` still rejects a task-attached session, unless the host
-  presents that admitted event. The organization service then checks every step
-  (`task_turn_authorize`) with the `TaskPermit` rule: current membership, the exact
-  binding, a non-terminal task, and the admitted event still being the latest. The
-  chat adapter makes that check before the loop guard, each tool call and each
-  provider request. Its execution record persists the wall-clock deadline and the
-  request budget.
-- `Team::task_finish` records how the attempt ended. An exact reserved attempt and
-  identical result replay its durable completion receipt; a changed reservation,
-  session, scope or result conflicts. The original terminal timestamp is retained.
-  This retries bookkeeping, never native execution or effects.
+1. The directory arms a retry before calling `Team::task_pass`. Rust checks the
+   configured owner and current membership. The local and hosted workers use
+   the same revision check to select runnable work. The hosted pass commits the
+   reservation, outbox acknowledgment and nanocode `WakeIndex` changes together
+   in the organization's SQL transaction. Each organization owns a dedicated
+   index. An idle pass indexes waiting sessions by follow-up time. During a
+   reservation the only indexed wake is the deadline for that request.
+2. Only a `start` reply permits a handoff. Rust builds the same stable request,
+   event and prompt as the local inbox. The private session records the exact
+   handoff, marks it sent before inference and drives the SDK inbox. The host
+   accepts no manual inbox ticks or admissions. A successful pass replaces the
+   retry alarm with the indexed deadline, preserving an earlier concurrent wake.
+3. At the guard, tool and provider boundaries, Rust checks current membership,
+   binding, nonterminal state, latest event and the exact reserved revision.
+   The execution timeout starts at reservation. Reopening a session cannot
+   grant another full timeout. Only a human follow-up or an answer can continue
+   after an interrupted task conversation. Timers cannot acknowledge it.
+4. `Team::task_finish` accepts an identical retry of the original reservation
+   and outcome. The private session retains its settlement until confirmed and
+   then acknowledges the exact request. A cancelled or late turn cannot count
+   as successful. Human acceptance remains separate from a reviewable result.
 
-[The host Worker](CLOUDFLARE.md#host-worker) is the one scheduling owner: its directory
-object admits the owner's tasks from a single alarm. The private session records
-handoff identity before wake, marks a turn sent before inference, and does not
-replay sent work after interruption. It retains a settling record until Rust confirms
-finalization, then durably acknowledges the exact request to the directory.
-Lost or denied settlement retries only that same receipt, not the model or tool.
-A lost startup response is uncertain, never proof that nothing ran. Hosted opening
-selects task ownership before its initial sweep; it never spawns a local inbox writer
-inside the synchronous WASM command ABI. Native-inbox `tick`/`admit` commands fail
-explicitly in hosted mode; recording, human start and the host's admitted-event path
-remain available.
+If the directory loses the admission reply, the next pass sees the existing
+reservation. It returns `waiting` until the saved deadline, then `settle` with
+the original event from the outbox. Even a newer follow-up cannot replace that
+event during recovery. The session fences delayed startup and retries only
+settlement. Inspect drafts, native history and effect receipts before starting
+a new follow-up on an uncertain attempt. Expiry never proves an effect failed.
 
-A lost `task_admit` response before the directory records the returned reservation
-still requires explicit inspection/recovery. The reserved attempt remains visible;
-it is not automatically re-admitted or presented as active/completed work.
-
-Credential-free checks cover admission/finalization natively and in WASM plus
-headless host authentication/transport. No check establishes a real-provider task
-turn on this complete host. Hosted execution still needs aggregate caller quotas,
-external event intake, full cancellation and crash-boundary acceptance.
-
-The local `TaskPermit` holds a process-local `Instant`. A hosted adapter must
-persist original admission and wall-clock deadline evidence and reconstruct only
-the remaining authority, never serialize that `Instant` or renew a stale event.
-The current memory-review adapter owns its object's alarm slot; task scheduling
-must compose one agenda rather than replace that alarm. See
-[S4](IDEAS.md#implementation-order). Space tasks also need authenticated space
-admission and space-owned account grants; a contributor's private account is not
-an implicit fallback. Dispatched or uncertain work is never silently replayed.
+The local workerd check runs the Codex path with synthetic provider responses
+through delegation, a durable question, an authenticated answer, a timed
+follow-up, a reviewable outcome and owner acceptance. Aggregate quotas, external
+event intake, broader cancellation and deployed crash checks remain open.
+The private memory reviewer uses its own alarm slot. A shared alarm agenda is
+required before installing it alongside task execution in the same object.
+Space tasks still require space admission and space-owned grants. See
+[S4](IDEAS.md#implementation-order).
 
 ### Atomic quick delegation
 

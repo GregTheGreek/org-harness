@@ -2,6 +2,7 @@ import * as AgentRuntime from '../../../output/cloudflare-sdk/AgentRuntime.js'
 import type * as Contracts from '../../../output/cloudflare-sdk/Contracts.js'
 import * as Sql from '../../../output/cloudflare-sdk/cloudflare/Sql.js'
 import * as Engine from './Engine.ts'
+import * as Turn from './Turn.ts'
 import type * as Chat from './Chat.ts'
 
 export type Policy = { interval_ms: number; timeout_ms: number; attempts: number; requests: number; requests_per_attempt: number; request_bytes: number; page_gates: number; page_bytes: number; proposals: number }
@@ -66,10 +67,7 @@ export function create(options: create.Options) {
       job.runtime = await AgentRuntime.instantiate(options.agentModule, sql, { resume: true })
       const runtime = job.runtime
       await check()
-      await runtime.open({ ...options.configuration, scope: input.session, session_id: input.session,
-        subagents: false, codesign: false, code_mode: false, host_cells: false,
-        claude_orchestration: 'direct', codex_orchestration: 'direct', headless: options.configuration.provider === 'codex', tools: input.tools,
-      }, {
+      await runtime.open({ ...Turn.configuration(options.configuration, input.session), tools: input.tools }, {
         instructions: input.instructions,
         loopGuard: async invocation => { await check(); return command('guard', { invocation }) as Contracts.GuardDecision },
         tools: { call: async (name, input, _signal, context) => {
@@ -85,25 +83,11 @@ export function create(options: create.Options) {
           await check()
           return result.output
         } },
-        dispatch: async (request, signal, timing) => {
-          await check()
-          command('dispatch', { bytes: request.length })
-          const response = await options.dispatch(request, AbortSignal.any([signal, job.abort.signal]), timing, check)
-          try { await check(); return response }
-          catch (error) { await response.body?.cancel(); throw error }
-        },
+        dispatch: Turn.dispatch({ send: options.dispatch, signal: job.abort.signal, check,
+          charge: bytes => command('dispatch', { bytes }) }),
       })
-      await check()
-      const submitted = await runtime.submit(input.session, { request_id: input.attempt, prompt: input.prompt, metadata: {} })
-      if (submitted.submitted !== 'accepted') throw new Error('Review admission is uncertain; do not replay')
-      for (;;) {
-        await check()
-        const driven = await runtime.drive(input.attempt)
-        if (driven.retry || driven.idle) throw new Error('Review execution is incomplete; do not replay')
-        if (driven.finished) { report = driven.finished.report; break }
-        if (driven.waiting) await runtime.changed(job.abort.signal)
-      }
-      await check()
+      report = await Turn.drive(runtime, { session: input.session, request: input.attempt, metadata: {}, recover: null,
+        prompt: input.prompt, check, signal: job.abort.signal })
     } catch {
       report = null
       job.abort.abort()

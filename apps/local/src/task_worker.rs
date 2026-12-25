@@ -151,20 +151,11 @@ impl Worker {
             return Ok(false);
         }
         let previous = self.attempts.list().await?;
-        let Some(task) = self.tasks.list().await?.into_iter().find(|task| {
-            matches!(task.state(), TaskState::Running { .. })
-                && !previous.iter().any(|attempt| {
-                    &attempt.task == task.binding().context().task()
-                        && attempt.revision >= task.revision()
-                })
-        }) else {
+        let listed = self.tasks.list().await?;
+        let Some(task) = task::next_runnable(&listed, &previous) else {
             return Ok(false);
         };
-        let reserved = match self
-            .attempts
-            .reserve(&self.tasks, &task, desk::now()?)
-            .await
-        {
+        let reserved = match self.attempts.reserve(&self.tasks, task, desk::now()?).await {
             Ok(Some(reserved)) => reserved,
             Ok(None) | Err(Error::RevisionConflict) => return Ok(false),
             Err(error) => return Err(error.into()),
@@ -173,7 +164,7 @@ impl Worker {
         self.status
             .active
             .set(Some(task.binding().session().clone()));
-        let result = Box::pin(self.execute(&task, client)).await;
+        let result = Box::pin(self.execute(task, client)).await;
         let result = result.map_err(|error| {
             eprintln!("automatic task turn stopped; inspect task and native history before recovery: {error}");
             "Task turn did not confirm cleanly. Inspect task, drafts and native history before requesting a new follow-up; dispatched effects may already have occurred. This event will not retry automatically.".to_owned()

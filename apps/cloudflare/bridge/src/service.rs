@@ -8,7 +8,7 @@ use org_harness::{
     memory::{MemoryLimits, MemoryMutation, MemoryStore},
     organization::{Membership, OrganizationStore},
     prompt::{HarnessPolicy, PolicyDecision, PolicyHooks, PolicyInvocation},
-    tasks::{TaskBindingFactory, TaskChange, TaskTools},
+    tasks::{TaskAttempts, TaskBindingFactory, TaskChange, TaskTools},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -461,7 +461,9 @@ pub async fn execute(
                     {
                         return Err(Error::RevisionConflict);
                     }
-                    Ok(json!({"authorized":true}))
+                    let attempts = TaskAttempts::open(sql, scope, limits.state_bytes).await?;
+                    let started = attempts.reserved_at(&binding, event.revision).await?;
+                    Ok(json!({"authorized":true,"started_at_ms":started}))
                 }
                 SessionCommand::HandManage { binding: attached } => {
                     if *attached != binding {

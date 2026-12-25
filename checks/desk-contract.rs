@@ -168,6 +168,93 @@ async fn task_host_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         .is_err()
     );
     assert_eq!(team.task_admit(&owner).await?["task"], Value::Null);
+    let now = org_harness_desk::desk::now()?;
+    let stale = std::num::NonZeroU32::new(60_000).unwrap();
+    assert!(team.task_pass(&owner, now, stale).await.is_err());
+    team.automatic_tasks(Some(owner.clone()));
+    assert!(team.task_pass(&unknown, now, stale).await.is_err());
+    assert!(team.task_admit(&owner).await.is_err());
+    let change = |revision, change: Value| json!({"op":"tasks","command":{"command":"change","id":"task","revision":revision,"change":change}});
+    call(
+        &mut team,
+        &owner,
+        change(
+            2,
+            json!({"command":"followup","message":"Verify the updated scope"}),
+        ),
+    )
+    .await?;
+    let start = team.task_pass(&owner, now, stale).await?;
+    assert_eq!(start["state"], "start");
+    let admitted: tasks::TaskAttempt = serde_json::from_value(start["task"]["attempt"].clone())?;
+    assert_eq!(admitted.revision, 3);
+    assert_eq!(
+        team.task_active(&owner).await?.as_ref(),
+        Some(binding.session())
+    );
+    assert!(team.task_active(&unknown).await.is_err());
+    drop(team);
+    let mut team =
+        Team::open_hosted(sql.clone(), policy.clone(), "schedule-restart".into()).await?;
+    team.automatic_tasks(Some(owner.clone()));
+    let wait = team
+        .task_pass(&owner, now, std::num::NonZeroU32::MAX)
+        .await?;
+    assert_eq!(
+        wait,
+        json!({"state":"waiting","next_due_ms":start["next_due_ms"]})
+    );
+    team.task_finish(&owner, &binding, &admitted, None).await?;
+    assert_eq!(team.task_active(&owner).await?, None);
+    let at = start["next_due_ms"].as_i64().unwrap();
+    call(&mut team, &owner, change(3, json!({"command":"schedule","id":"later","run_at_ms":at,"instruction":"Recheck evidence"}))).await?;
+    assert_eq!(
+        team.task_pass(&owner, now, stale).await?,
+        json!({"state":"idle","next_due_ms":at})
+    );
+    call(
+        &mut team,
+        &owner,
+        change(4, json!({"command":"cancel_followup","id":"later"})),
+    )
+    .await?;
+    let lost = team
+        .task_pass(&owner, now, std::num::NonZeroU32::MIN)
+        .await?;
+    assert_eq!(lost["state"], "start");
+    call(
+        &mut team,
+        &owner,
+        change(
+            5,
+            json!({"command":"followup","message":"Newer human follow-up"}),
+        ),
+    )
+    .await?;
+    drop(team);
+    let mut team = Team::open_hosted(sql.clone(), policy.clone(), "lost-reply".into()).await?;
+    team.automatic_tasks(Some(owner.clone()));
+    let expiry = lost["next_due_ms"].as_i64().unwrap();
+    assert_eq!(
+        team.task_pass(&owner, expiry - 1, stale).await?["state"],
+        "waiting"
+    );
+    let recovered = team.task_pass(&owner, expiry, stale).await?;
+    assert_eq!(recovered, json!({"state":"settle","task":lost["task"]}));
+    assert_eq!(team.task_pass(&owner, expiry + 1, stale).await?, recovered);
+    let attempt = serde_json::from_value(lost["task"]["attempt"].clone())?;
+    team.task_finish(&owner, &binding, &attempt, Some("Unconfirmed".into()))
+        .await?;
+    let newer = team.task_pass(&owner, now, stale).await?;
+    assert_eq!(newer["state"], "start");
+    assert_eq!(newer["task"]["event"]["revision"], 6);
+    assert_ne!(newer["task"]["request"], lost["task"]["request"]);
+    let attempt = serde_json::from_value(newer["task"]["attempt"].clone())?;
+    team.task_finish(&owner, &binding, &attempt, None).await?;
+    assert_eq!(
+        team.task_pass(&owner, now, stale).await?,
+        json!({"state":"idle","next_due_ms":null})
+    );
     team.handle(
         &owner,
         Operation::TeamSet {
@@ -186,6 +273,9 @@ async fn task_host_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             .await
             .is_err()
     );
+    team.automatic_tasks(Some(peer.clone()));
+    assert!(team.task_pass(&peer, now, stale).await.is_err());
+    team.automatic_tasks(None);
     let created = call(&mut team, &peer, create).await?;
     call(&mut team, &peer, json!({"op":"tasks","command":{"command":"change","id":"task","revision":created["revision"],"change":{"command":"start"}}})).await?;
     let admitted = team.task_admit(&peer).await?;
@@ -212,7 +302,7 @@ async fn task_host_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             .is_err()
     );
     Ok(
-        json!({"recorded_not_admitted":true,"explicit_start_admitted_once":true,"exact_finish_replay_after_restart":true,"conflicting_outcome_denied":true,"unknown_foreign_and_revoked_members_denied":true,"hosted_reopen_no_native_inbox":true,"hosted_manual_inbox_refused":true}),
+        json!({"lost_admission_settlement_only":true,"wake_deadline_persisted":true,"newer_followup_preserved":true,"recorded_not_admitted":true,"explicit_start_admitted_once":true,"exact_finish_replay_after_restart":true,"conflicting_outcome_denied":true,"unknown_foreign_and_revoked_members_denied":true,"hosted_reopen_no_native_inbox":true,"hosted_manual_inbox_refused":true}),
     )
 }
 
