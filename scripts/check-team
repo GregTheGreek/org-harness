@@ -244,7 +244,50 @@ try:
     reader3=invite('reader')
     as_member(reader3,{'op':'memory_read','audience':'project','id':'published-rule'},409)
     assert as_member(reader3,{'op':'memory_read','audience':'organization','id':'org-rule'})['state']['state']=='active'
-    (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_http_multimember','provider_calls':0,'checks':['owner_only_membership','private_sources_learning_actions','reviewed_shared_knowledge','organization_learning_across_projects','shared_learning_requires_write','private_evidence_not_automatically_shared','principal_attribution','project_isolation','read_only_grants','stale_shared_edit','shared_forget_no_stale_resurrection','separate_copy_retention','revocation','link_rotation','restart_membership_persistence','project_reassignment','private_deliverable_versions','artifact_revocation','artifact_restart']},indent=2)+'\n')
+    # Spaces: colleagues chat with attribution and shared history. Posting runs no model.
+    other2, writer2, peer4 = invite('other'), invite('writer'), invite('peer')
+    assert as_member(other2,{'op':'snapshot'})['spaces']==[]
+    space=as_member(other2,{'op':'space_create','name':'Bridge round','goal':'Close the bridge'})['id']
+    assert space.startswith('bridge-round-')
+    created=as_member(other2,{'op':'snapshot'})['spaces']
+    assert [(s['id'],s['role'],s['can_manage']) for s in created]==[(space,'contributor',True)]
+    as_member(writer2,{'op':'space_messages','space':space},409)
+    as_member(writer2,{'op':'space_member','space':space,'principal':'writer','role':'contributor'},409)
+    as_member(other2,{'op':'space_member','space':space,'principal':'writer','role':'contributor'})
+    as_member(other2,{'op':'space_member','space':space,'principal':'reader','role':'viewer'})
+    hello={'op':'space_send','space':space,'request':'m1','text':'Hi @writer, can you check the term sheet?'}
+    first=as_member(other2,hello)
+    assert as_member(other2,hello)==first
+    as_member(other2,{**hello,'text':'Edited under the same request'},409)
+    as_member(other2,{**hello,'request':'blank','text':'  '},409)
+    answer=as_member(writer2,{'op':'space_send','space':space,'request':'m2','text':'On it.'})
+    assert answer['seq']==first['seq']+1
+    history=as_member(reader3,{'op':'space_messages','space':space})
+    assert [(m['sender'],m['text']) for m in history['messages']]==[('other',hello['text']),('writer','On it.')] and history['next'] is None
+    assert as_member(writer2,{'op':'space_messages','space':space,'after':first['seq']})['messages']==[answer]
+    as_member(reader3,{'op':'space_send','space':space,'request':'viewer','text':'Viewers only read'},409)
+    seen=as_member(writer2,{'op':'snapshot'})
+    assert [s['id'] for s in seen['spaces']]==[space] and not seen['spaces'][0]['can_manage']
+    assert not seen['foreground']['enabled'] and not seen['task_worker']['enabled'] and not seen['model_review']['enabled']
+    for outsider in [token, peer4]:
+        assert as_member(outsider,{'op':'snapshot'})['spaces']==[]
+        as_member(outsider,{'op':'space_messages','space':space},409)
+        as_member(outsider,{'op':'space_send','space':space,'request':'outsider','text':'Let me in'},409)
+    for member_token in [other2, writer2, reader3]:
+        assert 'term sheet' not in json.dumps(as_member(member_token,{'op':'sessions'}))
+    assert 'term sheet' not in json.dumps(as_member(peer4,{'op':'snapshot'}))
+    as_member(other2,{'op':'space_member','space':space,'principal':'writer','role':None})
+    as_member(writer2,{'op':'space_messages','space':space},409)
+    as_member(writer2,{'op':'space_send','space':space,'request':'m3','text':'Removed'},409)
+    assert as_member(writer2,{'op':'snapshot'})['spaces']==[]
+    set_member('reader',{'status':'revoked'})
+    as_member(reader3,{'op':'space_messages','space':space},401)
+    stop();start()
+    other3=invite('other')
+    after_restart=as_member(other3,{'op':'space_messages','space':space})['messages']
+    assert [m['request'] for m in after_restart]==['m1','m2'] and after_restart[1]['sender']=='writer'
+    assert [m['principal'] for m in as_member(other3,{'op':'snapshot'})['spaces'][0]['members']]==['other','reader']
+    (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_http_multimember','provider_calls':0,'checks':['space_chat_attribution','space_nonmember_refused','space_removal_and_revocation','space_history_restart','owner_only_membership','private_sources_learning_actions','reviewed_shared_knowledge','organization_learning_across_projects','shared_learning_requires_write','private_evidence_not_automatically_shared','principal_attribution','project_isolation','read_only_grants','stale_shared_edit','shared_forget_no_stale_resurrection','separate_copy_retention','revocation','link_rotation','restart_membership_persistence','project_reassignment','private_deliverable_versions','artifact_revocation','artifact_restart']},indent=2)+'\n')
     print(f'PASS: member isolation, reviewed sharing, live corrections, grants, revocation, restart. Evidence: {state}')
 finally:
     stop()

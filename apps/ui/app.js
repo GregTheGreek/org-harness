@@ -29,9 +29,8 @@ token = token || sessionStorage.getItem('desk-token');
 // Edge session: a host that signs the browser in at its edge (for example Cloudflare Access) marks the page. No desk token exists then.
 if (document.documentElement?.dataset.session === 'edge') token = 'edge';
 
-let chats = [];           // {session, space, parent, origin, kind, title, turns}, most recent first. A space has one main chat; a chat with a parent is a thread its agent started.
-let spaces = [];          // {id, name, goal, role, members}; empty unless the host serves shared spaces
-let draftSpace = null;    // space ID that an unsaved new chat belongs to
+let chats = [];           // {session, space, parent, origin, kind, title, turns}, most recent first. A space's chat has kind 'space' and holds people's messages; a chat with a parent is a thread its agent started.
+let spaces = [];          // {id, name, goal, state, role, can_manage, members} for spaces this member belongs to
 let current = null;       // selected session ID; null is an unsaved new chat
 let host = {enabled: false};
 let pending = null;       // the submission in flight or unconfirmed; retries reuse its IDs
@@ -48,7 +47,7 @@ let pins = stored('chat-pins', []), seen = stored('chat-seen', null);
 
 function lock() {
   authGeneration++; token = null; sessionStorage.removeItem('desk-token');
-  chats = []; spaces = []; draftSpace = null; current = null; pending = null; $('#dialog').close?.(); $('#dialog').replaceChildren(); sending = false; ready = false; spacesEnabled = false; held = null; reviewed = null; host = {enabled: false}; member = ''; query = '';
+  chats = []; spaces = []; current = null; pending = null; $('#dialog').close?.(); $('#dialog').replaceChildren(); sending = false; ready = false; spacesEnabled = false; held = null; reviewed = null; host = {enabled: false}; member = ''; query = '';
   owner = false; plan = null; planLink = null; planProblem = null; planBusy = false; planConfirm = null; planCode = ''; clearTimeout(planTimer);
   $('#message').value = ''; $('#search').value = ''; problem = 'Access expired. Open a fresh private desk URL.';
   render();
@@ -75,9 +74,20 @@ const threadsOf = chat => chats.filter(c => c.parent === chat.session).reverse()
 const hasLiveThreads = chat => threadsOf(chat).some(isRunning);
 const rootOf = chat => chat && (chatOf(chat.parent) || chat);
 const spaceOf = id => spaces.find(s => s.id === id);
-const currentSpace = () => spaceOf(current ? chatOf(current)?.space : draftSpace);
-// In a space, people talk to each other; the agent answers only when it is mentioned.
-const AGENT = /(^|\s)@agent\b/i;
+const currentSpace = () => spaceOf(chatOf(current)?.space);
+// A space's chat is people talking to each other. The desk records who wrote what and runs no model for it.
+const spaceKey = id => `space:${id}`;
+const isSpaceChat = chat => chat?.kind === 'space';
+// Reads a space's messages after the ones already shown, page by page.
+async function spaceTurns(id, known = []) {
+  const turns = [...known];
+  for (let after = known.at(-1)?.seq || 0; ;) {
+    const page = await api({op: 'space_messages', space: id, after});
+    turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, prompt: m.text, at_ms: m.at_ms, seq: m.seq, state: {status: 'completed'}})));
+    if (page.next == null) return turns;
+    after = page.next;
+  }
+}
 const isUnread = chat => !chat.parent && chat.session !== current && chat.turns.length > 0 && !isRunning(chat) && seen?.[chat.session] !== chat.turns.at(-1).request;
 // The inbox holds only what wants attention: failed replies and mentions, then new messages, then work in progress.
 function inboxGroup(chat) {
@@ -105,14 +115,18 @@ async function loadChats(quiet = false) {
     if (owner && !plan) await loadPlan();
     // One unreadable chat must not hide the others.
     const loaded = await Promise.all(page.entries.map(({session, space, parent, origin, kind, title}) => api({op: 'conversation', session}).then(r => r.conversation.turns, () => []).then(turns => ({session, space, parent, origin, kind, title, turns}))));
+    // A space the member just lost drops out of the list instead of failing the others.
+    const shared = await Promise.all((snapshot.spaces || []).map(s => spaceTurns(s.id, chatOf(spaceKey(s.id))?.turns).then(turns => ({session: spaceKey(s.id), space: s.id, kind: 'space', turns}), () => null)));
     if (!token) return;
-    spacesEnabled = Array.isArray(snapshot.spaces); spaces = snapshot.spaces || []; chats = loaded; sortChats(); ready = true;
+    spacesEnabled = Array.isArray(snapshot.spaces); spaces = snapshot.spaces || []; chats = [...loaded, ...shared.filter(Boolean)]; sortChats(); ready = true;
+    if (current?.startsWith('space:') && !chatOf(current)) current = null; // removed from that space
     if (!seen) { seen = Object.fromEntries(chats.filter(c => c.turns.length).map(c => [c.session, c.turns.at(-1).request])); store('chat-seen', seen); }
     problem = null;
   } catch (error) { problem = error.message; }
   if (!quiet) render(true);
 }
 async function loadChat(session, space) {
+  if (isSpaceChat(chatOf(session))) { const chat = chatOf(session); chat.turns = await spaceTurns(chat.space, chat.turns); sortChats(); return; }
   const result = await api({op: 'conversation', session});
   host = result.host;
   const chat = chatOf(session);
@@ -120,11 +134,11 @@ async function loadChat(session, space) {
   if (chat) chat.turns = turns; else chats.push({session, space, turns});
   sortChats();
 }
-async function openChat(session, space = null) {
+async function openChat(session) {
   if (pending) return;
   const root = rootOf(chatOf(session));
   if (root !== rootOf(chatOf(current))) held = root ? inboxGroup(root) : null;
-  current = session; draftSpace = space; reviewed = null; problem = null; render(true); $('#message').focus();
+  current = session; reviewed = null; problem = null; render(true); $('#message').focus();
   if (!session) return;
   try { await loadChat(session); } catch (error) { problem = error.message; }
   render(true);
@@ -136,13 +150,19 @@ async function submit() {
   const job = pending, generation = authGeneration;
   sending = true; problem = null; render(true);
   try {
+    if (job.space) {
+      await api({op: 'space_send', space: job.space, request: job.request, text: job.prompt});
+      pending = null;
+      await loadChat(job.session);
+      return;
+    }
     if (!job.session) {
-      job.review = job.review || await api({op: 'session_new', role: 'executive', previous: null, ...(job.space ? {space: job.space} : {})});
+      job.review = job.review || await api({op: 'session_new', role: 'executive', previous: null});
       const {session, digest} = job.review;
       await api({op: 'session_create', session, role: 'executive', previous: null, digest});
       job.session = current = session;
     }
-    await api({op: 'conversation_send', session: job.session, request: job.request, prompt: job.prompt, after: job.after, acknowledge: job.acknowledge, ...(job.space ? {mention: job.thread || AGENT.test(job.prompt)} : {})});
+    await api({op: 'conversation_send', session: job.session, request: job.request, prompt: job.prompt, after: job.after, acknowledge: job.acknowledge});
     pending = null; reviewed = null;
     await loadChat(job.session, job.space);
   } catch (error) { if (generation === authGeneration) problem = error.message; }
@@ -243,12 +263,12 @@ function latest(chat) {
   if (isRunning(chat)) return 'Agent is working…';
   if (status === 'interrupted') return last.state.reason === 'cancelled' ? 'Stopped' : 'Reply failed';
   if (answer) return plain(answer);
-  return last.sender && last.sender !== member ? `${nameOf(last.sender)}: ${plain(last.prompt)}` : chat.turns.length > 1 ? `You: ${plain(last.prompt)}` : '';
+  return last.sender && last.sender !== member ? `${nameOf(last.sender)}: ${plain(last.prompt)}` : chat.turns.length > 1 || isSpaceChat(chat) ? `You: ${plain(last.prompt)}` : '';
 }
 function row(chat, where) {
   const unread = isUnread(chat), space = !chat.parent && spaceOf(chat.space), threads = threadsOf(chat), failed = chat.turns.at(-1)?.state.status === 'interrupted';
   const wrap = node('div', `row${chat.session === current ? ' on' : ''}${unread ? ' new' : ''}`);
-  const link = button('', () => openChat(chat.session, chat.space)); link.className = 'row-link'; link.disabled = !!pending;
+  const link = button('', () => openChat(chat.session)); link.className = 'row-link'; link.disabled = !!pending;
   if (chat.session === current) link.setAttribute('aria-current', 'true');
   const icon = mark(space ? 'knot' : chat.kind === 'hand' ? 'hand' : 'globe', space ? space.id : chat.session), text = node('span', 'row-text'), detail = [where, latest(chat)].filter(Boolean).join(' · ');
   if (unread) { const d = node('span', 'dot'); d.title = 'Unread'; icon.append(d); }
@@ -273,7 +293,7 @@ function row(chat, where) {
 }
 // Where the main chat started a thread, show it as a card that opens the thread.
 function threadCard(thread) {
-  const card = button('', () => openChat(thread.session, thread.space)), text = node('span', 'row-text'); card.className = 'thread-card'; card.disabled = !!pending;
+  const card = button('', () => openChat(thread.session)), text = node('span', 'row-text'); card.className = 'thread-card'; card.disabled = !!pending;
   text.append(node('span', 'name', titleOf(thread)), node('span', 'detail', latest(thread)));
   card.append(mark(thread.kind === 'hand' ? 'hand' : 'globe', thread.session), text, isRunning(thread) ? node('span', 'spin') : node('span', 'state', 'Open'));
   return card;
@@ -298,9 +318,7 @@ function renderAll(list) {
     list.append(section('Spaces', iconButton('plus', 'New space', newSpace)));
     for (const space of spaces) {
       const main = roots.find(c => c.space === space.id);
-      if (main) { if (!pinned.includes(main)) list.append(...row(main)); continue; }
-      const wrap = node('div', `row${!current && draftSpace === space.id ? ' on' : ''}`), link = button('', () => openChat(null, space.id)); link.className = 'row-link'; link.disabled = !!pending;
-      link.append(mark('knot', space.id), node('span', 'name', space.name)); wrap.append(link); list.append(wrap);
+      if (main && !pinned.includes(main)) list.append(...row(main));
     }
     if (!spaces.length) list.append(node('div', 'none', 'No spaces yet'));
   }
@@ -339,20 +357,22 @@ function dialogForm(fields, label, save) {
   return form;
 }
 function newSpace() {
-  openDialog('New space', node('p', 'hint', 'One shared chat where people and the agent work together. Members see all of it, including threads the agent starts. Your private chats stay private.'),
+  openDialog('New space', node('p', 'hint', 'A shared chat for colleagues, like a channel. Members see its whole history. The agent does not read or answer here. Your private chats stay private.'),
     dialogForm([['name', 'Name', 'Bridge round'], ['goal', 'Goal', 'What are we trying to get done?']], 'Create space', async ({name, goal}) => {
       const made = await api({op: 'space_create', name, goal});
-      await loadChats(); $('#dialog').close(); openChat(null, made.id);
+      await loadChats(); $('#dialog').close(); openChat(spaceKey(made.id));
     }));
 }
 function showSpace(space) {
   const people = node('div', 'people');
-  for (const {principal, role} of space.members) { const line = node('div', 'person'); line.append(avatar(principal), node('span', 'name', nameOf(principal)), node('span', 'hint', role)); people.append(line); }
+  const change = async (principal, role) => { await api({op: 'space_member', space: space.id, principal, role}); await loadChats(); const updated = spaceOf(space.id); if (updated) showSpace(updated); else $('#dialog').close(); };
+  for (const {principal, role} of space.members) {
+    const line = node('div', 'person'); line.append(avatar(principal), node('span', 'name', nameOf(principal)), node('span', 'hint', principal === space.owner ? 'owner' : role));
+    if (space.can_manage && principal !== space.owner) { const remove = button('Remove', () => change(principal, null).catch(error => { remove.title = error.message; })); remove.className = 'plain'; line.append(remove); }
+    people.append(line);
+  }
   const content = [node('p', 'hint', space.goal), people];
-  if (space.role === 'owner') content.push(dialogForm([['principal', 'Add someone', 'Member name']], 'Add to space', async ({principal}) => {
-    await api({op: 'space_member', space: space.id, principal, role: 'contributor'});
-    await loadChats(); const updated = spaceOf(space.id); if (updated) showSpace(updated);
-  }));
+  if (space.can_manage && space.state === 'open') content.push(dialogForm([['principal', 'Add someone', 'Member name']], 'Add to space', ({principal}) => change(principal, 'contributor')));
   openDialog(space.name, ...content);
 }
 
@@ -467,7 +487,7 @@ function render(jump = false) {
   markSeen(); renderSidebar();
 
   const parent = chat?.parent && rootOf(chat), crumb = $('#crumb');
-  $('#title').textContent = chat ? titleOf(chat) : space ? space.name : 'New chat';
+  $('#title').textContent = chat ? titleOf(chat) : 'New chat';
   crumb.textContent = parent ? titleOf(parent) : space ? 'Spaces' : 'Private'; crumb.disabled = !parent || !!pending; crumb.title = parent ? 'Back to the main chat' : '';
   const faces = $('#members'); faces.hidden = !space; faces.replaceChildren(...(space?.members || []).slice(0, 4).map(m => avatar(m.principal)));
   if (space?.members.length > 4) faces.append(node('span', 'more', `+${space.members.length - 4}`));
@@ -475,7 +495,7 @@ function render(jump = false) {
   const model = $('#model'), [tone, label] = planState(plan);
   model.replaceChildren(); model.disabled = !owner; model.className = owner ? 'model-button' : '';
   if (owner) { model.append(node('span', `led ${tone}`), node('span', undefined, tone === 'ok' && host.model ? host.model : label)); model.title = 'Model plan'; }
-  else model.textContent = host.enabled ? host.model || '' : '';
+  else model.textContent = host.enabled && !space ? host.model || '' : '';
   $('#new-chat').disabled = !token || !!pending;
   const pin = $('#pin'), isPinned = pins.includes(current);
   pin.hidden = !chat || !!parent; pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
@@ -510,7 +530,9 @@ function render(jump = false) {
   if (pending && !sending) tell(problem || 'Not confirmed.', ['Retry', submit], ['Edit', discard]);
   else if (problem) tell(problem, ...(token ? [['Reload', () => loadChats()]] : []));
   else if (space?.role === 'viewer') tell('You can read this space, but not write in it.');
+  else if (space && space.state !== 'open') tell('This space is archived. You can read it, but not write in it.');
   else if (!ready || (running && !space) || sending) { /* the thread already shows progress */ }
+  else if (space) blocked = false;
   else if (!host.enabled || (owner && plan?.chat_waiting)) tell('No model is connected, so messages cannot be sent yet.', ...(owner ? [['Connect model', showPlan]] : []));
   else if (host.active && !space) tell('Another chat is still replying.');
   // The hosted Worker sets no per-process message limit, so only a reported 0 blocks sending.
@@ -521,7 +543,7 @@ function render(jump = false) {
   const typed = !!$('#message').value.trim();
   // In a space, others keep writing while the agent works, so Stop shows only when the box is empty.
   const stops = running && !(space && typed) && space?.role !== 'viewer';
-  $('#message').placeholder = parent ? 'Message this thread' : space ? 'Message everyone, or type @Agent to ask the agent' : 'Type a message';
+  $('#message').placeholder = parent ? 'Message this thread' : space ? 'Message everyone; type @name to get someone\'s attention' : 'Type a message';
   const send = setIcon($('#send'), stops ? 'stop' : 'up');
   send.title = stops ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
   send.disabled = stops ? false : blocked || !typed;
@@ -539,14 +561,14 @@ $('#composer').addEventListener('submit', e => {
   const live = chatOf(current)?.turns.find(t => t.state.status === 'running');
   if (live && !(currentSpace() && message.value.trim())) { stop(live); return; }
   if (pending) return;
-  pending = {session: current, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: message.value.trim(), after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null};
+  pending = {session: current, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: message.value.trim(), after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null};
   message.value = ''; grow(); submit();
 });
 $('#new-chat').addEventListener('click', () => openChat(null));
 for (const name of ['inbox', 'all']) $(`#view-${name}`).addEventListener('click', () => { view = name; query = $('#search').value = ''; $('#search').hidden = true; showSidebar(true); renderSidebar(); });
 $('#model').addEventListener('click', showPlan);
 $('#members').addEventListener('click', () => { const space = currentSpace(); if (space) showSpace(space); });
-$('#crumb').addEventListener('click', () => { const chat = chatOf(current); if (chat?.parent) openChat(chat.parent, chat.space); });
+$('#crumb').addEventListener('click', () => { const chat = chatOf(current); if (chat?.parent) openChat(chat.parent); });
 $('#pin').addEventListener('click', () => { pins = pins.includes(current) ? pins.filter(id => id !== current) : [...pins, current]; store('chat-pins', pins); render(); });
 const search = $('#search');
 search.addEventListener('input', () => { query = search.value; renderSidebar(); });
@@ -560,14 +582,16 @@ let polling = false, ticks = 0;
 setInterval(async () => {
   const live = chats.find(isRunning);
   ticks++;
-  // Other people and agents write in spaces at any time, so look for their messages and new threads too.
+  // Other people write in spaces at any time: follow the open space every second and look for news elsewhere every few seconds.
   const shared = spacesEnabled && ready && !document.hidden && !pending && ticks % 3 === 0;
-  if (polling || sending || !token || !(live || host.active || shared)) return;
+  const open = isSpaceChat(chatOf(current)) && !document.hidden && !pending;
+  if (polling || sending || !token || !(live || host.active || shared || open)) return;
   polling = true;
   // Redraw only on change, so reading, selecting text and scrolling are not disturbed.
   const shape = () => JSON.stringify([chats, spaces, host, problem]), before = shape();
   try {
-    if (live && !shared) await loadChat(live.session); else await loadChats(true);
+    if (shared || !(live || open)) await loadChats(true);
+    else { if (live) await loadChat(live.session); if (open) await loadChat(current); }
     if (problem === UNREACHABLE) problem = null;
   } catch (error) { problem = error.message; }
   polling = false; if (shape() !== before) render();

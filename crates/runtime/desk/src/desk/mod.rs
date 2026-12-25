@@ -2,6 +2,7 @@ pub mod backend;
 pub mod host;
 mod morning;
 mod sessions;
+mod spaces;
 mod team;
 
 pub use backend::Operation;

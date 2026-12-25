@@ -169,6 +169,7 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 | S05 | Space sessions see organization memory and the space's notes only; members find space sessions in history. | `MemoryAccess::shared`, `member_history_tool` | Partial | Hosted history catalog and Cloudflare session admission |
 | S06 | A space never uses a member's private connected account. | Space account binding, space-scoped `AccountAuthority` | Partial | Host-side connected-account grants for spaces |
 | S07 | Archive keeps history readable; delete removes the space's stored work. | `archive_space`, `delete_space`, `spaces::purge`; hosted archive/reopen controls | Partial | Hosts must delete native transcripts of returned sessions before exposing deletion. The workspace API deliberately exposes no deletion until cleanup is composed. |
+| S08 | Members chat in a space with attributed, shared history; posting runs no model. | `spaces::SpaceMessages`; desk `space_create`/`space_member`/`space_messages`/`space_send` in the shared `Team` handler, served by the local desk and the hosted Worker `/api` | Checked | Push delivery instead of polling, edits/deletes, and agent replies in a space (S02 admission). |
 
 ## Actions and review
 
@@ -314,7 +315,7 @@ controls. The full private Rust control RPC retains action/task operations and h
 | SDK artifact integrity | `scripts/check-sdk-patches`: fresh, prior-prefix and complete patch trees, idempotence, and rejection of dirty/unknown trees or invalid series before mutation. Bootstrap verifies matching native/WASM Rust trees and the wrapper tree; external agent receipts bind both trees and exact bytes. These checks do not close the SDK release or production gate. |
 | Today planning and intake | `checks/planning-contract.rs` native/WASM: calendar, Unicode, CAS, scope, rollback, retained plans and single-start delegation; `scripts/check-today`: real HTTP, lost response, revocation and restart. No planning UI is bundled; hosted/multiplayer planning transport remains open. |
 | Local foreground conversation | `desk/conversation/checks.rs`, `backend/checks.rs`: real HTTP with all four native backends, private durable input, progress, deduplication, resume, stop, timeout, revocation and pending-review drafts. `tests/contracts.rs`: restart uncertainty and binding/budget checks; portable native/WASM receipt parity and authenticated API integration. |
-| S01–S07 | `crates/org-harness/tests/spaces.rs`; `checks/spaces-contract.rs` native/WASM and pre-dispatch denial; `checks/hosted-desk-contract.rs` plus workerd workspace member/CAS/archive checks. Space execution remains refused. |
+| S01–S08 | `scripts/check-team` and `checks/host.ts` two-member space chat, nonmember, removal and revocation; `crates/org-harness/tests/spaces.rs`; `checks/spaces-contract.rs` native/WASM and pre-dispatch denial; `checks/hosted-desk-contract.rs` plus workerd workspace member/CAS/archive checks. Space execution remains refused. |
 | M01–M08, M15–M16, A01–A08 | `crates/org-harness/tests/{memory,memory_recall,organization,actions,desk,evidence}.rs`; local desk/team scripts |
 | P01–P09, T01–T11, C01–C03 | Prompt/workflow/task tests; `apps/local/src/operator*`, `task/checks.rs`, `task_worker/checks.rs`; Cloudflare inference checks |
 | H02–H05 | Portable `tests/support/history.rs`; local native history inference; `apps/cloudflare/checks/inference.ts` |
@@ -468,7 +469,7 @@ Including the two optional CRM Partial rows gives the 42-row disposition above:
 25 Finish, 10 Validate and 7 Adapter-only. Local setup and Today improve usability
 without closing hosted or effectiveness gates. Open/SDK scope decisions are above;
 they are not eleven additional promises to build every desktop feature.
-The shared-space extension separately has 3 Checked and 4 Partial rows. Checked
+The shared-space extension separately has 4 Checked and 4 Partial rows. Checked
 means the stated contract, not that its remaining production gate is complete.
 
 ### Credential diagnostic boundary
@@ -489,7 +490,7 @@ remain Partial until their independent host diagnostics are composed.
 | Foreground acceptance | One representative useful organizational result against current authorized evidence; observe recovery, stale facts, handoff and readback. No matched effectiveness result exists. | F01/F05/F07/F08, M05/M08, A10, T02, B18; Validate track |
 | Hosted backend composition | Session creation/replacement/open and configured backend choices work. Still open: canonical action/task read/edit/approval and exact human-answer routes, bounded history/session scans, binary artifacts/hand continuity and independent connector diagnostics. UI is a separate project. | S2: A05/C05, F04/F06/B08, B12/B19; B15 excluded; S1 B04 still needs installed-adapter integration |
 | Learning continuity | Hosted compaction with selected context, bounded session catalog/history scanning, authorized cross-session review, supported human-event provenance and typed existing-concept corrections. Then opt-in connection learning and reviewed guide changes. | S3: P11/P12, H06/H07, M11/M13/M14; M09/M18 |
-| Shared organization spaces, alongside S2/S3 | Creation, member management and archive/reopen APIs are checked. Still open: authenticated turn-sender admission/rechecks, shared history/review, space-owned account grants, task execution and native-transcript deletion. Never inherit private member accounts, preferences or transcripts. | S01–S07; Checked library contracts still need authenticated host composition |
+| Shared organization spaces, alongside S2/S3 | Creation, member management, archive/reopen and people-only space chat are checked. Still open: authenticated turn-sender admission/rechecks, shared history/review, space-owned account grants, task execution and native-transcript deletion. Never inherit private member accounts, preferences or transcripts. | S01–S07; Checked library contracts still need authenticated host composition |
 | Autonomous cloud tasks | Durable event intake and per-event permits at tools and provider egress, persistent budgets/deadlines, cancel/restart/unknown-outcome handling and one scheduling owner. | S4: T10/T11/C01/C10 |
 | Useful proactive attention | Scoped handoff, real source coverage checkpoints, material-change suppression, independent pause/reconnect behavior and separately reviewed recurrence. | S5: F09/M10/C06/C07/C08/C11 |
 

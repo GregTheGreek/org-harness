@@ -1,7 +1,12 @@
 use crate::Result;
 use nanocode_durability_core::Sql;
 use org_harness_runtime::{
-    actions::*, artifacts::*, desk::*, memory::*, organization::Membership, *,
+    actions::*,
+    artifacts::*,
+    desk::*,
+    memory::*,
+    organization::{Membership, SpaceRole},
+    *,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -141,6 +146,24 @@ pub enum Operation {
         principal: PrincipalId,
     },
     Snapshot {},
+    SpaceCreate {
+        name: String,
+        goal: String,
+    },
+    SpaceMember {
+        space: SpaceId,
+        principal: PrincipalId,
+        role: Option<SpaceRole>,
+    },
+    SpaceMessages {
+        space: SpaceId,
+        after: Option<u64>,
+    },
+    SpaceSend {
+        space: SpaceId,
+        request: RequestId,
+        text: String,
+    },
     Settings {},
     SettingsSignIn {},
     SettingsSignOut {},
@@ -342,7 +365,11 @@ impl Backend {
             | Operation::Morning { .. }
             | Operation::Team {}
             | Operation::TeamSet { .. }
-            | Operation::TeamInvite { .. } => Err(Error::AccessDenied.into()),
+            | Operation::TeamInvite { .. }
+            | Operation::SpaceCreate { .. }
+            | Operation::SpaceMember { .. }
+            | Operation::SpaceMessages { .. }
+            | Operation::SpaceSend { .. } => Err(Error::AccessDenied.into()),
             Operation::Snapshot {} => {
                 let state = self.desk.load().await?;
                 let actions = self.actions.list(self.max_bytes).await?;

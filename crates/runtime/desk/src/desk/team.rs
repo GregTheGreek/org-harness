@@ -502,6 +502,41 @@ impl Team {
                     json!({"token":token,"expires":"process_restart_or_reissue_or_membership_change"}),
                 )
             }
+            Operation::SpaceCreate { name, goal } => {
+                super::spaces::create(&self.directory, org, principal, name, goal).await
+            }
+            Operation::SpaceMember {
+                space,
+                principal: target,
+                role,
+            } => super::spaces::member(&self.directory, org, principal, space, target, role).await,
+            Operation::SpaceMessages { space, after } => {
+                super::spaces::messages(
+                    self.sql.clone(),
+                    &self.policy,
+                    &org,
+                    principal,
+                    &space,
+                    after,
+                )
+                .await
+            }
+            Operation::SpaceSend {
+                space,
+                request,
+                text,
+            } => {
+                super::spaces::send(
+                    self.sql.clone(),
+                    &self.policy,
+                    &org,
+                    principal,
+                    &space,
+                    request,
+                    text,
+                )
+                .await
+            }
             op => {
                 let snapshot = matches!(op, Operation::Snapshot {});
                 let tasks = if snapshot {
@@ -543,6 +578,7 @@ impl Team {
                     result["hand_host"] = host.hand_host;
                     result["hand"] = host.hand;
                     result["member"] = json!({"principal":principal,"owner":owner,"directory_revision":org.revision,"membership":org.members[principal]});
+                    result["spaces"] = super::spaces::list(&org, principal);
                 }
                 Ok(result)
             }

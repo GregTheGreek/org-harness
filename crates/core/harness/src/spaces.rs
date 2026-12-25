@@ -14,7 +14,10 @@ use crate::{
 };
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use serde::{Deserialize, Serialize};
-use std::{num::NonZeroUsize, sync::Arc};
+use std::{
+    num::{NonZeroU32, NonZeroUsize},
+    sync::Arc,
+};
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_space_turns (session TEXT NOT NULL, request TEXT NOT NULL, open TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY(session, request))";
 const ADMIT: &str = "INSERT INTO org_space_turns (session, request, open, record) SELECT $1, $2, 'yes', $3 WHERE NOT EXISTS (SELECT 1 FROM org_space_turns WHERE session = $1 AND open = 'yes') ON CONFLICT(session, request) DO NOTHING";
@@ -307,12 +310,205 @@ impl SpaceTurns {
     }
 }
 
+const MESSAGES: &str = "CREATE TABLE IF NOT EXISTS org_space_messages (space TEXT NOT NULL, seq INTEGER NOT NULL, request TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY(space, seq), UNIQUE(space, request))";
+const POST: &str = "INSERT INTO org_space_messages (space, seq, request, record) SELECT $1, COALESCE((SELECT MAX(seq) FROM org_space_messages WHERE space = $1), 0) + 1, $2, $3 WHERE true ON CONFLICT(space, request) DO NOTHING";
+const POSTED: &str =
+    "SELECT CAST(seq AS TEXT), record FROM org_space_messages WHERE space = $1 AND request = $2";
+const PAGE: &str = "SELECT CAST(seq AS TEXT), record FROM org_space_messages WHERE space = $1 AND seq > CAST($2 AS INTEGER) ORDER BY seq LIMIT CAST($3 AS INTEGER)";
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Posted {
+    request: RequestId,
+    sender: PrincipalId,
+    text: String,
+    at_ms: i64,
+}
+
+/// A message one member wrote in a space's shared chat. `seq` orders the
+/// space's history; members page with it to see new messages.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SpaceMessage {
+    pub seq: u64,
+    pub request: RequestId,
+    pub sender: PrincipalId,
+    pub text: String,
+    pub at_ms: i64,
+}
+
+/// One page of a space's history after a known message. `next` is set when more
+/// messages follow.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SpacePage {
+    pub messages: Vec<SpaceMessage>,
+    pub next: Option<u64>,
+}
+
+/// The people-to-people chat of a space, like a channel. Posting runs no model:
+/// it only records who wrote what. Every post rechecks that the sender is a
+/// contributor of the open space, and every read that the reader is still a
+/// member, so removed or revoked members lose the history at once.
+#[derive(Clone)]
+pub struct SpaceMessages {
+    sql: Arc<dyn Sql + Send + Sync>,
+}
+
+impl SpaceMessages {
+    pub async fn open(sql: Arc<dyn Sql + Send + Sync>) -> Result<Self, Error> {
+        sql.run(
+            SqlAccess::Schema,
+            "space_messages.schema",
+            &[SqlStatement {
+                sql: MESSAGES,
+                params: vec![],
+            }],
+        )
+        .await?;
+        Ok(Self { sql })
+    }
+
+    /// Appends `text` from `sender`. Retrying the same request with the same
+    /// sender and text returns the recorded message; anything else under that
+    /// request ID is a conflict.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn post(
+        &self,
+        organization: &Organization,
+        space: &Scope,
+        request: RequestId,
+        sender: PrincipalId,
+        text: String,
+        now_ms: i64,
+        max_bytes: NonZeroUsize,
+    ) -> Result<SpaceMessage, Error> {
+        organization.space_contributor(space, &sender)?;
+        if text.trim().is_empty() {
+            return Err(Error::InvalidInput("a message needs text".into()));
+        }
+        if text.len() > max_bytes.get() {
+            return Err(Error::BudgetExceeded {
+                required: text.len(),
+                allowed: max_bytes.get(),
+            });
+        }
+        if now_ms < 0 {
+            return Err(Error::InvalidInput("negative host time".into()));
+        }
+        let key = serde_json::to_string(space)?;
+        let posted = Posted {
+            request,
+            sender,
+            text,
+            at_ms: now_ms,
+        };
+        let encoded = serde_json::to_string(&posted)?;
+        let rows = self
+            .sql
+            .transaction(
+                "space_messages.post",
+                &[
+                    SqlStatement {
+                        sql: POST,
+                        params: vec![&key, posted.request.as_str(), &encoded],
+                    },
+                    SqlStatement {
+                        sql: POSTED,
+                        params: vec![&key, posted.request.as_str()],
+                    },
+                ],
+            )
+            .await?;
+        let row = rows
+            .get(1)
+            .and_then(|rows| rows.first())
+            .ok_or(Error::InvalidRecord)?;
+        let stored = message(row)?;
+        if stored.request != posted.request
+            || stored.sender != posted.sender
+            || stored.text != posted.text
+        {
+            return Err(Error::RequestConflict);
+        }
+        Ok(stored)
+    }
+
+    /// Messages after `after`, oldest first, for a current member of the space,
+    /// contributor or viewer. Archived spaces stay readable; at most `limit`
+    /// messages and `max_bytes` of text return.
+    pub async fn page(
+        &self,
+        organization: &Organization,
+        space: &Scope,
+        reader: &PrincipalId,
+        after: u64,
+        limit: NonZeroU32,
+        max_bytes: NonZeroUsize,
+    ) -> Result<SpacePage, Error> {
+        organization.space_member(space, reader)?;
+        let key = serde_json::to_string(space)?;
+        let after_text = after.to_string();
+        let fetch = (u64::from(limit.get()) + 1).to_string();
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "space_messages.page",
+                &[SqlStatement {
+                    sql: PAGE,
+                    params: vec![&key, &after_text, &fetch],
+                }],
+            )
+            .await?;
+        let rows = rows.first().ok_or(Error::InvalidRecord)?;
+        let mut messages = Vec::new();
+        let mut bytes = 0usize;
+        for row in rows.iter().take(limit.get() as usize) {
+            let item = message(row)?;
+            bytes = bytes.saturating_add(item.text.len());
+            if bytes > max_bytes.get() {
+                if messages.is_empty() {
+                    return Err(Error::BudgetExceeded {
+                        required: bytes,
+                        allowed: max_bytes.get(),
+                    });
+                }
+                break;
+            }
+            messages.push(item);
+        }
+        let next = (messages.len() < rows.len())
+            .then(|| messages.last().map(|m| m.seq))
+            .flatten();
+        Ok(SpacePage { messages, next })
+    }
+}
+
+fn message(row: &[Option<String>]) -> Result<SpaceMessage, Error> {
+    let seq = row
+        .first()
+        .and_then(Option::as_deref)
+        .and_then(|seq| seq.parse().ok())
+        .ok_or(Error::InvalidRecord)?;
+    let posted: Posted = serde_json::from_str(
+        row.get(1)
+            .and_then(Option::as_deref)
+            .ok_or(Error::InvalidRecord)?,
+    )?;
+    Ok(SpaceMessage {
+        seq,
+        request: posted.request,
+        sender: posted.sender,
+        text: posted.text,
+        at_ms: posted.at_ms,
+    })
+}
+
 fn decode(encoded: Option<&str>) -> Result<SpaceTurn, Error> {
     Ok(serde_json::from_str(encoded.ok_or(Error::InvalidRecord)?)?)
 }
 
 /// Removes everything a deleted space stored in organization SQL: its sessions'
-/// bindings and senders, drafts, tasks, documents, imports, learning queue and
+/// bindings and senders, chat messages, drafts, tasks, documents, imports, learning queue and
 /// notes. Returns the removed session IDs, whose native transcripts live in the
 /// host's session stores for the host to delete. Safe to repeat.
 pub async fn purge(
@@ -335,6 +531,7 @@ pub async fn purge(
     ScopedArtifacts::open(sql.clone(), space.clone(), account.clone(), max_bytes).await?;
     MemoryStore::open(sql.clone()).await?;
     SpaceTurns::open(sql.clone()).await?;
+    SpaceMessages::open(sql.clone()).await?;
     crate::catalog::CatalogStore::open(sql.clone(), space.clone(), account.clone(), max_bytes)
         .await?;
     let registry = SessionRegistry::open(sql.clone()).await?;
@@ -353,6 +550,7 @@ pub async fn purge(
         "DELETE FROM org_task_attempt_finishes WHERE scope = $1",
         "DELETE FROM org_artifact_heads WHERE scope = $1",
         "DELETE FROM org_artifact_versions WHERE scope = $1",
+        "DELETE FROM org_space_messages WHERE space = $1",
     ]
     .into_iter()
     .map(|sql| SqlStatement {

@@ -247,7 +247,9 @@ Rust `desk::hosted::Desk` owns the commands:
   access; archived spaces remain visible to their members.
 
 Space creation reserves a `space-<id>` account identifier, not a credential or a
-connected-account grant. A client cannot choose a member's private account. Shared
+connected-account grant. People-only space chat (`space_send`, `space_messages`)
+runs through the full desk handler on the host Worker's `/api`, not this adapter;
+see [Spaces](LOCAL-DESK.md#spaces). A client cannot choose a member's private account. Shared
 conversation admission, per-turn sender records, space-owned grants/execution,
 shared review/history and native-transcript deletion are **not installed**. The
 service's space-scope execution refusal stays in place. Management controls do not

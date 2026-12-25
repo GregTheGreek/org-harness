@@ -101,6 +101,31 @@ try {
   Assert.deepEqual(memberSnapshot.foreground, snapshot.foreground)
   Assert.equal(memberSnapshot.member.principal, 'member')
   Assert.equal(memberSnapshot.member.owner, false)
+  // Spaces: two signed-in people chat through the shared Rust desk handler. Posting runs no model.
+  type Message = { seq: number; sender: string; text: string }
+  Assert.deepEqual(memberSnapshot.spaces, [])
+  const space = (await api({ op: 'space_create', name: 'Hosted launch', goal: 'Agree launch copy' }, member)).id as string
+  await api({ op: 'space_messages', space }, owner, 409)
+  await api({ op: 'space_send', space, request: 'outsider', text: 'Let me in' }, owner, 409)
+  await api({ op: 'space_member', space, principal: 'owner', role: 'contributor' }, member)
+  const hello = { op: 'space_send', space, request: 'h1', text: 'Draft is in, @owner' }
+  const first = await api(hello, member) as Message
+  Assert.deepEqual(await api(hello, member), first)
+  const reply = await api({ op: 'space_send', space, request: 'h2', text: 'Reviewing now' }) as Message
+  const history = (await api({ op: 'space_messages', space }, member)).messages as Message[]
+  Assert.deepEqual(history.map(m => [m.sender, m.text]), [['member', hello.text], ['owner', 'Reviewing now']])
+  Assert.deepEqual((await api({ op: 'space_messages', space, after: first.seq })).messages, [reply])
+  Assert.deepEqual((await api({ op: 'snapshot' })).spaces.map((s: { id: string }) => s.id), [space])
+  await api({ op: 'space_messages', space }, token('stranger@example.test'), 403)
+  const team = await api({ op: 'team' })
+  await api({ op: 'team_set', revision: team.revision, principal: 'member', membership: { status: 'revoked' } })
+  await api({ op: 'space_messages', space }, member, 401)
+  await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'member', membership: team.members.member })
+  await api({ op: 'space_member', space, principal: 'owner', role: null }, member)
+  await api({ op: 'space_messages', space }, owner, 409)
+  Assert.deepEqual((await api({ op: 'snapshot' })).spaces, [])
+  Assert.equal(((await api({ op: 'space_messages', space }, member)).messages as Message[]).length, 2)
+  console.log('PASS hosted spaces: two Access identities, attributed shared history, nonmember, removal and revocation refused, no model call')
   for (const op of ['settings', 'settings_sign_in', 'settings_sign_out', 'settings_complete']) await api({ op, ...(op === 'settings_complete' ? { code: 'synthetic' } : {}) }, member, 403)
   const malformed = await fetch(base + '/api', { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': owner }, body: '{' })
   Assert.equal(malformed.status, 400)
