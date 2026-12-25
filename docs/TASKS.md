@@ -250,7 +250,8 @@ The autonomous worker above is local. A host can run one admitted task turn:
   request budget.
 - `Team::task_finish` records how the attempt ended.
 
-No cloud task scheduler is installed here, and no check drives this path with a
+[The host Worker](CLOUDFLARE.md#host-worker) is the one scheduling owner: its directory
+object admits the owner's tasks from a single alarm. No check drives this path with a
 provider yet. Hosted execution still needs authenticated durable event intake,
 cancellation from the desk, and restart-uncertainty checks.
 

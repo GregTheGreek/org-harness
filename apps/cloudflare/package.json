@@ -8,7 +8,8 @@
     "check:hand": "node checks/hand.ts",
     "check:hand-policy": "node checks/hand-policy.ts",
     "check:inference": "node checks/inference.ts",
-    "check:types": "tsc --noEmit && tsc --noEmit -p tsconfig.checks.json",
+    "check:types": "tsc --noEmit && tsc --noEmit -p tsconfig.checks.json && tsc --noEmit -p tsconfig.host.json",
+    "deploy": "node host/deploy.mjs",
     "check:runtime": "node checks/session.ts && node checks/run.ts && node checks/pinned-memory.ts",
     "check:chat": "node checks/chat.ts",
     "check:chat-policy": "node checks/chat-policy.ts"
