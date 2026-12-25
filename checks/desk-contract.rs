@@ -84,7 +84,141 @@ async fn call(team: &mut Team, principal: &PrincipalId, operation: Value) -> Res
         .await
 }
 
+async fn task_host_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
+    let mut policy = Policy::local()?;
+    policy.scope = Scope::new(
+        OrganizationId::new("portable-task-host")?,
+        PrincipalId::new("owner")?,
+        ProjectId::new("project")?,
+    );
+    let owner = policy.scope.principal().clone();
+    let peer = PrincipalId::new("peer")?;
+    let unknown = PrincipalId::new("unknown")?;
+    let directory =
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+    let mut team = Team::open_hosted(sql.clone(), policy.clone(), "task-token".into()).await?;
+    assert!(team.task_admit(&unknown).await.is_err());
+    let create = json!({"op":"tasks","command":{"command":"create","id":"task","role":"executive","details":{"title":"Inspect admission","rationale":"Only explicit starts execute","description":"Credential-free receipt check"}}});
+    let created = call(&mut team, &owner, create.clone()).await?;
+    assert_eq!(team.task_admit(&owner).await?["task"], Value::Null);
+    assert!(
+        call(
+            &mut team,
+            &owner,
+            json!({"op":"tasks","command":{"command":"admit","id":"task"}})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        call(
+            &mut team,
+            &owner,
+            json!({"op":"tasks","command":{"command":"tick"}})
+        )
+        .await
+        .is_err()
+    );
+    call(&mut team, &owner, json!({"op":"tasks","command":{"command":"change","id":"task","revision":created["revision"],"change":{"command":"start"}}})).await?;
+    let admitted = team.task_admit(&owner).await?;
+    let binding: SessionBinding = serde_json::from_value(admitted["task"]["binding"].clone())?;
+    let attempt: tasks::TaskAttempt = serde_json::from_value(admitted["task"]["attempt"].clone())?;
+    assert_eq!(binding.context().scope(), &policy.scope);
+    assert_eq!(team.task_admit(&owner).await?["task"], Value::Null);
+    assert!(
+        team.task_finish(&unknown, &binding, &attempt, None)
+            .await
+            .is_err()
+    );
+    let mut altered = attempt.clone();
+    altered.revision += 1;
+    assert!(
+        team.task_finish(&owner, &binding, &altered, None)
+            .await
+            .is_err()
+    );
+    let foreign_session = SessionBinding::new(
+        SessionId::new("foreign-task-session")?,
+        binding.context().clone(),
+    );
+    assert!(
+        team.task_finish(&owner, &foreign_session, &attempt, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        team.task_finish(&owner, &binding, &attempt, None).await?["finished"],
+        true
+    );
+    drop(team);
+    let mut team =
+        Team::open_hosted(sql.clone(), policy.clone(), "restarted-task-token".into()).await?;
+    assert_eq!(
+        team.task_finish(&owner, &binding, &attempt, None).await?["finished"],
+        true
+    );
+    assert!(
+        team.task_finish(
+            &owner,
+            &binding,
+            &attempt,
+            Some("conflicting failure".into())
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(team.task_admit(&owner).await?["task"], Value::Null);
+    team.handle(
+        &owner,
+        Operation::TeamSet {
+            revision: directory.load().await?.revision,
+            principal: peer.clone(),
+            membership: Membership::Active {
+                project: policy.scope.project().clone(),
+                project_access: Access::Read,
+                organization_access: Access::Read,
+            },
+        },
+    )
+    .await?;
+    assert!(
+        team.task_finish(&peer, &binding, &attempt, None)
+            .await
+            .is_err()
+    );
+    let created = call(&mut team, &peer, create).await?;
+    call(&mut team, &peer, json!({"op":"tasks","command":{"command":"change","id":"task","revision":created["revision"],"change":{"command":"start"}}})).await?;
+    let admitted = team.task_admit(&peer).await?;
+    let peer_binding: SessionBinding = serde_json::from_value(admitted["task"]["binding"].clone())?;
+    let peer_attempt: tasks::TaskAttempt =
+        serde_json::from_value(admitted["task"]["attempt"].clone())?;
+    drop(team);
+    let mut team =
+        Team::open_hosted(sql.clone(), policy.clone(), "peer-restart-token".into()).await?;
+    assert_eq!(team.task_admit(&peer).await?["task"], Value::Null);
+    team.handle(
+        &owner,
+        Operation::TeamSet {
+            revision: directory.load().await?.revision,
+            principal: peer.clone(),
+            membership: Membership::Revoked,
+        },
+    )
+    .await?;
+    assert!(team.task_admit(&peer).await.is_err());
+    assert!(
+        team.task_finish(&peer, &peer_binding, &peer_attempt, None)
+            .await
+            .is_err()
+    );
+    Ok(
+        json!({"recorded_not_admitted":true,"explicit_start_admitted_once":true,"exact_finish_replay_after_restart":true,"conflicting_outcome_denied":true,"unknown_foreign_and_revoked_members_denied":true,"hosted_reopen_no_native_inbox":true,"hosted_manual_inbox_refused":true}),
+    )
+}
+
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
+    let attempts = task_attempts_contract::verify(sql.clone()).await?;
+    let hosted_tasks = task_host_contract(sql.clone()).await?;
     let mut policy = Policy::local()?;
     policy.scope = Scope::new(
         OrganizationId::new("portable-desk")?,
@@ -383,6 +517,8 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         serde_json::from_value::<Operation>(json!({"op":"snapshot","principal":"owner"})).is_err()
     );
     Ok(
-        json!({"hostless_refuses_native_effects":true,"admission_before_host":true,"host_recovery_and_revoke":true,"scope_drift_withholds_result":true,"revocation_withholds_result":true,"private_memory_and_sessions":true,"shared_publication_requires_review":true,"offline_endorsement_not_send":true,"immutable_binding_restart":true,"strict_operation":true,"failed_cleanup_cannot_keep_links":true}),
+        json!({"hostless_refuses_native_effects":true,"admission_before_host":true,"host_recovery_and_revoke":true,"scope_drift_withholds_result":true,"revocation_withholds_result":true,"private_memory_and_sessions":true,"shared_publication_requires_review":true,"offline_endorsement_not_send":true,"immutable_binding_restart":true,"strict_operation":true,"failed_cleanup_cannot_keep_links":true,"attempt_finalization":attempts,"hosted_tasks":hosted_tasks}),
     )
 }
+#[path = "task-attempts-contract.rs"]
+mod task_attempts_contract;

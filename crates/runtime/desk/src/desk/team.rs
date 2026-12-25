@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 pub struct Team {
     host: Box<dyn super::host::Host>,
+    admission: Admission,
     automatic_tasks: Option<PrincipalId>,
     directory: OrganizationStore,
     memory: MemoryStore,
@@ -17,6 +18,11 @@ pub struct Team {
     policy: Policy,
     tokens: BTreeMap<String, PrincipalId>,
     desks: BTreeMap<PrincipalId, Backend>,
+}
+
+enum Admission {
+    NativeInbox,
+    Hosted,
 }
 
 pub fn token() -> String {
@@ -36,11 +42,36 @@ impl Team {
         Self::with_host(sql, policy, owner_token, Box::new(super::host::Unavailable)).await
     }
 
+    pub async fn open_hosted(
+        sql: Arc<dyn Sql + Send + Sync>,
+        policy: Policy,
+        owner_token: String,
+    ) -> Result<Self> {
+        Self::initialize(
+            sql,
+            policy,
+            owner_token,
+            Box::new(super::host::Unavailable),
+            Admission::Hosted,
+        )
+        .await
+    }
+
     pub async fn with_host(
         sql: Arc<dyn Sql + Send + Sync>,
         policy: Policy,
         owner_token: String,
         host: Box<dyn super::host::Host>,
+    ) -> Result<Self> {
+        Self::initialize(sql, policy, owner_token, host, Admission::NativeInbox).await
+    }
+
+    async fn initialize(
+        sql: Arc<dyn Sql + Send + Sync>,
+        policy: Policy,
+        owner_token: String,
+        host: Box<dyn super::host::Host>,
+        admission: Admission,
     ) -> Result<Self> {
         let directory =
             OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
@@ -51,6 +82,7 @@ impl Team {
         }
         let mut this = Self {
             host,
+            admission,
             automatic_tasks: None,
             directory,
             memory: MemoryStore::open(sql.clone()).await?,
@@ -109,7 +141,9 @@ impl Team {
         let org = self.directory.load().await?;
         for (principal, membership) in &org.members {
             if matches!(membership, Membership::Active { .. }) {
-                let task_error = if self.automatic_tasks.as_ref() == Some(principal) {
+                let task_error = if matches!(self.admission, Admission::Hosted)
+                    || self.automatic_tasks.as_ref() == Some(principal)
+                {
                     let tasks = org_harness::tasks::ScopedTasks::open(
                         self.sql.clone(),
                         org.access(principal)?.scope().clone(),
@@ -363,6 +397,14 @@ impl Team {
                 .await
             }
             Operation::Tasks { command } => {
+                if matches!(self.admission, Admission::Hosted)
+                    && matches!(
+                        command,
+                        crate::task::Command::Admit { .. } | crate::task::Command::Tick {}
+                    )
+                {
+                    return Err("Native inbox commands are unavailable in the hosted desk; the host owns task admission and execution".into());
+                }
                 if self.automatic_tasks.as_ref() == Some(principal)
                     && matches!(
                         command,

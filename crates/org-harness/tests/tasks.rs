@@ -1,4 +1,6 @@
 #![cfg(not(target_family = "wasm"))]
+#[path = "../../../checks/task-attempts-contract.rs"]
+mod task_attempts_contract;
 use nanocode_durability_core::{Sql, SqlRow, SqlStatement, StoreError, StoreFuture};
 use nanocode_store_sqlite::{Sqlite, Synchronous};
 use org_harness::{tasks::*, *};
@@ -49,6 +51,14 @@ fn sql() -> Result<Arc<Sqlite>> {
         &path.join("state.sqlite"),
         Synchronous::Full,
     )?))
+}
+
+#[test]
+fn task_attempt_finish_recovers_only_the_exact_committed_outcome() -> Result {
+    runtime()?.block_on(async {
+        task_attempts_contract::verify(sql()?).await?;
+        Ok(())
+    })
 }
 
 #[test]

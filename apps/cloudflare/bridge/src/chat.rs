@@ -53,7 +53,7 @@ pub enum Input {
         acknowledge: Option<RequestId>,
         /// Present for a task turn: the task event that the organization admitted.
         #[serde(default)]
-        event: Option<TaskEvent>,
+        event: Option<Box<TaskEvent>>,
     },
     Stop {
         request: RequestId,
@@ -71,7 +71,7 @@ pub enum Command {
         identity: Identity,
         /// The admitted event of a task turn that has no stored execution yet.
         #[serde(default)]
-        event: Option<TaskEvent>,
+        event: Option<Box<TaskEvent>>,
     },
     Control {
         identity: Identity,
@@ -119,7 +119,7 @@ struct Execution {
     stopping: bool,
     native_started: bool,
     #[serde(default)]
-    event: Option<TaskEvent>,
+    event: Option<Box<TaskEvent>>,
 }
 
 pub async fn execute(

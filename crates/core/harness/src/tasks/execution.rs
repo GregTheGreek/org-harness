@@ -31,10 +31,16 @@ impl TaskAttempts {
         scope: Scope,
         max_bytes: NonZeroUsize,
     ) -> Result<Self, Error> {
-        sql.run(SqlAccess::Schema, "tasks.attempts.schema", &[SqlStatement {
-            sql: "CREATE TABLE IF NOT EXISTS org_task_attempts (scope TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope,id))",
-            params: vec![],
-        }]).await?;
+        sql.run(SqlAccess::Schema, "tasks.attempts.schema", &[
+            SqlStatement {
+                sql: "CREATE TABLE IF NOT EXISTS org_task_attempts (scope TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope,id))",
+                params: vec![],
+            },
+            SqlStatement {
+                sql: "CREATE TABLE IF NOT EXISTS org_task_attempt_finishes (scope TEXT NOT NULL,id TEXT NOT NULL,reserved TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope,id))",
+                params: vec![],
+            },
+        ]).await?;
         Ok(Self {
             sql,
             scope,
@@ -109,10 +115,16 @@ impl TaskAttempts {
         let record = self.encode(&attempt)?;
         let scope = serde_json::to_string(&self.scope)?;
         let revision = task.revision().to_string();
-        let rows = self.sql.transaction("tasks.attempts.reserve", &[SqlStatement {
-            sql: "INSERT INTO org_task_attempts (scope,id,revision,record) VALUES ($1,$2,$3,$4) ON CONFLICT(scope,id) DO UPDATE SET revision = excluded.revision,record = excluded.record WHERE LENGTH(org_task_attempts.revision) < LENGTH(excluded.revision) OR (LENGTH(org_task_attempts.revision) = LENGTH(excluded.revision) AND org_task_attempts.revision < excluded.revision) RETURNING record",
-            params: vec![&scope, attempt.task.as_str(), &revision, &record],
-        }]).await?;
+        let rows = self.sql.transaction("tasks.attempts.reserve", &[
+            SqlStatement {
+                sql: "INSERT INTO org_task_attempts (scope,id,revision,record) VALUES ($1,$2,$3,$4) ON CONFLICT(scope,id) DO UPDATE SET revision = excluded.revision,record = excluded.record WHERE LENGTH(org_task_attempts.revision) < LENGTH(excluded.revision) OR (LENGTH(org_task_attempts.revision) = LENGTH(excluded.revision) AND org_task_attempts.revision < excluded.revision) RETURNING record",
+                params: vec![&scope, attempt.task.as_str(), &revision, &record],
+            },
+            SqlStatement {
+                sql: "DELETE FROM org_task_attempt_finishes WHERE scope = $1 AND id = $2 AND EXISTS (SELECT 1 FROM org_task_attempts WHERE scope = $1 AND id = $2 AND record = $3)",
+                params: vec![&scope, attempt.task.as_str(), &record],
+            },
+        ]).await?;
         match first(&rows) {
             None => Ok(None),
             Some(value) if value == record => Ok(Some(attempt)),
@@ -138,26 +150,53 @@ impl TaskAttempts {
             super::text(reason)?;
         }
         let mut finished = reserved.clone();
-        finished.state = match result {
+        finished.state = match &result {
             Ok(()) => AttemptState::Finished {
                 finished_at_ms: now,
             },
             Err(reason) => AttemptState::Failed {
                 finished_at_ms: now,
-                reason,
+                reason: reason.clone(),
             },
         };
         let record = self.encode(&finished)?;
         let expected = self.encode(reserved)?;
         let scope = serde_json::to_string(&self.scope)?;
-        let rows = self.sql.transaction("tasks.attempts.finish", &[SqlStatement {
-            sql: "UPDATE org_task_attempts SET record = $1 WHERE scope = $2 AND id = $3 AND record = $4 RETURNING record",
-            params: vec![&record, &scope, reserved.task.as_str(), &expected],
-        }]).await?;
-        if first(&rows) != Some(record.as_str()) {
+        let rows = self.sql.transaction("tasks.attempts.finish", &[
+            SqlStatement {
+                sql: "INSERT INTO org_task_attempt_finishes (scope,id,reserved,record) SELECT scope,id,$1,$2 FROM org_task_attempts WHERE scope = $3 AND id = $4 AND record = $1 ON CONFLICT(scope,id) DO UPDATE SET reserved = excluded.reserved,record = excluded.record",
+                params: vec![&expected, &record, &scope, reserved.task.as_str()],
+            },
+            SqlStatement {
+                sql: "UPDATE org_task_attempts SET record = $1 WHERE scope = $2 AND id = $3 AND record = $4 RETURNING record",
+                params: vec![&record, &scope, reserved.task.as_str(), &expected],
+            },
+            SqlStatement {
+                sql: "SELECT finished.record FROM org_task_attempt_finishes AS finished JOIN org_task_attempts AS attempt ON attempt.scope = finished.scope AND attempt.id = finished.id AND attempt.record = finished.record WHERE finished.scope = $1 AND finished.id = $2 AND finished.reserved = $3",
+                params: vec![&scope, reserved.task.as_str(), &expected],
+            },
+        ]).await?;
+        let Some(record) = first(rows.get(2..).ok_or(Error::InvalidRecord)?) else {
             return Err(Error::RevisionConflict);
+        };
+        let committed: TaskAttempt = serde_json::from_str(record)?;
+        if committed.task != reserved.task
+            || committed.session != reserved.session
+            || committed.revision != reserved.revision
+        {
+            return Err(Error::InvalidRecord);
         }
-        Ok(())
+        match (&committed.state, result) {
+            (AttemptState::Finished { finished_at_ms }, Ok(())) => super::time(*finished_at_ms),
+            (
+                AttemptState::Failed {
+                    finished_at_ms,
+                    reason,
+                },
+                Err(expected),
+            ) if reason == &expected => super::time(*finished_at_ms),
+            _ => Err(Error::RevisionConflict),
+        }
     }
     fn encode(&self, value: &impl Serialize) -> Result<String, Error> {
         let record = serde_json::to_string(value)?;

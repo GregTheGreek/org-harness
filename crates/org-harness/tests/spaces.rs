@@ -837,7 +837,7 @@ fn deleting_a_space_removes_its_work_and_keeps_members_private_work() -> Result 
             )
             .await?;
         let tasks = ScopedTasks::open(sql.clone(), space(), bytes).await?;
-        tasks
+        let recorded = tasks
             .create(
                 bound.clone(),
                 TaskDetails {
@@ -847,6 +847,12 @@ fn deleting_a_space_removes_its_work_and_keeps_members_private_work() -> Result 
                 },
             )
             .await?;
+        let running = tasks
+            .change(&bound, recorded.revision(), TaskChange::Start {}, 1)
+            .await?;
+        let attempts = TaskAttempts::open(sql.clone(), space(), bytes).await?;
+        let reserved = attempts.reserve(&tasks, &running, 2).await?.unwrap();
+        attempts.finish(&bound, &reserved, Ok(()), 3).await?;
         let memory = MemoryStore::open(sql.clone()).await?;
         let plan = note(MemorySpace::project(&space()), "pricing-plan");
         memory
@@ -879,6 +885,18 @@ fn deleting_a_space_removes_its_work_and_keeps_members_private_work() -> Result 
         ));
         let removed = purge(sql.clone(), &deleted, &space(), bytes).await?;
         assert_eq!(removed, vec![bound.session().clone()]);
+        let receipts = nanocode_durability_core::Sql::run(
+            &*sql,
+            nanocode_durability_core::SqlAccess::Read,
+            "space.receipts.purged",
+            &[nanocode_durability_core::SqlStatement {
+                sql: "SELECT COUNT(*) FROM org_task_attempt_finishes WHERE scope = $1",
+                params: vec![&serde_json::to_string(&space())?],
+            }],
+        )
+        .await?;
+        assert_eq!(receipts[0][0][0].as_deref(), Some("0"));
+
         assert!(
             purge(sql.clone(), &deleted, &space(), bytes)
                 .await?

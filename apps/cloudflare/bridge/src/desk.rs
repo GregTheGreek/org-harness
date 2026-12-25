@@ -58,7 +58,7 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
                 nanocode_platform::uuid_v4().simple(),
                 nanocode_platform::uuid_v4().simple()
             );
-            match Team::open(sql, command.policy, token).await {
+            match Team::open_hosted(sql, command.policy, token).await {
                 Ok(team) => team,
                 Err(error) => return Ok(json!({"error":error.to_string(),"denied":false})),
             }
