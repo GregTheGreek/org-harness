@@ -235,11 +235,24 @@ live model quality, external-source coverage or full end-to-end equivalence.
 
 ### Hosted execution
 
-The autonomous worker above is local. Hosted foreground `Chat.create` rejects
-task-attached sessions; manually driven Cloudflare inference checks do not install
-a cloud task scheduler. Hosted execution still needs authenticated durable event
-intake and exact task/event/revision permits at loop hooks and provider egress,
-with persisted budgets, cancellation and restart uncertainty.
+The autonomous worker above is local. A host can run one admitted task turn:
+
+- `Team::task_admit` applies the local worker's admission rules: a running task, no
+  attempt at its revision, and one reserved attempt. It returns the task's latest
+  event with the stable request ID and prompt of `task_event_turn`, which the native
+  inbox also uses. A reserved attempt is never replayed.
+- Hosted `Chat.create` still rejects a task-attached session, unless the host
+  presents that admitted event. The organization service then checks every step
+  (`task_turn_authorize`) with the `TaskPermit` rule: current membership, the exact
+  binding, a non-terminal task, and the admitted event still being the latest. The
+  chat adapter makes that check before the loop guard, each tool call and each
+  provider request. Its execution record persists the wall-clock deadline and the
+  request budget.
+- `Team::task_finish` records how the attempt ended.
+
+No cloud task scheduler is installed here, and no check drives this path with a
+provider yet. Hosted execution still needs authenticated durable event intake,
+cancellation from the desk, and restart-uncertainty checks.
 
 The local `TaskPermit` holds a process-local `Instant`. A hosted adapter must
 persist original admission and wall-clock deadline evidence and reconstruct only

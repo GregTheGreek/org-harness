@@ -214,7 +214,8 @@ No host Worker, route, identity mapping or deployment is supplied here.
 1. Provision and register an immutable, user-reviewed foreground `SessionBinding`
    through the trusted organization service. Use a native UUIDv7 session ID for Codex.
    Route that session to its own private object. Do not take scope, account, model,
-   operating policy or binding from a browser command. Task-attached sessions are refused.
+   operating policy or binding from a browser command. Task-attached sessions are refused
+   here; they run only through an admitted task event.
 2. Create and retain **one** `Chat.create` promise for the private object's lifetime.
    Supply the pinned application and nanocode WASM modules, the object's SQLite storage,
    authenticated organization stub, registered binding and host-selected provider/model.
@@ -275,8 +276,9 @@ The current chat command surface is read/send/stop over one provisioned binding.
 It does not list, create or rebind sessions, review canonical tasks/actions, save
 human task answers or serve binary attachments. The separate memory-review page
 does not supply those controls. Task-attached sessions are refused by foreground
-admission; manually driven task inference fixtures do not establish a scheduled
-cloud executor. The organization service also explicitly rejects shared-space
+admission, unless the host presents the task event that the organization admitted
+(see [hosted execution](TASKS.md#hosted-execution)); manually driven task inference
+fixtures do not establish a scheduled cloud executor. The organization service also explicitly rejects shared-space
 scopes until authenticated sender admission and space-owned grants are composed.
 
 ### Private scheduled memory review
