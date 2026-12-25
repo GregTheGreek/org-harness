@@ -1,0 +1,30 @@
+// Local preview: serves this folder and forwards POST /api to a running local desk.
+// Usage: node apps/ui/serve.mjs [STATE_DIR] [PORT]. The desk stays headless; this file is only a dev server.
+import http from 'node:http'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+
+const state = process.argv[2] || 'output/desk', port = Number(process.argv[3] || 8790)
+const desk = new URL((await readFile(join(state, 'desk-url.txt'), 'utf8')).trim())
+const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] }
+const origin = `http://127.0.0.1:${port}`
+
+http.createServer(async (request, response) => {
+  if (request.method === 'POST' && request.url === '/api') {
+    // Same check the desk makes, applied to this origin, then the request goes out as the desk's own origin.
+    if (request.headers.origin && request.headers.origin !== origin) { response.writeHead(403).end(); return }
+    const headers = { 'content-type': request.headers['content-type'] || '', ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}) }
+    const upstream = http.request({ host: desk.hostname, port: desk.port, path: '/api', method: 'POST', headers }, reply => {
+      response.writeHead(reply.statusCode, { 'content-type': reply.headers['content-type'] || 'application/json', 'cache-control': 'no-store' })
+      reply.pipe(response)
+    })
+    upstream.on('error', () => { response.writeHead(502, { 'content-type': 'application/json' }).end('{"error":"The desk is unreachable."}') })
+    request.pipe(upstream)
+    return
+  }
+  const file = request.method === 'GET' && files[request.url]
+  if (!file) { response.writeHead(404).end(); return }
+  response.writeHead(200, { 'content-type': `${file[1]}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" })
+  response.end(await readFile(new URL(file[0], import.meta.url)))
+}).listen(port, '127.0.0.1', () => process.stdout.write(`Chat UI: ${origin}/${desk.hash}\nKeep this URL private; it carries the desk credential.\n`))

@@ -39,6 +39,15 @@ including former `/`, `/next`, script and style paths, return 404. Restart rotat
 credentials. Member credentials are issued through owner-only `team_invite`;
 there is no clickable invitation or sign-in page.
 
+## Preview the chat UI
+
+`apps/ui` holds a static chat client for this API. The desk does not serve it.
+`node apps/ui/serve.mjs STATE_DIR [PORT]` serves the three files on loopback and
+forwards `POST /api` to the running desk. It prints a private URL with the token.
+The client uses `snapshot`, `sessions`, `conversation`, `session_new`,
+`session_create`, `conversation_send` and `conversation_stop`. The desk returns
+`spaces: null`, so the client hides its space controls.
+
 ## Where the pieces live
 
 The public `org-harness` facade re-exports the core domain, generic runtime and
