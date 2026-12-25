@@ -209,22 +209,39 @@ function choicesOf(text) {
   });
   return options.every(o => o.label) ? {question: asked, options} : null;
 }
-// The open chat's offer, if its last reply asked the person who wrote the turn to choose. In a space that is the person who asked the agent.
+const mentionsAgent = text => /(^|\s)@agent\b/i.test(text);
+// A space's main chat reaches the agent only through @Agent, so a pick there says it the way a person would.
+const addressed = () => currentSpace() && !chatOf(current)?.parent;
+// The turn a reply would answer: the last one, or in a space the latest agent exchange, past people's chatter.
+function askingTurn() {
+  const turns = chatOf(current)?.turns || [];
+  if (!addressed()) return turns.at(-1);
+  return turns.findLast(t => t.state.answer || t.state.status !== 'completed' || mentionsAgent(t.prompt));
+}
+// The open chat's offer. A private chat's owner answers it; in a space anyone who may write there can, never a viewer.
 function offerOf(blocked) {
-  const last = lastTurn();
-  if (blocked || pending || !last || last.state.status !== 'completed' || (last.sender && last.sender !== member) || dismissed.includes(`${current}/${last.request}`)) return null;
-  const found = choicesOf(last.state.answer);
-  return found && {...found, session: current, request: last.request, key: `${current}/${last.request}`};
+  const turn = askingTurn(), space = currentSpace();
+  if (blocked || pending || !turn || turn.state.status !== 'completed' || dismissed.includes(`${current}/${turn.request}`)) return null;
+  if (space ? space.role === 'viewer' : turn.sender && turn.sender !== member) return null;
+  const found = choicesOf(turn.state.answer);
+  return found && {...found, session: current, request: turn.request, key: `${current}/${turn.request}`};
 }
 let dismissed = stored('chat-dismissed', []); // chat/turn IDs only
 function dismiss(offer) { dismissed = [...dismissed, offer.key].slice(-200); store('chat-dismissed', dismissed); render(); $('#message').focus(); }
-// A pick is a regular reply, sent like a typed one after the turn it was offered for, and only if that is still the chat's last turn.
-// A space's main chat reaches the agent only through @Agent, so the pick says it the way a person would.
-const addressed = () => currentSpace() && !chatOf(current)?.parent;
+// A pick is a regular reply in the chat it was offered in, sent only while that offer still stands.
+// `answering` names the turn it answers, for hosts that refuse a pick once a newer agent exchange exists.
 function choose(offer, option) {
-  if (pending || current !== offer.session || lastTurn()?.request !== offer.request) { render(); return; }
-  pending = {session: current, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${option.label}`, choice: true, after: offer.request, acknowledge: null};
+  if (pending || current !== offer.session || offerOf(false)?.key !== offer.key) { render(); return; }
+  pending = {session: current, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${option.label}`, choice: true, answering: offer.request, after: lastTurn()?.request || null, acknowledge: null};
   submit();
+}
+// Replies that only acknowledge, such as "Got it" or "Sure, thanks", say nothing the thread needs. They stay in history.
+const perfunctory = text => !text.trim() || (text.length <= 60 && /^(?:(?:ok(?:ay)?|got it|sure|noted|will do|understood|on it|sounds good|thanks|thank you|acknowledged|👍)[\s.!,]*)+$/i.test(plainText(text)));
+// A pick shows as one compact line instead of a message bubble.
+function pickedLine(turn, label) {
+  const line = node('div', `picked${turn.sender && turn.sender !== member ? ' theirs-pick' : ''}`);
+  line.append(setIcon(node('span'), 'check'), node('span', undefined, turn.sender && turn.sender !== member ? `${nameOf(turn.sender)} chose ${label}` : label));
+  line.title = turn.prompt; return line;
 }
 function renderChoices(offer) {
   const box = $('#choices'), own = $('#own');
@@ -243,7 +260,6 @@ function renderChoices(offer) {
   }));
 }
 const REASON = {cancelled: 'You stopped this reply.', failed: 'This reply failed before it finished.', host_restarted: 'The desk restarted before this reply finished.'};
-const STAGE = {thinking: 'Thinking…', tool: 'Using a tool…', compacting: 'Condensing the conversation…'};
 
 // Small Markdown subset, built as DOM nodes so model output can never inject markup.
 function inline(parent, text) {
@@ -558,20 +574,29 @@ function render(jump = false) {
   pin.hidden = !chat || !!parent; pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
 
   const thread = $('#thread'); thread.replaceChildren(); times = [];
+  // Replies stay condensed: no thinking or tool steps, picks as one line, bare acknowledgments hidden.
+  let asked = null; // choices from the latest agent answer, to recognise a pick
   for (const turn of chat?.turns || []) {
-    const {status, answer, partial, stage, reason} = turn.state, text = answer || partial;
-    if (turn.sender && turn.sender !== member) {
+    const {status, answer, partial, reason} = turn.state;
+    const picked = asked?.options.find(o => o.label === turn.prompt.replace(/^@agent\s+/i, '').trim());
+    if (answer || status !== 'completed' || mentionsAgent(turn.prompt)) asked = null;
+    if (picked) thread.append(pickedLine(turn, picked.label));
+    else if (turn.sender && turn.sender !== member) {
       const theirs = node('div', 'theirs'), body = node('div', 'theirs-body');
       body.append(node('div', 'sender', nameOf(turn.sender)), bubble('bubble', turn.prompt), meta(turn.prompt, turn.at_ms)); theirs.append(avatar(turn.sender), body); thread.append(theirs);
     } else thread.append(bubble('mine', turn.prompt), meta(turn.prompt, turn.at_ms, true));
-    if (text) thread.append(markdown(text));
-    if (status === 'running') thread.append(working(STAGE[stage] || 'Working…'));
-    if (status === 'interrupted') thread.append(node('div', 'status error', REASON[reason] || 'This reply did not finish.'));
+    const shown = status === 'completed' && answer && !perfunctory(answer);
+    if (shown) { thread.append(markdown(answer)); asked = choicesOf(answer); }
+    if (status === 'running') thread.append(working('Working…'));
+    if (status === 'interrupted') {
+      thread.append(node('div', 'status error', REASON[reason] || 'This reply did not finish.'));
+      if (partial) { const more = node('details', 'partial'); more.append(node('summary', undefined, 'Show what it wrote before stopping'), markdown(partial)); thread.append(more); }
+    }
     const started = chat ? threadsOf(chat).filter(c => c.origin === turn.request) : [];
     if (started.length) { const cards = node('div', 'thread-cards'); cards.append(...started.map(threadCard)); thread.append(cards); }
-    if (text && status !== 'running') thread.append(meta(text));
+    if (shown) thread.append(meta(answer));
   }
-  if (pending && !chat?.turns.some(t => t.request === pending.request)) thread.append(bubble('mine', pending.prompt), sending ? working('Sending…') : node('div', 'status', 'Not confirmed'));
+  if (pending && !chat?.turns.some(t => t.request === pending.request)) thread.append(pending.choice ? pickedLine({prompt: pending.prompt}, pending.prompt.replace(/^@agent\s+/i, '')) : bubble('mine', pending.prompt), sending ? working('Sending…') : node('div', 'status', 'Not confirmed'));
   if (!thread.children.length) {
     const welcome = node('div', 'welcome', space ? space.name : 'What can I help with?');
     if (space) welcome.append(node('p', 'hint', space.goal)); thread.append(welcome);

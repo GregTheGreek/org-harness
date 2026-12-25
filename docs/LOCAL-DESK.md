@@ -47,9 +47,16 @@ forwards `POST /api` to the running desk. It prints a private URL with the token
 
 Turns carry only reply text, so when a completed reply ends with a question and a
 numbered list of two to six options, the client shows them as a dismissible card
-above the box for the person whose message the agent answered. A pick is sent as
-an ordinary reply in that chat, starting with @Agent in a space's main chat; it
-never approves anything.
+above the box. In a private chat its owner answers; in a space any contributor
+can, never a viewer, and the card looks past people's chatter to the latest agent
+exchange. A pick is sent as an ordinary reply in that chat, starting with @Agent in
+a space's main chat; it never approves anything.
+
+Replies stay condensed. A running reply shows one "Working…" line instead of its
+thinking, tool steps or streamed text. A pick shows as one ✓ line. A completed reply
+that only acknowledges, such as "Got it" or "Sure, thanks", is not shown. A stopped
+reply shows why it stopped, with its partial text folded behind a toggle. Stored
+history keeps every turn in full.
 
 The client uses `snapshot`, `sessions`, `conversation`, `session_new`,
 `session_create`, `conversation_send` and `conversation_stop` for private chats,
