@@ -44,6 +44,13 @@ there is no clickable invitation or sign-in page.
 `apps/ui` holds a static chat client for this API. The desk does not serve it.
 `node apps/ui/serve.mjs STATE_DIR [PORT]` serves the three files on loopback and
 forwards `POST /api` to the running desk. It prints a private URL with the token.
+
+Turns carry only reply text, so when a completed reply ends with a question and a
+numbered list of two to six options, the client shows them as a dismissible card
+above the box for the person whose message the agent answered. A pick is sent as
+an ordinary reply in that chat, starting with @Agent in a space's main chat; it
+never approves anything.
+
 The client uses `snapshot`, `sessions`, `conversation`, `session_new`,
 `session_create`, `conversation_send` and `conversation_stop` for private chats,
 and the space operations below for shared spaces.

@@ -18,6 +18,7 @@ const ICONS = {
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>',
+  close: '<path d="M7 7l10 10M17 7 7 17"/>',
 };
 const setIcon = (e, name) => { e.replaceChildren(); e.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`); return e; };
 const button = (text, action) => { const b = node('button', undefined, text); b.type = 'button'; b.addEventListener('click', action); return b; };
@@ -175,7 +176,8 @@ async function discard() {
   try {
     if (job.session) await loadChat(job.session, job.space);
     pending = null; problem = null;
-    if (!chatOf(job.session)?.turns.some(t => t.request === job.request)) $('#message').value = job.prompt;
+    // A picked choice is not put back: its card returns, and the box may hold a draft.
+    if (!job.choice && !chatOf(job.session)?.turns.some(t => t.request === job.request)) $('#message').value = job.prompt;
   } catch (error) { problem = error.message; }
   render(true);
 }
@@ -185,6 +187,61 @@ async function stop(turn) {
   render();
 }
 
+// Agents offer choices in their own words: a reply that ends with a question and a numbered list.
+// Turns carry only reply text, so this reads that shape. Anything else stays an ordinary reply.
+const plainText = text => text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '').trim();
+function choicesOf(text) {
+  const lines = (text || '').trimEnd().split('\n'), items = [];
+  let i = lines.length - 1, more = [];
+  for (; i >= 0; i--) {
+    const item = lines[i].match(/^ {0,3}(\d+)[.)]\s+(.+)/);
+    if (item) { items.unshift({n: Number(item[1]), text: item[2], more}); more = []; }
+    else if (/^\s{2,}\S/.test(lines[i])) more = [lines[i].replace(/^\s*(?:[-*+]\s+)?/, ''), ...more];
+    else if (lines[i].trim()) break;
+  }
+  if (more.length || items.length < 2 || items.length > 6 || items.some((item, k) => item.n !== k + 1)) return null;
+  const asked = plainText(lines[i] || '').replace(/:$/, '').split(/(?<=[.!])\s+/).at(-1);
+  if (!asked.endsWith('?')) return null;
+  const options = items.map(({text, more}) => {
+    const recommended = /[([]\s*recommended\s*[)\]]/i.test(text), clean = text.replace(/\s*[*_]*[([]\s*recommended\s*[)\]][*_]*/ig, '').trim();
+    const [, label, detail = ''] = clean.match(/^\*\*(.+?)\*\*[\s:.–—-]*(.*)$/) || clean.match(/^(.+?)\s+[–—-]\s+(.+)$/) || [, clean];
+    return {label: plainText(label), detail: plainText([detail, ...more].join(' ')), recommended};
+  });
+  return options.every(o => o.label) ? {question: asked, options} : null;
+}
+// The open chat's offer, if its last reply asked the person who wrote the turn to choose. In a space that is the person who asked the agent.
+function offerOf(blocked) {
+  const last = lastTurn();
+  if (blocked || pending || !last || last.state.status !== 'completed' || (last.sender && last.sender !== member) || dismissed.includes(`${current}/${last.request}`)) return null;
+  const found = choicesOf(last.state.answer);
+  return found && {...found, session: current, request: last.request, key: `${current}/${last.request}`};
+}
+let dismissed = stored('chat-dismissed', []); // chat/turn IDs only
+function dismiss(offer) { dismissed = [...dismissed, offer.key].slice(-200); store('chat-dismissed', dismissed); render(); $('#message').focus(); }
+// A pick is a regular reply, sent like a typed one after the turn it was offered for, and only if that is still the chat's last turn.
+// A space's main chat reaches the agent only through @Agent, so the pick says it the way a person would.
+const addressed = () => currentSpace() && !chatOf(current)?.parent;
+function choose(offer, option) {
+  if (pending || current !== offer.session || lastTurn()?.request !== offer.request) { render(); return; }
+  pending = {session: current, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${option.label}`, choice: true, after: offer.request, acknowledge: null};
+  submit();
+}
+function renderChoices(offer) {
+  const box = $('#choices'), own = $('#own');
+  box.hidden = own.hidden = !offer;
+  if (!offer) { box.dataset.offer = ''; return; }
+  own.textContent = String(offer.options.length + 1);
+  if (box.dataset.offer === offer.key) return; // keep focus and hover while the same offer stays up
+  box.dataset.offer = offer.key; box.setAttribute('aria-label', offer.question);
+  const head = node('div', 'choices-head');
+  head.append(node('div', 'notice-text', offer.question), iconButton('close', 'Dismiss suggestions', () => dismiss(offer)));
+  box.replaceChildren(head, ...offer.options.map((option, k) => {
+    const b = button('', () => choose(offer, option)), text = node('span', 'choice-text'); b.className = 'option choice';
+    text.append(node('span', undefined, option.label)); if (option.detail) text.append(node('span', 'hint', option.detail));
+    b.append(node('span', 'n', String(k + 1)), text); if (option.recommended) b.append(node('span', 'rec', 'Recommended'));
+    return b;
+  }));
+}
 const REASON = {cancelled: 'You stopped this reply.', failed: 'This reply failed before it finished.', host_restarted: 'The desk restarted before this reply finished.'};
 const STAGE = {thinking: 'Thinking…', tool: 'Using a tool…', compacting: 'Condensing the conversation…'};
 
@@ -539,6 +596,7 @@ function render(jump = false) {
   else if (host.turns_remaining === 0) tell('The message limit is used up. Restart the desk to continue.');
   else if (needsReview) tell('The last reply stopped early, but some work may have been done. Check it before you continue.', ['Continue', () => { reviewed = last.request; render(); }]);
   else blocked = false;
+  const offer = offerOf(blocked); renderChoices(offer);
 
   const typed = !!$('#message').value.trim();
   // In a space, others keep writing while the agent works, so Stop shows only when the box is empty.
@@ -547,6 +605,7 @@ function render(jump = false) {
   const send = setIcon($('#send'), stops ? 'stop' : 'up');
   send.title = stops ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
   send.disabled = stops ? false : blocked || !typed;
+  if (offer) $('#message').placeholder = addressed() ? 'Type your own answer, with @Agent' : 'Type your own answer';
   if (follow) scroll.scrollTop = scroll.scrollHeight;
 }
 
@@ -554,6 +613,19 @@ const message = $('#message');
 const grow = () => { message.style.height = 'auto'; message.style.height = `${message.scrollHeight}px`; };
 message.addEventListener('input', () => { grow(); render(); });
 message.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (message.value.trim()) $('#composer').requestSubmit(); } });
+// Choices take keys only when focus is on the card, or from an empty box with arrow keys, so typing never picks one.
+const choiceButtons = () => [...$('#choices').querySelectorAll('.choice')];
+message.addEventListener('keydown', e => {
+  if ($('#choices').hidden || e.isComposing) return;
+  if (e.key === 'Escape') $('#choices .icon').click();
+  else if (e.key === 'ArrowUp' && !message.value) { e.preventDefault(); choiceButtons().at(-1).focus(); }
+});
+$('#choices').addEventListener('keydown', e => {
+  const list = [...choiceButtons(), message], at = list.indexOf(document.activeElement), n = Number(e.key);
+  if (e.key === 'Escape') $('#choices .icon').click();
+  else if (n >= 1 && n <= list.length) { e.preventDefault(); n === list.length ? message.focus() : list[n - 1].click(); }
+  else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && at >= 0) { e.preventDefault(); list[Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1))].focus(); }
+});
 $('#composer').addEventListener('submit', e => {
   e.preventDefault();
   const last = lastTurn();
