@@ -3,6 +3,8 @@
 import { DurableObject } from 'cloudflare:workers'
 import agentModule from './agent.wasm'
 import organizationModule from './organization.wasm'
+import * as Alarm from '../src/Alarm.ts'
+import * as Review from '../src/Review.ts'
 import * as Chat from '../src/Chat.ts'
 import * as Organization from '../src/Organization.ts'
 import type * as Session from '../src/Session.ts'
@@ -151,8 +153,10 @@ export class DirectoryObject extends DurableObject<Env> {
   }
 }
 
-/** One private session: native gate store and chat adapter. Its alarm slot has one use: an admitted task turn. */
 export class SessionObject extends DurableObject<Env> {
+  #schedule = Alarm.create({ storage: this.ctx.storage, module: organizationModule, limits, sqlValueBytes,
+    taskPending: transaction => this.#taskPending(transaction) })
+  #review: Promise<ReturnType<typeof Review.create>> | undefined
   #chat: ReturnType<typeof Chat.create> | undefined
   #taskChat: { request: string; chat: Awaited<ReturnType<typeof Chat.create>> } | undefined
   #taskAbort: { request: string; abort: AbortController } | undefined
@@ -185,6 +189,14 @@ export class SessionObject extends DurableObject<Env> {
         waitUntil: work => this.ctx.waitUntil(work) })
     })().catch(error => { this.#chat = undefined; throw error })
   }
+  #reviewer() {
+    return this.#review ??= this.#setup().then(setup => Review.create({
+      ...this.#options(setup), dispatch: Model.dispatch(this.env), schedule: this.#schedule,
+    })).catch(error => { this.#review = undefined; throw error })
+  }
+  async review(identity: Chat.Identity, command: Review.Command) {
+    return (await this.#reviewer()).control(identity, command)
+  }
   async converse(identity: Chat.Identity, command: Chat.Command) { return (await this.#open()).control(identity, command) }
   /** Accepts one admitted task turn. A task keeps its session, so each new task event arrives here. */
   async startTask(run: Admitted): Promise<void> {
@@ -199,7 +211,7 @@ export class SessionObject extends DurableObject<Env> {
       if (await transaction.get('taskRun')) throw new Error('Previous task execution or settlement is still pending')
       await transaction.put(`taskIdentity:${run.request}`, run)
       await transaction.put<TaskRun>('taskRun', { ...run, state: 'due' })
-      await transaction.setAlarm(Date.now())
+      await this.#schedule(transaction, { op: 'task_ready' })
     })
   }
   async settleTask(run: Admitted, error: string): Promise<void> {
@@ -217,7 +229,7 @@ export class SessionObject extends DurableObject<Env> {
         if (!known) await transaction.put(`taskIdentity:${run.request}`, run)
         if (current?.state !== 'settling') await transaction.put<TaskRun>('taskRun', { ...run, state: 'settling', error })
       }
-      await transaction.setAlarm(Date.now())
+      await this.#schedule(transaction, { op: 'task_ready' })
     })
     if (this.#taskAbort?.request === run.request) this.#taskAbort.abort.abort()
     if (this.#taskChat?.request === run.request) this.ctx.waitUntil(this.#taskChat.chat.dispose())
@@ -295,7 +307,18 @@ export class SessionObject extends DurableObject<Env> {
     })
     if (settling) await this.#finishTask(settling)
   }
+  async #taskPending(transaction: DurableObjectTransaction) {
+    return !!await transaction.get('taskRun') || (await transaction.list({ prefix: 'taskAck:', limit: 1 })).size > 0
+  }
   override async alarm() {
+    const source = await this.ctx.storage.transaction(async transaction => this.#schedule(transaction, {
+      op: 'poll', task_pending: await this.#taskPending(transaction), retry_ms: 60_000,
+    }))
+    if (source === null) return
+    if (source === 'review') {
+      await (await this.#reviewer()).alarm()
+      return
+    }
     try {
       let startAfter: string | undefined
       for (;;) {
@@ -307,8 +330,9 @@ export class SessionObject extends DurableObject<Env> {
       if (task) await this.#runTask(task)
     } catch (error) { console.error('task settlement or execution remains pending:', error instanceof Error ? error.message.slice(0, 300) : 'error') }
     finally {
-      const pending = await this.ctx.storage.get('taskRun') || (await this.ctx.storage.list({ prefix: 'taskAck:', limit: 1 })).size > 0
-      if (pending) await this.ctx.storage.setAlarm(Date.now() + 60_000)
+      await this.ctx.storage.transaction(async transaction => {
+        if (!await this.#taskPending(transaction)) await this.#schedule(transaction, { op: 'task_drained' })
+      })
     }
   }
 }
@@ -383,13 +407,13 @@ async function deskApi(request: Request, env: Env, who: Principal, url: URL): Pr
   const organization = env.ORGANIZATIONS.get(env.ORGANIZATIONS.idFromName(env.ORGANIZATION)) as unknown as { desk(command: unknown): Promise<DeskReply> }
   const desk = (request: unknown) => organization.desk({ policy, principal: who.principal, automatic: taskMember, request })
   try {
-    // The host owns two groups of desk operations: provider sign-in (the plan vault) and conversations (session objects).
     if (op.startsWith('settings')) {
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages model sign-in.' })
       return json(200, await Settings.control(Model.account(env), { input: operation, provider: Model.configuration(env).provider }))
     }
-    if (op === 'conversation' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(env, who, operation as ChatOperation, desk)
+    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(env, who, operation as ChatOperation, desk)
   } catch (error) {
+    if (op === 'memory_review') return json(409, { error: 'Memory review unavailable or refused. Read the current state before retrying.' })
     console.error('desk host operation failed:', op, error instanceof Error ? error.message.slice(0, 300) : 'error')
     return json(409, { error: error instanceof Error ? error.message.slice(0, 300) : 'The desk refused this operation.' })
   }
@@ -425,9 +449,11 @@ async function admit(who: Principal, organization: { desk(command: unknown): Pro
     membership: { status: 'active', project: who.project, project_access: 'write', organization_access: 'read' } })
 }
 
-type ChatOperation = { op: string; session?: unknown; request?: unknown; prompt?: unknown; after?: unknown; acknowledge?: unknown }
+type ChatOperation = { op: string; command?: Review.Command; session?: unknown; request?: unknown; prompt?: unknown; after?: unknown; acknowledge?: unknown }
 /** A desk conversation. The organization returns the session's registered binding; the session object runs the turn. */
 async function deskChat(env: Env, who: Principal, operation: ChatOperation, desk: (request: unknown) => Promise<DeskReply>): Promise<Response> {
+  if (operation.op === 'memory_review' && (!operation.command || typeof operation.session !== 'string' ||
+      Object.keys(operation).some(key => !['op', 'session', 'command'].includes(key)))) return json(400, { error: 'Session and review command required' })
   const session = String(operation.session ?? ''), request = String(operation.request ?? '')
   // Session objects authorize each turn against the organization's cloud owner record. This call is idempotent.
   await host(env).organization.execute({ op: 'initialize', owner: scope(env, { principal: 'owner', project: env.OWNER_PROJECT }) })
@@ -435,12 +461,14 @@ async function deskChat(env: Env, who: Principal, operation: ChatOperation, desk
   if (!('ok' in found)) return json(found.denied ? 401 : 409, { error: found.error })
   const stub = env.SESSIONS.get(env.SESSIONS.idFromName(`${env.ORGANIZATION}/${session}`)) as unknown as SessionObject
   await stub.provision({ binding: found.ok as Setup['binding'], provider: env.MODEL_PROVIDER, model: env.MODEL })
+  const identity = { scope: (found.ok as Setup['binding']).context.scope, session }
+  if (operation.op === 'memory_review') return json(200, await stub.review(identity, operation.command!))
   const text = (value: unknown) => typeof value === 'string' ? value : null
   const command: Chat.Command = operation.op === 'conversation' ? { op: 'read' }
     : operation.op === 'conversation_stop' ? { op: 'stop', request }
     : { op: 'send', request, prompt: String(operation.prompt ?? ''), after: text(operation.after), acknowledge: text(operation.acknowledge) }
   // The binding carries the member's current scope, as the Team view set it.
-  const result = await stub.converse({ scope: (found.ok as { context: { scope: Session.Scope } }).context.scope, session }, command) as { conversation: { turns?: unknown[] }; host: Record<string, unknown> }
+  const result = await stub.converse(identity, command) as { conversation: { turns?: unknown[] }; host: Record<string, unknown> }
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })
   return json(200, { conversation: result.conversation, host: { ...result.host, enabled: true, backend: env.MODEL_PROVIDER, model: env.MODEL,

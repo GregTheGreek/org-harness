@@ -34,7 +34,9 @@ impl Host for Platform {
         Duration::from_secs_f64(unsafe { clock(1) } / 1000.0)
     }
     fn system_time(&self) -> SystemTime {
-        UNIX_EPOCH + Duration::from_secs_f64(unsafe { clock(0) } / 1000.0)
+        let millis = unsafe { clock(0) };
+        assert!((0.0..u64::MAX as f64).contains(&millis) && millis.fract() == 0.0);
+        UNIX_EPOCH + Duration::from_millis(millis as u64)
     }
     fn fill_random(&self, bytes: &mut [u8]) -> std::io::Result<()> {
         unsafe { random(bytes.as_mut_ptr(), bytes.len()) };
@@ -221,6 +223,31 @@ pub extern "C" fn chat_execute() {
             request.limits,
             request.command,
         ))
+    });
+    respond(result);
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AlarmRequest {
+    #[serde(rename = "limits")]
+    _limits: Limits,
+    command: org_harness_desk::alarm::Command,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn alarm_execute() {
+    let request = INPUT.with_borrow(|bytes| serde_json::from_slice::<AlarmRequest>(bytes));
+    let result = request.map_err(Error::from).and_then(|request| {
+        poll(async {
+            let alarm = org_harness_desk::alarm::execute(
+                Arc::new(HostSql),
+                nanocode_platform::unix_millis(),
+                request.command,
+            )
+            .await?;
+            Ok(serde_json::to_value(alarm)?)
+        })
     });
     respond(result);
 }

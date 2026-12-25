@@ -15,6 +15,7 @@ type Exports = {
   chat_execute(): void
   desk_execute(): void
   review_execute(): void
+  alarm_execute(): void
   initialize(): void
   input(length: number): number
   memory: WebAssembly.Memory
@@ -90,7 +91,8 @@ export function create(options: create.Options): create.ReturnType {
       if (request.byteLength > 0xffff_ffff) throw new Error('organization request exceeds the WASM32 ABI')
       const pointer = exports.input(request.byteLength)
       new Uint8Array(exports.memory.buffer, pointer, request.byteLength).set(request)
-      if (options.review) exports.review_execute()
+      if (options.alarm) exports.alarm_execute()
+      else if (options.review) exports.review_execute()
       else if (options.chat) exports.chat_execute()
       else if (options.desk) exports.desk_execute()
       else if (options.hand) exports.hand_execute()
@@ -107,6 +109,6 @@ export function create(options: create.Options): create.ReturnType {
 }
 
 export declare namespace create {
-  type Options = { review?: { provider: Contracts.ModelProvider }; chat?: boolean; desk?: boolean; hand?: boolean; history?: boolean; limits: Limits; module: WebAssembly.Module; sql: Contracts.SqlHost }
+  type Options = { alarm?: boolean; review?: { provider: Contracts.ModelProvider }; chat?: boolean; desk?: boolean; hand?: boolean; history?: boolean; limits: Limits; module: WebAssembly.Module; sql: Contracts.SqlHost }
   type ReturnType = { execute(command: unknown): unknown }
 }

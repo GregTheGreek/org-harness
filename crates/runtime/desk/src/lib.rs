@@ -1,3 +1,4 @@
+pub mod alarm;
 pub mod desk;
 pub mod roles;
 pub mod task;

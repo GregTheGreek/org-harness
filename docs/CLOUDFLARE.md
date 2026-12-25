@@ -349,15 +349,63 @@ The full Rust control RPC supports canonical action/task operations; the narrowe
 workspace/chat routes do not compose human answers or binary attachments.
 Task-attached sessions are refused by foreground admission unless the host presents
 the exact admitted task event (see [hosted execution](TASKS.md#hosted-execution)).
-A host Worker composes task alarms; real host/provider acceptance remains open.
+The example Worker coordinates task and review alarms. Live acceptance remains open.
 Space scopes stay rejected until authenticated sender admission and space-owned
 grants are composed. No presentation is bundled.
 
 ### Private scheduled memory review
 
-`Review.create` is a host adapter, not a second inference loop. Rust
-`memory::hosted` owns admission, completion, provenance, pending proposals,
-incremental cursors and request budgets. Nanocode owns native inference and gates.
+Review starts paused. Send an authenticated JSON POST to `/api` with the
+registered private foreground session ID. The Worker derives the principal,
+organization, project and model from authenticated state and the stored binding.
+Task and space sessions are refused. Generated task prompts cannot become human
+evidence.
+
+```json
+{"op":"memory_review","session":"<session-id>","command":{"op":"read"}}
+```
+
+Use the returned revision in the next command. For example, if the revision
+is 0, the following policy allows up to two attempts and eight requests total.
+Choose the limits explicitly before enabling paid inference.
+
+```json
+{
+  "op": "memory_review",
+  "session": "<session-id>",
+  "command": {
+    "op": "enable", "revision": 0,
+    "policy": {
+      "interval_ms": 60000, "timeout_ms": 10000, "attempts": 2,
+      "requests": 8, "requests_per_attempt": 8, "request_bytes": 500000,
+      "page_gates": 1000, "page_bytes": 1000000, "proposals": 2
+    }
+  }
+}
+```
+
+Use `pause` with the latest revision to stop review and keep pending proposals.
+The same envelope accepts [proposal controls](#hosted-proposal-review-api).
+An ambiguous response calls for a fresh read before any further mutation.
+
+#### One alarm per private session
+
+`SessionObject.alarm()` calls Rust `org_harness_desk::alarm`. Nanocode's
+`WakeIndex` stores only deadlines under `private/task` and `private/review`
+in this object's SQL. The host commits each schedule change and the earliest
+physical alarm together. Before outbound work, Rust selects one due source and
+arms its recovery deadline. The other source keeps its deadline, even on a tie.
+Early delivery dispatches nothing. Draining the last task acknowledgment clears
+only the task deadline. A review read or pause also checks for pending task
+records from before the index existed. Missing entries become due immediately.
+Indexed retries keep their original deadlines.
+
+The alarm grants no authority to dispatch. Task settlement still requires the
+exact admitted request. The directory handles organization task reservations
+separately. Rust `memory::hosted` owns review admission, completion, provenance,
+private proposals, cursors and budgets. Nanocode owns inference and gates.
+
+#### Embedding the review adapter
 
 Retain one reviewer in the **private source-session object**, alongside its native
 gate SQL. Supply the same organization binding and source backend configuration as
@@ -369,6 +417,10 @@ approved audience-specific copies reach the organization object.
 The cursor belongs to this one source session. An authorized cross-session review
 coordinator with per-session cursors is not installed.
 
+For a standalone reviewer that owns the object's only alarm, use the default
+scheduler. When embedding alongside tasks, pass the same `Alarm.create` scheduler
+to `Review.create` and the session's task handler as in `host/Worker.ts`.
+
 ```ts
 const review = Review.create({
   module: organizationModule, agentModule, storage: ctx.storage,
@@ -376,7 +428,6 @@ const review = Review.create({
   dispatch: authenticatedProviderDispatch,
 })
 
-// Delegate the object's alarm handler. This adapter owns its alarm slot.
 async function alarm() { await review.alarm() }
 
 // Private RPC: identity is selected by the authenticated host, not the request body.
@@ -395,11 +446,6 @@ that RPC delegates to `review.control`. Select the identity and organization-qua
 object from authenticated host state, never client-supplied scope.
 `checks/review-worker.ts` shows fixture composition; its unauthenticated setup
 routes are test-only and must not be deployed.
-
-`Review.create` directly sets or deletes the private object's alarm during its
-transaction. Its alarm delegation shown above is therefore a single-owner composition,
-not an additional independent scheduler. Adding cloud task execution requires one
-composed alarm agenda; a second handler must not overwrite the review deadline.
 
 ### Hosted proposal review API
 
@@ -455,8 +501,7 @@ history, unsupported human input and interrupted native execution remain visible
 none means "successfully reviewed nothing." A restart or deadline fences the old
 attempt. `retry` requires the current revision, exact incomplete attempt ID in
 `acknowledge`, and explicit policy. It starts a new attempt; it never resumes an
-uncertain provider call. If the object also schedules other work, the host must
-compose a single alarm agenda rather than allowing competing alarm owners.
+uncertain provider call. The shared alarm never retries publication.
 
 The reviewer must read its source, check current authorized memory, ground each
 proposal in an exact human excerpt, and finish consistently with its proposal
@@ -559,8 +604,10 @@ in the Rust handler and the organization service.
   exact inbox request. The turn budget is ten minutes from reservation.
   After twenty minutes an unconfirmed reservation can only settle. The directory
   retains no new copy of the prompt. Legacy settlement records drain through
-  the same exact-request acknowledgment. The example host leaves the separate
-  memory reviewer disabled.
+  the same exact-request acknowledgment.
+- **Memory review** starts paused per private foreground session. The authenticated
+  `memory_review` operation controls review through the shared session alarm.
+  Publishing a saved copy still requires explicit approval.
 - **Model** — the owner connects one Claude or ChatGPT plan for this organization.
   Member and task turns use that plan. The SDK vault seals it, and the selected
   model stays fixed for each private session. Switching models requires a new

@@ -273,8 +273,9 @@ The local workerd check runs the Codex path with synthetic provider responses
 through delegation, a durable question, an authenticated answer, a timed
 follow-up, a reviewable outcome and owner acceptance. Aggregate quotas, external
 event intake, broader cancellation and deployed crash checks remain open.
-The private memory reviewer uses its own alarm slot. A shared alarm agenda is
-required before installing it alongside task execution in the same object.
+Each session's [shared alarm](CLOUDFLARE.md#private-scheduled-memory-review)
+keeps task retries due when review pauses and restores the review deadline after
+a task acknowledgment drains. Task prompts remain ineligible as human evidence.
 Space tasks still require space admission and space-owned grants. See
 [S4](IDEAS.md#implementation-order).
 

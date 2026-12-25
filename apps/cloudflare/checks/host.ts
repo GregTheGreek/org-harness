@@ -165,6 +165,14 @@ try {
     await api({ ...turn, request: 'follow-up', after: 'first', prompt: 'Continue with the reviewed note' })
     await completed(1)
     await api({ op: 'conversation', session }, member, 409)
+    const review = (command: object, identity = owner, status = 200) => api({ op: 'memory_review', session, command }, identity, status)
+    const initial = await review({ op: 'read' })
+    Assert.equal(initial.phase.status, 'paused')
+    await review({ op: 'read' }, member, 409)
+    await api({ op: 'memory_review', session, scope: { principal: 'owner' }, command: { op: 'read' } }, member, 400)
+    const policy = { interval_ms: 60000, timeout_ms: 10000, attempts: 2, requests: 8, requests_per_attempt: 8, request_bytes: 500000,
+      page_gates: 1000, page_bytes: 1000000, proposals: 2 }
+    await review({ op: 'enable', revision: initial.revision, policy })
     const id = 'release'
     const task = (command: object) => api({ op: 'tasks', command: { id, ...command } })
     const delegated = await task({ command: 'delegate', role: 'executive',
@@ -195,8 +203,41 @@ try {
     await api({ op: 'tasks', command: { command: 'change', id, revision: reviewed.revision, change: { command: 'accept' } } }, member, 409)
     Assert.equal((await task({ command: 'change', revision: reviewed.revision, change: { command: 'accept' } })).state.status, 'completed')
     console.log('PASS hosted task alarms: delegation, durable question, owner answer, same-session alarm continuation, review and owner acceptance')
+    await api({ op: 'memory_review', session: delegated.binding.session, command: { op: 'read' } }, owner, 409)
+    const deadline = Date.now() + 30000
+    let result = await review({ op: 'read' })
+    while (!result.pending.length) {
+      Assert.notEqual(result.phase.status, 'incomplete', JSON.stringify(result.phase))
+      if (Date.now() >= deadline) throw new Error('Hosted memory review timeout')
+      await new Promise(resolve => setTimeout(resolve, 100))
+      result = await review({ op: 'read' })
+    }
+    Assert.equal(result.attempts, 1)
+    Assert.equal(result.requests, 5)
+    Assert.equal(result.pending[0].source_session, session)
+    Assert.equal(result.pending[0].request, 'first')
+    const ack = async (seed: boolean) => (await fetch(base + '/__fixture/ack', {
+      method: 'POST', body: JSON.stringify({ session, seed }),
+    })).json() as Promise<{ pending: boolean; next: number | null }>
+    Assert.ok(result.alarm_ms > Date.now())
+    let transport = await ack(true)
+    while (transport.pending || transport.next !== result.alarm_ms) {
+      if (Date.now() >= deadline) throw new Error('Review deadline lost during acknowledgment recovery')
+      await new Promise(resolve => setTimeout(resolve, 50))
+      transport = await ack(false)
+    }
+    Assert.deepEqual(await review({ op: 'read' }), result)
+    console.log('PASS same-object recovery: a pre-index task acknowledgment drains and restores the original review alarm')
+    await review({ op: 'approve', id: result.pending[0].id, revision: result.revision }, owner, 409)
+    await review({ op: 'read' }, member, 409)
+    const paused = await review({ op: 'pause', revision: result.revision })
+    Assert.equal(paused.alarm_ms, null)
+    Assert.equal((await ack(false)).next, null)
+    Assert.equal(paused.pending.length, 1)
+    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Keep drafts private for review|without sending anything/)
+    console.log('PASS private review alongside task alarms: opt-in, source isolation, pending-only proposal, premature approval rejected and pause')
     Assert.equal((await api({ op: 'settings_sign_out' })).account.signed_in, false)
-    Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, taskRequests: 9, blockedFetches: 0 })
+    Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, taskRequests: 9, reviewRequests: 5, blockedFetches: 0 })
     console.log('PASS hosted Codex: actual Worker, sealed PlanVault device flow, Rust/WASM conversation, SDK relay client and sign-out with synthetic upstream responses')
   } else {
     for (const state of ['authenticated', 'signed_out', 'pending', 'expired', 'account_on_hold', 'exchange_uncertain', 'validating']) {

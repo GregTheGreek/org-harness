@@ -37,9 +37,9 @@ The workspace now prepares reviewed immutable sessions and returns verified bind
 to the host's private-object provisioner. The full portable control RPC retains
 action/task commands and human answers; the narrower workspace/chat APIs do not
 compose all those controls. A headless example Worker supplies Access admission,
-private routing and admitted task alarms, but is not deployed or provider-qualified.
-Aggregate paid-execution budgets, composed task/review alarms and shared-space
-execution remain open. See the [capability ledger](IDEAS.md#implementation-order) for the
+private routing and a shared session alarm for admitted tasks and opt-in review.
+Deployment, live provider qualification, aggregate paid-execution budgets and
+shared-space execution remain open. See the [capability ledger](IDEAS.md#implementation-order) for the
 remaining composition and acceptance gates. These gaps do not imply a new inference
 loop, memory database or RBAC engine.
 

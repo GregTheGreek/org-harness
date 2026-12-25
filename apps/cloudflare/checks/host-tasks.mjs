@@ -1,9 +1,13 @@
+import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import * as Path from 'node:path'
 import * as Fs from 'node:fs/promises'
 const root = Path.resolve('../..')
+globalThis.organizationModule = await WebAssembly.compile(await Fs.readFile(Path.join(root,'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm')))
+let now = Date.parse('2026-12-01T00:00:00.001Z')
+Date.now = () => now
 const dir = await Fs.mkdtemp(Path.join(root, 'output/host-task-contract-'))
 const out = Path.join(dir, 'worker.mjs')
 const esbuild = createRequire(Path.join(root, 'apps/cloudflare/package.json'))('esbuild')
@@ -15,16 +19,23 @@ await esbuild.build({ absWorkingDir: root, entryPoints: ['apps/cloudflare/host/W
   build.onResolve({filter:/\/Model\.ts$/},()=>({path:'model',namespace:'mock'}))
   build.onLoad({filter:/.*/,namespace:'mock'},args=>({contents: {
     cloudflare: 'export class DurableObject {constructor(ctx,env){this.ctx=ctx;this.env=env}}',
-    wasm: 'export default {}',
+    wasm: 'export default globalThis.organizationModule',
     chat: 'export async function create(options){globalThis.chatCount++; return globalThis.createChat(options)}',
     organization: 'export const create=()=>class {}',
-    model: 'export class PlanVault {}; export const configuration=(provider,model)=>({provider,model}); export const account=()=>({}); export const dispatch=()=>async(request,signal,timing,before)=>{await before();signal.throwIfAborted();globalThis.physicalCount++;return new Response(\"ok\")}',
+    model: 'export class PlanVault {}; export const configuration=(_,{provider,model})=>({provider,model,max_tokens:4096}); export const account=()=>({}); export const dispatch=()=>async(request,signal,timing,before)=>{await before();signal.throwIfAborted();globalThis.physicalCount++;return new Response(\"ok\")}',
   }[args.path], loader:'js'}))
 }}]})
 const {SessionObject,DirectoryObject}=await import(pathToFileURL(out))
 const clone = value => value === undefined ? undefined : structuredClone(value)
 class Storage {
-  rows=new Map(); alarm=null; sql={exec(){return {toArray(){return []}}}}
+  rows=new Map(); alarm=null; db=new DatabaseSync(':memory:')
+  sql={exec:(query,...params)=>{
+    const stmt=this.db.prepare(query.replace(/\$([0-9]+)/g,'?$1'))
+    stmt.setReturnArrays(true)
+    const rows=stmt.all(...params)
+    return {raw:()=>rows.values(),toArray:()=>rows}
+  }}
+  transactionSync(fn){return fn()}
   async get(key){return clone(this.rows.get(key))}
   async put(key,value){this.rows.set(key,clone(value))}
   async delete(key){return this.rows.delete(key)}
@@ -47,9 +58,10 @@ globalThis.createChat=async options=>({control:async(_,command)=>{if(command.op=
 const setup = f=>f.session.provision({binding:run.binding,provider:'claude',model:'model'})
 let calls=0
 const denied=fixture(async()=>++calls===1?{error:'temporarily denied',denied:true}:{ok:{finished:true}})
-await setup(denied);await denied.session.startTask(run);await denied.session.alarm()
+await setup(denied);await denied.session.startTask(run);assert.equal(denied.ctx.storage.alarm,now);await denied.session.alarm()
 assert.equal((await denied.ctx.storage.get('taskRun')).state,'settling');assert.equal(denied.done.length,0)
-const before=globalThis.chatCount;await denied.session.alarm();assert.equal(globalThis.chatCount,before);assert.equal(await denied.ctx.storage.get('taskRun'),undefined);assert.deepEqual(denied.done,[[run.binding.session,run.request]])
+const before=globalThis.chatCount;await denied.session.alarm();assert.equal(calls,1)
+now=denied.ctx.storage.alarm;await denied.session.alarm();assert.equal(globalThis.chatCount,before);assert.equal(await denied.ctx.storage.get('taskRun'),undefined);assert.deepEqual(denied.done,[[run.binding.session,run.request]])
 await denied.session.startTask(run);await denied.session.alarm();assert.equal(globalThis.chatCount,before)
 await assert.rejects(denied.session.startTask({...run,prompt:'changed'}),/identity is immutable/)
 console.log('pass denied settlement retries only finalization; exact handoff cannot replay')
@@ -62,8 +74,32 @@ const occupied=fixture();await setup(occupied);await occupied.session.startTask(
 console.log('pass different pending task is never overwritten')
 const lostAck=fixture();let acknowledgments=0;lostAck.env.DIRECTORY.get=()=>({taskDone:async()=>{if(++acknowledgments===1)throw new Error('lost ack response')}})
 await setup(lostAck);await lostAck.session.startTask(run);await lostAck.session.alarm();assert.equal(await lostAck.ctx.storage.get('taskRun'),undefined);assert.equal((await lostAck.ctx.storage.list({prefix:'taskAck:'})).size,1)
-const afterExecution=globalThis.chatCount;await new SessionObject(lostAck.ctx,lostAck.env).alarm();assert.equal(globalThis.chatCount,afterExecution);assert.equal((await lostAck.ctx.storage.list({prefix:'taskAck:'})).size,0)
+const afterExecution=globalThis.chatCount;now=lostAck.ctx.storage.alarm;await new SessionObject(lostAck.ctx,lostAck.env).alarm();assert.equal(globalThis.chatCount,afterExecution);assert.equal((await lostAck.ctx.storage.list({prefix:'taskAck:'})).size,0)
 console.log('pass lost directory acknowledgment survives restart without executing again')
+const overlap=fixture()
+overlap.env.ORGANIZATIONS.get=()=>({execute:async()=>({authorized:true})})
+let deliveries=0
+overlap.env.DIRECTORY.get=()=>({taskDone:async()=>{if(++deliveries===1)throw new Error('retry acknowledgment')}})
+const binding={session:'review-session',context:{scope:run.binding.context.scope,task:'review-session',read_account:'business',revision:'fixture-v1',preferences:[],operating_policy:'Review required'}}
+await overlap.session.provision({binding,provider:'claude',model:'model'})
+await overlap.ctx.storage.put('taskAck:prior',{binding,request:'prior'})
+await overlap.ctx.storage.setAlarm(now)
+const review=command=>overlap.session.review({scope:binding.context.scope,session:binding.session},command)
+const paused=await review({op:'read'})
+assert.equal(overlap.ctx.storage.alarm,now)
+await overlap.session.alarm()
+const retry=overlap.ctx.storage.alarm
+assert.ok(retry>now)
+const enabled=await review({op:'enable',revision:paused.revision,policy:{interval_ms:60000,timeout_ms:10000,attempts:2,requests:8,requests_per_attempt:8,request_bytes:500000,page_gates:1000,page_bytes:1000000,proposals:2}})
+assert.equal(overlap.ctx.storage.alarm,now)
+await review({op:'pause',revision:enabled.revision})
+assert.equal(overlap.ctx.storage.alarm,retry)
+now=retry
+await new SessionObject(overlap.ctx,overlap.env).alarm()
+assert.equal(overlap.ctx.storage.alarm,null)
+assert.equal(deliveries,2)
+assert.equal(globalThis.chatCount,afterExecution)
+console.log('pass review controls recover an unindexed acknowledgment and preserve its exact retry across pause and restart')
 const dirCtx=context();const directory=new DirectoryObject(dirCtx,envBase);await dirCtx.storage.put('taskRun',{session:run.binding.session,task:{...run,request:'new-task'},state:'waiting',started_ms:Date.now()});await directory.taskDone(run.binding.session,run.request);assert.equal((await dirCtx.storage.get('taskRun')).task.request,'new-task')
 console.log('pass stale same-session acknowledgment cannot release a different request')
 const ambiguousCtx=context(),ambiguousSessionCtx=context();let firstAdmission=true;let settlementAttempts=0

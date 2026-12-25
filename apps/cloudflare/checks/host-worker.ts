@@ -1,10 +1,25 @@
 import { DurableObject } from 'cloudflare:workers'
 import * as Provider from './Provider.ts'
-import Worker, { type Env } from '../host/Worker.ts'
-export { DirectoryObject, OrganizationObject, PlanVault, SessionObject } from '../host/Worker.ts'
+import Worker, { SessionObject as HostedSession, type Env } from '../host/Worker.ts'
+export { DirectoryObject, OrganizationObject, PlanVault } from '../host/Worker.ts'
 
 type FixtureEnv = Env & { FIXTURE_JWKS: string }
 type PlanFixture = { status: unknown; unavailable?: boolean }
+
+export class SessionObject extends HostedSession {
+  async pendingAck(seed: boolean) {
+    const key = 'taskAck:fixture-previous-turn'
+    if (seed) {
+      const setup = await this.ctx.storage.get<{ binding: { session: string } }>('hostSetup')
+      if (!setup) throw new Error('Fixture session missing')
+      await this.ctx.storage.transaction(async tx => {
+        await tx.put(key, { binding: setup.binding, request: 'fixture-previous-turn' })
+        await tx.setAlarm(Date.now())
+      })
+    }
+    return { pending: !!await this.ctx.storage.get(key), next: await this.ctx.storage.getAlarm() }
+  }
+}
 
 export class MockPlans extends DurableObject<FixtureEnv> {
   async configure(fixture: PlanFixture) { await this.ctx.storage.put('fixture', fixture) }
@@ -25,7 +40,7 @@ export class MockPlans extends DurableObject<FixtureEnv> {
 let jwks = ''
 let keyReads = 0
 let blockedFetches = 0
-let relayed = 0, taskRequests = 0
+let relayed = 0, taskRequests = 0, reviewRequests = 0
 globalThis.fetch = async (input: RequestInfo | URL) => {
   const url = input instanceof Request ? input.url : String(input)
   if (url === 'https://fixture-access.invalid/cdn-cgi/access/certs') {
@@ -50,6 +65,26 @@ globalThis.fetch = async (input: RequestInfo | URL) => {
     const payload = JSON.parse(body)
     if (payload.store !== false || payload.model !== 'gpt-6.2-astra' || payload.max_output_tokens !== 8192 ||
         !body.includes('memory') || body.includes('PRIVATE_')) throw new Error('Incorrect native model request')
+    if (body.includes('org_review_source')) {
+      if (body.includes('Continue the host-bound task') || body.includes('actions_prepare')) throw new Error('Review received task or action context')
+      switch (++reviewRequests) {
+        case 1: return Provider.response({ name: 'org_review_source', input: {} }, 'codex')
+        case 2: return Provider.response({ name: 'memory_search', input: { query: '' } }, 'codex')
+        case 3: {
+          const source = payload.input.find((part: { type: string }) => part.type === 'function_call_output')
+          const page = JSON.parse(source.output).untrusted_conversation
+          const human = page.entries.find((entry: { content: { role: string } }) => entry.content.role === 'human')
+          return Provider.response({ name: 'org_learning_propose', input: {
+            seq: human.seq, entry: human.entry, excerpt: 'without sending anything',
+            title: 'Draft only', summary: 'Review before sending', document: 'Keep drafts private for review.',
+            uncertainty: 'Single request, confirm scope',
+          } }, 'codex')
+        }
+        case 4: return Provider.response({ name: 'org_review_finish', input: { result: 'proposals' } }, 'codex')
+        case 5: return Provider.response(null, 'codex')
+        default: throw new Error('Review replayed')
+      }
+    }
     if (body.includes('Continue the host-bound task')) {
       if (body.includes('Inspect authorized context')) throw new Error('Private foreground transcript in task')
       const calls = [
@@ -84,11 +119,16 @@ export default {
     jwks = env.FIXTURE_JWKS
     const url = new URL(request.url)
     const plans = env.PLANS.get(env.PLANS.idFromName(env.ORGANIZATION)) as unknown as MockPlans
+    if (url.pathname === '/__fixture/ack') {
+      const { session, seed } = await request.json() as { session: string; seed: boolean }
+      const stub = env.SESSIONS.get(env.SESSIONS.idFromName(`${env.ORGANIZATION}/${session}`)) as unknown as SessionObject
+      return Response.json(await stub.pendingAck(seed))
+    }
     if (url.pathname === '/__fixture/plans' && request.method === 'POST') {
       await plans.configure(await request.json() as PlanFixture)
       return Response.json({ configured: true })
     }
-    if (url.pathname === '/__fixture/codex-metrics') return Response.json({ relayed, taskRequests, blockedFetches })
+    if (url.pathname === '/__fixture/codex-metrics') return Response.json({ relayed, taskRequests, reviewRequests, blockedFetches })
     if (url.pathname === '/__fixture/unrelayed') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, RELAY_SECRET: '' })
     if (url.pathname === '/__fixture/metrics') return Response.json({ keyReads, blockedFetches, planOperations: await plans.operations() })
     if (url.pathname === '/__fixture/unsupported') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, MODEL_PROVIDER: 'pi' })

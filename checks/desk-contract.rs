@@ -306,7 +306,68 @@ async fn task_host_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     )
 }
 
+async fn session_alarm_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
+    use org_harness_desk::alarm::{Alarm, Command, Source, execute};
+    let poll = |task_pending| Command::Poll {
+        task_pending,
+        retry_ms: 100.try_into().unwrap(),
+    };
+    let review = |due_ms| Command::Review {
+        due_ms,
+        task_pending: None,
+    };
+    let run = |now, command| execute(sql.clone(), now, command);
+    let idle = |next_due_ms| Alarm {
+        dispatch: None,
+        next_due_ms,
+    };
+    let task = |next| Alarm {
+        dispatch: Some(Source::Task),
+        next_due_ms: Some(next),
+    };
+    let memory = |next| Alarm {
+        dispatch: Some(Source::Review),
+        next_due_ms: Some(next),
+    };
+    assert_eq!(run(10, poll(false)).await?, idle(None));
+    assert_eq!(run(10, review(Some(42))).await?, idle(Some(42)));
+    assert_eq!(run(11, Command::TaskReady).await?, idle(Some(11)));
+    assert_eq!(run(11, poll(true)).await?, task(42));
+    assert_eq!(run(12, poll(true)).await?, idle(Some(42)));
+    assert_eq!(run(13, review(None)).await?, idle(Some(111)));
+    assert_eq!(run(14, review(Some(23))).await?, idle(Some(23)));
+    assert_eq!(run(23, poll(true)).await?, memory(111));
+    assert_eq!(run(24, Command::TaskDrained).await?, idle(Some(123)));
+    assert_eq!(run(24, review(None)).await?, idle(None));
+    assert_eq!(run(25, poll(true)).await?, task(125));
+    assert_eq!(run(26, review(Some(125))).await?, idle(Some(125)));
+    let first = run(125, poll(true)).await?;
+    let second = run(125, poll(true)).await?;
+    assert_eq!(first.next_due_ms, Some(125));
+    assert_eq!(second.next_due_ms, Some(225));
+    assert!(matches!(
+        (first.dispatch, second.dispatch),
+        (Some(Source::Task), Some(Source::Review)) | (Some(Source::Review), Some(Source::Task))
+    ));
+    assert_eq!(run(125, poll(true)).await?, idle(Some(225)));
+    assert_eq!(run(126, review(None)).await?, idle(Some(225)));
+    assert_eq!(run(226, poll(false)).await?, idle(None));
+    assert!(run(227, review(Some(u64::MAX))).await.is_err());
+    let pause = || Command::Review {
+        due_ms: None,
+        task_pending: Some(true),
+    };
+    assert_eq!(run(228, pause()).await?, idle(Some(228)));
+    assert_eq!(run(228, poll(true)).await?, task(328));
+    assert_eq!(run(229, pause()).await?, idle(Some(328)));
+    assert_eq!(run(230, Command::TaskDrained).await?, idle(None));
+    Ok(
+        json!({"alarm_coalescing":true,"pause_preserves_task":true,"drain_preserves_review":true,"legacy_task_recovered":true}),
+    )
+}
+
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
+    let alarms = session_alarm_contract(sql.clone()).await?;
     let attempts = task_attempts_contract::verify(sql.clone()).await?;
     let hosted_tasks = task_host_contract(sql.clone()).await?;
     let mut policy = Policy::local()?;
@@ -607,7 +668,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         serde_json::from_value::<Operation>(json!({"op":"snapshot","principal":"owner"})).is_err()
     );
     Ok(
-        json!({"hostless_refuses_native_effects":true,"admission_before_host":true,"host_recovery_and_revoke":true,"scope_drift_withholds_result":true,"revocation_withholds_result":true,"private_memory_and_sessions":true,"shared_publication_requires_review":true,"offline_endorsement_not_send":true,"immutable_binding_restart":true,"strict_operation":true,"failed_cleanup_cannot_keep_links":true,"attempt_finalization":attempts,"hosted_tasks":hosted_tasks}),
+        json!({"session_alarms":alarms,"hostless_refuses_native_effects":true,"admission_before_host":true,"host_recovery_and_revoke":true,"scope_drift_withholds_result":true,"revocation_withholds_result":true,"private_memory_and_sessions":true,"shared_publication_requires_review":true,"offline_endorsement_not_send":true,"immutable_binding_restart":true,"strict_operation":true,"failed_cleanup_cannot_keep_links":true,"attempt_finalization":attempts,"hosted_tasks":hosted_tasks}),
     )
 }
 #[path = "task-attempts-contract.rs"]
