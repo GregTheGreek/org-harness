@@ -45,6 +45,13 @@ New task sessions use UUIDv7 identifiers accepted by Codex. Repeated task reques
 the canonical stored session, including older non-UUID sessions. Old sessions are not
 silently migrated to a different backend.
 
+## Cloudflare host
+
+The [headless Worker](CLOUDFLARE.md#host-worker) accepts Claude or ChatGPT
+subscription plans. Configure `modelProvider` as `codex` for OpenAI GPT models.
+The SDK handles device authorization, refresh and relay delivery. Local API-key
+environment variables do not provision the Worker.
+
 ## Local setup
 
 The local operator, task worker and periodic reviewer use one Rust composer.
@@ -73,7 +80,7 @@ If the browser runs on another machine, paste the final callback URL into the co
 The command writes to `OPERATOR_AUTH_FILE` when set, otherwise to nanocode's own file.
 It makes no model request and does not enable a backend or authorize disclosure.
 
-The desk owner can also sign in from the Settings tab. It uses the same SDK flow and file.
+The desk owner can also sign in through the JSON `settings_sign_in` command. It uses the same SDK flow and file.
 A desk whose chat is configured for a ChatGPT subscription starts without chat when the file is absent.
 Chat then starts after the Settings sign-in, without a restart, under the configured authorization and limits.
 Re-authenticate replaces the credential and chat loads it. Sign out removes the file and turns that chat off.
@@ -87,7 +94,7 @@ API-key mode requires `OPENAI_API_KEY` instead.
 
 The claude backend can also use a Claude Pro or Max subscription instead of
 `ANTHROPIC_API_KEY`. Set `OPERATOR_AUTH=subscription`, then run
-`target/debug/org-harness-local login claude` or use the Settings tab.
+`target/debug/org-harness-local login claude` or use the owner-only `settings_sign_in` command.
 The SDK stores the credential in `$NANOCODE_HOME/claude.json` (default `~/.nanocode`).
 Anthropic may not support subscription access through third-party clients, and
 it can restrict the account. Requests go to the subscription Messages endpoint

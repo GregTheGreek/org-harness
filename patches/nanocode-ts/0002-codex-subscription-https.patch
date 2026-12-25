@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Org Harness <org-harness@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:55:00 +0000
+Subject: [PATCH] feat(codex): expose HTTPS for host-managed ChatGPT subscriptions
+
+Expose the existing Rust HTTPS transport and full replay for hosts that
+authorize individual HTTP requests. Keep the WebSocket default unchanged.
+---
+diff --git a/src/Contracts.ts b/src/Contracts.ts
+--- a/src/Contracts.ts
++++ b/src/Contracts.ts
+@@ -139,5 +139,6 @@
+   max_output_tokens?: number
+   min_wait_ms?: number
+   single_verification?: boolean
++  subscription_https?: boolean
+   verification_requested?: boolean
+ }
+diff --git a/src/wasm.rs b/src/wasm.rs
+--- a/src/wasm.rs
++++ b/src/wasm.rs
+@@ -169,6 +169,8 @@
+     min_wait_ms: Option<std::num::NonZeroU64>,
+     #[serde(default)]
+     single_verification: bool,
++    #[serde(default)]
++    subscription_https: bool,
+     #[serde(default)]
+     verification_requested: bool,
+ }
+@@ -1413,6 +1415,12 @@
+                 };
+                 OpenAi::builder(OpenAiAuth::gateway_managed())
+                     .chat_gateway(ChatGateway::workers_ai(account_id))
++            }
++            (true, None) if options.subscription_https => {
++                OpenAi::builder(OpenAiAuth::host_managed_chatgpt())
++                    .transport(ResponsesTransport::Https)
++                    .history(ResponsesHistory::FullReplay)
++                    .websocket_warmup(false)
+             }
+             (true, None) => OpenAi::builder(OpenAiAuth::host_managed_chatgpt())
+                 .transport(ResponsesTransport::WebSocket)

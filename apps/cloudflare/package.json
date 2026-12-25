@@ -12,7 +12,7 @@
     "check:runtime": "node checks/session.ts && node checks/run.ts && node checks/pinned-memory.ts",
     "check:chat": "node checks/chat.ts",
     "check:chat-policy": "node checks/chat-policy.ts",
-    "check:host": "node checks/host-controls.ts && node checks/host-tasks.mjs && node checks/host.ts"
+    "check:host": "node checks/host-controls.ts && node checks/host-tasks.mjs && node checks/host.ts && node checks/host.ts --codex"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261016.1",

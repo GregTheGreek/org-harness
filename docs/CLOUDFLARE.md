@@ -546,7 +546,7 @@ in the Rust handler and the organization service.
   no `workers.dev` URL. The Access application must exist first.
 - **Members:** the configured owner email becomes the owner on first sign-in. `members`
   in the settings maps other emails to a principal and a project; the Worker adds such
-  a member one time, with the Team view's defaults. A member that the owner revoked
+  a member once with a private project and read access to organization memory. A member that the owner revoked
   stays revoked. Every other email is refused.
 - **Headless controls:** authenticated JSON POST `/api` runs the existing Rust
   handler through `Organization.desk()`. Page, asset and old model-form routes
@@ -559,28 +559,67 @@ in the Rust handler and the organization service.
   that one use here: this host does not install the memory reviewer. A turn stops at
   10 minutes. A session object that does not report back in 20 minutes is taken as
   lost; its attempt stays reserved and never replays.
-- **Model:** the owner explicitly connects a Claude plan through JSON settings
-  commands. The SDK's
-  sealed plan vault (a Durable Object) stores it. The SDK injects credentials only
-  in `host/PlanTransport.ts`. This example host rejects non-Claude configuration at
-  setup and deployment packing; the library supports all four qualified backends.
-  A ChatGPT plan needs a qualified relay transport and is not wired here.
+- **Model** — the owner connects one Claude or ChatGPT plan for this organization.
+  Member and task turns use that plan. The SDK vault seals it, and the selected
+  model stays fixed for each private session. Switching models requires a new
+  session. Other library backends need their own qualified host transport.
 
-Build the SDK and the release bridge first. Then, with Node 26 and the `cf` CLI:
+### Configure a plan
+
+Run `scripts/bootstrap-cloudflare` to apply the pinned patches before building.
+Use Node 26 for the host. From the repository root, build both WASM modules and
+prepare a private deployment file.
 
 ```sh
+SHIPPY_REMOTE_BUILD=0 scripts/build-cloudflare
+SHIPPY_REMOTE_BUILD=0 cargo build --release --locked --offline -p org-harness-cloudflare \
+  --config 'profile.release.build-override.strip=false' --target wasm32-unknown-unknown
 cd apps/cloudflare
-cp host/deploy.example.json host/deploy.local.json   # edit it; Git ignores it
-node host/deploy.mjs --dry-run                       # build and check, no upload
-node host/deploy.mjs                                 # build and deploy
+cp host/deploy.example.json host/deploy.local.json
 ```
 
-The host accepts these owner-only `/api` commands: `{"op":"settings"}`,
-`{"op":"settings_sign_in"}`, `{"op":"settings_complete","code":"code#state"}`
-and `{"op":"settings_sign_out"}`. Starting returns the SDK's authorization URL
-and expiry as JSON; complete the provider's own sign-in and submit its code explicitly.
-The status projection never returns raw credentials or account identifiers.
-Unavailable or uncertain vault state has `signed_in: null`, not false.
+The build override preserves host build tools and procedural macros on macOS.
+The release WASM still uses the workspace's symbol stripping policy.
+
+Set the Access, membership and organization fields for the deployment. For Claude,
+keep `modelProvider` as `claude` and select an enabled Claude model. For OpenAI,
+use these fields with an enabled GPT model and a trusted relay origin.
+
+```json
+{
+  "modelProvider": "codex",
+  "model": "gpt-6.2-astra",
+  "relayUrl": "https://relay.example.com"
+}
+```
+
+The name shown is a fixture example. The SDK checks plan family at setup.
+Only the provider can confirm account entitlement. The relay handles credentials
+and private model traffic, so run the SDK's `nanocode-ts/plans/relay` on a host
+you control behind HTTPS. The pinned checkout includes `relay.Dockerfile` and
+`src/plans/relay/main.ts`. Use its default upstream. Set the same random
+`RELAY_SECRET` on the relay and in ignored `host/.secrets.json` alongside a
+different `PLAN_SECRET`. Use independent random values of at least 32 printable
+ASCII characters without spaces. Preserve an existing vault key. Keep secrets
+out of `deploy.local.json`. A missing relay, a non-HTTPS origin, a mismatched
+plan family or a stale agent receipt blocks packaging.
+
+With the `cf` CLI installed, `node host/deploy.mjs --dry-run` checks the bundle
+without upload. Omitting `--dry-run` deploys it. The script creates a local
+secrets file with a vault key if absent. It never invents a shared relay secret.
+
+Use authenticated, same-origin JSON POST `/api` as the owner.
+
+1. Send `{"op":"settings_sign_in"}`. With ChatGPT, visit `sign_in.verification_url`
+   and enter `sign_in.user_code` there. With Claude, visit `sign_in.authorization_url`
+   and submit `{"op":"settings_complete","code":"code#state"}` to the host.
+2. Send `{"op":"settings"}` to check the selected plan. For a pending device login
+   wait `sign_in.poll_after_ms` between calls. The SDK polls and completes the
+   exchange. Codex refuses manual code submission. Treat the device code as
+   sensitive. Responses use `no-store` and exclude tokens and account identifiers.
+   Unavailable or uncertain state returns `signed_in: null`.
+3. Send `{"op":"settings_sign_out"}` to disconnect the configured plan.
+   Clients cannot select a different plan or relay in a command.
 
 Chat and review adapters pass a current-authority callback to the host dispatch.
 The example plan transport calls it after credential injection and immediately before
@@ -589,12 +628,16 @@ already-reserved native dispatch. The SDK's internal 401 refresh retry is explic
 refused before another network call; a new native dispatch must reserve its own budget.
 There is no cached-injection fast path, provider substitution or uncounted retry.
 
-The script creates `host/.secrets.json` with a random `PLAN_SECRET` one time. Git
-ignores it. If the file is lost, connect the plan again. A dry run still invokes the
-`cf` tool and creates local packaging/secrets; it is not the credential-free check.
-`npm run check:host` checks actual HTTP authentication and JSON controls in local
-workerd with synthetic identity and a fake vault, plus transport cancellation,
-post-injection revocation and refusal of hidden retries. The separate mocked
+The Codex configuration uses Rust HTTPS Responses with full input history and
+`store: false`. Each request goes through the same pre-send checks. Full history
+does not resubmit a previous turn or retry its effects.
+
+`npm run check:host` runs the Worker in local workerd. Claude status cases use a
+fixture vault. Codex uses the SDK's sealed PlanVault and relay client with synthetic
+device authorization and provider responses. The native turn reads reviewed
+organization memory and carries it into a follow-up. The host rejects foreign
+session access and deduplicates redelivery.
+The separate mocked
 `host-tasks.mjs` contract checks lost/denied settlement, exact handoff, sent restart,
 acknowledgments and withdrawal without replay. It does not run task inference.
 No real Access, plan, provider-backed task turn or deployed service is established.

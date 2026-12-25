@@ -30,16 +30,19 @@ await Esbuild.build({
 await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
 await Fs.copyFile(process.env.NANOCODE_AGENT_WASM ?? Path.join(root, 'output/cloudflare-sdk/agent.wasm'), Path.join(dir, 'agent.wasm'))
 const text = (name: string, value: string) => `(name = ${JSON.stringify(name)}, text = ${JSON.stringify(value)})`
+const codex = process.argv.includes('--codex')
+const vault = codex ? 'PlanVault' : 'MockPlans'
 const bindings = [
   text('PLAN_SECRET', 'synthetic-fixture-not-a-credential'), text('ACCESS_ISSUER', issuer), text('ACCESS_AUDIENCE', audience),
   text('OWNER_EMAIL', 'owner@example.test'), text('ORGANIZATION', 'org'), text('OWNER_PROJECT', 'executive'), text('READ_ACCOUNT', 'business'),
   text('CONTEXT_REVISION', 'host-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
-  text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)),
+  text('MODEL_PROVIDER', codex ? 'codex' : 'claude'), text('MODEL', codex ? 'gpt-6.2-astra' : 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)),
+  ...(codex ? [text('RELAY_URL', 'https://relay.invalid'), text('RELAY_SECRET', 'synthetic-relay-secret-for-testing')] : []),
   text('MEMBERS', JSON.stringify({ 'member@example.test': { principal: 'member', project: 'engineering' } })),
   '(name = "ORGANIZATIONS", durableObjectNamespace = (className = "OrganizationObject"))',
   '(name = "SESSIONS", durableObjectNamespace = (className = "SessionObject"))',
   '(name = "DIRECTORY", durableObjectNamespace = (className = "DirectoryObject"))',
-  '(name = "PLANS", durableObjectNamespace = (className = "MockPlans"))',
+  `(name = "PLANS", durableObjectNamespace = (className = "${vault}"))`,
 ]
 await Fs.writeFile(Path.join(dir, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
@@ -50,7 +53,7 @@ const main :Workerd.Worker = (
   compatibilityDate = "2026-10-16",
   modules = [(name = "worker.js", esModule = embed "worker.js"), (name = "organization.wasm", wasm = embed "organization.wasm"), (name = "agent.wasm", wasm = embed "agent.wasm")],
   bindings = [${bindings.join(',\n')}],
-  durableObjectNamespaces = [(className = "OrganizationObject", uniqueKey = "host-org-check", enableSql = true), (className = "SessionObject", uniqueKey = "host-session-check", enableSql = true), (className = "DirectoryObject", uniqueKey = "host-directory-check", enableSql = true), (className = "MockPlans", uniqueKey = "host-plans-check", enableSql = true)],
+  durableObjectNamespaces = [(className = "OrganizationObject", uniqueKey = "host-org-check", enableSql = true), (className = "SessionObject", uniqueKey = "host-session-check", enableSql = true), (className = "DirectoryObject", uniqueKey = "host-directory-check", enableSql = true), (className = "${vault}", uniqueKey = "host-plans-check", enableSql = true)],
   durableObjectStorage = (localDisk = "storage")
 );
 `)
@@ -91,32 +94,13 @@ try {
   Assert.equal(signedOut.chat_waiting, true)
   Assert.equal(signedOut.chat_error, null)
   const snapshot = await api({ op: 'snapshot' })
-  Assert.deepEqual(snapshot.foreground, { enabled: true, backend: 'claude', model: 'claude-haiku-5-5' })
+  Assert.deepEqual(snapshot.foreground, { enabled: true, backend: codex ? 'codex' : 'claude', model: codex ? 'gpt-6.2-astra' : 'claude-haiku-5-5' })
   Assert.equal(snapshot.member.principal, 'owner')
   Assert.equal(snapshot.member.owner, true)
   const memberSnapshot = await api({ op: 'snapshot' }, member)
   Assert.deepEqual(memberSnapshot.foreground, snapshot.foreground)
   Assert.equal(memberSnapshot.member.principal, 'member')
   Assert.equal(memberSnapshot.member.owner, false)
-  for (const state of ['authenticated', 'signed_out', 'pending', 'expired', 'account_on_hold', 'exchange_uncertain', 'validating']) {
-    await configure({ claude: { state } })
-    const result = await api({ op: 'settings' })
-    const uncertain = ['exchange_uncertain', 'validating'].includes(state)
-    Assert.equal(result.account.state, state)
-    Assert.equal(result.account.signed_in, uncertain ? null : state === 'authenticated')
-    Assert.equal(result.chat_waiting, state !== 'authenticated')
-    Assert.equal(result.chat_error === null, !uncertain)
-  }
-  for (const status of [null, false, [], { claude: { state: 'unknown' } }, { claude: { state: null } }, { claude: { state: false } }, { claude: null }, {}]) {
-    await configure(status)
-    const result = await api({ op: 'settings' })
-    Assert.equal(result.account.state, 'unavailable')
-    Assert.equal(result.account.signed_in, null)
-    Assert.equal(result.chat_waiting, true)
-    Assert.equal(typeof result.chat_error, 'string')
-  }
-  await configure({ claude: { state: 'authenticated' } }, true)
-  Assert.equal((await api({ op: 'settings' })).account.signed_in, null)
   for (const op of ['settings', 'settings_sign_in', 'settings_sign_out', 'settings_complete']) await api({ op, ...(op === 'settings_complete' ? { code: 'synthetic' } : {}) }, member, 403)
   const malformed = await fetch(base + '/api', { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': owner }, body: '{' })
   Assert.equal(malformed.status, 400)
@@ -139,14 +123,80 @@ try {
   }
   await api({ code: 'synthetic' }, owner, 404, {}, '/model/complete')
   await api({ op: 'settings' }, owner, 503, {}, '/__fixture/unsupported')
-  await configure({ claude: { state: 'authenticated' } })
-  const signedOutAgain = await api({ op: 'settings_sign_out' })
-  Assert.equal(signedOutAgain.account.signed_in, false)
-  const metrics = await (await fetch(base + '/__fixture/metrics')).json() as { keyReads: number; blockedFetches: number; planOperations: number }
-  Assert.equal(metrics.keyReads, 1)
-  Assert.equal(metrics.blockedFetches, 0)
-  Assert.equal(metrics.planOperations, 1)
-  console.log('PASS actual hosted Worker HTTP: Access signatures, JSON member/settings, unavailable vs signed-out, owner-only controls, CSRF, no UI routes, unsupported backend refusal; no model or outbound service calls')
+  if (codex) {
+    await api({ op: 'settings' }, owner, 503, {}, '/__fixture/unrelayed')
+    await api({ op: 'settings_sign_in', provider: 'claude' }, owner, 409)
+    await api({ op: 'settings_complete', code: 'unused' }, owner, 409)
+    const login = await api({ op: 'settings_sign_in' })
+    Assert.equal(login.backend, 'codex')
+    Assert.equal(login.account.state, 'pending')
+    Assert.equal(login.sign_in.verification_url, 'https://auth.openai.com/codex/device')
+    Assert.equal(login.sign_in.user_code, 'fixture-code')
+    Assert.doesNotMatch(JSON.stringify(login), /PRIVATE_/)
+    await new Promise(resolve => setTimeout(resolve, login.sign_in.poll_after_ms))
+    const ready = await api({ op: 'settings' })
+    Assert.equal(ready.account.signed_in, true)
+    Assert.doesNotMatch(JSON.stringify(ready), /PRIVATE_|fixture-code/)
+    const note = { op: 'memory_write', audience: 'organization', id: 'shared-rule', request: 'shared-rule-v1', at_ms: 100,
+      title: 'Shared rule', summary: 'Review before acting', document: 'CHECKED_ORGANIZATION_NOTE', kind: 'reference' }
+    await api(note, owner, 409)
+    await api({ ...note, review: { evidence: 'Reviewed synthetic rule', uncertainty: 'Check current source' } })
+    const { session, digest } = await api({ op: 'session_new', role: 'executive' })
+    await api({ op: 'session_create', session, role: 'executive', digest })
+    const turn = { op: 'conversation_send', session, request: 'first', prompt: 'Inspect authorized context without sending anything' }
+    async function completed(index: number) {
+      const deadline = Date.now() + 30000
+      for (;;) {
+        const page = await api({ op: 'conversation', session })
+        Assert.doesNotMatch(JSON.stringify(page), /PRIVATE_|fixture-code|synthetic-relay/)
+        const state = page.conversation.turns[index]?.state
+        if (state?.status === 'completed') {
+          Assert.equal(state.answer, 'ok')
+          break
+        }
+        Assert.notEqual(state?.status, 'interrupted', JSON.stringify(page))
+        if (Date.now() > deadline) throw new Error('Hosted chat timeout: ' + JSON.stringify(page))
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+    }
+    await api(turn)
+    await completed(0)
+    await api(turn)
+    await api({ ...turn, request: 'follow-up', after: 'first', prompt: 'Continue with the reviewed note' })
+    await completed(1)
+    await api({ op: 'conversation', session }, member, 409)
+    Assert.equal((await api({ op: 'settings_sign_out' })).account.signed_in, false)
+    Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, blockedFetches: 0 })
+    console.log('PASS hosted Codex: actual Worker, sealed PlanVault device flow, Rust/WASM conversation, SDK relay client and sign-out with synthetic upstream responses')
+  } else {
+    for (const state of ['authenticated', 'signed_out', 'pending', 'expired', 'account_on_hold', 'exchange_uncertain', 'validating']) {
+      await configure({ claude: { state } })
+      const result = await api({ op: 'settings' })
+      const uncertain = ['exchange_uncertain', 'validating'].includes(state)
+      Assert.equal(result.account.state, state)
+      Assert.equal(result.account.signed_in, uncertain ? null : state === 'authenticated')
+      Assert.equal(result.chat_waiting, state !== 'authenticated')
+      Assert.equal(result.chat_error === null, !uncertain)
+    }
+    for (const status of [null, false, [], { claude: { state: 'unknown' } }, { claude: { state: null } }, { claude: { state: false } }, { claude: null }, {}]) {
+      await configure(status)
+      const result = await api({ op: 'settings' })
+      Assert.equal(result.account.state, 'unavailable')
+      Assert.equal(result.account.signed_in, null)
+      Assert.equal(result.chat_waiting, true)
+      Assert.equal(typeof result.chat_error, 'string')
+    }
+    await configure({ claude: { state: 'authenticated' } }, true)
+    Assert.equal((await api({ op: 'settings' })).account.signed_in, null)
+    await configure({ claude: { state: 'authenticated' } })
+    const signedOutAgain = await api({ op: 'settings_sign_out' })
+    Assert.equal(signedOutAgain.account.signed_in, false)
+    const metrics = await (await fetch(base + '/__fixture/metrics')).json() as { keyReads: number; blockedFetches: number; planOperations: number }
+    Assert.equal(metrics.keyReads, 1)
+    Assert.equal(metrics.blockedFetches, 0)
+    Assert.equal(metrics.planOperations, 1)
+    console.log('PASS actual hosted Worker HTTP: Access signatures, JSON member/settings, unavailable vs signed-out, owner-only controls, CSRF, no UI routes, unsupported backend refusal; no model or outbound service calls')
+  }
 } finally {
   if (proc.exitCode === null && proc.signalCode === null) {
     const exit = once(proc, 'exit')

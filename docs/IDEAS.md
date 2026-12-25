@@ -2,7 +2,7 @@
 
 Stable IDs track behavior, owning code, validation and remaining acceptance gates.
 Checked mechanics do not establish model effectiveness or production readiness.
-Reconciled against the implementation on December 24, 2026. Credential diagnostics,
+Reconciled against the implementation on December 25, 2026. Credential diagnostics,
 hosted session APIs, portable headless control parity and space management are checked below; remaining host and
 effectiveness gates stay explicit. No UI is bundled. Presentation is deferred
 to a separate project; removing it does not remove human approval requirements.
@@ -41,7 +41,7 @@ the other Open rows are not implicit build commitments.
 ## Architecture rule
 
 The [SDK reuse map](SDK.md#reuse-boundary-across-the-upstream-organization) covers
-all 19 inspected public upstream repositories. Reuse their existing primitives
+all 18 active public upstream repositories. Reuse their existing primitives
 before adding code here; preserve destination-repository API/design conventions.
 Source availability does not establish licensing, installed compatibility or a
 passed acceptance gate. The minimal generic native-hook fork remains necessary;
@@ -130,7 +130,7 @@ Shared organizational policy must not silently disappear when the backend change
 | ID | Requirement | Implementation / status | Remaining gate |
 | --- | --- | --- | --- |
 | G01 | One Rust organizational policy for every backend | Checked: `HarnessPolicy` implements nanocode `LoopGuard`; Claude compatibility API remains | Live business acceptance |
-| G02 | Reuse the instance's enabled backend rather than forcing Claude | Checked for `Session.connect`, local operator, task worker and reviewer | Local desk selection checked across four backends; API-key configuration and ChatGPT/Claude subscription setup have credential-free checks. Successful provider sign-in and live subscription requests remain unverified |
+| G02 | Reuse the instance's enabled backend rather than forcing Claude | Checked for `Session.connect`, local operator, task worker and reviewer across four backends. The example Cloudflare host enables Claude and Codex. Its Codex fixture exercises device sign-in, sealed vault, native tool use, reviewed organization memory and session isolation through the SDK relay client. | Verify live subscription, relay deployment, real provider limits and autonomous hosted task turns. Other host transports need separate qualification. |
 | G03 | Required hooks cannot silently downgrade | Checked: required manifest hooks, SDK unsupported-backend rejection and WASM capability negotiation | Identical patched SDK trees and tree-bound WASM receipts required; stale artifact rejected. Native Codex/Pi guard request IDs and all four WASM backends checked, with unpatched native/WASM negative controls; exhaustive compatibility remains |
 | G04 | Generic lifecycle primitives belong in nanocode Rust | Implemented: read-only turn-start/resume/pre-tool/stop guards, native adapters, three simulator mutations | The earlier SDK-wide run had recovery/parity and memory-gate failures also reproduced on its pre-change baseline. That is historical evidence, not a fresh green or red verdict; the pinned SDK still needs its own full release gate, separate from application checks |
 | G05 | TS transports data, never copies memory/approval policy | Checked: single callback bridge; Rust policy owns every decision | Keep future host additions thin |
@@ -234,7 +234,7 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 | B10 | Browser pages belong to sessions; stale handles fail. | Nanocode browser/computer primitives | SDK | Install authorized browser hand, page ownership and takeover integration |
 | B11 | Shared browser cookies are not account isolation. | No browser host exposed | Open | Explicit account/profile isolation and disclosure policy before enabling |
 | B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup/preflight, owner-only subscription controls, host checks and pinned artifacts | Partial | **Finish S2.** Local settings distinguishes missing, invalid and unreadable ChatGPT credentials; the headless host distinguishes unavailable/uncertain vault state from signed-out, without leaking credentials. Make host capability/health diagnostics available before agent startup and on failed hand attachment, with bounded redacted errors and exact configuration identity. Reuse nanocode host execution/health primitives; no desktop login-shell bootstrap or automatic installation. |
-| B13 | Credential refresh is account/version-scoped and coalesced. | Nanocode auth/transport and maintained nanocode-ts Plans/PlanVault/Egress | SDK | Host-selected identity and redacted diagnostics; Count physical attempts against budget/current authority. The example host refuses the SDK's hidden 401 retry and rechecks after injection. Do not use catch-to-false subscription checks as health or silently change account/model. Archived egress is not the preferred new dependency. |
+| B13 | Credential refresh is account/version-scoped and coalesced. | Nanocode auth/transport and maintained nanocode-ts Plans/PlanVault/Egress | SDK | The host checks provider/model compatibility, rechecks after injection and refuses the hidden 401 retry for Claude and Codex. Unavailable status stays unknown. Verify real refresh contention and relay failures. |
 | B14 | Safe config changes compare reviewed versions and verify health. | No connector installer or autonomous configuration writer | Open | Versioned reviewable patches and bounded installation repair; not a general planner |
 | B15 | Review UI displays canonical lifecycle and saves current edits. | Browser UIs, generated previews, static routes and UI-only checks removed; canonical Rust review/edit/approval APIs retained | Intentional | Presentation is explicitly deferred to a separate project. Future clients must render canonical lifecycle, persist current edits and obtain distinct human approval. This row is not backend parity or a foundation build commitment. |
 | B16 | Ambient suggestions are optional capture, not the foreground executor. | No ambient OS capture | Open | Explicit consent, bounded observation, grounded proposals and privacy controls |
@@ -523,9 +523,8 @@ driver. All new behavior stays Rust-first; TS transports host decisions; it does
    and exact-binding provisioning. Add hosted action/task read/edit/approval and
    exact human-answer receipts, bounded artifact transport and independent health
    diagnostics. B15/presentation is outside this scope. Reuse upstream host/egress
-   components where they satisfy these contracts; prefer maintained Plans/PlanVault/
-   Egress after a matched SDK-pair qualification, not archived egress or copied
-   unlicensed host templates. Preserve unavailable status and physical-attempt
+   components where they satisfy these contracts. Retain the installed SDK plan
+   and relay adapters when qualifying a new matched SDK pair. Preserve unavailable status and physical-attempt
    budgets. Do not add another auth service.
    Exit with native/WASM stale-review, revocation, restart, exact readback and
    unsupported-capability cases. Keep actual writer acceptance and useful results

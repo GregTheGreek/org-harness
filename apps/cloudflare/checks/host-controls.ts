@@ -4,6 +4,7 @@ import * as Transport from '../host/PlanTransport.ts'
 import type * as Plans from '../../../.deps/nanocode-ts/src/plans/Plans.ts'
 import type * as Chat from '../src/Chat.ts'
 
+const claude = (input: unknown) => Settings.control(account, { input, provider: 'claude' })
 let state: Plans.Status['claude'] = { state: 'signed_out' }
 let unavailable = false, statusCalls = 0, starts = 0, completes = 0, signsOut = 0, injections = 0, rejected = 0
 let onInject = () => {}
@@ -22,37 +23,36 @@ for (const [next, expected] of [
   [{ state: 'exchange_uncertain' }, null], [{ state: 'validating' }, null],
 ] as const) {
   state = next
-  const value = await Settings.control(account, { op: 'settings' })
+  const value = await claude({ op: 'settings' })
   Assert.equal(value.account.state, next.state)
   Assert.equal(value.account.signed_in, expected)
   Assert.doesNotMatch(JSON.stringify(value), /PRIVATE_/)
 }
 Assert.equal(starts + completes + signsOut + injections, 0, 'reading status changes no credentials and performs no inference')
 unavailable = true
-const missing = await Settings.control(account, { op: 'settings' })
+const missing = await claude({ op: 'settings' })
 Assert.equal(missing.account.state, 'unavailable'); Assert.equal(missing.account.signed_in, null); Assert.ok(missing.chat_error)
-const failed = await Settings.control(account, { op: 'settings_sign_in' })
+const failed = await claude({ op: 'settings_sign_in' })
 Assert.equal(failed.sign_in.state, 'failed'); Assert.doesNotMatch(JSON.stringify(failed), /PRIVATE_/)
 unavailable = false
-const started = await Settings.control(account, { op: 'settings_sign_in' })
-Assert.equal(started.sign_in.authorization_url, 'https://provider.example/explicit-sign-in')
-Assert.equal(started.sign_in.state, 'pending')
-Assert.equal((await Settings.control(account, { op: 'settings_complete', code: ' fixture-code ' })).account.signed_in, true)
-Assert.equal((await Settings.control(account, { op: 'settings_sign_out' })).account.signed_in, false)
-for (const invalid of [null, [], { op: 'settings', principal: 'owner' }, { op: 'settings', provider: 'codex' }, { op: 'settings_unknown' }]) await Assert.rejects(Settings.control(account, invalid))
+const started = await claude({ op: 'settings_sign_in' })
+Assert.deepEqual(started.sign_in, { state: 'pending', authorization_url: 'https://provider.example/explicit-sign-in', expires_at: 10 })
+Assert.equal((await claude({ op: 'settings_complete', code: ' fixture-code ' })).account.signed_in, true)
+Assert.equal((await claude({ op: 'settings_sign_out' })).account.signed_in, false)
+for (const invalid of [null, [], { op: 'settings', principal: 'owner' }, { op: 'settings', provider: 'codex' }, { op: 'settings_unknown' }]) await Assert.rejects(claude(invalid))
 Assert.equal(completes, 1); Assert.equal(signsOut, 1); Assert.ok(statusCalls > 0)
 
 const body = new TextEncoder().encode('{"fixture":true}')
 const request: Parameters<Chat.create.Options['dispatch']>[0] = { provider: 'claude', endpoint: 'https://api.anthropic.com/v1/messages?beta=true', method: 'POST', headers: [['authorization', 'Bearer UNTRUSTED'], ['cookie', 'AMBIENT']], body, length: body.byteLength, origin: null, subagent: null }
 const timing: Parameters<Chat.create.Options['dispatch']>[2] = { runtime_id: 'fixture', dispatch_id: 1, started_ms: 0, body_read_wait_ms: 0, body_reads: 0, bytes: 0, max_chunk_gap_ms: 0 }
 let sends = 0, checks = 0, allowed = true, status = 200
-const transport = Transport.create(account, async (input, init) => {
+const transport = Transport.create({ account: () => account, route: { provider: 'claude' }, fetch: async (input, init) => {
   sends++
   Assert.equal(String(input), request.endpoint); Assert.equal(init?.redirect, 'manual')
   const headers = new Headers(init?.headers)
   Assert.equal(headers.get('authorization'), 'Bearer PRIVATE_TOKEN'); Assert.equal(headers.get('cookie'), null)
   return new Response('fixture', { status })
-})
+} })
 const check = async () => { checks++; if (!allowed) throw new Error('revoked before physical dispatch') }
 const abort = new AbortController()
 Assert.equal((await transport(request, abort.signal, timing, check)).status, 200)
@@ -64,11 +64,48 @@ onInject = () => {}; allowed = true; status = 401
 await Assert.rejects(transport(request, abort.signal, timing, check), /Automatic plan retry refused/)
 Assert.equal(sends, 2, 'SDK credential refresh must not make an unreserved second physical request')
 Assert.equal(rejected, 1)
-await Assert.rejects(transport({ ...request, provider: 'codex' }, abort.signal, timing, check), /configured Claude backend/)
+await Assert.rejects(transport({ ...request, provider: 'codex' }, abort.signal, timing, check), /configured backend/)
 const injectedBefore = injections
 await Assert.rejects(transport({ ...request, endpoint: 'https://elsewhere.invalid' }, abort.signal, timing, check), /does not serve/)
 Assert.equal(injections, injectedBefore); Assert.equal(sends, 2)
 abort.abort()
 await Assert.rejects(transport(request, abort.signal, timing, check))
 Assert.equal(sends, 2, 'cancellation prevents egress')
-console.log('PASS headless host controls: explicit SDK sign-in, redacted unavailable status, current physical-egress authorization, destination restriction, cancellation and no hidden retry')
+const env = { MODEL_PROVIDER: 'codex', MODEL: 'gpt-6.2-astra', PLAN_SECRET: 'synthetic-vault-secret-for-testing', RELAY_SECRET: 'synthetic-relay-secret-for-testing', RELAY_URL: 'https://relay.invalid' }
+for (const RELAY_URL of ['', 'http://relay.invalid', 'https://user@relay.invalid', 'https://relay.invalid/path', 'https://relay.invalid?q=1', 'https://relay.invalid#x'])
+  Assert.throws(() => Transport.route({ ...env, RELAY_URL }), /HTTPS relay/)
+for (const RELAY_SECRET of ['', 'short', env.PLAN_SECRET, env.RELAY_SECRET + '\n'])
+  Assert.throws(() => Transport.route({ ...env, RELAY_SECRET }), /RELAY_SECRET/)
+Assert.throws(() => Transport.route({ ...env, MODEL_PROVIDER: 'pi' }), /supports/)
+Assert.throws(() => Transport.route({ ...env, MODEL: ' ' }), /model name/)
+Assert.throws(() => Transport.route({ ...env, MODEL_PROVIDER: 'claude' }), /configured plan/)
+Assert.throws(() => Transport.route({ ...env, MODEL: 'claude-haiku-5-5' }), /configured plan/)
+Assert.throws(() => Transport.route({ ...env, PLAN_SECRET: '' }), /PLAN_SECRET/)
+const route = Transport.route(env)
+Assert.equal(route.provider, 'codex')
+const codex = { ...request, provider: 'codex' as const, endpoint: 'https://chatgpt.com/backend-api/codex/responses' }
+let relayed = 0
+const current = new AbortController()
+const dispatch = Transport.create({
+  account: () => account,
+  route: { provider: 'codex', relay: { async fetch(input) {
+    relayed++
+    Assert.equal(input.url, codex.endpoint)
+    Assert.equal(input.headers.get('authorization'), 'Bearer PRIVATE_TOKEN')
+    Assert.equal(input.headers.get('cookie'), null)
+    Assert.equal(input.redirect, 'manual')
+    return new Response('fixture', { status })
+  } } },
+  fetch: async () => Assert.fail('Codex must never use direct fetch'),
+})
+await Assert.rejects(dispatch(request, current.signal, timing, check), /configured backend/)
+await Assert.rejects(dispatch({ ...codex, endpoint: request.endpoint }, current.signal, timing, check), /does not serve/)
+await Assert.rejects(dispatch(codex, current.signal, timing, check), /Automatic plan retry refused/)
+Assert.equal(relayed, 1)
+onInject = () => { allowed = false }
+await Assert.rejects(dispatch(codex, current.signal, timing, check), /revoked/)
+allowed = true
+onInject = () => current.abort()
+await Assert.rejects(dispatch(codex, current.signal, timing, check))
+Assert.equal(relayed, 1)
+console.log('PASS Claude and Codex controls: redaction, route validation, post-injection authority, destination restriction, cancellation and no hidden retry')

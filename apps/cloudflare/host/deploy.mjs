@@ -6,6 +6,7 @@ import * as Crypto from 'node:crypto'
 import * as Fs from 'node:fs/promises'
 import * as Path from 'node:path'
 import * as Url from 'node:url'
+import * as PlanTransport from './PlanTransport.ts'
 
 const root = Path.dirname(Url.fileURLToPath(import.meta.url))
 const harness = Path.resolve(root, '../../..')
@@ -15,12 +16,13 @@ const required = ['name', 'hostname', 'accessIssuer', 'accessAudience', 'ownerEm
 async function settings(file = Path.join(root, 'deploy.local.json')) {
   const value = JSON.parse(await Fs.readFile(file, 'utf8'))
   for (const key of required) if (typeof value[key] !== 'string' || !value[key]) throw new Error(`${Path.basename(file)}: "${key}" required`)
-  if (value.modelProvider !== 'claude') throw new Error('This host serves the Claude plan only; other backends need a qualified host transport')
+  if ('relaySecret' in value || 'RELAY_SECRET' in value) throw new Error('Put RELAY_SECRET in host/.secrets.json only')
   return value
 }
 
 /** The Worker's plain settings. None of them is a secret. */
 const variables = value => ({
+  ...(value.modelProvider === 'codex' ? { RELAY_URL: value.relayUrl } : {}),
   ACCESS_ISSUER: value.accessIssuer, ACCESS_AUDIENCE: value.accessAudience, OWNER_EMAIL: value.ownerEmail, MEMBERS: JSON.stringify(value.members ?? {}),
   ORGANIZATION: value.organization, OWNER_PROJECT: value.ownerProject, READ_ACCOUNT: value.readAccount,
   CONTEXT_REVISION: value.contextRevision, OPERATING_POLICY: value.operatingPolicy, MODEL_PROVIDER: value.modelProvider, MODEL: value.model,
@@ -68,12 +70,21 @@ async function pack(value, options = {}) {
   return out
 }
 
-const out = await pack(await settings())
-console.log(`built ${out}`)
-// `--dry-run` as the first argument builds and checks without an upload.
-// PLAN_SECRET seals the stored model sign-in. It is made one time and kept in a file that Git ignores.
-// If the file is lost, connect the Claude plan again.
+const value = await settings()
 const secrets = Path.join(root, '.secrets.json')
-await Fs.access(secrets).catch(async () => Fs.writeFile(secrets, JSON.stringify({ PLAN_SECRET: Crypto.randomBytes(32).toString('base64url') }), { mode: 0o600 }))
+try {
+  await Fs.writeFile(secrets, JSON.stringify({ PLAN_SECRET: Crypto.randomBytes(32).toString('base64url') }), { flag: 'wx', mode: 0o600 })
+} catch (error) {
+  if (error.code !== 'EEXIST') throw error
+}
+const { PLAN_SECRET, RELAY_SECRET } = JSON.parse(await Fs.readFile(secrets, 'utf8'))
+PlanTransport.route({ ...variables(value), PLAN_SECRET, RELAY_SECRET })
+ChildProcess.execFileSync(Path.join(harness, 'scripts/verify-cloudflare-sdk'), {
+  cwd: harness,
+  env: { ...process.env, NANOCODE_AGENT_WASM: Path.join(harness, 'output/cloudflare-sdk/agent.wasm') },
+  stdio: 'inherit',
+})
+const out = await pack(value)
+console.log(`built ${out}`)
 const result = ChildProcess.spawnSync('cf', ['deploy', '--prebuilt', '--secrets-file', secrets, ...process.argv.slice(2)], { cwd: root, stdio: 'inherit' })
 process.exit(result.status ?? 1)

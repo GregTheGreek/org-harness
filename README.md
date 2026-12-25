@@ -19,7 +19,8 @@ context and reviewed configuration refresh.
 
 The operator, periodic reviewer and task worker support Claude, Codex, Antigravity and Pi through native Rust loops.
 Setup rejects unsupported backend capabilities and credential routes rather than dropping policy hooks.
-See [backend setup](docs/BACKENDS.md#local-setup), including existing ChatGPT subscription authentication.
+For OpenAI, [local Codex](docs/BACKENDS.md#local-setup) supports a ChatGPT subscription or API key.
+The [Cloudflare host](docs/CLOUDFLARE.md#host-worker) supports ChatGPT through the nanocode relay and Claude directly.
 
 ## Use the local backend
 

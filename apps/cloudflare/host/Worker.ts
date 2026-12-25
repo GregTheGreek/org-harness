@@ -17,6 +17,8 @@ export type Env = {
   PLANS: DurableObjectNamespace
   /** Secret that seals the stored plan sign-in. */
   PLAN_SECRET: string
+  RELAY_SECRET?: string
+  RELAY_URL?: string
   /** For example `https://team.cloudflareaccess.com`. */
   ACCESS_ISSUER: string
   ACCESS_AUDIENCE: string
@@ -160,11 +162,11 @@ export class SessionObject extends DurableObject<Env> {
     return setup
   }
   #configuration(setup: Setup): Chat.create.Options['configuration'] {
-    return { scope: setup.binding.session, session_id: setup.binding.session, ...Model.configuration(setup.provider, setup.model) } as Chat.create.Options['configuration']
+    return { scope: setup.binding.session, session_id: setup.binding.session, ...Model.configuration(this.env, setup) }
   }
   /** Stores the registered binding one time. A session never changes its binding or model selection. */
   async provision(setup: Setup): Promise<void> {
-    Model.configuration(setup.provider, setup.model)
+    Model.configuration(this.env, setup)
     const current = await this.ctx.storage.get<Setup>('hostSetup')
     if (current) { if (JSON.stringify(current) !== JSON.stringify(setup)) throw new Error('Session binding is immutable'); return }
     await this.ctx.storage.put('hostSetup', setup)
@@ -324,7 +326,7 @@ function host(env: Env) {
   for (const name of ['ORGANIZATION', 'OWNER_PROJECT', 'READ_ACCOUNT', 'CONTEXT_REVISION'] as const)
     if (!identifier.test(env[name] ?? '')) throw new Error(`Invalid ${name}`)
   if (!env.OWNER_EMAIL?.includes('@') || !env.OPERATING_POLICY) throw new Error('Owner email and operating policy required')
-  Model.configuration(env.MODEL_PROVIDER, env.MODEL)
+  Model.configuration(env)
   const key = env.ACCESS_ISSUER + ' ' + env.ACCESS_AUDIENCE
   if (verifier?.key !== key) verifier = { key, value: Access.create({ issuer: env.ACCESS_ISSUER, audience: env.ACCESS_AUDIENCE }) }
   return {
@@ -384,7 +386,7 @@ async function deskApi(request: Request, env: Env, who: Principal, url: URL): Pr
     // The host owns two groups of desk operations: provider sign-in (the plan vault) and conversations (session objects).
     if (op.startsWith('settings')) {
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages model sign-in.' })
-      return json(200, await Settings.control(Model.account(env), operation))
+      return json(200, await Settings.control(Model.account(env), { input: operation, provider: Model.configuration(env).provider }))
     }
     if (op === 'conversation' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(env, who, operation as ChatOperation, desk)
   } catch (error) {

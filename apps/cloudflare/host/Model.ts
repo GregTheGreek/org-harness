@@ -1,21 +1,27 @@
-// Model credential boundary. It uses the sign-in that the nanocode SDK already ships: a sealed vault in a
-// Durable Object holds the owner's Claude plan sign-in, and each model request gets its credential here only.
-// A ChatGPT plan is not wired: on Cloudflare it needs the SDK's relay container.
+import * as Pool from '../../../.deps/nanocode-ts/src/plans/Pool.ts'
+import * as Cloudflare from '../../../.deps/nanocode-ts/src/plans/cloudflare/Egress.ts'
 import * as PlanTransport from './PlanTransport.ts'
-import type * as Plans from '../../../.deps/nanocode-ts/src/plans/Plans.ts'
-import type * as Chat from '../src/Chat.ts'
 export { PlanVault } from '../../../.deps/nanocode-ts/src/plans/cloudflare/PlanVault.ts'
 
-type Env = { PLANS: DurableObjectNamespace; ORGANIZATION: string }
+type Env = PlanTransport.route.Env & { PLANS: DurableObjectNamespace; ORGANIZATION: string }
 
-/** The organization's plan vault. The owner signs in one time; all members' turns and all task turns use it. */
-export const account = (env: Env) => env.PLANS.get(env.PLANS.idFromName(env.ORGANIZATION)) as unknown as Plans.Account
+const vault = Cloudflare.durable<Env>(env => env.PLANS)
+export const account = (env: Env) => vault(env, env.ORGANIZATION)
 
-export function configuration(provider: string, model: string) {
-  if (provider !== 'claude' || !model) throw new Error('This host serves the Claude plan only')
-  return { provider, model, subscription: true, endpoint: 'https://api.anthropic.com/v1/messages?beta=true', google: { auth: 'api_key' }, max_tokens: 8192 }
+export function configuration(env: Env, selection?: { provider: string; model: string }) {
+  const { provider } = PlanTransport.route(env)
+  const model = env.MODEL
+  if (selection && (selection.provider !== provider || selection.model !== model))
+    throw new Error('Session model selection differs from the host configuration')
+  const endpoint = Pool.endpointFor(provider)
+  const max_tokens = 8192
+  if (provider === 'codex') return {
+    provider, model, subscription: true, endpoint: new URL('.', endpoint).href, max_tokens,
+    codex_options: { subscription_https: true, max_output_tokens: max_tokens },
+  }
+  return { provider, model, subscription: true, endpoint, max_tokens }
 }
 
-export function dispatch(env: Env): Chat.create.Options['dispatch'] {
-  return PlanTransport.create(account(env))
+export function dispatch(env: Env) {
+  return PlanTransport.create({ account: () => account(env), route: PlanTransport.route(env) })
 }

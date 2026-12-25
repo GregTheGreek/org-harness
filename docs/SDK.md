@@ -7,7 +7,7 @@ live in `apps/cloudflare` and nanocode-ts.
 
 ## Why the current pins use forks
 
-The inspected upstream Rust head is `9c5c26f71f4557f57fe765ba182649bd0542b078`
+The inspected upstream Rust head is `7092281e4320c916e426441d65d59a5ee81e85cb`
 (December 25, 2026 UTC). The pinned SDK contains two generic changes required by
 this application:
 
@@ -20,7 +20,7 @@ Inspected upstream still has no `LoopGuard` or equivalent all-backend contract.
 Its Claude lifecycle error branch blocks UserPromptSubmit and PreCompact, but
 turns Stop/SubagentStop callback failures into diagnostics. A completion callback
 that cannot refuse completion does not preserve the harness's task discipline.
-See [Claude hooks at the inspected revision](https://github.com/nanocodexyz/nanocode/blob/9c5c26f71f4557f57fe765ba182649bd0542b078/crates/backends/claude/src/hooks.rs).
+See [Claude hooks at the inspected revision](https://github.com/nanocodexyz/nanocode/blob/7092281e4320c916e426441d65d59a5ee81e85cb/crates/backends/claude/src/hooks.rs).
 
 The inspected nanocode-ts head is `6c7052afcde6b83c63ca5120838db9a599571964`.
 It also lacks this generic guard in `RuntimeOptions`. The application's wrapper
@@ -50,8 +50,10 @@ The Rust pin is `915d7b5e30b84740d0bda160a84974463b3d9c05` in
 
 - [`patches/nanocode`](../patches/nanocode): consistent host request identity in
   native guard callbacks and the rusqlite 0.41 store/lockfile update.
-- [`patches/nanocode-ts`](../patches/nanocode-ts): the matching SQLite dependency
-  lockfile, not a second implementation of storage or harness policy.
+- [`patches/nanocode-ts`](../patches/nanocode-ts): the matching SQLite lockfile and
+  an opt-in `codex_options.subscription_https` switch. It exposes the existing
+  Rust Responses HTTPS and full-history mode to hosts that authorize each
+  HTTP dispatch. Default ChatGPT WebSocket behavior stays unchanged.
 
 `scripts/verify-sdk` checks the exact pin-plus-patches tree, not merely ancestry.
 `scripts/verify-cloudflare-sdk` also checks identical native/WASM Rust trees and
@@ -80,19 +82,18 @@ the exact registered private session; it does not recreate those decisions.
 
 ## Reuse boundary across the upstream organization
 
-The following map covers the 19 public repositories returned by the organization
-inventory on December 25, 2026 UTC. The linked commits are the inspected snapshots,
+The following map covers the 18 non-archived public repositories returned by the
+[organization inventory](https://github.com/orgs/nanocodexyz/repositories) on December 25, 2026 UTC. The linked commits are the inspected snapshots,
 not dependencies installed by this table. Root guidance, manifests and relevant
 source/API paths were reviewed; this is not an exhaustive security audit of every
 file. Only build a capability here when these foundations cannot express it.
 
 | Repository / inspected commit | Use at this boundary |
 | --- | --- |
-| [nanocode `9c5c26f`](https://github.com/nanocodexyz/nanocode/tree/9c5c26f71f4557f57fe765ba182649bd0542b078) | Sole Rust inference/runtime foundation: stores, logs, compaction, TurnInbox, subagents, Code Mode, hands and synchronization. Keep the minimal generic hook delta above. |
+| [nanocode `7092281`](https://github.com/nanocodexyz/nanocode/tree/7092281e4320c916e426441d65d59a5ee81e85cb) | Sole Rust inference/runtime foundation: stores, logs, compaction, TurnInbox, subagents, Code Mode, hands and synchronization. Keep the minimal generic hook delta above. |
 | [nanocode-ts `6c7052a`](https://github.com/nanocodexyz/nanocode-ts/tree/6c7052afcde6b83c63ca5120838db9a599571964) | Thin WASM bridge and maintained platform composition: Cloudflare App/Split/Objects, plans/vault/egress, workspace and hand adapters. No second TS policy/inference loop. |
 | [durable-cloudflare `4fce807`](https://github.com/nanocodexyz/durable-cloudflare/tree/4fce80733f14335b013c8c4d56cc90d1bac3fea8) | Cloudflare composition reference: front/runtime workers, session storage objects and lazy execution workers. Consume licensed SDK exports; no declared template license was found, so do not copy its source. |
 | [durable-vercel `b6952a9`](https://github.com/nanocodexyz/durable-vercel/tree/b6952a921b140974341977fe868072ed613fecb6) | Alternate-host App/Workflow integration if Vercel is selected. No Next UI or parallel journal in the Cloudflare harness. |
-| [egress `84d200b`](https://github.com/nanocodexyz/egress/tree/84d200b136f7755c28a4a88f9aecc15bdc4f44a5) | Archived predecessor. Prefer maintained nanocode-ts plans exports over a new OAuth, refresh, vault or credential proxy implementation. |
 | [nanocloud `49cb98d`](https://github.com/nanocodexyz/nanocloud/tree/49cb98d501d7bed7e8018ade3084405653426374) | Native Postgres/Kubernetes service reference, not a Cloudflare library. Reuse its underlying SDK primitives. Manifest is UNLICENSED; do not copy service source. Deployment keys are not organization grants. |
 | [libkrun `abe0a0f`](https://github.com/nanocodexyz/libkrun/tree/abe0a0f69a980d693327fbb1ea17d60912d30cc6) | Optional native microVM hand isolation, with platform-specific host security requirements. Not a WASM brain or organizational permission system. |
 | [nanocode-swift `df06855`](https://github.com/nanocodexyz/nanocode-swift/tree/df06855f74f97ec8f7545a76462ae18962f787ca) | Future Apple client: Rust runtime, thin native wrapper, separately optional presentation. No current backend dependency. |
@@ -124,9 +125,14 @@ file. Only build a capability here when these foundations cannot express it.
   advance a pending sign-in in some providers; do not label it a non-mutating
   diagnostic without checking the selected API. One 401 refresh retry can mean
   two physical requests: budgets, revocation and cancellation cover both. The
-  current example host uses the pinned SDK vault/egress, rechecks Rust authority
-  after injection and refuses the hidden second request rather than bypassing its
-  reserved budget. This is not a qualification of the newer SDK pair. Pi credentials are not a fourth subscription-plan flow by implication.
+  [example host](CLOUDFLARE.md#host-worker) uses `Plans.serves`, `Pool.endpointFor`,
+  `Cloudflare.durable`, `PlanVault` and `Egress.send`. ChatGPT adds the SDK
+  `Cloudflare.relay` and Node relay. The higher-level binding caches injections
+  and can retry on 401. The host instead supplies a guarded fetch to `send` so
+  Rust rechecks authority after injection and a second physical send needs a new
+  reservation. The pinned socket admission callback lacks request byte length.
+  Use the existing HTTPS transport for byte-budgeted subscription turns.
+  This does not qualify a newer SDK pair or a Pi subscription route.
 - **Artifacts/hands:** use native workspace manifests, file movement and hand
   dispatch. Rust still admits exact private artifact revisions and current grants.
   Transport ownership, a VM or credential availability is not publication approval.

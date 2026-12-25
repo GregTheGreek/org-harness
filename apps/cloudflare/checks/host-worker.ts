@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
+import * as Provider from './Provider.ts'
 import Worker, { type Env } from '../host/Worker.ts'
-export { DirectoryObject, OrganizationObject, SessionObject } from '../host/Worker.ts'
+export { DirectoryObject, OrganizationObject, PlanVault, SessionObject } from '../host/Worker.ts'
 
 type FixtureEnv = Env & { FIXTURE_JWKS: string }
 type PlanFixture = { status: unknown; unavailable?: boolean }
@@ -24,11 +25,36 @@ export class MockPlans extends DurableObject<FixtureEnv> {
 let jwks = ''
 let keyReads = 0
 let blockedFetches = 0
+let relayed = 0
 globalThis.fetch = async (input: RequestInfo | URL) => {
   const url = input instanceof Request ? input.url : String(input)
   if (url === 'https://fixture-access.invalid/cdn-cgi/access/certs') {
     keyReads++
     return Response.json(JSON.parse(jwks))
+  }
+  if (url === 'https://auth.openai.com/api/accounts/deviceauth/usercode')
+    return Response.json({ device_auth_id: 'PRIVATE_DEVICE', user_code: 'fixture-code', interval: 1 })
+  if (url === 'https://auth.openai.com/api/accounts/deviceauth/token')
+    return Response.json({ authorization_code: 'PRIVATE_CODE', code_verifier: 'PRIVATE_VERIFIER' })
+  if (url === 'https://auth.openai.com/oauth/token') {
+    const claims = btoa(JSON.stringify({ 'https://api.openai.com/auth': { chatgpt_account_id: 'PRIVATE_ACCOUNT' } }))
+    return Response.json({ access_token: 'PRIVATE_TOKEN', refresh_token: 'PRIVATE_REFRESH', id_token: 'fixture.' + claims + '.fixture' })
+  }
+  if (input instanceof Request && url === 'https://relay.invalid/backend-api/codex/responses') {
+    if (input.method !== 'POST' || input.redirect !== 'manual' ||
+        input.headers.get('authorization') !== 'Bearer PRIVATE_TOKEN' ||
+        input.headers.get('chatgpt-account-id') !== 'PRIVATE_ACCOUNT' ||
+        input.headers.get('x-nanocode-relay-secret') !== 'synthetic-relay-secret-for-testing')
+      throw new Error('Incorrect relay request')
+    const body = await input.text()
+    const payload = JSON.parse(body)
+    if (payload.store !== false || payload.model !== 'gpt-6.2-astra' || payload.max_output_tokens !== 8192 || !body.includes('Inspect authorized context') ||
+        !body.includes('memory') || body.includes('PRIVATE_')) throw new Error('Incorrect native model request')
+    relayed++
+    if (relayed === 1) return Provider.response({ name: 'memory_read', input: { id: 'shared-rule' } }, 'codex')
+    if (relayed === 3 && !body.includes('Continue with the reviewed note')) throw new Error('Missing follow-up')
+    if (!body.includes('CHECKED_ORGANIZATION_NOTE')) throw new Error('Missing reviewed organization memory')
+    return Provider.response(null, 'codex')
   }
   blockedFetches++
   throw new Error('Outbound fetch is forbidden in this fixture')
@@ -43,8 +69,10 @@ export default {
       await plans.configure(await request.json() as PlanFixture)
       return Response.json({ configured: true })
     }
+    if (url.pathname === '/__fixture/codex-metrics') return Response.json({ relayed, blockedFetches })
+    if (url.pathname === '/__fixture/unrelayed') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, RELAY_SECRET: '' })
     if (url.pathname === '/__fixture/metrics') return Response.json({ keyReads, blockedFetches, planOperations: await plans.operations() })
-    if (url.pathname === '/__fixture/unsupported') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, MODEL_PROVIDER: 'codex' })
+    if (url.pathname === '/__fixture/unsupported') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, MODEL_PROVIDER: 'pi' })
     return Worker.fetch(request, env)
   },
 }
