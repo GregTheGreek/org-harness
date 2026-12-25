@@ -907,3 +907,94 @@ fn role_seeding_recovers_partial_initialization_without_rewriting_edits() -> Res
         Ok(())
     })
 }
+
+#[test]
+fn workflows_list_real_triggers_and_persist_only_their_switches() -> Result<()> {
+    runtime()?.block_on(async {
+        let sql = sql()?;
+        let policy = Policy::local()?;
+        let owner = policy.scope.principal().clone();
+        let mut team = team::Team::open(sql.clone(), policy.clone(), "owner-token".into()).await?;
+        let snapshot = team.handle(&owner, Operation::Snapshot {}).await?;
+        team.handle(
+            &owner,
+            Operation::Change {
+                revision: snapshot["desk"]["revision"].as_u64().unwrap(),
+                command: Command::Import {
+                    id: "notes".into(),
+                    title: "Notes".into(),
+                    content: "# Vendor\nRenewal is in March.\n- [ ] Call the vendor".into(),
+                },
+            },
+        )
+        .await?;
+        let list = |value: serde_json::Value| value["workflows"].as_array().unwrap().clone();
+        let find = |all: &[serde_json::Value], id: &str| {
+            all.iter().find(|w| w["id"] == id).unwrap().clone()
+        };
+        let all = list(team.handle(&owner, Operation::Workflows {}).await?);
+        let learning = find(&all, "source-learning");
+        assert_eq!(learning["status"], "on");
+        assert_eq!(
+            learning["runs"][0]["summary"],
+            "Read 1 source; 1 new suggestion"
+        );
+        let attention = find(&all, "source-attention");
+        assert_eq!(attention["detail"], "1 open follow-up.");
+        // No task worker was started, so due tasks are not claimed to run.
+        assert_eq!(find(&all, "task-runs")["status"], "off");
+        let templates: Vec<_> = all.iter().filter(|w| w["status"] == "template").collect();
+        assert_eq!(templates.len(), 3);
+        for template in templates {
+            assert_eq!(template["control"]["kind"], "none");
+            assert_eq!(template["runs"], serde_json::json!([]));
+            let refused = team
+                .handle(
+                    &owner,
+                    Operation::WorkflowSet {
+                        id: template["id"].as_str().unwrap().into(),
+                        enabled: true,
+                        revision: learning["control"]["revision"].as_u64().unwrap(),
+                    },
+                )
+                .await;
+            assert!(refused.is_err());
+        }
+
+        let revision = learning["control"]["revision"].as_u64().unwrap();
+        team.handle(
+            &owner,
+            Operation::WorkflowSet {
+                id: "source-learning".into(),
+                enabled: false,
+                revision,
+            },
+        )
+        .await?;
+        // A switch sent against an older revision must not apply.
+        assert!(
+            team.handle(
+                &owner,
+                Operation::WorkflowSet {
+                    id: "source-attention".into(),
+                    enabled: false,
+                    revision,
+                },
+            )
+            .await
+            .is_err()
+        );
+        drop(team);
+        let mut reopened = team::Team::open(sql, policy, "new-token".into()).await?;
+        let all = list(reopened.handle(&owner, Operation::Workflows {}).await?);
+        assert_eq!(find(&all, "source-learning")["status"], "paused");
+        assert_eq!(find(&all, "source-learning")["control"]["enabled"], false);
+        assert_eq!(
+            find(&all, "source-learning")["runs"][0]["outcome"],
+            "skipped"
+        );
+        assert_eq!(find(&all, "source-attention")["status"], "on");
+        assert_eq!(find(&all, "source-attention")["control"]["enabled"], true);
+        Ok(())
+    })
+}

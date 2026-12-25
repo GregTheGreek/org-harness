@@ -455,6 +455,45 @@ impl Team {
                 };
                 Ok(super::morning::apply(&store, &inputs, command).await?)
             }
+            Operation::Workflows {} => {
+                let scope = org.access(principal)?.scope().clone();
+                let tasks = org_harness_runtime::tasks::ScopedTasks::open(
+                    self.sql.clone(),
+                    scope.clone(),
+                    self.policy.workspace_bytes,
+                )
+                .await?
+                .list()
+                .await?;
+                let attempts = org_harness_runtime::tasks::TaskAttempts::open(
+                    self.sql.clone(),
+                    scope,
+                    self.policy.workspace_bytes,
+                )
+                .await?
+                .list()
+                .await?;
+                let task_worker = self.automatic_tasks.as_ref() == Some(principal);
+                let desk = self.desk(principal, &org).await?;
+                let state = desk.desk.load().await?;
+                let workflows = crate::workflows::list(&crate::workflows::Inputs {
+                    desk: &state,
+                    background_error: desk.background_error.as_deref(),
+                    tasks: &tasks,
+                    attempts: &attempts,
+                    task_worker,
+                });
+                Ok(json!({"workflows":workflows,"now_ms":super::now()?}))
+            }
+            Operation::WorkflowSet {
+                id,
+                enabled,
+                revision,
+            } => {
+                let desk = self.desk(principal, &org).await?;
+                let command = crate::workflows::toggle(&desk.desk.load().await?, &id, enabled)?;
+                desk.handle(Operation::Change { revision, command }).await
+            }
             Operation::Team {} => {
                 if !owner {
                     return Err(Error::AccessDenied.into());

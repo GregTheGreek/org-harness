@@ -6,7 +6,8 @@ import { join } from 'node:path'
 
 const state = process.argv[2] || 'output/desk', port = Number(process.argv[3] || 8790)
 const desk = new URL((await readFile(join(state, 'desk-url.txt'), 'utf8')).trim())
-const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'] }
+const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
+  '/workflows.js': ['workflows.js', 'text/javascript'], '/workflows.css': ['workflows.css', 'text/css'] }
 const origin = `http://127.0.0.1:${port}`
 
 http.createServer(async (request, response) => {

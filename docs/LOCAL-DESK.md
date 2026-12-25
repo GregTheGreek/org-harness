@@ -42,7 +42,7 @@ there is no clickable invitation or sign-in page.
 ## Preview the chat UI
 
 `apps/ui` holds a static chat client for this API. The desk does not serve it.
-`node apps/ui/serve.mjs STATE_DIR [PORT]` serves the three files on loopback and
+`node apps/ui/serve.mjs STATE_DIR [PORT]` serves its static files on loopback and
 forwards `POST /api` to the running desk. It prints a private URL with the token.
 
 Turns carry only reply text, so when a completed reply ends with a question and a
@@ -112,6 +112,30 @@ It needs foreground chat enabled (`DESK_CHAT_AUTHORIZE` and a model) and shares
 that process's turn budget. A picked suggestion sends `after` with the `seq` of the
 message it answers; the post is refused only when a newer message has asked the
 agent since, not when colleagues have kept talking.
+
+## Workflows
+
+The Workflows page (`apps/ui/workflows.js`) lists every trigger the desk runs for
+the signed-in member: what starts it, what it does, its status, recent runs and
+the controls it supports. The list comes from `crates/runtime/desk/src/workflows.rs`,
+which reads each trigger's own store and schedules nothing itself.
+
+| Operation | Who | Result |
+| --- | --- | --- |
+| `{"op":"workflows"}` | any member | `workflows` for this member, and `now_ms` |
+| `{"op":"workflow_set","id","enabled","revision"}` | any member, own desk | the `change` reply; `revision` is the toggle's `control.revision` |
+
+Each workflow has a `status` of `on`, `paused`, `off` (not started), `failing` or
+`template`, and a `control`. Only `toggle` controls persist a change: learning
+and follow-ups from imported sources, stored as the member's desk settings. A
+stale revision is refused. The task worker and periodic memory review show
+`launch`: the desk's start command decides them. Runs come from task attempts
+(retained) and the latest source pass (latest only); the periodic reviewer keeps
+no run history.
+
+Ticket fixes, dependency advisories and CRM or BD intake are `template` entries.
+No integration exists for them, so they have no control, never run and refuse
+`workflow_set`.
 
 ## Where the pieces live
 

@@ -96,6 +96,7 @@ pub(crate) async fn run_with_chat(
             {
                 Ok(Some((token, op, answer))) => {
                     let snapshot = matches!(op, Operation::Snapshot {});
+                    let workflows = matches!(op, Operation::Workflows {});
                     let result = match team.authenticate(&token).await {
                         Ok(principal) => {
                             if principal == owner && settings.take_chat_ready() {
@@ -158,7 +159,21 @@ pub(crate) async fn run_with_chat(
                                 }
                                 team.handle(&principal, op).await
                             };
-                            result.map(|mut value| {
+                            result.and_then(|mut value| {
+                                // Periodic review runs in this host, so only the host can report it.
+                                if workflows && let Some(list) = value["workflows"].as_array_mut() {
+                                    let review = review_status.as_ref().filter(|status| status.member() == &principal);
+                                    let at = list.iter().position(|workflow| workflow["status"] == "template").unwrap_or(list.len());
+                                    list.insert(at, serde_json::to_value(org_harness_desk::workflows::model_review(
+                                        review.is_some(),
+                                        review.map_or(0, |status| status.remaining()),
+                                        review.is_some_and(|status| status.start_failed()),
+                                    ))?);
+                                    if let Some(worker) = task_status.as_ref().map(|status| status.snapshot(&principal)).filter(|worker| worker["enabled"] == true) {
+                                        let spent = worker["turns_remaining"] == 0 || worker["requests_attempted"].as_u64() >= worker["request_limit"].as_u64();
+                                        org_harness_desk::workflows::task_worker_stopped(list, spent, worker["scheduling_failed"] == true);
+                                    }
+                                }
                                 if snapshot {
                                     value["foreground"] = chat.snapshot(&principal);
                                     value["task_worker"] = task_status.as_ref().map(|status| status.snapshot(&principal)).unwrap_or_else(|| json!({"enabled":false}));
@@ -167,7 +182,7 @@ pub(crate) async fn run_with_chat(
                                         None => json!({"enabled":false}),
                                     };
                                 }
-                                value
+                                Ok(value)
                             }).map_err(|error| (StatusCode::CONFLICT, error.to_string()))
                         }
                         Err(error)

@@ -136,6 +136,12 @@ pub enum Operation {
         command: super::morning::Command,
     },
     Team {},
+    Workflows {},
+    WorkflowSet {
+        id: String,
+        enabled: bool,
+        revision: u64,
+    },
     TeamSet {
         revision: u64,
         principal: PrincipalId,
@@ -370,6 +376,8 @@ impl Backend {
             | Operation::Tasks { .. }
             | Operation::Morning { .. }
             | Operation::Team {}
+            | Operation::Workflows {}
+            | Operation::WorkflowSet { .. }
             | Operation::TeamSet { .. }
             | Operation::TeamInvite { .. }
             | Operation::SpaceCreate { .. }
