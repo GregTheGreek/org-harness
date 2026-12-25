@@ -32,7 +32,8 @@ export class ChatObject extends DurableObject<Env> {
           subscription: false, endpoint: 'https://fixture.invalid', google: { auth: 'api_key' }, max_tokens: 4096 },
         policy: { max_turns: 20, requests_per_turn: 5, timeout_ms: 30000, request_bytes: 200000, ...input.policy },
         waitUntil: work => this.ctx.waitUntil(work),
-        dispatch: async (request, signal) => {
+        dispatch: async (request, signal, _timing, beforePhysicalDispatch) => {
+          await beforePhysicalDispatch()
           const plan = await this.ctx.storage.get<Script>('fixtureScript')
           if (!plan?.steps.length) throw new Error('Fixture script exhausted')
           const requests = await this.ctx.storage.get<unknown[]>('fixtureRequests') ?? []

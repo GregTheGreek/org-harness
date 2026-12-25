@@ -8,6 +8,7 @@ cargo clippy --locked --offline -p org-harness-desk -p org-harness-cloudflare --
 cargo build --locked --offline -p org-harness-local
 cd apps/cloudflare
 npm run check:types
+npm run check:host
 npm run check:runtime
 npm run check:hand-policy
 npm run check:chat-policy

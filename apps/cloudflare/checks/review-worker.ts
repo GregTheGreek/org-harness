@@ -44,7 +44,8 @@ export class ReviewObject extends ChatObject {
       configuration: { scope: input.binding.session, session_id: input.binding.session, provider: input.provider,
         model: input.provider === 'claude' ? 'claude-haiku-5-5' : input.provider === 'antigravity' ? 'gemini-4-neon' : 'gpt-6.2-astra',
         subscription: false, endpoint: 'https://fixture.invalid', google: { auth: 'api_key' }, max_tokens: 4096 },
-      dispatch: async (request, signal) => {
+      dispatch: async (request, signal, _timing, beforePhysicalDispatch) => {
+        await beforePhysicalDispatch()
         const plan = await this.ctx.storage.get<Script>('reviewScript')
         if (!plan?.steps.length) throw new Error('Review fixture exhausted')
         const requests = await this.ctx.storage.get<unknown[]>('reviewRequests') ?? []

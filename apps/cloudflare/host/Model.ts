@@ -1,7 +1,7 @@
 // Model credential boundary. It uses the sign-in that the nanocode SDK already ships: a sealed vault in a
 // Durable Object holds the owner's Claude plan sign-in, and each model request gets its credential here only.
 // A ChatGPT plan is not wired: on Cloudflare it needs the SDK's relay container.
-import * as Egress from '../../../.deps/nanocode-ts/src/plans/Egress.ts'
+import * as PlanTransport from './PlanTransport.ts'
 import type * as Plans from '../../../.deps/nanocode-ts/src/plans/Plans.ts'
 import type * as Chat from '../src/Chat.ts'
 export { PlanVault } from '../../../.deps/nanocode-ts/src/plans/cloudflare/PlanVault.ts'
@@ -17,9 +17,5 @@ export function configuration(provider: string, model: string) {
 }
 
 export function dispatch(env: Env): Chat.create.Options['dispatch'] {
-  const remembered: Egress.Remembered = { injection: undefined }
-  return async (request, signal) => Egress.send(account(env), {
-    provider: 'claude', endpoint: request.endpoint, method: request.method, headers: request.headers,
-    body: new Uint8Array(await new Response(request.body as BodyInit).arrayBuffer()),
-  }, { remembered, signal })
+  return PlanTransport.create(account(env))
 }

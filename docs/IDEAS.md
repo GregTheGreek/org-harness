@@ -84,12 +84,12 @@ account, source-day or business-destination requirement.
 | --- | --- | --- | --- | --- |
 | P01 | Preserve native model/tool loop and authentic upstream prompts. | Nanocode Rust backends; `integrations/nanocode` and compatible Claude adapter | Checked | Broader live model compatibility and matched work quality |
 | P02 | Layer operating policy separately from native prompts. | `ContextSnapshot`, `HarnessPolicy`, role packs | Checked | Additional credential routes and live provider acceptance |
-| P03 | Inject current scope/account/date and relevant indices on admitted input. | `UserPromptSubmit`, `TurnContextSource`, `Brain` | Checked | Real connector metadata; hosted foreground has bounded current-authority provider egress, while hosted autonomous task permits remain open |
+| P03 | Inject current scope/account/date and relevant indices on admitted input. | `UserPromptSubmit`, `TurnContextSource`, `Brain` | Checked | Real connector metadata; hosted foreground has bounded current-authority provider egress, while hosted task hooks/egress check admitted events; aggregate budgets and crash-boundary qualification remain open |
 | P04 | Preferences are pinned; live memory is separately refreshed. | Rust complete personal preference snapshot and fingerprint; per-turn additions/changes/removals check plus every selected memory revision, independent of index pagination | Checked | Legacy string preferences are explicitly unreviewed; catalog-backed platform voice/procedure refresh is checked in P05/F02/P10. No erasure of retained prompt/history text |
 | P05 | Writing voice belongs to the right user/platform. | Rust catalog platform selection references pinned personal preference revisions; drift and reviewed replacement use existing memory | Checked | Real writing quality remains unverified. No voice database, automatic style learning, shared personal voice or silent preference refresh. |
 | P06 | Instructions must match the installed tool mode and schemas. | `core/harness/src/prompt/workflow.rs`, manifest selection | Checked | New connector direct/Code Mode contracts must receive boundary checks |
 | P07 | Pre-tool hooks enforce identity and current authorization. | `HarnessPolicy`, native Rust loop guards and compatible Claude hook bridge | Checked | Portable reviewer now checks source/attempt/membership at tools and every provider request; future host capabilities and recovery paths must participate |
-| P08 | Conditional Stop policy enforces durable task handoff, not universal criticism. | `HarnessPolicy::task`, native blocking stop guard | Checked | Hosted task-event permit and crash-boundary coverage |
+| P08 | Conditional Stop policy enforces durable task handoff, not universal criticism. | `HarnessPolicy::task`, native blocking stop guard | Checked | Hosted task permits are connected; broader crash-boundary and real host/provider acceptance remain |
 | P09 | Hook failures fail closed; interrupted hooks are not silently repeated. | Nanocode native lifecycle receipts and simulator invariants | Checked | Production recovery of every interrupted hook phase |
 | P10 | Configuration changes need effective refresh, not new wrapper objects. | Rust catalog pins account/configuration, procedure bodies, capability descriptions/schemas and exact backend/model; installed-contract check and current-authority hooks/egress | Checked | Actual native next-call/restart checks cover reviewed replacement, not hot swap. Hosts still own tool-mode/effort, secrets, routing and transports; a newly exposed setting must receive its own effective-change check. Old sessions/tasks fail closed after catalog drift, never rewrite history. |
 | P11 | Compaction restores selected procedure, identities and unresolved work. | Nanocode native compaction; local scripted compact/next-turn check | Partial | **Finish S3.** Exercise hosted automatic compaction and next-turn restoration of the selected procedure, identity, artifact references and unresolved task. Restore through native context/hooks. Old proprietary archives and reconstruction of discarded content are excluded. |
@@ -189,7 +189,7 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 
 | ID | Capability | Owner / existing implementation | State | Remaining gate |
 | --- | --- | --- | --- | --- |
-| T01 | Task attachment is conditional; bind current task in the host. | `TaskTools`, exact binding, `task_start` context | Checked | Hosted event permit and real backend intake |
+| T01 | Task attachment is conditional; bind current task in the host. | `TaskTools`, exact binding, `task_start` context | Checked | Hosted exact-event permit is connected; real provider intake remains unverified |
 | T02 | Persist the underlying job, rationale, success criteria and constraints. | Task catalog and role guidance | Partial | **Validate.** Inspect real task records for the underlying job, rationale, constraints and measurable success criteria. Persistence and role guidance exist; add prompting changes only for observed formulation failures, not a second planning service. |
 | T03 | Record, revise and dismiss canonical unstarted tasks across sessions. | `tasks/catalog.rs`, native CLI and local task API | Checked | Cross-department task visibility if explicitly authorized |
 | T04 | Recording is not starting; human start is a separate boundary. | Recorded/running lifecycle and separate start command | Intentional | Preserve stricter start approval rather than copying a single-user design’s model `start_work` |
@@ -198,8 +198,8 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 | T07 | One-shot external follow-up is distinct from recurring automation. | Due/update/cancel state and same-session continuation | Checked | Real awaited-reply watcher; multiple concurrent slots |
 | T08 | Stop only after durable question, follow-up or reviewable handoff. | Native Rust Stop hook and task state | Checked | Stronger business completion is a separate acceptance gate |
 | T09 | Reviewable is not human-accepted completion. | Human acceptance command, no model acceptance tool | Checked | Host-authenticated human acceptance and real workflow validation; presentation is separate. |
-| T10 | Autonomous execution should not require stopping the desk. | Local bounded task worker over native inbox | Partial | **Finish S4.** Drive existing task inboxes from Cloudflare alarms/events with durable admission, caller quotas, cancellation and explicit interrupted-attempt recovery. Prove the desk stays usable and the native loop is the only executor. Never replay uncertain work after process loss. |
-| T11 | Per-event permits survive state changes without renewing old authority. | Rust `TaskPermit`, local hook and egress checks | Partial | **Finish S4.** Install exact event/revision permits at hosted loop hooks and every provider egress. Persist admission/deadline evidence across object restarts; do not serialize a process-local Instant or mint fresh authority from a stale event. Test cancellation and revocation between each boundary. |
+| T10 | Autonomous execution should not require stopping the desk. | Local bounded task worker; headless host directory/session alarms over admitted events | Partial | **Finish S4.** Drive existing task inboxes from Cloudflare alarms/events with durable admission, caller quotas, cancellation and explicit interrupted-attempt recovery. Prove the desk stays usable and the native loop is the only executor. Never replay uncertain work after process loss. |
+| T11 | Per-event permits survive state changes without renewing old authority. | Rust `TaskPermit`, local checks and hosted exact-event hook/egress checks | Partial | **Finish S4.** Qualify the installed hosted event/revision checks across restart and cancellation. Persist admission/deadline evidence across object restarts; do not serialize a process-local Instant or mint fresh authority from a stale event. Test cancellation and revocation between each boundary. |
 
 ## Continuation and attention
 
@@ -214,7 +214,7 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 | C07 | Advance sweep anchors only with truthful coverage/effect receipts. | Explicit local source coverage | Partial | **Finish S5.** Persist per-source sweep checkpoints only from truthful coverage receipts; incomplete/unavailable sources retain their prior anchor. Separate successful inference from covered sources and verified effects. Do not advance every source because the model produced a final answer. |
 | C08 | Suppress unchanged backlog; changes may resurface it. | Local attention snooze/dismiss/source-revision behavior | Partial | **Finish S5.** Reconcile stable source/task/action IDs and revisions with snooze/dismiss reasons before resurfacing work. Check unchanged versus materially changed backlog. Semantic similarity may assist review, but must not silently suppress unrelated obligations or require a model call for every notification. |
 | C09 | Explicit pause survives restart; learning and attention remain independent. | Persistent local settings | Checked | Hosted scheduler obeys pauses and source/member revocation |
-| C10 | Resume/coalesce missed schedules without duplicate execution. | Local due-task transition and stable inbox IDs | Partial | **Finish S4.** Use one durable cloud scheduling owner to coalesce due occurrences, retain cancellation and distinguish queued/dispatched/terminal receipts across restart. Preserve caller time/occurrence policy. No duplicate scheduler in TS and no lease-expiry replay. |
+| C10 | Resume/coalesce missed schedules without duplicate execution. | Local due-task transition and stable inbox IDs | Partial | **Finish S4.** The example host directory owns task scheduling; qualify coalesced due occurrences, retain cancellation and distinguish queued/dispatched/terminal receipts across restart. Preserve caller time/occurrence policy. No duplicate scheduler in TS and no lease-expiry replay. |
 | C11 | Automation dispatched, terminal and effect-verified are distinct. | Native inbox and action/task states | Partial | **Finish S5.** Add explicitly approved recurrence around S4 task execution with visible occurrence, dispatch, terminal and effect states. Keep recurrence approval separate from external-action approval. Exclude a general workflow/DAG builder and do not treat enqueue as completed automation. |
 | C12 | Mobile capture is an optional scoped input with idempotent sweep. | No mobile capture service | Open | Authorized intake, pending/read/swept state and selective review |
 
@@ -233,8 +233,8 @@ admission exists. Local member desks sharing knowledge are not shared conversati
 | B09 | Local research CSV is not a CRM synchronization or identity graph. | No research CSV adapter | Intentional | Add only if needed; require explicit semantics and write receipts |
 | B10 | Browser pages belong to sessions; stale handles fail. | Nanocode browser/computer primitives | SDK | Install authorized browser hand, page ownership and takeover integration |
 | B11 | Shared browser cookies are not account isolation. | No browser host exposed | Open | Explicit account/profile isolation and disclosure policy before enabling |
-| B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup/preflight, owner-only subscription controls, host checks and pinned artifacts | Partial | **Finish S2.** Settings now distinguishes missing, invalid and unreadable ChatGPT credentials with redacted diagnostics (see diagnostic boundary below). Make host capability/health diagnostics available before agent startup and on failed hand attachment, with bounded redacted errors and exact configuration identity. Reuse nanocode host execution/health primitives; no desktop login-shell bootstrap or automatic installation. |
-| B13 | Credential refresh is account/version-scoped and coalesced. | Nanocode auth/transport and maintained nanocode-ts Plans/PlanVault/Egress | SDK | Host-selected identity and redacted diagnostics; count each physical retry against budget/current authority. Do not use catch-to-false subscription checks as health or silently change account/model. Archived egress is not the preferred new dependency. |
+| B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup/preflight, owner-only subscription controls, host checks and pinned artifacts | Partial | **Finish S2.** Local settings distinguishes missing, invalid and unreadable ChatGPT credentials; the headless host distinguishes unavailable/uncertain vault state from signed-out, without leaking credentials. Make host capability/health diagnostics available before agent startup and on failed hand attachment, with bounded redacted errors and exact configuration identity. Reuse nanocode host execution/health primitives; no desktop login-shell bootstrap or automatic installation. |
+| B13 | Credential refresh is account/version-scoped and coalesced. | Nanocode auth/transport and maintained nanocode-ts Plans/PlanVault/Egress | SDK | Host-selected identity and redacted diagnostics; Count physical attempts against budget/current authority. The example host refuses the SDK's hidden 401 retry and rechecks after injection. Do not use catch-to-false subscription checks as health or silently change account/model. Archived egress is not the preferred new dependency. |
 | B14 | Safe config changes compare reviewed versions and verify health. | No connector installer or autonomous configuration writer | Open | Versioned reviewable patches and bounded installation repair; not a general planner |
 | B15 | Review UI displays canonical lifecycle and saves current edits. | Browser UIs, generated previews, static routes and UI-only checks removed; canonical Rust review/edit/approval APIs retained | Intentional | Presentation is explicitly deferred to a separate project. Future clients must render canonical lifecycle, persist current edits and obtain distinct human approval. This row is not backend parity or a foundation build commitment. |
 | B16 | Ambient suggestions are optional capture, not the foreground executor. | No ambient OS capture | Open | Explicit consent, bounded observation, grounded proposals and privacy controls |
@@ -298,7 +298,7 @@ The hosted conversation API offers authenticated progress, stop and explicit con
 The workspace lists/reviews/creates immutable private sessions, supports replacement
 and asks the host to open the exact binding; it is not the full local review desk.
 The hosted memory-review API has proposal editing, correction approval and schedule
-controls; action/task HTTP composition remains incomplete. No UI is supplied. No deployment is implied.
+controls. The full private Rust control RPC retains action/task operations and human answers; the narrower hosted workspace/chat APIs do not compose them all. No UI is supplied. The example host is not deployed or real-provider qualified.
 
 ## Verification map
 
@@ -306,6 +306,7 @@ controls; action/task HTTP composition remains incomplete. No UI is supplied. No
 | --- | --- |
 | Bounded CRM notes | `apps/local/src/crm/checks.rs`: source/context drift, schema/pagination/account checks, exact review, loopback HTTP, native inference, readback and no replay. `scripts/check-crm-parity`: native/WASM state and request contracts. |
 | Hosted memory review and export | `scripts/check-review`: shared native/WASM privacy, role, completion and budget contract; `apps/cloudflare/checks/review.ts`: all four native backends, real workerd alarms, atomic alarm rollback, no automatic replay after SIGKILL, private proposals, approval/readback reconciliation and mid-request revocation; `checks/review-contract.rs`: saved edits, exact correction targets, explicit audience and stale approvals; removed asset routes are refused. |
+| Headless host admission and credentials | `apps/cloudflare/checks/host.ts`: actual Access-authenticated Worker routes with synthetic identity/vault, no assets, owner-only JSON controls and unsupported setup rejection; `host-tasks.mjs`: mocked transport settlement-only retries, sent restart, exact acknowledgments and no replay (not native task inference); `host-controls.ts`: redacted state, explicit SDK sign-in, cancellation, post-injection authorization and no hidden retry. These are not deployed Access or provider acceptance. |
 | Hosted foreground conversation | `apps/cloudflare/bridge/src/chat.rs`, `checks/chat-policy.ts` (native/WASM command parity), `checks/chat.ts`: four-backend workerd HTTP, public partial output, current memory, pending-review drafts, exact scope, stop, timeout, persistent budgets and SIGKILL/no-replay; no static UI routes are served. |
 | Local configuration and sign-in | `scripts/check-env`: literal values, precedence and per-run consent; `scripts/check-setup`: isolated PTY, four backends, hidden keys, atomic 0600 save, invalid rollback and skipped sign-in; `scripts/check-settings`: owner-only controls, rejected callbacks and absent-credential gates; native subscription request/budget fixture. No real sign-in, refresh or provider acceptance is implied. |
 | SDK artifact integrity | `scripts/check-sdk-patches`: fresh, prior-prefix and complete patch trees, idempotence, and rejection of dirty/unknown trees or invalid series before mutation. Bootstrap verifies matching native/WASM Rust trees and the wrapper tree; external agent receipts bind both trees and exact bytes. These checks do not close the SDK release or production gate. |
@@ -352,13 +353,14 @@ are removed. They are recoverable from git history, not maintained in this scope
 
 ## S1 catalog checks and limits
 
-`checks/catalog-contract.rs` runs the same 22 named contract groups against native
-SQLite and WASM SQL, comparing exact JSON. It covers bounded metadata/detail
+`checks/catalog-portable.rs` runs 23 named contract groups against native SQLite
+and WASM SQL, comparing exact JSON: the 22 catalog/context groups plus portable
+headless controls, hosted task restart and exact finalization receipts. It covers bounded metadata/detail
 retrieval, scope/account/root isolation, CAS/restart, explicit personal writing
 references, installed schema/model rejection and stale-session blocking. The
 local backend checks inspect actual Codex/Antigravity/Pi requests before and after
 replacement; task creation preserves the pinned catalog rather than silently
-selecting newer context. The desk displays the reviewed catalog and drift.
+selecting newer context. The API returns the reviewed catalog and drift.
 
 `apps/cloudflare/checks/inference.ts` checks the actual Rust loops for all four
 supported providers in local workerd: discovery, selected body/account injection,
@@ -550,7 +552,9 @@ driver. All new behavior stays Rust-first; TS transports host decisions; it does
 5. **S4 — Durable cloud task execution.** Finish T10/T11/C01/C10 over existing
    nanocode inbox/hooks and task permits. Evaluate existing Board/Dispatcher and
    maintained App/Split/Objects as one dispatch/host substrate before building any
-   queue. Keep worker completion distinct from human-accepted task completion.
+   queue. The example host now supplies one directory task alarm, private session
+   execution and durable settlement-only retries; its task alarm remains separate
+   from opt-in memory review and is not a qualified production scheduler. Keep worker completion distinct from human-accepted task completion.
    Persist host event admission before wake,
    preserve budget/deadline evidence across cold starts, and check current authority
    at both tool and model boundaries. The local permit contains a process-local

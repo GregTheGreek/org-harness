@@ -10,6 +10,7 @@ export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms:
 export type Command = { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown } | { op: 'stop'; request: string }
 type Dispatch = { request: string; prompt: string; deadline_ms: number; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
+type ProviderDispatch = (...args: [...Parameters<Contracts.RuntimeOptions['dispatch']>, beforePhysicalDispatch: () => Promise<void>]) => ReturnType<Contracts.RuntimeOptions['dispatch']>
 type Active = { request: string; abort: AbortController; done: Promise<void>; runtime?: AgentRuntime.AgentRuntime }
 
 export async function create(options: create.Options) {
@@ -88,7 +89,7 @@ export async function create(options: create.Options) {
         dispatch: async (request, signal, timing) => {
           await check()
           command('dispatch', { bytes: request.length })
-          const response = await options.dispatch(request, AbortSignal.any([signal, job.abort.signal]), timing)
+          const response = await options.dispatch(request, AbortSignal.any([signal, job.abort.signal]), timing, check)
           try { await check(); return response }
           catch (error) { await response.body?.cancel(); throw error }
         },
@@ -160,7 +161,7 @@ export declare namespace create {
     policy: Policy
     limits: Engine.Limits
     sqlValueBytes: number
-    dispatch: Contracts.RuntimeOptions['dispatch']
+    dispatch: ProviderDispatch
     cells?: Contracts.RuntimeOptions['cells']
     connection?: Pick<Session.connect.Options, 'hand' | 'history'>
     waitUntil(promise: Promise<unknown>): void

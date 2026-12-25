@@ -6,17 +6,9 @@ import organizationModule from './organization.wasm'
 import * as Chat from '../src/Chat.ts'
 import * as Organization from '../src/Organization.ts'
 import type * as Session from '../src/Session.ts'
-import fullDeskHtml from '../../local/ui/index.html'
-import fullDeskScript from '../../local/ui/app.js.txt'
-import fullDeskStyle from '../../local/ui/style.css'
-import todayHtml from '../../local/ui-next/index.html'
-import todayScript from '../../local/ui-next/app.js.txt'
-import todayDelegation from '../../local/ui-next/delegation.js.txt'
-import todayMorning from '../../local/ui-next/morning.js.txt'
-import todayStyle from '../../local/ui-next/style.css'
 import * as Access from './Access.ts'
-import * as SignIn from './SignIn.ts'
 import * as Model from './Model.ts'
+import * as Settings from './Settings.ts'
 
 export type Env = {
   ORGANIZATIONS: DurableObjectNamespace
@@ -47,7 +39,9 @@ type Principal = Member & { email: string }
 type Setup = { binding: Chat.create.Options['binding']; provider: string; model: string }
 /** One admitted task turn, as the organization returned it. */
 type Admitted = { binding: Setup['binding'] & { context: { task: string } }; event: unknown; attempt: unknown; request: string; prompt: string }
-type TaskRun = Omit<Admitted, 'binding'> & { state: 'due' | 'sent' }
+type TaskRun = Admitted & ({ state: 'due' | 'sent' } | { state: 'settling'; error: string | null })
+type DirectoryTask = { task: Admitted; session: string; started_ms: number } & ({ state: 'waiting' } | { state: 'settling'; error: string })
+const taskIdentity = (run: Admitted) => JSON.stringify([run.binding, run.event, run.attempt, run.request, run.prompt])
 type DeskReply = { ok: unknown } | { error: string; denied: boolean }
 type DeskHost = { desk(command: unknown): Promise<DeskReply>; execute(command: unknown): Promise<unknown> }
 
@@ -74,10 +68,10 @@ export class DirectoryObject extends DurableObject<Env> {
   }
   /** Returns the member for a verified email. The configured owner email is admitted on first use. */
   member(email: string): Member | null {
+    if (email !== this.env.OWNER_EMAIL.toLowerCase()) return null
     const sql = this.ctx.storage.sql
     const found = sql.exec('SELECT principal, project FROM members WHERE email = ?', email).toArray()[0] as Member | undefined
     if (found) return found
-    if (email !== this.env.OWNER_EMAIL.toLowerCase()) return null
     sql.exec('INSERT INTO members (email, principal, project) VALUES (?, ?, ?)', email, 'owner', this.env.OWNER_PROJECT)
     return { principal: 'owner', project: this.env.OWNER_PROJECT }
   }
@@ -95,15 +89,31 @@ export class DirectoryObject extends DurableObject<Env> {
   async taskActive(): Promise<string | null> {
     return (await this.ctx.storage.get<{ session: string }>('taskRun'))?.session ?? null
   }
-  async taskDone(session: string): Promise<void> {
-    if ((await this.ctx.storage.get<{ session: string }>('taskRun'))?.session === session) await this.ctx.storage.delete('taskRun')
+  async taskDone(session: string, request: string): Promise<void> {
+    await this.ctx.storage.transaction(async transaction => {
+      const running = await transaction.get<DirectoryTask>('taskRun')
+      if (running?.session === session && running.task.request === request) await transaction.delete('taskRun')
+    })
     await this.wake()
+  }
+  async #settle(running: DirectoryTask, error: string): Promise<void> {
+    const pending = await this.ctx.storage.transaction(async transaction => {
+      const current = await transaction.get<DirectoryTask>('taskRun')
+      if (!current || taskIdentity(current.task) !== taskIdentity(running.task)) return false
+      if (current.state !== 'settling') await transaction.put<DirectoryTask>('taskRun', { ...current, state: 'settling', error })
+      return true
+    })
+    if (!pending) return
+    const stub = this.env.SESSIONS.get(this.env.SESSIONS.idFromName(`${this.env.ORGANIZATION}/${running.session}`)) as unknown as SessionObject
+    await stub.settleTask(running.task, running.state === 'settling' ? running.error : error)
   }
   /** Admits at most one task and starts its turn in the task's session object. The organization owns every task rule. */
   async #tasks(): Promise<void> {
-    const running = await this.ctx.storage.get<{ session: string; started_ms: number }>('taskRun')
-    if (running && Date.now() - running.started_ms < taskStaleMs) return
-    if (running) await this.ctx.storage.delete('taskRun')
+    const running = await this.ctx.storage.get<DirectoryTask>('taskRun')
+    if (running) {
+      if (running.state === 'settling' || Date.now() - running.started_ms >= taskStaleMs) await this.#settle(running, taskUnconfirmed)
+      return
+    }
     const organization = this.env.ORGANIZATIONS.get(this.env.ORGANIZATIONS.idFromName(this.env.ORGANIZATION)) as unknown as DeskHost
     const owner = scope(this.env, { principal: taskMember, project: this.env.OWNER_PROJECT })
     const desk = (request: unknown) => organization.desk({ policy: deskPolicy(this.env), principal: taskMember, automatic: taskMember, request })
@@ -114,17 +124,17 @@ export class DirectoryObject extends DurableObject<Env> {
     if (next_due_ms === null) await this.ctx.storage.delete('taskDue')
     else await this.ctx.storage.put('taskDue', next_due_ms)
     if (!task) return
-    await this.ctx.storage.put('taskRun', { session: task.binding.session, started_ms: Date.now() })
+    const admitted: DirectoryTask = { task, session: task.binding.session, started_ms: Date.now(), state: 'waiting' }
+    await this.ctx.storage.put<DirectoryTask>('taskRun', admitted)
     try {
       await organization.execute({ op: 'initialize', owner })
       await organization.execute({ op: 'attach_task', scope: owner, task: task.binding.context.task })
       const stub = this.env.SESSIONS.get(this.env.SESSIONS.idFromName(`${this.env.ORGANIZATION}/${task.binding.session}`)) as unknown as SessionObject
       await stub.provision({ binding: task.binding, provider: this.env.MODEL_PROVIDER, model: this.env.MODEL })
-      await stub.startTask({ request: task.request, prompt: task.prompt, event: task.event, attempt: task.attempt })
+      await stub.startTask(task)
     } catch (error) {
       console.error('task turn did not start:', error instanceof Error ? error.message.slice(0, 300) : 'error')
-      await desk({ kind: 'task_finish', binding: task.binding, attempt: task.attempt, error: 'The host could not start the task turn. Nothing was sent to the model.' })
-      await this.ctx.storage.delete('taskRun')
+      await this.#settle(admitted, 'The host did not confirm task startup. Inspect its session before a new follow-up; dispatched effects may already exist.')
     }
   }
   /** Runs with no client. It only admits and starts a turn: the turn then runs inside its own session's alarm. */
@@ -138,6 +148,8 @@ export class DirectoryObject extends DurableObject<Env> {
 export class SessionObject extends DurableObject<Env> {
   #chat: ReturnType<typeof Chat.create> | undefined
   #work = new Set<Promise<unknown>>()
+  #taskChat: { request: string; chat: Awaited<ReturnType<typeof Chat.create>> } | undefined
+  #taskAbort: { request: string; abort: AbortController } | undefined
 
   #organization(): Session.Organization {
     return this.env.ORGANIZATIONS.get(this.env.ORGANIZATIONS.idFromName(this.env.ORGANIZATION)) as unknown as Session.Organization
@@ -152,6 +164,7 @@ export class SessionObject extends DurableObject<Env> {
   }
   /** Stores the registered binding one time. A session never changes its binding or model selection. */
   async provision(setup: Setup): Promise<void> {
+    Model.configuration(setup.provider, setup.model)
     const current = await this.ctx.storage.get<Setup>('hostSetup')
     if (current) { if (JSON.stringify(current) !== JSON.stringify(setup)) throw new Error('Session binding is immutable'); return }
     await this.ctx.storage.put('hostSetup', setup)
@@ -167,43 +180,134 @@ export class SessionObject extends DurableObject<Env> {
   }
   async converse(identity: Chat.Identity, command: Chat.Command) { return (await this.#open()).control(identity, command) }
   /** Accepts one admitted task turn. A task keeps its session, so each new task event arrives here. */
-  async startTask(run: Omit<TaskRun, 'state'>): Promise<void> {
-    if ((await this.ctx.storage.get<TaskRun>('taskRun'))?.request === run.request) return
-    await this.ctx.storage.put<TaskRun>('taskRun', { ...run, state: 'due' })
-    await this.ctx.storage.setAlarm(Date.now())
+  async startTask(run: Admitted): Promise<void> {
+    const setup = await this.#setup()
+    if (JSON.stringify(setup.binding) !== JSON.stringify(run.binding)) throw new Error('Task binding does not match this session')
+    await this.ctx.storage.transaction(async transaction => {
+      const known = await transaction.get<Admitted>(`taskIdentity:${run.request}`)
+      if (known) {
+        if (taskIdentity(known) !== taskIdentity(run)) throw new Error('Task request identity is immutable')
+        return
+      }
+      if (await transaction.get('taskRun')) throw new Error('Previous task execution or settlement is still pending')
+      await transaction.put(`taskIdentity:${run.request}`, run)
+      await transaction.put<TaskRun>('taskRun', { ...run, state: 'due' })
+      await transaction.setAlarm(Date.now())
+    })
+  }
+  async settleTask(run: Admitted, error: string): Promise<void> {
+    await this.ctx.storage.transaction(async transaction => {
+      const known = await transaction.get<Admitted>(`taskIdentity:${run.request}`)
+      if (known && taskIdentity(known) !== taskIdentity(run)) throw new Error('Task request identity is immutable')
+      const current = await transaction.get<TaskRun>('taskRun')
+      if (current && current.request !== run.request) {
+        if (!known) throw new Error('Another task execution or settlement is still pending')
+        await transaction.put(`taskAck:${run.request}`, run)
+      } else if (!current && known) {
+        await transaction.put(`taskAck:${run.request}`, run)
+      } else {
+        if (current && taskIdentity(current) !== taskIdentity(run)) throw new Error('Task request identity is immutable')
+        if (!known) await transaction.put(`taskIdentity:${run.request}`, run)
+        if (current?.state !== 'settling') await transaction.put<TaskRun>('taskRun', { ...run, state: 'settling', error })
+      }
+      await transaction.setAlarm(Date.now())
+    })
+    if (this.#taskAbort?.request === run.request) this.#taskAbort.abort.abort()
+    if (this.#taskChat?.request === run.request) this.ctx.waitUntil(this.#taskChat.chat.dispose())
+  }
+  async #notifyTask(run: Admitted): Promise<void> {
+    await (this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName(this.env.ORGANIZATION)) as unknown as DirectoryObject).taskDone(run.binding.session, run.request)
+    await this.ctx.storage.delete(`taskAck:${run.request}`)
+  }
+  async #finishTask(task: TaskRun & { state: 'settling' }): Promise<void> {
+    const organization = this.#organization() as unknown as DeskHost
+    const reply = await organization.desk({ policy: deskPolicy(this.env), principal: task.binding.context.scope.principal, automatic: taskMember,
+      request: { kind: 'task_finish', binding: task.binding, attempt: task.attempt, error: task.error } })
+    if (!('ok' in reply) || (reply.ok as { finished?: boolean } | null)?.finished !== true) throw new Error('Task settlement was not confirmed')
+    await this.ctx.storage.transaction(async transaction => {
+      const current = await transaction.get<TaskRun>('taskRun')
+      if (!current || taskIdentity(current) !== taskIdentity(task) || current.state !== 'settling' || current.error !== task.error) throw new Error('Task settlement identity changed')
+      await transaction.put(`taskAck:${task.request}`, task)
+      await transaction.delete('taskRun')
+    })
+    await this.#notifyTask(task)
   }
   async #runTask(task: TaskRun): Promise<void> {
-    const setup = await this.#setup()
-    const identity = { scope: setup.binding.context.scope, session: setup.binding.session }
+    if (task.state === 'settling') { await this.#finishTask(task); return }
     const outcome: { report: { status?: string } | null } = { report: null }
     if (task.state === 'due') {
-      // Written before the send: a task event is sent at most one time, also if the runtime runs this handler again.
-      await this.ctx.storage.put<TaskRun>('taskRun', { ...task, state: 'sent' })
+      const admitted = await this.ctx.storage.transaction(async transaction => {
+        const current = await transaction.get<TaskRun>('taskRun')
+        if (!current || taskIdentity(current) !== taskIdentity(task) || current.state !== 'due') return false
+        await transaction.put<TaskRun>('taskRun', { ...task, state: 'sent' })
+        return true
+      })
+      if (!admitted) return
+      const abort = new AbortController()
+      this.#taskAbort = { request: task.request, abort }
       try {
-        // A chat for this event only: the organization checks every step against the admitted event.
-        const chat = await Chat.create({ module: organizationModule, agentModule, storage: this.ctx.storage, organization: this.#organization(), binding: setup.binding,
-          limits, sqlValueBytes, configuration: this.#configuration(setup), policy: chatPolicy, dispatch: Model.dispatch(this.env), event: task.event,
+        const setup = await this.#setup()
+        if (JSON.stringify(setup.binding) !== JSON.stringify(task.binding)) throw new Error('Task binding does not match this session')
+        const identity = { scope: task.binding.context.scope, session: task.binding.session }
+        const dispatch = Model.dispatch(this.env)
+        const checkTaskDispatch = async () => {
+          abort.signal.throwIfAborted()
+          const current = await this.ctx.storage.get<TaskRun>('taskRun')
+          if (current?.state !== 'sent' || taskIdentity(current) !== taskIdentity(task)) throw new Error('Task execution was withdrawn')
+          abort.signal.throwIfAborted()
+        }
+        const taskDispatch: Chat.create.Options['dispatch'] = (request, signal, timing, beforePhysicalDispatch) =>
+          dispatch(request, AbortSignal.any([signal, abort.signal]), timing, async () => {
+            await checkTaskDispatch()
+            await beforePhysicalDispatch()
+            await checkTaskDispatch()
+          })
+        const chat = await Chat.create({ module: organizationModule, agentModule, storage: this.ctx.storage, organization: this.#organization(), binding: task.binding,
+          limits, sqlValueBytes, configuration: this.#configuration(setup), policy: chatPolicy, dispatch: taskDispatch, event: task.event,
           finished: (_request, report) => { outcome.report = report as { status?: string } | null },
           waitUntil: work => { this.#work.add(work); void work.finally(() => this.#work.delete(work)); this.ctx.waitUntil(work) } })
+        this.#taskChat = { request: task.request, chat }
+        const current = await this.ctx.storage.get<TaskRun>('taskRun')
+        if (current?.state !== 'sent' || taskIdentity(current) !== taskIdentity(task)) throw new Error('Task execution was withdrawn')
         const read = await chat.control(identity, { op: 'read', event: task.event }) as { conversation: { turns: { request: string; state: { status: string } }[] } }
         const last = read.conversation.turns.at(-1)
+        const sending = await this.ctx.storage.get<TaskRun>('taskRun')
+        if (sending?.state !== 'sent' || taskIdentity(sending) !== taskIdentity(task)) throw new Error('Task execution was withdrawn')
         await chat.control(identity, { op: 'send', request: task.request, prompt: task.prompt, after: last?.request ?? null,
           acknowledge: last && last.state.status !== 'completed' ? last.request : null, event: task.event })
-        // The turn ends inside this handler: the alarm keeps the object alive with no client. The chat policy stops a turn at 10 minutes.
         await Promise.allSettled([...this.#work])
       } catch (error) { console.error('task turn failed:', error instanceof Error ? error.message.slice(0, 300) : 'error') }
+      finally {
+        const active = this.#taskChat
+        if (active?.request === task.request) { await active.chat.dispose(); this.#taskChat = undefined }
+        if (this.#taskAbort?.request === task.request) this.#taskAbort = undefined
+      }
     }
-    await this.ctx.storage.delete('taskRun')
-    const organization = this.#organization() as unknown as DeskHost
-    try {
-      await organization.desk({ policy: deskPolicy(this.env), principal: setup.binding.context.scope.principal, automatic: taskMember,
-        request: { kind: 'task_finish', binding: setup.binding, attempt: task.attempt, error: outcome.report?.status === 'completed' ? null : taskUnconfirmed } })
-    } catch (error) { console.error('task attempt was not recorded:', error instanceof Error ? error.message.slice(0, 300) : 'error') }
-    await (this.env.DIRECTORY.get(this.env.DIRECTORY.idFromName(this.env.ORGANIZATION)) as unknown as DirectoryObject).taskDone(setup.binding.session)
+    const settling = await this.ctx.storage.transaction(async transaction => {
+      const current = await transaction.get<TaskRun>('taskRun')
+      if (!current || taskIdentity(current) !== taskIdentity(task)) return undefined
+      if (current.state === 'settling') return current
+      const next: TaskRun & { state: 'settling' } = { ...task, state: 'settling', error: outcome.report?.status === 'completed' ? null : taskUnconfirmed }
+      await transaction.put<TaskRun>('taskRun', next)
+      return next
+    })
+    if (settling) await this.#finishTask(settling)
   }
   override async alarm() {
-    const task = await this.ctx.storage.get<TaskRun>('taskRun')
-    if (task) await this.#runTask(task)
+    try {
+      let startAfter: string | undefined
+      for (;;) {
+        const acknowledgments = await this.ctx.storage.list<Admitted>({ prefix: 'taskAck:', ...(startAfter ? { startAfter } : {}) })
+        if (acknowledgments.size === 0) break
+        for (const [key, run] of acknowledgments) { await this.#notifyTask(run); startAfter = key }
+      }
+      const task = await this.ctx.storage.get<TaskRun>('taskRun')
+      if (task) await this.#runTask(task)
+    } catch (error) { console.error('task settlement or execution remains pending:', error instanceof Error ? error.message.slice(0, 300) : 'error') }
+    finally {
+      const pending = await this.ctx.storage.get('taskRun') || (await this.ctx.storage.list({ prefix: 'taskAck:', limit: 1 })).size > 0
+      if (pending) await this.ctx.storage.setAlarm(Date.now() + 60_000)
+    }
   }
 }
 
@@ -211,21 +315,16 @@ const plain = (status: number, text: string) => new Response(text, { status, hea
 const sameOrigin = (request: Request, url: URL) => {
   const origin = request.headers.get('origin'), site = request.headers.get('sec-fetch-site')
   // Browsers set Sec-Fetch-Site themselves; a page cannot forge it. Origin is the fallback for clients without it.
-  return site === null ? origin === url.origin : site === 'same-origin'
+  return (origin === url.origin || site === 'same-origin') &&
+    (origin === null || origin === url.origin) && (site === null || site === 'same-origin')
 }
-// The desk pages run in "edge session" mode: the browser holds no credential. Access admits the request.
-const edge = (html: string) => {
-  const marked = html.replace('<html lang="en">', '<html lang="en" data-session="edge">')
-  if (marked === html) throw new Error('Desk page does not support edge sessions')
-  return marked
-}
-
 // Durable Object stubs belong to one request, so they are made per call. Only the Access verifier (keys) is kept.
 let verifier: { key: string; value: ReturnType<typeof Access.create> } | undefined
 function host(env: Env) {
   for (const name of ['ORGANIZATION', 'OWNER_PROJECT', 'READ_ACCOUNT', 'CONTEXT_REVISION'] as const)
     if (!identifier.test(env[name] ?? '')) throw new Error(`Invalid ${name}`)
   if (!env.OWNER_EMAIL?.includes('@') || !env.OPERATING_POLICY) throw new Error('Owner email and operating policy required')
+  Model.configuration(env.MODEL_PROVIDER, env.MODEL)
   const key = env.ACCESS_ISSUER + ' ' + env.ACCESS_AUDIENCE
   if (verifier?.key !== key) verifier = { key, value: Access.create({ issuer: env.ACCESS_ISSUER, audience: env.ACCESS_AUDIENCE }) }
   return {
@@ -252,20 +351,6 @@ function configured(env: Env, email: string): Member | null {
 }
 const scope = (env: Env, who: Member): Session.Scope => ({ organization: env.ORGANIZATION, principal: who.principal, project: who.project })
 
-// The full desk: the org-harness desk UI as built, served unchanged except for the edge-session mark.
-const asset = (type: string, body: string) => () => new Response(body, { headers: { 'content-type': type, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff',
-  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" } })
-const fullDesk: Record<string, () => Response> = {
-  '/': asset('text/html; charset=utf-8', edge(fullDeskHtml)),
-  '/app.js': asset('text/javascript; charset=utf-8', fullDeskScript),
-  '/style.css': asset('text/css; charset=utf-8', fullDeskStyle),
-  // The daily dashboard ("Today"), from apps/local/ui-next.
-  '/next': asset('text/html; charset=utf-8', edge(todayHtml)),
-  '/next/app.js': asset('text/javascript; charset=utf-8', todayScript),
-  '/next/delegation.js': asset('text/javascript; charset=utf-8', todayDelegation),
-  '/next/morning.js': asset('text/javascript; charset=utf-8', todayMorning),
-  '/next/style.css': asset('text/css; charset=utf-8', todayStyle),
-}
 const json = (status: number, value: unknown) => Response.json(value, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
 const deskPolicy = (env: Env) => ({ scope: scope(env, { principal: 'owner', project: env.OWNER_PROJECT }), port: 0, request_bytes: deskBytes, workspace_bytes: deskBytes,
   memory_page_items: 100, request_timeout_ms: 30_000, sweep_interval_ms: 15_000, connections: 32 })
@@ -273,8 +358,22 @@ const deskPolicy = (env: Env) => ({ scope: scope(env, { principal: 'owner', proj
 /** One desk operation. The desk's own Rust handler runs it inside the organization object, over that object's SQLite. */
 async function deskApi(request: Request, env: Env, who: Principal, url: URL): Promise<Response> {
   if (!sameOrigin(request, url)) return json(403, { error: 'Same-origin request required' })
-  const text = await request.text()
-  if (text.length > deskBytes) return json(413, { error: 'Request exceeds the desk byte policy' })
+  if (url.search || url.hash) return json(400, { error: 'Query parameters are not accepted' })
+  if (request.headers.get('content-type') !== 'application/json') return json(415, { error: 'JSON required' })
+  const reader = request.body?.getReader()
+  if (!reader) return json(400, { error: 'Command required' })
+  let text = '', bytes = 0
+  try {
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false })
+    for (;;) {
+      const next = await reader.read()
+      if (next.done) break
+      bytes += next.value.byteLength
+      if (bytes > deskBytes) { await reader.cancel(); return json(413, { error: 'Request exceeds the desk byte policy' }) }
+      text += decoder.decode(next.value, { stream: true })
+    }
+    text += decoder.decode()
+  } catch { return json(400, { error: 'Invalid operation encoding' }) }
   let operation: { op?: unknown }
   try { operation = JSON.parse(text) } catch { return json(400, { error: 'Invalid operation or fields' }) }
   const op = String(operation?.op ?? '')
@@ -283,7 +382,10 @@ async function deskApi(request: Request, env: Env, who: Principal, url: URL): Pr
   const desk = (request: unknown) => organization.desk({ policy, principal: who.principal, automatic: taskMember, request })
   try {
     // The host owns two groups of desk operations: provider sign-in (the plan vault) and conversations (session objects).
-    if (op === 'settings' || op === 'settings_sign_in' || op === 'settings_sign_out') return await deskSettings(env, who, op, url)
+    if (op.startsWith('settings')) {
+      if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages model sign-in.' })
+      return json(200, await Settings.control(Model.account(env), operation))
+    }
     if (op === 'conversation' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(env, who, operation as ChatOperation, desk)
   } catch (error) {
     console.error('desk host operation failed:', op, error instanceof Error ? error.message.slice(0, 300) : 'error')
@@ -323,19 +425,6 @@ async function admit(who: Principal, organization: { desk(command: unknown): Pro
     membership: { status: 'active', project: who.project, project_access: 'write', organization_access: 'read' } })
 }
 
-const claudeWarning = 'Anthropic may not support subscription access through third-party clients, and it can restrict the account.'
-/** The desk's Settings view, served from the sealed plan vault. The browser finishes sign-in on this host's own page. */
-async function deskSettings(env: Env, who: Principal, op: string, url: URL): Promise<Response> {
-  if (who.principal !== 'owner') return json(409, { error: 'Only the owner manages model sign-in.' })
-  const account = Model.account(env)
-  if (op === 'settings_sign_out') await account.signOut({ provider: 'claude' })
-  const state = await account.status().then(status => status.claude.state as string, () => 'unavailable')
-  const signIn = op === 'settings_sign_in' ? { state: 'pending', authorization_url: `${url.origin}/model/sign-in` }
-    : state === 'unavailable' ? { state: 'failed', error: 'The plan vault did not answer.' } : { state: 'idle' }
-  return json(200, { backend: 'claude', provider: 'claude', subscription_selected: true, account: { signed_in: state === 'authenticated' },
-    credential_file: 'Sealed plan vault on this host', warning: claudeWarning, sign_in: signIn, chat_waiting: state !== 'authenticated', chat_error: null })
-}
-
 type ChatOperation = { op: string; session?: unknown; request?: unknown; prompt?: unknown; after?: unknown; acknowledge?: unknown }
 /** A desk conversation. The organization returns the session's registered binding; the session object runs the turn. */
 async function deskChat(env: Env, who: Principal, operation: ChatOperation, desk: (request: unknown) => Promise<DeskReply>): Promise<Response> {
@@ -373,27 +462,7 @@ export default {
     }
     if (!who) return plain(403, 'Access denied. Sign in with an account that is a member of this organization.')
 
-    if (request.method === 'GET' && fullDesk[url.pathname]) return fullDesk[url.pathname]!()
     if (url.pathname === '/api' && request.method === 'POST') return deskApi(request, env, who, url)
-    // Model sign-in: the desk's Settings view opens this page. The owner pastes the code; the credential stays in the sealed vault.
-    if (url.pathname === '/model/sign-in' && request.method === 'GET' || url.pathname === '/model/complete' && request.method === 'POST') {
-      if (who.principal !== 'owner') return plain(403, 'Only the owner manages model sign-in.')
-      try {
-        if (request.method === 'GET') {
-          const started = await Model.account(env).signIn({ provider: 'claude' })
-          if (started.provider !== 'claude') throw new Error('Unexpected sign-in')
-          return SignIn.page(started.authorization_url)
-        }
-        if (!sameOrigin(request, url)) return plain(403, 'Same-origin request required')
-        const code = String((await request.formData()).get('code') ?? '').trim()
-        if (!code) return plain(400, 'Paste the code from the Claude page.')
-        await Model.account(env).complete({ code, provider: 'claude' })
-        return Response.redirect(`${url.origin}/`, 303)
-      } catch (error) {
-        console.error('model sign-in failed:', error instanceof Error ? error.name : 'error')
-        return plain(502, 'Model sign-in did not complete. Go back and start it again.')
-      }
-    }
     return plain(404, 'Not found')
   },
 }

@@ -343,32 +343,15 @@ optional attachment without calling a provider. No disconnected/unsupported hand
 silently replaced with unrestricted local tools. The text-only foreground checks do
 not establish combined hand/chat application acceptance; the independent hand checks remain.
 
-<<<<<<< HEAD
-The current chat command surface is read/send/stop over one provisioned binding.
-It does not list, create or rebind sessions, review canonical tasks/actions, save
-human task answers or serve binary attachments. The separate memory-review page
-does not supply those controls. Task-attached sessions are refused by foreground
-admission, unless the host presents the task event that the organization admitted
-(see [hosted execution](TASKS.md#hosted-execution)); manually driven task inference
-fixtures do not establish a scheduled cloud executor. The organization service also explicitly rejects shared-space
-scopes until authenticated sender admission and space-owned grants are composed.
-||||||| parent of c7d9017 (refactor(harness): retain headless controls and remove bundled UI)
-The current chat command surface is read/send/stop over one provisioned binding.
-It does not list, create or rebind sessions, review canonical tasks/actions, save
-human task answers or serve binary attachments. The separate memory-review page
-does not supply those controls. Task-attached sessions are refused by foreground
-admission; manually driven task inference fixtures do not establish a scheduled
-cloud executor. The organization service also explicitly rejects shared-space
-scopes until authenticated sender admission and space-owned grants are composed.
-=======
 The chat command surface is read/send/stop over one provisioned binding. The
 workspace API separately lists, reviews and creates immutable private sessions.
-Hosted action/task review, human answers and binary attachments are not composed
-into these routes. Task-attached sessions remain refused by foreground admission;
-manually driven task fixtures do not establish a scheduled cloud executor. Space
-scopes stay rejected until authenticated sender admission and space-owned grants
-are composed. There is no UI in this repository.
->>>>>>> c7d9017 (refactor(harness): retain headless controls and remove bundled UI)
+The full Rust control RPC supports canonical action/task operations; the narrower
+workspace/chat routes do not compose human answers or binary attachments.
+Task-attached sessions are refused by foreground admission unless the host presents
+the exact admitted task event (see [hosted execution](TASKS.md#hosted-execution)).
+A host Worker composes task alarms; real host/provider acceptance remains open.
+Space scopes stay rejected until authenticated sender admission and space-owned
+grants are composed. No presentation is bundled.
 
 ### Private scheduled memory review
 
@@ -565,9 +548,9 @@ in the Rust handler and the organization service.
   in the settings maps other emails to a principal and a project; the Worker adds such
   a member one time, with the Team view's defaults. A member that the owner revoked
   stays revoked. Every other email is refused.
-- **Pages:** `/` serves `apps/local/ui` and `/next` serves `apps/local/ui-next`, both
-  with the edge-session mark. `/api` runs each desk operation through
-  `Organization.desk()`.
+- **Headless controls:** authenticated JSON POST `/api` runs the existing Rust
+  handler through `Organization.desk()`. Page, asset and old model-form routes
+  return 404. The Access edge may use its own sign-in; no harness UI is bundled.
 - **Conversations:** a desk session runs in its own session object, with the binding
   that the desk registered.
 - **Tasks:** the directory object owns the only task alarm. It admits the owner's
@@ -576,10 +559,12 @@ in the Rust handler and the organization service.
   that one use here: this host does not install the memory reviewer. A turn stops at
   10 minutes. A session object that does not report back in 20 minutes is taken as
   lost; its attempt stays reserved and never replays.
-- **Model:** the owner connects a Claude plan from the desk's Settings view. The SDK's
-  sealed plan vault (a Durable Object) stores it. `host/Model.ts` is the only place
-  that adds the credential to a request. A ChatGPT plan needs the SDK's relay
-  container and is not wired.
+- **Model:** the owner explicitly connects a Claude plan through JSON settings
+  commands. The SDK's
+  sealed plan vault (a Durable Object) stores it. The SDK injects credentials only
+  in `host/PlanTransport.ts`. This example host rejects non-Claude configuration at
+  setup and deployment packing; the library supports all four qualified backends.
+  A ChatGPT plan needs a qualified relay transport and is not wired here.
 
 Build the SDK and the release bridge first. Then, with Node 26 and the `cf` CLI:
 
@@ -590,9 +575,29 @@ node host/deploy.mjs --dry-run                       # build and check, no uploa
 node host/deploy.mjs                                 # build and deploy
 ```
 
+The host accepts these owner-only `/api` commands: `{"op":"settings"}`,
+`{"op":"settings_sign_in"}`, `{"op":"settings_complete","code":"code#state"}`
+and `{"op":"settings_sign_out"}`. Starting returns the SDK's authorization URL
+and expiry as JSON; complete the provider's own sign-in and submit its code explicitly.
+The status projection never returns raw credentials or account identifiers.
+Unavailable or uncertain vault state has `signed_in: null`, not false.
+
+Chat and review adapters pass a current-authority callback to the host dispatch.
+The example plan transport calls it after credential injection and immediately before
+physical egress, reusing Rust's execution/task checks. It sends at most once per
+already-reserved native dispatch. The SDK's internal 401 refresh retry is explicitly
+refused before another network call; a new native dispatch must reserve its own budget.
+There is no cached-injection fast path, provider substitution or uncounted retry.
+
 The script creates `host/.secrets.json` with a random `PLAN_SECRET` one time. Git
-ignores it. If the file is lost, connect the plan again. No provider-backed check
-drives a task turn on this host yet.
+ignores it. If the file is lost, connect the plan again. A dry run still invokes the
+`cf` tool and creates local packaging/secrets; it is not the credential-free check.
+`npm run check:host` checks actual HTTP authentication and JSON controls in local
+workerd with synthetic identity and a fake vault, plus transport cancellation,
+post-injection revocation and refusal of hidden retries. The separate mocked
+`host-tasks.mjs` contract checks lost/denied settlement, exact handoff, sent restart,
+acknowledgments and withdrawal without replay. It does not run task inference.
+No real Access, plan, provider-backed task turn or deployed service is established.
 
 ## Private history
 
@@ -841,7 +846,7 @@ and reconnect. A new connection is not authority to repeat an uncertain operatio
 Authenticated grant issue/inspect/revoke controls exist in the local desk through
 the host-control adapter above. A hosted grant client, WebSocket
 hibernation, automatic reconnect, production login, external business connector
-and cloud deployment are not supplied here.
+and a deployed cloud service are not supplied here.
 
 ## Verification boundary
 

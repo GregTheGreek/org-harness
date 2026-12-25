@@ -15,6 +15,7 @@ const required = ['name', 'hostname', 'accessIssuer', 'accessAudience', 'ownerEm
 async function settings(file = Path.join(root, 'deploy.local.json')) {
   const value = JSON.parse(await Fs.readFile(file, 'utf8'))
   for (const key of required) if (typeof value[key] !== 'string' || !value[key]) throw new Error(`${Path.basename(file)}: "${key}" required`)
+  if (value.modelProvider !== 'claude') throw new Error('This host serves the Claude plan only; other backends need a qualified host transport')
   return value
 }
 
@@ -34,11 +35,7 @@ async function bundle(dir, { profile = 'release' } = {}) {
     absWorkingDir: root,
     bundle: true,
     entryPoints: [Path.join(root, 'Worker.ts')],
-    loader: { '.html': 'text', '.css': 'text' },
-    plugins: [{ name: 'harness-assets', setup(build) {
-      // Desk scripts are served as text, not bundled as code.
-      build.onResolve({ filter: /\.js\.txt$/ }, args => ({ path: Path.resolve(args.resolveDir, args.path.slice(0, -4)), namespace: 'text' }))
-      build.onLoad({ filter: /.*/, namespace: 'text' }, async args => ({ contents: await Fs.readFile(args.path, 'utf8'), loader: 'text' }))
+    plugins: [{ name: 'harness-wasm', setup(build) {
       build.onResolve({ filter: /(organization|agent)\.wasm$/ }, args => ({ path: './' + Path.basename(args.path), external: true }))
     } }],
     external: ['cloudflare:workers'],

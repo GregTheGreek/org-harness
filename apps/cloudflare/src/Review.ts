@@ -88,7 +88,7 @@ export function create(options: create.Options) {
         dispatch: async (request, signal, timing) => {
           await check()
           command('dispatch', { bytes: request.length })
-          const response = await options.dispatch(request, AbortSignal.any([signal, job.abort.signal]), timing)
+          const response = await options.dispatch(request, AbortSignal.any([signal, job.abort.signal]), timing, check)
           try { await check(); return response }
           catch (error) { await response.body?.cancel(); throw error }
         },

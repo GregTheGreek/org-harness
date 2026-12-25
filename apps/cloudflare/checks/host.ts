@@ -1,0 +1,157 @@
+import * as Assert from 'node:assert/strict'
+import * as ChildProcess from 'node:child_process'
+import * as Crypto from 'node:crypto'
+import { once } from 'node:events'
+import * as Fs from 'node:fs/promises'
+import * as Path from 'node:path'
+import * as Esbuild from 'esbuild'
+import workerdModule from 'workerd'
+
+const workerd = typeof workerdModule === 'string' ? workerdModule : (workerdModule as unknown as { default: string }).default
+const root = Path.resolve('../..')
+const dir = await Fs.mkdtemp(Path.join(root, 'output/host-worker-check-'))
+const { privateKey, publicKey } = Crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+const jwks = { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'ephemeral-local-check', alg: 'RS256', use: 'sig' }] }
+const issuer = 'https://fixture-access.invalid'
+const audience = 'fixture-host-check'
+const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+function token(email: string, changes: Record<string, unknown> = {}) {
+  const payload = encode({ alg: 'RS256', kid: 'ephemeral-local-check' }) + '.' + encode({ iss: issuer, aud: [audience], email, sub: email, exp: Math.floor(Date.now() / 1000) + 300, ...changes })
+  return payload + '.' + Crypto.sign('RSA-SHA256', Buffer.from(payload), privateKey).toString('base64url')
+}
+const owner = token('owner@example.test')
+const member = token('member@example.test')
+await Fs.mkdir(Path.join(dir, 'storage'))
+await Esbuild.build({
+  absWorkingDir: process.cwd(), bundle: true, entryPoints: ['checks/host-worker.ts'],
+  external: ['cloudflare:workers', './organization.wasm', './agent.wasm'], format: 'esm',
+  outfile: Path.join(dir, 'worker.js'), platform: 'neutral',
+})
+await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
+await Fs.copyFile(process.env.NANOCODE_AGENT_WASM ?? Path.join(root, 'output/cloudflare-sdk/agent.wasm'), Path.join(dir, 'agent.wasm'))
+const text = (name: string, value: string) => `(name = ${JSON.stringify(name)}, text = ${JSON.stringify(value)})`
+const bindings = [
+  text('PLAN_SECRET', 'synthetic-fixture-not-a-credential'), text('ACCESS_ISSUER', issuer), text('ACCESS_AUDIENCE', audience),
+  text('OWNER_EMAIL', 'owner@example.test'), text('ORGANIZATION', 'org'), text('OWNER_PROJECT', 'executive'), text('READ_ACCOUNT', 'business'),
+  text('CONTEXT_REVISION', 'host-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
+  text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)),
+  text('MEMBERS', JSON.stringify({ 'member@example.test': { principal: 'member', project: 'engineering' } })),
+  '(name = "ORGANIZATIONS", durableObjectNamespace = (className = "OrganizationObject"))',
+  '(name = "SESSIONS", durableObjectNamespace = (className = "SessionObject"))',
+  '(name = "DIRECTORY", durableObjectNamespace = (className = "DirectoryObject"))',
+  '(name = "PLANS", durableObjectNamespace = (className = "MockPlans"))',
+]
+await Fs.writeFile(Path.join(dir, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";
+const config :Workerd.Config = (
+  services = [(name = "main", worker = .main), (name = "storage", disk = (path = "storage", writable = true))],
+  sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "main")]
+);
+const main :Workerd.Worker = (
+  compatibilityDate = "2026-10-16",
+  modules = [(name = "worker.js", esModule = embed "worker.js"), (name = "organization.wasm", wasm = embed "organization.wasm"), (name = "agent.wasm", wasm = embed "agent.wasm")],
+  bindings = [${bindings.join(',\n')}],
+  durableObjectNamespaces = [(className = "OrganizationObject", uniqueKey = "host-org-check", enableSql = true), (className = "SessionObject", uniqueKey = "host-session-check", enableSql = true), (className = "DirectoryObject", uniqueKey = "host-directory-check", enableSql = true), (className = "MockPlans", uniqueKey = "host-plans-check", enableSql = true)],
+  durableObjectStorage = (localDisk = "storage")
+);
+`)
+const proc = ChildProcess.spawn(workerd, ['serve', 'config.capnp', '--experimental', '--control-fd=3'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe', 'pipe'] })
+const logs: Buffer[] = []
+proc.stdout!.on('data', chunk => logs.push(chunk))
+proc.stderr!.on('data', chunk => { logs.push(chunk); process.stderr.write(chunk) })
+try {
+  const base = await new Promise<string>((resolve, reject) => {
+    let pending = ''
+    proc.stdio[3]!.on('data', chunk => {
+      pending += chunk.toString()
+      let end: number
+      while ((end = pending.indexOf('\n')) >= 0) {
+        const event = JSON.parse(pending.slice(0, end))
+        pending = pending.slice(end + 1)
+        if (event.event === 'listen' && event.socket === 'http') resolve(`http://127.0.0.1:${event.port}`)
+      }
+    })
+    proc.once('error', reject)
+    proc.once('exit', code => reject(new Error(`workerd exited ${code}: ${Buffer.concat(logs)}`)))
+  })
+  async function api(command: unknown, identity = owner, status = 200, headers: Record<string, string> = {}, path = '/api') {
+    const response = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': identity, ...headers }, body: JSON.stringify(command) })
+    const body = await response.text()
+    Assert.equal(response.status, status, body)
+    Assert.equal(response.headers.get('cache-control'), 'no-store')
+    Assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+    return response.headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : body
+  }
+  const configure = async (status: unknown, unavailable = false) => {
+    const response = await fetch(base + '/__fixture/plans', { method: 'POST', body: JSON.stringify({ status, unavailable }) })
+    Assert.equal(response.status, 200)
+  }
+  const signedOut = await api({ op: 'settings' })
+  Assert.equal(signedOut.account.state, 'signed_out')
+  Assert.equal(signedOut.account.signed_in, false)
+  Assert.equal(signedOut.chat_waiting, true)
+  Assert.equal(signedOut.chat_error, null)
+  const snapshot = await api({ op: 'snapshot' })
+  Assert.deepEqual(snapshot.foreground, { enabled: true, backend: 'claude', model: 'claude-haiku-5-5' })
+  Assert.equal(snapshot.member.principal, 'owner')
+  Assert.equal(snapshot.member.owner, true)
+  const memberSnapshot = await api({ op: 'snapshot' }, member)
+  Assert.deepEqual(memberSnapshot.foreground, snapshot.foreground)
+  Assert.equal(memberSnapshot.member.principal, 'member')
+  Assert.equal(memberSnapshot.member.owner, false)
+  for (const state of ['authenticated', 'signed_out', 'pending', 'expired', 'account_on_hold', 'exchange_uncertain', 'validating']) {
+    await configure({ claude: { state } })
+    const result = await api({ op: 'settings' })
+    const uncertain = ['exchange_uncertain', 'validating'].includes(state)
+    Assert.equal(result.account.state, state)
+    Assert.equal(result.account.signed_in, uncertain ? null : state === 'authenticated')
+    Assert.equal(result.chat_waiting, state !== 'authenticated')
+    Assert.equal(result.chat_error === null, !uncertain)
+  }
+  for (const status of [null, false, [], { claude: { state: 'unknown' } }, { claude: { state: null } }, { claude: { state: false } }, { claude: null }, {}]) {
+    await configure(status)
+    const result = await api({ op: 'settings' })
+    Assert.equal(result.account.state, 'unavailable')
+    Assert.equal(result.account.signed_in, null)
+    Assert.equal(result.chat_waiting, true)
+    Assert.equal(typeof result.chat_error, 'string')
+  }
+  await configure({ claude: { state: 'authenticated' } }, true)
+  Assert.equal((await api({ op: 'settings' })).account.signed_in, null)
+  for (const op of ['settings', 'settings_sign_in', 'settings_sign_out', 'settings_complete']) await api({ op, ...(op === 'settings_complete' ? { code: 'synthetic' } : {}) }, member, 403)
+  const malformed = await fetch(base + '/api', { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': owner }, body: '{' })
+  Assert.equal(malformed.status, 400)
+  Assert.equal(malformed.headers.get('cache-control'), 'no-store')
+  Assert.equal((await malformed.json() as { error: string }).error, 'Invalid operation or fields')
+  await api({ op: 'settings' }, owner, 415, { 'content-type': 'text/plain' })
+  await api({ op: 'settings', extra: true }, owner, 409)
+  await api({ op: 'settings_sign_out' }, owner, 403, { origin: 'https://foreign.invalid' })
+  await api({ op: 'settings_sign_out' }, owner, 403, { origin: '' })
+  await api({ op: 'settings_sign_out' }, owner, 403, { 'sec-fetch-site': 'cross-site' })
+  await api({ op: 'settings' }, '', 403, { authorization: 'Bearer ' + owner })
+  await api({ op: 'settings' }, token('owner@example.test', { aud: ['other-app'] }), 403)
+  await api({ op: 'settings' }, token('owner@example.test', { exp: 1 }), 403)
+  await api({ op: 'settings' }, token('stranger@example.test'), 403)
+  for (const path of ['/', '/index.html', '/app.js', '/style.css', '/next', '/next/app.js', '/next/delegation.js', '/next/morning.js', '/next/style.css', '/review/', '/review/review.js', '/workspace/', '/desk/session/', '/model', '/model/', '/model/sign-in', '/model/sign-out']) {
+    const response = await fetch(base + path, { headers: { 'cf-access-jwt-assertion': owner } })
+    Assert.equal(response.status, 404, path)
+    Assert.equal(response.headers.get('cache-control'), 'no-store')
+    Assert.doesNotMatch(await response.text(), /<html|<script|<!doctype/i)
+  }
+  await api({ code: 'synthetic' }, owner, 404, {}, '/model/complete')
+  await api({ op: 'settings' }, owner, 503, {}, '/__fixture/unsupported')
+  await configure({ claude: { state: 'authenticated' } })
+  const signedOutAgain = await api({ op: 'settings_sign_out' })
+  Assert.equal(signedOutAgain.account.signed_in, false)
+  const metrics = await (await fetch(base + '/__fixture/metrics')).json() as { keyReads: number; blockedFetches: number; planOperations: number }
+  Assert.equal(metrics.keyReads, 1)
+  Assert.equal(metrics.blockedFetches, 0)
+  Assert.equal(metrics.planOperations, 1)
+  console.log('PASS actual hosted Worker HTTP: Access signatures, JSON member/settings, unavailable vs signed-out, owner-only controls, CSRF, no UI routes, unsupported backend refusal; no model or outbound service calls')
+} finally {
+  if (proc.exitCode === null && proc.signalCode === null) {
+    const exit = once(proc, 'exit')
+    proc.kill('SIGKILL')
+    await exit
+  }
+  await Fs.writeFile(Path.join(dir, 'workerd.log'), Buffer.concat(logs))
+}

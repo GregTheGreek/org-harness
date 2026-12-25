@@ -123,8 +123,10 @@ file. Only build a capability here when these foundations cannot express it.
   prohibit fallback identity/model selection on a failed status read. Status can
   advance a pending sign-in in some providers; do not label it a non-mutating
   diagnostic without checking the selected API. One 401 refresh retry can mean
-  two physical requests: budgets, revocation and cancellation cover both. Pi
-  credentials are not a fourth subscription-plan flow by implication.
+  two physical requests: budgets, revocation and cancellation cover both. The
+  current example host uses the pinned SDK vault/egress, rechecks Rust authority
+  after injection and refuses the hidden second request rather than bypassing its
+  reserved budget. This is not a qualification of the newer SDK pair. Pi credentials are not a fourth subscription-plan flow by implication.
 - **Artifacts/hands:** use native workspace manifests, file movement and hand
   dispatch. Rust still admits exact private artifact revisions and current grants.
   Transport ownership, a VM or credential availability is not publication approval.

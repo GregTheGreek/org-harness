@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import * as Path from 'node:path'
+import * as Fs from 'node:fs/promises'
+const root = Path.resolve('../..')
+const dir = await Fs.mkdtemp(Path.join(root, 'output/host-task-contract-'))
+const out = Path.join(dir, 'worker.mjs')
+const esbuild = createRequire(Path.join(root, 'apps/cloudflare/package.json'))('esbuild')
+await esbuild.build({ absWorkingDir: root, entryPoints: ['apps/cloudflare/host/Worker.ts'], outfile: out, bundle: true, platform: 'node', format: 'esm', logLevel: 'silent', plugins: [{name:'host-contract-mocks',setup(build){
+  build.onResolve({filter:/^cloudflare:workers$/},()=>({path:'cloudflare',namespace:'mock'}))
+  build.onResolve({filter:/\/(agent|organization)\.wasm$/},()=>({path:'wasm',namespace:'mock'}))
+  build.onResolve({filter:/\/src\/Chat\.ts$/},()=>({path:'chat',namespace:'mock'}))
+  build.onResolve({filter:/\/src\/Organization\.ts$/},()=>({path:'organization',namespace:'mock'}))
+  build.onResolve({filter:/\/Model\.ts$/},()=>({path:'model',namespace:'mock'}))
+  build.onLoad({filter:/.*/,namespace:'mock'},args=>({contents: {
+    cloudflare: 'export class DurableObject {constructor(ctx,env){this.ctx=ctx;this.env=env}}',
+    wasm: 'export default {}',
+    chat: 'export async function create(options){globalThis.chatCount++; return globalThis.createChat(options)}',
+    organization: 'export const create=()=>class {}',
+    model: 'export class PlanVault {}; export const configuration=(provider,model)=>({provider,model}); export const account=()=>({}); export const dispatch=()=>async(request,signal,timing,before)=>{await before();signal.throwIfAborted();globalThis.physicalCount++;return new Response(\"ok\")}',
+  }[args.path], loader:'js'}))
+}}]})
+const {SessionObject,DirectoryObject}=await import(pathToFileURL(out))
+const clone = value => value === undefined ? undefined : structuredClone(value)
+class Storage {
+  rows=new Map(); alarm=null; sql={exec(){return {toArray(){return []}}}}
+  async get(key){return clone(this.rows.get(key))}
+  async put(key,value){this.rows.set(key,clone(value))}
+  async delete(key){return this.rows.delete(key)}
+  async getAlarm(){return this.alarm}
+  async setAlarm(value){this.alarm=value}
+  async deleteAlarm(){this.alarm=null}
+  async transaction(fn){return fn(this)}
+  async list(options={}){return new Map([...this.rows].filter(([key])=>(!options.prefix||key.startsWith(options.prefix))&&(!options.startAfter||key>options.startAfter)).sort(([a],[b])=>a.localeCompare(b)).slice(0,options.limit??1000).map(([k,v])=>[k,clone(v)]))}
+}
+const run = {binding:{session:'private-session',context:{scope:{organization:'org',principal:'owner',project:'main'},task:'task'}},event:{revision:1},attempt:{task:'task',session:'private-session',revision:1,state:{status:'reserved',started_at_ms:100}},request:'task-1',prompt:'Execute approved task'}
+const envBase={ORGANIZATION:'org',OWNER_PROJECT:'main',MODEL_PROVIDER:'claude',MODEL:'model',OWNER_EMAIL:'owner@example.test',READ_ACCOUNT:'imports',CONTEXT_REVISION:'v1',OPERATING_POLICY:'Review required'}
+function context(){return {storage:new Storage(), waitUntil(promise){promise.catch(()=>{})}}}
+function fixture(desk=async()=>({ok:{finished:true}})){
+  const ctx=context(),done=[]
+  const env={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({desk,execute:async()=>({})})},DIRECTORY:{idFromName:x=>x,get:()=>({taskDone:async(...args)=>done.push(args)})}}
+  return {ctx,env,done,session:new SessionObject(ctx,env)}
+}
+globalThis.chatCount=0;globalThis.physicalCount=0
+globalThis.createChat=async options=>({control:async(_,command)=>{if(command.op==='read')return {conversation:{turns:[]}};if(command.op==='send'){const work=Promise.resolve().then(()=>options.finished(command.request,{status:'completed'}));options.waitUntil(work);return {}}},dispose:async()=>{}})
+const setup = f=>f.session.provision({binding:run.binding,provider:'claude',model:'model'})
+let calls=0
+const denied=fixture(async()=>++calls===1?{error:'temporarily denied',denied:true}:{ok:{finished:true}})
+await setup(denied);await denied.session.startTask(run);await denied.session.alarm()
+assert.equal((await denied.ctx.storage.get('taskRun')).state,'settling');assert.equal(denied.done.length,0)
+const before=globalThis.chatCount;await denied.session.alarm();assert.equal(globalThis.chatCount,before);assert.equal(await denied.ctx.storage.get('taskRun'),undefined);assert.deepEqual(denied.done,[[run.binding.session,run.request]])
+await denied.session.startTask(run);await denied.session.alarm();assert.equal(globalThis.chatCount,before)
+await assert.rejects(denied.session.startTask({...run,prompt:'changed'}),/identity is immutable/)
+console.log('pass denied settlement retries only finalization; exact handoff cannot replay')
+const restarted=fixture();await setup(restarted);await restarted.session.startTask(run);await restarted.ctx.storage.put('taskRun',{...run,state:'sent'})
+const count=globalThis.chatCount;await restarted.session.alarm();assert.equal(globalThis.chatCount,count);assert.equal(await restarted.ctx.storage.get('taskRun'),undefined)
+console.log('pass sent restart records uncertainty without native/model replay')
+const preempted=fixture();await preempted.session.settleTask(run,'Uncertain handoff');await setup(preempted);await preempted.session.startTask(run);await preempted.session.alarm();assert.equal(globalThis.chatCount,count)
+console.log('pass settlement before delayed start permanently prevents that execution')
+const occupied=fixture();await setup(occupied);await occupied.session.startTask(run);await assert.rejects(occupied.session.startTask({...run,request:'task-2'}),/still pending/);assert.equal((await occupied.ctx.storage.get('taskRun')).request,run.request)
+console.log('pass different pending task is never overwritten')
+const lostAck=fixture();let acknowledgments=0;lostAck.env.DIRECTORY.get=()=>({taskDone:async()=>{if(++acknowledgments===1)throw new Error('lost ack response')}})
+await setup(lostAck);await lostAck.session.startTask(run);await lostAck.session.alarm();assert.equal(await lostAck.ctx.storage.get('taskRun'),undefined);assert.equal((await lostAck.ctx.storage.list({prefix:'taskAck:'})).size,1)
+const afterExecution=globalThis.chatCount;await new SessionObject(lostAck.ctx,lostAck.env).alarm();assert.equal(globalThis.chatCount,afterExecution);assert.equal((await lostAck.ctx.storage.list({prefix:'taskAck:'})).size,0)
+console.log('pass lost directory acknowledgment survives restart without executing again')
+const dirCtx=context();const directory=new DirectoryObject(dirCtx,envBase);await dirCtx.storage.put('taskRun',{session:run.binding.session,task:{...run,request:'new-task'},state:'waiting',started_ms:Date.now()});await directory.taskDone(run.binding.session,run.request);assert.equal((await dirCtx.storage.get('taskRun')).task.request,'new-task')
+console.log('pass stale same-session acknowledgment cannot release a different request')
+const ambiguousCtx=context(),ambiguousSessionCtx=context();let firstAdmission=true;let settlementAttempts=0
+const ambiguousEnv={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({execute:async()=>({}),desk:async command=>command.request.kind==='task_admit'?{ok:{task:firstAdmission?(firstAdmission=false,run):null,next_due_ms:null}}:(++settlementAttempts,{ok:{finished:true}})})},SESSIONS:{idFromName:x=>x,get:()=>({provision:(...args)=>ambiguousSession.provision(...args),startTask:async(...args)=>{await ambiguousSession.startTask(...args);throw new Error('response lost after accepted handoff')},settleTask:(...args)=>ambiguousSession.settleTask(...args)})},DIRECTORY:{idFromName:x=>x,get:()=>ambiguousDirectory}}
+const ambiguousDirectory=new DirectoryObject(ambiguousCtx,ambiguousEnv),ambiguousSession=new SessionObject(ambiguousSessionCtx,ambiguousEnv)
+const beforeAmbiguous=globalThis.chatCount;await ambiguousDirectory.alarm();assert.equal((await ambiguousCtx.storage.get('taskRun')).state,'settling');assert.equal((await ambiguousSessionCtx.storage.get('taskRun')).state,'settling');await ambiguousSession.alarm();assert.equal(globalThis.chatCount,beforeAmbiguous);assert.equal(settlementAttempts,1);assert.equal(await ambiguousCtx.storage.get('taskRun'),undefined)
+console.log('pass ambiguous startup settles through Session only and never resubmits')
+let entered,release;const started=new Promise(resolve=>entered=resolve),blocked=new Promise(resolve=>release=resolve)
+globalThis.createChat=async options=>({control:async(_,command)=>{if(command.op==='read')return{conversation:{turns:[]}};entered();await blocked;await options.dispatch({},new AbortController().signal,undefined,async()=>{});return{}},dispose:async()=>{}})
+const race=fixture();await setup(race);await race.session.startTask(run);const running=race.session.alarm();await started;await race.session.settleTask(run,'Startup response uncertain');release();await running;assert.equal(globalThis.physicalCount,0)
+console.log('pass withdrawal while send awaits cannot dispatch a physical request')
+
+console.log('PASS host task transport with mocked native adapter: settlement-only retry, exact handoff, sent restart, lost acknowledgment and withdrawn egress; not actual native task inference')

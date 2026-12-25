@@ -34,8 +34,12 @@ No contributor's private account or transcript becomes a space resource implicit
 Hosted foreground inference and private memory review have authenticated backend APIs.
 No browser UI is bundled; presentation is deferred to a separate project.
 The workspace now prepares reviewed immutable sessions and returns verified bindings
-to the host's private-object provisioner. Hosted action/task control and human-answer routing remain incomplete. Cloud task alarms, durable event permits and shared-space execution are not
-installed. See the [capability ledger](IDEAS.md#implementation-order) for the
+to the host's private-object provisioner. The full portable control RPC retains
+action/task commands and human answers; the narrower workspace/chat APIs do not
+compose all those controls. A headless example Worker supplies Access admission,
+private routing and admitted task alarms, but is not deployed or provider-qualified.
+Aggregate paid-execution budgets, composed task/review alarms and shared-space
+execution remain open. See the [capability ledger](IDEAS.md#implementation-order) for the
 remaining composition and acceptance gates. These gaps do not imply a new inference
 loop, memory database or RBAC engine.
 

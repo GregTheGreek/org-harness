@@ -41,7 +41,7 @@ resume the same native session without a manual command. The worker scans on the
 desk's configured `sweep_interval_ms`, and drains runnable work sequentially while
 budget remains. The HTTP command owner never waits on inference. Only the explicitly
 selected member's tasks run; there is no organization-wide impersonation grant.
-The Tasks view shows worker budgets, active session and durable attempt receipts.
+The task API exposes worker budgets, active session and durable attempt receipts.
 Other members cannot see those private execution records.
 
 `scripts/desk-auto-tasks` additionally runs the memory reviewer. It requires the
@@ -158,7 +158,7 @@ the turn's execution window. A dispatched request or admitted tool cannot be uns
 Offline time does not execute work. On restart, the next sweep queues overdue
 check-ins and unattempted queued work can run within freshly authorized process
 budgets. Failed and unconfirmed attempts do not retry. No service installer,
-external delivery provider or cloud deployment is included.
+external delivery provider or deployed cloud service is included.
 
 ## Command interface
 
@@ -249,12 +249,31 @@ The autonomous worker above is local. A host can run one admitted task turn:
   chat adapter makes that check before the loop guard, each tool call and each
   provider request. Its execution record persists the wall-clock deadline and the
   request budget.
-- `Team::task_finish` records how the attempt ended.
+- `Team::task_finish` records how the attempt ended. An exact reserved attempt and
+  identical result replay its durable completion receipt; a changed reservation,
+  session, scope or result conflicts. The original terminal timestamp is retained.
+  This retries bookkeeping, never native execution or effects.
 
 [The host Worker](CLOUDFLARE.md#host-worker) is the one scheduling owner: its directory
-object admits the owner's tasks from a single alarm. No check drives this path with a
-provider yet. Hosted execution still needs authenticated durable event intake,
-cancellation from the desk, and restart-uncertainty checks.
+object admits the owner's tasks from a single alarm. The private session records
+handoff identity before wake, marks a turn sent before inference, and does not
+replay sent work after interruption. It retains a settling record until Rust confirms
+finalization, then durably acknowledges the exact request to the directory.
+Lost or denied settlement retries only that same receipt, not the model or tool.
+A lost startup response is uncertain, never proof that nothing ran. Hosted opening
+selects task ownership before its initial sweep; it never spawns a local inbox writer
+inside the synchronous WASM command ABI. Native-inbox `tick`/`admit` commands fail
+explicitly in hosted mode; recording, human start and the host's admitted-event path
+remain available.
+
+A lost `task_admit` response before the directory records the returned reservation
+still requires explicit inspection/recovery. The reserved attempt remains visible;
+it is not automatically re-admitted or presented as active/completed work.
+
+Credential-free checks cover admission/finalization natively and in WASM plus
+headless host authentication/transport. No check establishes a real-provider task
+turn on this complete host. Hosted execution still needs aggregate caller quotas,
+external event intake, full cancellation and crash-boundary acceptance.
 
 The local `TaskPermit` holds a process-local `Instant`. A hosted adapter must
 persist original admission and wall-clock deadline evidence and reconstruct only
