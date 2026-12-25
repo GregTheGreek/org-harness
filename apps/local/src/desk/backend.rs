@@ -8,6 +8,16 @@ use std::{
     sync::Arc,
 };
 
+// CRM egress and local hands are native. A WebAssembly host still parses these operations, then refuses them.
+#[cfg(not(target_family = "wasm"))]
+type CrmCommand = crate::crm::Command;
+#[cfg(target_family = "wasm")]
+type CrmCommand = Value;
+#[cfg(not(target_family = "wasm"))]
+type HandGrant = crate::hand_attach::Grant;
+#[cfg(target_family = "wasm")]
+type HandGrant = Value;
+
 pub struct Backend {
     pub desk: DeskStore,
     pub memory: ScopedMemory,
@@ -51,7 +61,7 @@ pub enum Operation {
         catalog: Box<catalog::Catalog>,
     },
     Crm {
-        command: crate::crm::Command,
+        command: CrmCommand,
     },
     Conversation {
         session: SessionId,
@@ -104,7 +114,7 @@ pub enum Operation {
     },
     HandAttach {
         endpoint: String,
-        grant: Box<crate::hand_attach::Grant>,
+        grant: Box<HandGrant>,
     },
     HandDisconnect {
         id: String,

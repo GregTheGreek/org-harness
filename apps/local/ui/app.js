@@ -10,6 +10,8 @@ const localTime = value => { const d = new Date(value); return new Date(d.getTim
 let token = new URLSearchParams(location.hash.slice(1)).get('token');
 if (token) { if (sessionStorage.getItem('desk-token') !== token) sessionStorage.removeItem('today-intent'); sessionStorage.setItem('desk-token', token); history.replaceState(null, '', '/'); }
 token = token || sessionStorage.getItem('desk-token');
+// Edge session: a host that signs the browser in at its edge (for example Cloudflare Access) marks the page. No desk token exists then.
+if (document.documentElement?.dataset.session === 'edge') token = 'edge';
 let crmPage, crmAfter = null, crmSourcesPage, crmSourcesAfter = null;
 let sessionPage, chatSession, chatPage, chatDraft = '', chatPending = null;
 let memoryAudience = 'organization', setupPage, teamPage, rolePage, artifactPage, artifactAfter = null;

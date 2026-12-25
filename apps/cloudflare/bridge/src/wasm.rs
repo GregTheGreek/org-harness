@@ -190,6 +190,23 @@ pub extern "C" fn hand_execute() {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DeskRequest {
+    #[allow(dead_code)]
+    limits: Limits,
+    command: crate::desk::Command,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn desk_execute() {
+    let request = INPUT.with_borrow(|bytes| serde_json::from_slice::<DeskRequest>(bytes));
+    let result = request
+        .map_err(Error::from)
+        .and_then(|request| poll(crate::desk::execute(Arc::new(HostSql), request.command)));
+    respond(result);
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ChatRequest {
     limits: Limits,
     command: crate::chat::Command,

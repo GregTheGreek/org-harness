@@ -9,9 +9,12 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub struct Team {
+    #[cfg(not(target_family = "wasm"))]
     crm: Option<crate::crm::Config>,
     automatic_tasks: Option<PrincipalId>,
+    #[cfg(not(target_family = "wasm"))]
     hands: BTreeMap<PrincipalId, super::hands::Attachment>,
+    #[cfg(not(target_family = "wasm"))]
     hand_hosts: BTreeMap<PrincipalId, super::hand_host::Host>,
     directory: OrganizationStore,
     memory: MemoryStore,
@@ -43,9 +46,12 @@ impl Team {
             directory.save(&org).await?;
         }
         let mut this = Self {
+            #[cfg(not(target_family = "wasm"))]
             crm: crate::crm::Config::load().await?,
             automatic_tasks: None,
+            #[cfg(not(target_family = "wasm"))]
             hands: BTreeMap::new(),
+            #[cfg(not(target_family = "wasm"))]
             hand_hosts: BTreeMap::new(),
             directory,
             memory: MemoryStore::open(sql.clone()).await?,
@@ -55,10 +61,15 @@ impl Team {
             desks: BTreeMap::new(),
         };
         let org = this.directory.load().await?;
+        #[cfg(not(target_family = "wasm"))]
         let timeout = this.policy.request_timeout_ms;
         for (principal, membership) in &org.members {
             if matches!(membership, Membership::Active { .. }) {
                 let desk = this.desk(principal, &org).await?;
+                // An interrupted local memory review exists only where the native reviewer runs.
+                #[cfg(target_family = "wasm")]
+                let _ = desk;
+                #[cfg(not(target_family = "wasm"))]
                 crate::review::recover(&desk.desk, timeout).await?;
             }
         }
@@ -170,6 +181,17 @@ impl Team {
                 )?)
             }
 
+            // CRM egress and local hands need the native host.
+            #[cfg(target_family = "wasm")]
+            Operation::Crm { .. }
+            | Operation::HandHostConnect { .. }
+            | Operation::HandHostForget { .. }
+            | Operation::HandHostCommand { .. }
+            | Operation::HandAttach { .. }
+            | Operation::HandDisconnect { .. } => {
+                Err("This operation needs the native desk host".into())
+            }
+            #[cfg(not(target_family = "wasm"))]
             Operation::Crm { command } => {
                 let config=self.crm.as_ref().ok_or("CRM is not configured. Select a reviewed account, procedure, memories and writer route on the host.")?;
                 let scope = org.access(principal)?.scope().clone();
@@ -257,6 +279,7 @@ impl Team {
                 )
                 .await
             }
+            #[cfg(not(target_family = "wasm"))]
             Operation::HandHostConnect {
                 endpoint,
                 credential,
@@ -267,6 +290,7 @@ impl Team {
                 self.hand_hosts.insert(principal.clone(), host);
                 Ok(snapshot)
             }
+            #[cfg(not(target_family = "wasm"))]
             Operation::HandHostForget { id } => {
                 self.hand_hosts
                     .get(principal)
@@ -275,6 +299,7 @@ impl Team {
                 self.hand_hosts.remove(principal);
                 Ok(json!({"forgotten":true,"revoked":false}))
             }
+            #[cfg(not(target_family = "wasm"))]
             Operation::HandHostCommand { id, command } => {
                 use org_harness_workbench::control::Command;
                 if matches!(command, Command::Issue { .. })
@@ -309,6 +334,7 @@ impl Team {
                 }
                 Ok(snapshot)
             }
+            #[cfg(not(target_family = "wasm"))]
             Operation::HandAttach { endpoint, grant } => {
                 if self.hands.get(principal).is_some_and(|hand| hand.active()) {
                     return Err("A hand is already connecting or connected. Disconnect it explicitly before attaching another.".into());
@@ -325,6 +351,7 @@ impl Team {
                 self.hands.insert(principal.clone(), hand);
                 Ok(snapshot)
             }
+            #[cfg(not(target_family = "wasm"))]
             Operation::HandDisconnect { id } => {
                 let hand = self.hands.get(principal).ok_or(Error::NotFound)?;
                 hand.disconnect(&id).await?;
@@ -394,9 +421,11 @@ impl Team {
                 }
                 org.set_member(principal, target.clone(), membership)?;
                 self.directory.save(&org).await?;
+                #[cfg(not(target_family = "wasm"))]
                 if let Some(hand) = self.hands.remove(&target) {
                     hand.stop().await;
                 }
+                #[cfg(not(target_family = "wasm"))]
                 self.hand_hosts.remove(&target);
                 self.tokens.retain(|_, p| p != &target);
                 self.desks.remove(&target);
@@ -416,9 +445,11 @@ impl Team {
                     return Err(Error::AccessDenied.into());
                 }
                 org.access(&target)?;
+                #[cfg(not(target_family = "wasm"))]
                 if let Some(hand) = self.hands.remove(&target) {
                     hand.stop().await;
                 }
+                #[cfg(not(target_family = "wasm"))]
                 self.hand_hosts.remove(&target);
                 self.tokens.retain(|_, p| p != &target);
                 let token = token();
@@ -456,16 +487,24 @@ impl Team {
                     )
                     .await?;
                     result["task_attempts"] = serde_json::to_value(attempts.list().await?)?;
-                    result["hand_host"] = self
-                        .hand_hosts
-                        .get(principal)
-                        .map(|host| host.snapshot())
-                        .unwrap_or(Value::Null);
-                    result["hand"] = self
-                        .hands
-                        .get(principal)
-                        .map(|hand| hand.snapshot())
-                        .unwrap_or(Value::Null);
+                    #[cfg(target_family = "wasm")]
+                    {
+                        result["hand_host"] = Value::Null;
+                        result["hand"] = Value::Null;
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        result["hand_host"] = self
+                            .hand_hosts
+                            .get(principal)
+                            .map(|host| host.snapshot())
+                            .unwrap_or(Value::Null);
+                        result["hand"] = self
+                            .hands
+                            .get(principal)
+                            .map(|hand| hand.snapshot())
+                            .unwrap_or(Value::Null);
+                    }
                     result["member"] = json!({"principal":principal,"owner":owner,"directory_revision":org.revision,"membership":org.members[principal]});
                 }
                 Ok(result)

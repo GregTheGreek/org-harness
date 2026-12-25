@@ -1,31 +1,34 @@
 use crate::{
     Result,
-    desk::{self, Policy},
-    operator,
+    desk::Policy,
     roles::{self, BoundRole},
 };
-use nanocode::session_host::{
-    Attach, Driven, InboxHost, LoggedEvent, SessionLog, TurnInbox, TurnState,
-};
+#[cfg(not(target_family = "wasm"))]
+use crate::{desk, operator};
+use nanocode::session_host::SessionLog;
+#[cfg(not(target_family = "wasm"))]
+use nanocode::session_host::{Attach, Driven, InboxHost, LoggedEvent, TurnInbox, TurnState};
+#[cfg(not(target_family = "wasm"))]
 use nanocode_store_sqlite::{Sqlite, Synchronous};
+#[cfg(not(target_family = "wasm"))]
 use nanocode_tool_host::embedded::HostFuture;
 use org_harness::{organization::OrganizationStore, tasks::*, *};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(not(target_family = "wasm"))]
 use std::{
     io::{Read, Write},
-    num::NonZeroUsize,
     path::Path,
-    sync::Arc,
     time::Duration,
 };
+use std::{num::NonZeroUsize, sync::Arc};
 
 #[cfg(test)]
 mod checks;
 
 #[derive(Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Command {
+pub enum Command {
     Create {
         id: TaskId,
         role: RoleId,
@@ -71,13 +74,16 @@ impl TaskBindingFactory for BindingFactory {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) struct PinnedBindingFactory(pub(crate) ContextSnapshot);
+#[cfg(not(target_family = "wasm"))]
 impl TaskBindingFactory for PinnedBindingFactory {
     fn bind(&self, task: TaskId, session: SessionId) -> std::result::Result<SessionBinding, Error> {
         Ok(SessionBinding::new(session, self.0.clone().with_task(task)))
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn run(root: &Path, member: &str) -> Result<()> {
     let policy: Policy = serde_json::from_slice(&std::fs::read(root.join("desk-config.json"))?)?;
     let mut input = String::new();
@@ -115,6 +121,7 @@ pub(crate) fn run(root: &Path, member: &str) -> Result<()> {
         })
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn lock(root: &Path) -> Result<std::fs::File> {
     let lock = std::fs::OpenOptions::new()
         .read(true)
@@ -263,6 +270,7 @@ fn budget(value: &impl Serialize, max_bytes: NonZeroUsize) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) async fn drive(
     attach: Attach,
     log: Arc<SessionLog<dyn nanocode_durability_core::Sql + Send + Sync>>,
@@ -295,7 +303,9 @@ pub(crate) async fn drive(
         .into()),
     }
 }
+#[cfg(not(target_family = "wasm"))]
 struct Quiet;
+#[cfg(not(target_family = "wasm"))]
 impl InboxHost for Quiet {
     fn publish(
         &self,
@@ -305,6 +315,7 @@ impl InboxHost for Quiet {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn run_live(root: &Path, member: &str, task: &str) -> Result<()> {
     let config = operator::Config::from_env()?;
     let client = config.client()?;

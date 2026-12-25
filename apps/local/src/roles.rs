@@ -128,6 +128,7 @@ pub(crate) async fn for_binding(store: &RoleStore, binding: &SessionBinding) -> 
 
 /// The role that tasks created from this binding pin. Pinned bindings pass on
 /// their exact revision; legacy bindings move to their role's latest revision.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) async fn for_tasks(store: &RoleStore, binding: &SessionBinding) -> Result<BoundRole> {
     let role = for_binding(store, binding).await?;
     if parse_pin(&role.revision).is_some() {
