@@ -1,26 +1,32 @@
 mod backend;
+pub use backend::Operation;
+pub use team::Team;
 #[cfg(test)]
 mod checks;
+#[cfg(not(target_family = "wasm"))]
 pub(crate) mod conversation;
+#[cfg(not(target_family = "wasm"))]
 mod hand_host;
+#[cfg(not(target_family = "wasm"))]
 mod hands;
 mod morning;
+#[cfg(not(target_family = "wasm"))]
 mod server;
 #[cfg(test)]
 pub(crate) use server::run as serve_for_check;
 #[cfg(test)]
 pub(crate) use server::run_with_chat as serve_chat_for_check;
 mod sessions;
+#[cfg(not(target_family = "wasm"))]
 mod settings;
 mod team;
 
 use crate::Result;
 use org_harness::{OrganizationId, PrincipalId, ProjectId, Scope};
 use serde::{Deserialize, Serialize};
-use std::{
-    num::{NonZeroU32, NonZeroU64, NonZeroUsize},
-    path::Path,
-};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+#[cfg(not(target_family = "wasm"))]
+use std::path::Path;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,6 +85,7 @@ impl Policy {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn run(
     root: &Path,
     review: Option<crate::review::Config>,
@@ -92,6 +99,7 @@ pub fn run(
     run_with_chat(root, review, tasks, chat)
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn run_with_chat(
     root: &Path,
     review: Option<crate::review::Config>,
@@ -141,10 +149,7 @@ pub(crate) fn run_with_chat(
         .block_on(server::run_with_chat(root, policy, review, tasks, chat))
 }
 
+/// Current time in Unix milliseconds, from the installed platform host so that it also works in WebAssembly.
 pub(crate) fn now() -> Result<i64> {
-    Ok(i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)?
-            .as_millis(),
-    )?)
+    Ok(i64::try_from(nanocode_platform::unix_millis())?)
 }

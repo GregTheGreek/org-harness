@@ -36,6 +36,8 @@ function paintIcons(root = document) { for (const el of root.querySelectorAll('[
 let token = new URLSearchParams(location.hash.slice(1)).get('token');
 if (token) { if (sessionStorage.getItem('desk-token') !== token) sessionStorage.removeItem('today-intent'); sessionStorage.setItem('desk-token', token); history.replaceState(null, '', location.pathname); }
 token = token || sessionStorage.getItem('desk-token');
+// Edge session: a host that signs the browser in at its edge (for example Cloudflare Access) marks the page. No desk token exists then.
+if (document.documentElement?.dataset.session === 'edge') token = 'edge';
 
 let authGeneration = 0, authenticated = false;
 function lockDesk() {

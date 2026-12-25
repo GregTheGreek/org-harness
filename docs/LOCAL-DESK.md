@@ -34,6 +34,10 @@ Scoped tool implementations live in the generic runtime, not the backend or host
   recovery, timer polling, privacy policy, and filesystem bootstrap.
 - `apps/local/ui`: plain browser UI, no remote resources or frontend dependencies.
   Imported material is rendered as text, never executable HTML or Markdown.
+- `apps/local` is a library with a thin binary. The desk's operation handler
+  (`hosted::{Team, Operation, Policy}`) also compiles for WebAssembly. Native serving,
+  model backends, credentials, CRM egress and local hands stay behind a target gate;
+  a WebAssembly host parses those operations and refuses them.
 
 The desk's domain scheduler is not a replacement for nanocode's agent loop or
 `TurnInbox`. Ordinary desk mode makes no model calls unless foreground chat is

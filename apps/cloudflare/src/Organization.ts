@@ -5,6 +5,7 @@ import * as Engine from './Engine.ts'
 export function create<E>(options: create.Options<E>) {
   return class Organization extends DurableObject<E> {
     #engine: { policy: string; runtime: Engine.create.ReturnType } | undefined
+    #desk: Engine.create.ReturnType | undefined
 
     execute(command: unknown): unknown {
       const limits = options.limits(this.env)
@@ -21,6 +22,20 @@ export function create<E>(options: create.Options<E>) {
         return this.ctx.storage.transactionSync(() => engine.execute(command))
       } catch (error) {
         this.#engine = undefined
+        throw error
+      }
+    }
+
+    /** Runs one full-desk operation over this organization's storage. The host has already authenticated `principal`. */
+    desk(command: { policy: unknown; principal: string; request: { kind: 'operation'; operation: unknown } | { kind: 'binding'; session: string } }): unknown {
+      const limits = options.limits(this.env)
+      const valueLimit = options.sqlValueBytes(this.env)
+      try {
+        this.#desk ??= Engine.create({ desk: true, limits, module: options.module, sql: Sql.create(this.ctx.storage, { valueLimit }) })
+        const engine = this.#desk
+        return this.ctx.storage.transactionSync(() => engine.execute(command))
+      } catch (error) {
+        this.#desk = undefined
         throw error
       }
     }
