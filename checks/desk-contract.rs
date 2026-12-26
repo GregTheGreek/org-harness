@@ -1,3 +1,5 @@
+#[path = "organization-work-contract.rs"]
+mod organization_work;
 #[path = "task-input-contract.rs"]
 mod task_input_contract;
 #[path = "guidance-contract.rs"]
@@ -977,6 +979,7 @@ async fn health_contract(team: &mut Team, owner: &PrincipalId, peer: &PrincipalI
 }
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
+    Box::pin(organization_work::verify(sql.clone())).await?;
     let guidance = Box::pin(guidance_contract::verify(sql.clone())).await?;
     let writer = writer_contract(sql.clone()).await?;
     let alarms = session_alarm_contract(sql.clone()).await?;

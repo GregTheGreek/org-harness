@@ -9,6 +9,38 @@ latest revision for new children; existing `task-v1` and catalog-bound `desk-v3`
 tasks keep their original compiled policy. They use the same authorized memory and imported-source tools
 as the foreground operator. Task execution runs through nanocode's native inbox.
 
+## Organization work
+
+Use the `organization_work` tool in a member session or send
+`{"op":"organization_work"}` to the authenticated desk. The first page
+includes current tasks and recent attention outcomes for the organization.
+
+- `entries` contains the member, task ID, title, status and revision for
+  newly recorded member tasks. Pass `next` as `after` to continue in member
+  and task ID order. Use both IDs to distinguish two members' tasks.
+- `attention` contains completed checks in reverse revision order. Each
+  result includes its time, outcome, number of drafts prepared and number
+  of waiting follow-ups. Pass `next_before` as `before` for older results.
+  A quiet check leaves previous outcomes available. A draft count describes
+  that check only. The owner checks current state before acting.
+- The cursors are independent. A null next cursor ends that listing.
+  Each call checks current membership, allowed project scopes and the
+  directory revision. Start over if membership changes during paging.
+
+**Choose a title safe for the organization.** Keep source excerpts,
+recipients and private instructions out of titles and IDs. The listing
+omits descriptions, rationale, session bindings, answers, draft text,
+source references and approval controls. Use `list_tasks` and `read_task`
+within the original scope for full details. Starting, editing, answering
+and accepting work still require that scope. Space tasks remain with the
+space. Earlier tasks stay unlisted even after an edit. Old private
+attention records are never backfilled.
+
+The [SQL reader](../crates/core/harness/src/organization/store/work.rs)
+uses current task records and separate compact check receipts. The
+[portable contract](../checks/organization-work-contract.rs) exercises
+duplicate IDs, pagination, legacy data and revocation.
+
 ## What the question scenario measures
 
 In the [task-question case](../evals/task-question) the foreground model can

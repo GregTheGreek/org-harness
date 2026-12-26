@@ -249,6 +249,42 @@ impl ActionStore {
     }
 }
 
+pub struct PendingInsert {
+    scope: String,
+    id: ActionId,
+    record: String,
+    event: String,
+}
+
+impl PendingInsert {
+    pub fn statements(&self) -> [SqlStatement<'_>; 2] {
+        [
+            SqlStatement {
+                sql: "INSERT INTO org_actions (scope,id,revision,record) VALUES ($1,$2,'1',$3)",
+                params: vec![&self.scope, self.id.as_str(), &self.record],
+            },
+            SqlStatement {
+                sql: "INSERT INTO org_action_outbox (scope,id,revision,event,delivered) VALUES ($1,$2,'1',$3,'no')",
+                params: vec![&self.scope, self.id.as_str(), &self.event],
+            },
+        ]
+    }
+}
+
+impl Action {
+    fn encode(&self) -> Result<(String, String), Error> {
+        self.check_writer()?;
+        let event = ActionEvent {
+            action: self.id.clone(),
+            revision: self.revision,
+            session: self.origin.clone(),
+            task: self.task.clone(),
+            status: self.state.label().into(),
+        };
+        Ok((serde_json::to_string(self)?, serde_json::to_string(&event)?))
+    }
+}
+
 impl ScopedActions {
     pub fn scope(&self) -> &Scope {
         &self.scope
@@ -287,6 +323,34 @@ impl ScopedActions {
         task: TaskId,
         message: MessageDraft,
     ) -> Result<Action, Error> {
+        self.save(0, self.proposal(id, origin, task, message)?)
+            .await
+    }
+
+    pub fn stage(
+        &self,
+        id: ActionId,
+        origin: SessionId,
+        task: TaskId,
+        message: MessageDraft,
+    ) -> Result<PendingInsert, Error> {
+        let action = self.proposal(id, origin, task, message)?;
+        let (record, event) = action.encode()?;
+        Ok(PendingInsert {
+            scope: serde_json::to_string(&self.scope)?,
+            id: action.id,
+            record,
+            event,
+        })
+    }
+
+    fn proposal(
+        &self,
+        id: ActionId,
+        origin: SessionId,
+        task: TaskId,
+        message: MessageDraft,
+    ) -> Result<Action, Error> {
         message.validate()?;
         let action = Action {
             format: WriterSchema::MessageV1.format(),
@@ -298,7 +362,7 @@ impl ScopedActions {
             message,
             state: ActionState::PendingReview,
         };
-        self.save(0, action).await
+        Ok(action)
     }
     pub async fn read(&self, id: &ActionId) -> Result<Action, Error> {
         let scope = serde_json::to_string(&self.scope)?;
@@ -611,15 +675,7 @@ impl ScopedActions {
         let scope = serde_json::to_string(&self.scope)?;
         let next = action.revision.to_string();
         let base = expected.to_string();
-        action.check_writer()?;
-        let encoded = serde_json::to_string(&action)?;
-        let event = serde_json::to_string(&ActionEvent {
-            action: action.id.clone(),
-            revision: action.revision,
-            session: action.origin.clone(),
-            task: action.task.clone(),
-            status: action.state.label().into(),
-        })?;
+        let (encoded, event) = action.encode()?;
         let rows = self
             .store
             .sql

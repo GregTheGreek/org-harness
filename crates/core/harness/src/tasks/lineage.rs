@@ -45,13 +45,7 @@ impl ScopedTasks {
         binding.authorize(&self.scope)?;
         self.save(
             guard,
-            Task {
-                format: 1,
-                binding,
-                details,
-                revision: 1,
-                state: TaskState::Recorded {},
-            },
+            Task::recorded(binding, details),
             None,
             Some(origin.session()),
         )

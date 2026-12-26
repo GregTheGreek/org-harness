@@ -20,7 +20,10 @@ space send route. For private work, [discover drafts](PROMPTS.md#draft-awareness
 by metadata, then read the current ID before revising. Keep its destination.
 
 [Connected attention](CLOUDFLARE.md#connected-account-reader) can prepare
-a pending reply to a verified message. The owner can edit just its wording
+pending replies across conversations. A single check saves the decisions,
+drafts and outbox events atomically. Every draft needs its own review.
+Only the counts and outcome appear in [organization work](TASKS.md#organization-work).
+The owner can edit just the wording
 through `{"op":"revise_reply","id":"draft","revision":1,"body":"New wording"}`.
 The account, conversation and parent stay fixed. A reply on the exact
 parent or a linked closure can expire an untouched suggestion. An

@@ -1456,6 +1456,15 @@ entry identifies a connection. It grants no authority to read or send.
 ```
 
 Omit `links` unless both records really represent the same request.
+Set `feeds.draft_limit` to a positive integer to allow several independent
+drafts in one check. The default is one. Each account still needs
+`drafts: true` to prepare a reply. For example, two inboxes can each
+supply a conversation in the same review.
+
+```json
+{"feeds":{"accounts":[{"account":"inbox","drafts":true},{"account":"chat","drafts":true}],"draft_limit":2}}
+```
+
 A linked pair has one eligible primary. A missing counterpart stops the
 check. A resolved or cancelled counterpart suppresses both. Independent
 items with the same local ID or similar wording stay distinct. The model
@@ -1502,9 +1511,26 @@ The private inference object can retain input in native request records.
 together per traversal. A complete pass compares current messages,
 commitments, linked work, prior receipts and optional private chats.
 A later direct reply across the owner's side of a conversation supersedes
-its exact parent. The reply can itself contain new work. The check can
-stay quiet, mark a future follow-up, prepare one pending draft or record
-one unstarted task. Before accepting a model result, Rust requires a
+its exact parent. The reply can itself contain new work. Rust gives the
+model numbered changes, earlier messages in those threads, other selected
+conversations, inactive records and relevant action statuses. Status
+lookups exclude draft bodies. A previous draft is evidence of a proposal.
+It cannot prove delivery or completion.
+
+The model can propose one unstarted task, leaving other changes eligible,
+or return one `review` with a decision per change in priority order.
+`last.review` records the source key, reference, revision and decision.
+
+| Decision | Effect |
+| --- | --- |
+| `draft` | Prepare an answer or a due follow-up. Allow one per account and thread within the owner's limit. |
+| `covered` | Cite an exact draft, evidence of resolution, or supporting context. Reconsider if that evidence changes or disappears. |
+| `quiet` | Record noise, handled work, ambiguity or no reply owed. |
+| `revisit` | Keep a specific future time. |
+| `later` | Leave excess work eligible when the draft limit is full. |
+
+Missing or repeated references, chained coverage, invented routes and
+excess drafts invalidate the batch. Before accepting a model result, Rust requires a
 second complete pass over the same accounts. A changed record, failed
 read, stale scope or late result stops the attempt. This detects drift
 between reads. It cannot guarantee a simultaneous view of several services.
@@ -1512,7 +1538,13 @@ between reads. It cannot guarantee a simultaneous view of several services.
 - `follow_ups` shows the count and earliest time. A deferred item becomes
   eligible on the first authorized sweep at or after that time. A change
   can surface it earlier. Deferral adds no alarm, attempt or permission.
-- For `last.outcome: "drafted"`, look up `last.action` in `snapshot.actions`.
+- A single SQL transaction saves the review checkpoint, pending drafts,
+  outbox events and [organization result](TASKS.md#organization-work).
+  A failed insert rolls the whole batch back. Members see only the time,
+  revision, outcome and counts for each check.
+- For `last.outcome: "drafted"`, look up `last.actions` in priority order in
+  `snapshot.actions`. `last.action` keeps the first ID for earlier clients.
+  `execution.actions` reads the current revision and status of each draft.
   The owner can use `copy_preview`, `revise_reply` with `id`, `revision`
   and `body`, `endorse` or `dismiss_action`. Rust fixes the account,
   conversation and parent from evidence. The model chooses only a change,

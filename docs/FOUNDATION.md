@@ -123,11 +123,13 @@ has separate consent and coverage. A [reader](CLOUDFLARE.md#connected-account-re
 maps service data into messages and work. Rust verifies selected accounts,
 direct replies and exact links. A model can judge meaning and propose
 text. The host binds the account and the source determines the thread and
-parent. The owner
-can [select private sessions](CLOUDFLARE.md#selected-private-sessions). The
+parent. Each change needs a decision in a joint review. Rust validates
+the full batch and commits it once. The owner can [select private sessions](CLOUDFLARE.md#selected-private-sessions). The
 session object projects visible turns from SQL. The private attention object
 assembles the model input. The organization stores coverage receipts and any
-proposed task or draft. The preview client runs separately.
+proposed task or draft. [Organization work](TASKS.md#organization-work)
+exposes new task titles and progress plus an outcome and counts per
+check. The review controls, supporting evidence and drafts stay private.
 The workspace now prepares reviewed immutable sessions and returns verified bindings
 to the host's private-object provisioner. The full portable control RPC retains
 action/task commands and human answers; the narrower workspace/chat APIs do not

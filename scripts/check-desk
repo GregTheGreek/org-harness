@@ -93,7 +93,8 @@ try:
     candidate=next(c for c in s['desk']['candidates'].values() if c['title']=='Working style')
     change({'op':'accept_learning','id':candidate['id'],'title':'Working style','summary':'Style from team meeting','document':candidate['excerpt']})
     mid='learn-'+candidate['id']
-    memory=request({'op':'memory_read','id':mid})
+    request({'op':'memory_read','id':mid},status=409)
+    memory=request({'op':'memory_read','audience':'personal','id':mid})
     assert memory['state']['note']['kind']=='reference'
     assert memory['state']['note']['provenance']['kind']=='source_observation'
     attention=s['visible_attention'][0]
@@ -117,7 +118,8 @@ try:
     assert edited['preview']['payload_digest']!=copy['preview']['payload_digest']
     request({'op':'endorse','id':'followup','revision':1},status=409)
     request({'op':'dispatch','id':'followup'},status=400)
-    request({'op':'memory_forget','id':mid,'expected':memory['revision'],'request':'forget-once','at_ms':100})
+    request({'op':'memory_forget','id':mid,'expected':memory['revision'],'request':'ambiguous','at_ms':100},status=400)
+    request({'op':'memory_forget','audience':'personal','id':mid,'expected':memory['revision'],'request':'forget-once','at_ms':100})
     sid='00000000-0000-4000-8000-000000000001'
     replacement='00000000-0000-4000-8000-000000000002'
     request({'op':'session_review','session':'not-a-uuid','role':'executive'},status=409)
@@ -172,14 +174,14 @@ try:
     s=snapshot()
     assert not s['desk']['learning_enabled'] and not s['desk']['attention_enabled']
     assert s['visible_attention']==[] and len(s['actions'])==1
-    assert request({'op':'memory_read','id':mid})['state']['state']=='forgotten'
+    assert request({'op':'memory_read','audience':'personal','id':mid})['state']['state']=='forgotten'
     change({'op':'import','id':'meeting','title':'Team meeting','content':'# Working style\nUse short, warm follow-ups.\n# Next steps\n- [ ] Confirm Tuesday agenda\n- [ ] Confirm venue'})
     assert not snapshot()['desk']['attention_enabled']
     change({'op':'settings','learning_enabled':True,'attention_enabled':True})
     s=snapshot()
     assert s['desk']['attention'][attention]['state']['status']=='dismissed'
     assert len(s['visible_attention'])==2
-    assert request({'op':'memory_read','id':mid})['state']['state']=='forgotten'
+    assert request({'op':'memory_read','audience':'personal','id':mid})['state']['state']=='forgotten'
     assert request({'op':'catalog_read'}) is None
     request({'op':'catalog_read','principal':'other'},status=400)
     catalog={'execution':{'provider':'codex','model':'gpt-6.2-astra'},'accounts':[],'capabilities':[],'procedures':[{'id':'prepare','revision':'one','title':'Prepare','description':'Review evidence','required':[],'instructions':'Read evidence and prepare a private result; never send automatically.'}],'selected':['prepare'],'writing':{'platform':'email','preferences':['style']}}

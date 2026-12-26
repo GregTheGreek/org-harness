@@ -129,6 +129,10 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!url.endsWith('/page') || after !== null || snapshot !== null || account.self_identity !== 'me-' + account.id)
       throw new Error('Unbound read')
     if (limit === 6 && account.id === 'two') return new Response('Unavailable', { status: 503 })
+    if (limit === 7) return Response.json({ scope, account, after, snapshot: 'v1', next: null, total: 1, items: [{
+      id: 'pair', reference: 'conversation:' + account.id, revision: 'r1', at_ms: 2000,
+      summary: 'PAIR_REVIEW ' + account.id, event: { kind: 'message', thread: 'beta', author: 'peer' },
+    }] })
     const changed = limit === 4 && account.id === 'two' && ++reviewReads > 1
     const request = limit === 5 ? 'Independent preparation' : 'FEED_REQUEST Can we confirm the date?'
     const messageId = 'msg' + limit
@@ -184,6 +188,14 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         guide: { title: 'Prepare a release brief', description: 'When a milestone approaches',
           instructions: 'Refresh the issues and verify blockers. Return a private draft for review.' },
       }))
+    }
+    if (body.includes('PAIR_REVIEW')) {
+      if (!body.includes('PAIR_REVIEW one') || !body.includes('PAIR_REVIEW two') || payload.store !== false ||
+        payload.tools?.length || /PRIVATE_|My reply|Which date works/.test(body)) throw new Error('Invalid joint review context')
+      return Provider.response(null, 'codex', JSON.stringify({ decision: 'review', items: [
+        { kind: 'draft', ref: 2, intent: 'answer', body: 'Earlier priority' },
+        { kind: 'draft', ref: 1, intent: 'answer', body: 'Next priority' },
+      ] }))
     }
     if (body.includes('FEED_REQUEST') || body.includes('Independent preparation')) {
       if (!body.includes('CLOSED_OTHER_REQUEST') || payload.store !== false || payload.tools?.length ||

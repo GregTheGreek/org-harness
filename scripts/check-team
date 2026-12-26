@@ -135,6 +135,7 @@ try:
     peer_state=as_member(peer,{'op':'snapshot'})
     assert not peer_state['desk']['sources'] and not peer_state['desk']['candidates'] and not peer_state['actions']
     as_member(peer,{'op':'memory_read','id':'private-style'},409)
+    as_member(peer,{'op':'memory_read','id':'private-style','audience':'personal'},409)
     as_member(peer,{'op':'memory_read','id':'private-style','audience':'personal','principal':'owner'},400)
     assert as_member(peer,{'op':'memory_search','query':'','audience':'personal'})['entries']==[]
     as_member(peer,write('project','team-rule','Check current records before writing.'))
@@ -190,7 +191,7 @@ try:
     assert current['state']['note']['provenance']['principal']=='owner'
     candidate=next(iter(owner_state['desk']['candidates'].values()))
     change({'op':'accept_learning','id':candidate['id'],'title':'Reusable procedure','summary':'Local source excerpt','document':candidate['excerpt']})
-    private_note=request({'op':'memory_read','id':'learn-'+candidate['id']})
+    private_note=request({'op':'memory_read','audience':'personal','id':'learn-'+candidate['id']})
     change({'op':'import','id':'confidential-import','title':'Internal source','content':'The operating process needs review. Confidential customer detail.'})
     change({'op':'propose_inference','source':'confidential-import','source_revision':1,'excerpt':'The operating process needs review.','title':'Operating review','summary':'A candidate process','document':'Review the operating process.','uncertainty':'Based on one internal source.'})
     proposed=[c for c in snapshot()['desk']['candidates'].values() if c.get('inference') and c['source']=='confidential-import'][0]
@@ -218,7 +219,7 @@ try:
     assert as_member(peer,{'op':'snapshot'})['desk']['candidates'][peer_candidate['id']]['state']['status']=='proposed'
     as_member(peer,{'op':'memory_read','audience':'organization','id':'learn-'+peer_candidate['id']},409)
     request(write('project','published-rule','Sanitized reviewed procedure only.'))
-    request({'op':'memory_forget','id':private_note['id'],'expected':private_note['revision'],'request':'forget-private','at_ms':101})
+    request({'op':'memory_forget','audience':'personal','id':private_note['id'],'expected':private_note['revision'],'request':'forget-private','at_ms':101})
     assert as_member(peer,{'op':'memory_read','id':'published-rule','audience':'project'})['state']['state']=='active'
     request({'op':'memory_forget','audience':'project','id':'team-rule','expected':2,'request':'forget-shared','at_ms':102})
     as_member(peer,write('project','team-rule','Stale revival',2,'stale-revival'),409)

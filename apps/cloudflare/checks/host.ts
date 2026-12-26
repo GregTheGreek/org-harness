@@ -477,10 +477,11 @@ async function verify() {
     await api({ op: 'settings_sign_in', provider: 'claude' }, owner, 409)
     await api({ op: 'settings_complete', code: 'unused' }, owner, 409)
     await signIn()
-    const note = { op: 'memory_write', audience: 'organization', id: 'shared-rule', request: 'shared-rule-v1', at_ms: 100,
+    const note = { op: 'memory_write', id: 'shared-rule', request: 'shared-rule-v1', at_ms: 100,
       title: 'Shared rule', summary: 'Review before acting', document: 'CHECKED_ORGANIZATION_NOTE Launch on Tuesday.', kind: 'reference' }
     await api(note, owner, 409)
     await api({ ...note, review: { evidence: 'Reviewed synthetic rule', uncertainty: 'Check current source' } })
+    Assert.match(JSON.stringify(await api({ op: 'memory_read', id: 'shared-rule' }, member)), /CHECKED_ORGANIZATION_NOTE/)
     const { session, digest } = await api({ op: 'session_new', role: 'executive' })
     await api({ op: 'session_create', session, role: 'executive', digest })
     const turn = { op: 'conversation_send', session, request: 'first', prompt: 'Inspect authorized context without sending anything' }
@@ -1156,7 +1157,42 @@ async function verify() {
       Assert.equal(unavailable.status, 'incomplete')
       Assert.deepEqual(unavailable.coverage, recorded.coverage)
       Assert.equal(unavailable.requests, recorded.requests)
-      console.log('PASS hosted attention across two accounts, scoped draft, human edit, dismissal and quiet repeat')
+      const pair = { ...grant.policy, page_items: 7, feeds: {
+        accounts: [{ account: 'one', drafts: true }, { account: 'two', drafts: true }], draft_limit: 2,
+      } }
+      await attention({ ...grant, revision: unavailable.revision, policy: pair })
+      const joint = await waitAttention()
+      Assert.equal(joint.last.outcome, 'drafted', JSON.stringify(joint))
+      Assert.equal(joint.last.send_authorized, false)
+      Assert.equal(joint.last.actions.length, 2)
+      Assert.equal(joint.last.actions[0], joint.last.action)
+      Assert.doesNotMatch(JSON.stringify(joint), /priority|PAIR_REVIEW/)
+      const batch = (await api({ op: 'snapshot' })).actions
+      const routes = joint.last.actions.map((key: string) => {
+        const row = batch.find((a: { id: string }) => a.id === key)
+        Assert.equal(row.state.status, 'pending_review')
+        Assert.deepEqual(row.message.destination, { kind: 'reply', conversation: 'beta', parent_message: 'pair' })
+        return row.message.account
+      })
+      Assert.deepEqual(routes.sort(), ['one', 'two'])
+      Assert.equal(batch.find((a: { id: string }) => a.id === joint.last.action).message.body, 'Earlier priority')
+      Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Earlier priority|Next priority/)
+      await api({ op: 'dismiss_action', id: joint.last.action, revision: 1, reason: 'Resolved' })
+      await attention({ ...grant, revision: joint.revision, policy: pair })
+      const again = await waitAttention()
+      Assert.equal(again.requests, joint.requests)
+      Assert.equal(again.execution.actions[0].status, 'dismissed')
+      Assert.equal(again.execution.actions[1].status, 'pending_review')
+      const shared = await api({ op: 'organization_work' }, member)
+      Assert.equal(shared.attention[0].outcome, 'quiet')
+      Assert.equal(shared.attention[1].drafts, 2)
+      Assert.equal(shared.attention[1].outcome, 'drafted')
+      const title = shared.entries.find((e: { title: string }) => e.title === 'Prepare a date comparison')
+      Assert.equal(title.status, 'recorded')
+      Assert.deepEqual(Object.keys(title).sort(), ['member', 'revision', 'status', 'task', 'title'])
+      Assert.doesNotMatch(JSON.stringify(shared), /Earlier priority|Next priority|PAIR_REVIEW|inbox:msg|FEED_REQUEST|Check both windows|PRIVATE_/)
+      await api({ op: 'tasks', command: { command: 'read', id: title.task } }, member, 409)
+      console.log('PASS hosted attention across two accounts, independent approvals, human edit, dismissal and quiet repeat')
     }
     Assert.equal((await api({ op: 'settings_sign_out' })).account.signed_in, false)
     console.log('PASS authenticated Worker recall after SIGKILL: paged discovery, SQL and role-aware gates, peer denied, no shared transcript or review mutation')

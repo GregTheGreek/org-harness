@@ -552,9 +552,12 @@ page works unchanged behind Cloudflare Access.
 The owner can also review [starter procedures](ORGANIZATION-MEMORY.md#starter-procedures)
 through the API. These publish to the organization only.
 
-The memory form defaults to **Only me** (`personal`). Project and Organization appear
-only when `member.membership` grants write access to them; a hosted member added
-from `MEMBERS` can share to their project and only read organization memory.
+For a new note the form selects **Organization** and **Reference** when
+the member can publish there. Otherwise it starts on **Only me**.
+Chat suggestions keep their private starting audience. The picker offers
+only audiences the member can write. A hosted member added from `MEMBERS`
+can share to their project and read organization memory. For direct API
+calls see [audience defaults](ORGANIZATION-MEMORY.md#what-crosses-a-boundary).
 Edit and Forget appear only on audiences the member can write. Preferences stay
 personal. Shared saves and edits ask for the member's own evidence and what could
 be wrong. A private save from a chat starts from the chat excerpt and the agent's
@@ -569,6 +572,9 @@ appear. Forgetting removes the memory itself, not the documents, chats or sample
 it came from.
 
 ## Activity
+
+Use [`organization_work`](TASKS.md#organization-work) for the organization
+listing of task titles, progress and attention receipts.
 
 The Activity view (`activity.js`) shows the work agents started. It reads the
 `activity` operation, which returns the caller's private tasks and the tasks of

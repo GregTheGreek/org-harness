@@ -34,21 +34,26 @@ different questions.
    read/write grants. Active members can read organization memory. A member has one
    current project; the bootstrap owner cannot be changed or revoked through this API.
 3. `team_invite` issues a member bearer. It acts as that member, never as the owner.
-4. Memory commands name an authorized personal, project or organization audience.
-   Writers can create/correct/forget notes; each edit uses the current revision.
+4. Desk `memory_search`, `memory_read` and new `memory_write` calls default to
+   organization memory. Omitted preference audiences resolve to personal
+   on write. Specify `audience` for personal or project reads, edits and
+   withdrawals. Include the current revision for changes. Sharing requires
+   write access, evidence and uncertainty. A refused write stays unsaved.
 5. Learning publication requires review of the exact audience-safe text, evidence
    and uncertainty. A personal preference is not silently converted into a shared
    preference or published with its private source material.
 
-There are no team/memory pages or browser invitation flows. See the
-[local API](LOCAL-DESK.md) for connection details.
+The [desk](LOCAL-DESK.md) shows the audience before saving.
+[Organization work](TASKS.md#organization-work) gives active members
+a read-only view of task titles and attention outcomes.
 
 Membership changes invalidate that member's access links. Reissuing a link
 invalidates the previous one. Restart invalidates every link, while membership,
 shared notes, personal desks and pause settings survive. Revoked members cannot
 get another link until restored. A project reassignment removes access to the old
 project; it does not move or publish old desk data. Personal memory follows the
-member within the organization; imports/attention/actions remain project-scoped.
+member within the organization. Imported evidence, attention inputs and actions
+remain scoped to the original member and project.
 
 ## Starter procedures
 
@@ -234,7 +239,8 @@ choices under ambiguity need [separate evaluation](IDEAS.md#next-evaluation).
 
 | Surface | Scope and behavior |
 | --- | --- |
-| Imports, learning candidates, attention, drafts | Private to member/project; never shared by membership alone |
+| Imports, private learning candidates, attention evidence and drafts | Private to member and project |
+| New member tasks and attention results | All active members can read [task titles and progress, plus check outcomes and counts](TASKS.md#organization-work). |
 | Personal notes and preferences | Member/organization; other members cannot read them through the API |
 | Project memory | Reviewed knowledge visible to active members of that project |
 | Organization memory | Reviewed knowledge visible to every active organization member |

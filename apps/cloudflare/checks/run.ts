@@ -138,6 +138,10 @@ try {
   const details = { title: 'Investigate renewal', rationale: 'Need evidence', description: 'Read current authorized sources, draft next steps, and ask before sending.' }
   const task = await call(owner, 'owner-session', 'create_task', { request_id: 'renewal', details })
   Assert.equal(task.state.status, 'recorded')
+  const work = await call(engineer, 'engineering-session', 'organization_work', {})
+  Assert.deepEqual(work.entries, [{ member: 'owner', task: task.id, revision: 1, title: details.title, status: 'recorded' }])
+  Assert.equal((await send(session(engineer, 'engineering-session', tool('read_task', { id: task.id }, 'engineering-session')))).success, false)
+  Assert.doesNotMatch(JSON.stringify(work), /Need evidence|draft next steps|owner-session/)
   Assert.deepEqual(await call(owner, 'owner-session', 'create_task', { request_id: 'renewal', details }), task)
   await send({ op: 'attach_task', scope: owner, task: task.id })
   const taskManifest = await send(session(owner, task.session, { op: 'manifest' }))

@@ -59,6 +59,8 @@ pub enum SpaceLearning {
 #[serde(rename_all = "snake_case")]
 pub enum Audience {
     #[default]
+    #[serde(skip)]
+    Implicit,
     Personal,
     Project,
     Organization,
@@ -68,7 +70,7 @@ impl Audience {
         match self {
             Self::Personal => MemorySpace::personal(scope),
             Self::Project => MemorySpace::project(scope),
-            Self::Organization => MemorySpace::organization(scope),
+            Self::Implicit | Self::Organization => MemorySpace::organization(scope),
         }
     }
 }
@@ -229,6 +231,10 @@ pub enum Operation {
         command: super::morning::Command,
     },
     Team {},
+    OrganizationWork {
+        after: Option<org_harness_runtime::organization::WorkCursor>,
+        before: Option<u64>,
+    },
     Workflows {},
     WorkflowSet {
         id: String,
@@ -346,7 +352,6 @@ pub enum Operation {
         kind: MemoryKind,
     },
     MemoryForget {
-        #[serde(default)]
         audience: Audience,
         id: MemoryId,
         expected: NoteRevision,
@@ -537,6 +542,7 @@ impl Backend {
             | Operation::Activity {}
             | Operation::Morning { .. }
             | Operation::Team {}
+            | Operation::OrganizationWork { .. }
             | Operation::Workflows {}
             | Operation::WorkflowSet { .. }
             | Operation::TeamSet { .. }
@@ -675,6 +681,16 @@ impl Backend {
                 document,
                 kind,
             } => {
+                let audience = match audience {
+                    Audience::Implicit if kind == MemoryKind::Preference => Audience::Personal,
+                    Audience::Implicit if expected.is_some() => {
+                        return Err(Error::InvalidInput(
+                            "Name the audience of the note to edit".into(),
+                        )
+                        .into());
+                    }
+                    other => other,
+                };
                 let provenance = match audience {
                     Audience::Personal => Provenance::UserStatement {
                         session: SessionId::new("local-review")?,

@@ -1,4 +1,5 @@
 mod context;
+mod judgment;
 pub mod recent;
 mod sources;
 use super::*;
@@ -135,6 +136,8 @@ struct Pending {
     recent: Vec<recent::Receipt>,
     context: String,
     candidates: BTreeMap<String, Candidate>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    references: Vec<judgment::Evidence>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -175,6 +178,8 @@ struct State {
     route: Option<String>,
     coverage: Option<Checkpoint>,
     reviewed: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    covered: BTreeMap<String, judgment::Evidence>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     revisit: BTreeMap<String, i64>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -327,6 +332,7 @@ impl Team {
         };
         let occurrence = state.occurrence();
         let mut work = None;
+        let mut drafts = vec![];
         match command {
             Command::Control {
                 control: Control::Read,
@@ -341,13 +347,22 @@ impl Team {
                         "actions":actions.iter().filter(|a| a["task"] == task).collect::<Vec<_>>()
                     });
                 }
-                if let Some(id) = state.handoff.as_ref().and_then(|h| h["action"].as_str()) {
-                    let action = actions::ActionStore::open(self.sql.clone())
+                if let Some(handoff) = &state.handoff
+                    && !handoff["action"].is_null()
+                {
+                    let store = actions::ActionStore::open(self.sql.clone())
                         .await?
-                        .scoped(scope.clone())
-                        .read(&ActionId::new(id)?)
-                        .await?;
-                    reply["execution"] = json!({"task":null,"actions":[{"id":action.id,"revision":action.revision,"status":action.state.label()}]});
+                        .scoped(scope.clone());
+                    let ids = match handoff.get("actions") {
+                        Some(ids) => serde_json::from_value::<Vec<ActionId>>(ids.clone())?,
+                        None => vec![serde_json::from_value(handoff["action"].clone())?],
+                    };
+                    let mut rows = vec![];
+                    for id in ids {
+                        let action = store.read(&id).await?;
+                        rows.push(json!({"id":id,"revision":action.revision,"status":action.state.label()}));
+                    }
+                    reply["execution"] = json!({"task":null,"actions":rows});
                 }
                 return Ok(reply);
             }
@@ -392,6 +407,7 @@ impl Team {
                 if state.route.as_ref() != Some(&authority.route) {
                     state.coverage = None;
                     state.reviewed.clear();
+                    state.covered.clear();
                     state.revisit.clear();
                     state.deferred.clear();
                     state.last = None;
@@ -627,7 +643,8 @@ impl Team {
                                 deadline,
                             };
                             let recent = std::mem::take(&mut pending.recent);
-                            self.finish_attention(&mut state, &pass, grant, pending, report)
+                            drafts = self
+                                .finish_attention(&mut state, &pass, grant, pending, report)
                                 .await?;
                             if !recent.is_empty() {
                                 state.last.as_mut().ok_or(Error::InvalidRecord)?["recent_sessions"] =
@@ -639,17 +656,25 @@ impl Team {
                 }
             }
         }
+        let mut result = None;
+        state.revision = state.revision.checked_add(1).ok_or(Error::InvalidRecord)?;
         if let Some(occurrence) = occurrence
             && !matches!(state.phase, Phase::Running { .. })
         {
             let last = state.last.as_mut().ok_or(Error::InvalidRecord)?;
             last["occurrence"] = occurrence;
+            result = Some(AttentionResult {
+                revision: state.revision,
+                at_ms: now,
+                outcome: serde_json::from_value(last["outcome"].clone())?,
+                drafts: last["actions"].as_array().map_or(0, Vec::len),
+                waiting: state.revisit.len(),
+            });
             if !last["task"].is_null() || !last["action"].is_null() {
                 state.handoff = Some(last.clone());
             }
         }
-        state.revision = state.revision.checked_add(1).ok_or(Error::InvalidRecord)?;
-        source::save(self, &scope, state.revision, &state).await?;
+        source::save_review(self, &scope, state.revision, &state, &drafts, result).await?;
         let mut reply = state.status();
         reply["work"] = json!(work);
         Ok(reply)

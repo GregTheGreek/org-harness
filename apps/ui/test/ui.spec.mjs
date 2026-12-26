@@ -166,6 +166,13 @@ test('memories show suggestions and saved notes, and save a new one', async ({ p
   await shot(page, 'memories')
   await page.click('.mem-write')
   const form = page.locator('.mem-new')
+  const audience = form.locator('select').first()
+  await expect(audience).toHaveValue('organization')
+  await expect(form).toContainText('Every member of the organization can read it.')
+  await expect(form.locator('option[value=preference]')).toHaveCount(0)
+  await shot(page, 'organization-memory')
+  await audience.selectOption('personal')
+  await form.locator('select').nth(1).selectOption('preference')
   await form.getByPlaceholder('Short name').fill('Meeting length')
   await form.getByPlaceholder('One line the agent can recall').fill('Keep meetings to 25 minutes')
   await form.getByRole('button', { name: 'Save memory' }).click()
@@ -173,6 +180,15 @@ test('memories show suggestions and saved notes, and save a new one', async ({ p
   await body.locator('[data-suggestion=c-handbook-1]').getByRole('button', { name: 'Save' }).click()
   await expect(body.locator('[data-suggestion=c-handbook-1]')).toHaveCount(0)
   await expect(page.locator('#memories .wf-count')).toHaveText('1 to review, 5 saved')
+})
+
+test('a member without organization write access starts a personal note', async ({ page, open }) => {
+  await open('/', 'maya')
+  await page.click('#view-memories')
+  await page.click('.mem-write')
+  const form = page.locator('.mem-new')
+  await expect(form.locator('select').first()).toHaveValue('personal')
+  await expect(form.locator('option[value=organization]')).toHaveCount(0)
 })
 
 test('a space suggestion saves to the space\'s notes for every contributor', async ({ page, open }) => {
@@ -347,7 +363,10 @@ test('a new version offers an update that reloads into it', async ({ page, open 
     return a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
   }
   // Nothing shows while the page is current.
-  await page.clock.fastForward('05:01'); await page.waitForLoadState('networkidle')
+  const current = page.waitForResponse(response => response.url().endsWith('/app.js') && response.request().resourceType() === 'fetch')
+  await page.clock.fastForward('05:01')
+  await (await current).finished()
+  await page.waitForLoadState('networkidle')
   await expect(update).toBeHidden()
   control.deploy()
   await page.clock.fastForward('05:01')

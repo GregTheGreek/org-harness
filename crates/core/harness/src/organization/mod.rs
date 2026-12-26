@@ -1,5 +1,5 @@
 mod store;
-pub use store::OrganizationStore;
+pub use store::{AttentionResult, OrganizationStore, WorkCursor, WorkPage};
 
 use crate::{
     AccountId, Error, OrganizationId, PrincipalId, ProjectId, Scope, SessionBinding, SpaceId,

@@ -176,8 +176,11 @@ file. Only build a capability here when these foundations cannot express it.
   provider identities into reviewed accounts and compact evidence. The
   [Rust sweep](../crates/runtime/desk/src/desk/team/attention/sources.rs)
   compares all selected feeds again before accepting a model result.
-  A draft goes through the existing scoped SQL action store. A follow-up
-  time can change eligibility during a later sweep within existing grants.
+  Rust [checks every decision](../crates/runtime/desk/src/desk/team/attention/judgment.rs)
+  and commits the private checkpoint, action rows, outbox events and shared
+  result together through nanocode SQL. A follow-up time changes eligibility
+  within the existing grant. The [organization work tool](TASKS.md#organization-work)
+  reads only the permitted task fields and compact attention results.
   With [selected chats](CLOUDFLARE.md#selected-private-sessions), each
   session projects visible turns from its own SQL log. Rust assembles the
   prompt inside the attention object. The transport checks each revision

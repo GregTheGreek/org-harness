@@ -12,6 +12,8 @@ use std::collections::BTreeSet;
 #[serde(deny_unknown_fields)]
 pub(super) struct Selection {
     accounts: Vec<Read>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    draft_limit: Option<NonZeroU32>,
     #[serde(default)]
     links: Vec<Link>,
 }
@@ -43,6 +45,10 @@ impl Read {
 }
 
 impl Selection {
+    pub(super) fn draft_limit(&self) -> usize {
+        self.draft_limit.unwrap_or(NonZeroU32::MIN).get() as usize
+    }
+
     pub(super) fn includes(&self, id: &AccountId) -> bool {
         self.accounts.iter().any(|a| &a.account == id)
     }
@@ -228,14 +234,14 @@ impl Cursor {
     }
 }
 
-#[derive(Serialize, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Intent {
     Answer,
     FollowUp,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Reply {
     pub account: AccountId,
     pub conversation: String,
@@ -418,7 +424,7 @@ impl Snapshot {
         for item in &snapshot.records {
             if let Some(reason) = handled.get(&item.id) {
                 snapshot.inactive.push(
-                    json!({"summary":summaries[&item.id],"reason":reason,"linked":linked.get(&item.id).map(|p|&summaries[&p.id])}),
+                    json!({"id":item.id,"summary":summaries[&item.id],"reason":reason,"linked":linked.get(&item.id).map(|p|&summaries[&p.id])}),
                 );
             }
         }

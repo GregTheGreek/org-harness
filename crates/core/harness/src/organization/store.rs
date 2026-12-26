@@ -1,7 +1,9 @@
+mod work;
 use super::*;
 use crate::{Error, Scope};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use std::{num::NonZeroUsize, sync::Arc};
+pub use work::{AttentionResult, WorkCursor, WorkPage};
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_directory (scope TEXT PRIMARY KEY, revision TEXT NOT NULL, record TEXT NOT NULL)";
 const READ: &str = "SELECT record FROM org_directory WHERE scope = $1";
@@ -23,10 +25,16 @@ impl OrganizationStore {
         sql.run(
             SqlAccess::Schema,
             "organization.schema",
-            &[SqlStatement {
-                sql: SCHEMA,
-                params: vec![],
-            }],
+            &[
+                SqlStatement {
+                    sql: SCHEMA,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: work::RESULTS,
+                    params: vec![],
+                },
+            ],
         )
         .await?;
         Ok(Self {

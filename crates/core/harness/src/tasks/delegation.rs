@@ -46,14 +46,11 @@ impl ScopedTasks {
     ) -> Result<Task, Error> {
         binding.authorize(&self.scope)?;
         self.budget(intent)?;
-        let task = Task {
-            format: 1,
-            binding,
-            details: intent.details.clone(),
-            revision: 1,
-            state: TaskState::Recorded {},
-        }
-        .preview(1, TaskChange::Start {}, now_ms)?;
+        let task = Task::recorded(binding, intent.details.clone()).preview(
+            1,
+            TaskChange::Start {},
+            now_ms,
+        )?;
         task.validate()?;
         self.budget(&task)?;
         let TaskState::Running { cause } = &task.state else {

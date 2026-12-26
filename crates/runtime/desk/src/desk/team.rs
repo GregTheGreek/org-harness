@@ -785,6 +785,22 @@ impl Team {
                 let command = crate::workflows::toggle(&desk.desk.load().await?, &id, enabled)?;
                 desk.handle(Operation::Change { revision, command }).await
             }
+            Operation::OrganizationWork { after, before } => {
+                let viewer = org.access(principal)?;
+                Ok(serde_json::to_value(
+                    self.directory
+                        .work_page(
+                            viewer.scope(),
+                            after.as_ref(),
+                            before,
+                            MemoryLimits {
+                                page_items: self.policy.memory_page_items,
+                                result_bytes: self.policy.workspace_bytes,
+                            },
+                        )
+                        .await?,
+                )?)
+            }
             Operation::Team {} => {
                 if !owner {
                     return Err(Error::AccessDenied.into());

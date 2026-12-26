@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_attention (scope TEXT PRIMARY KEY, revision TEXT NOT NULL, record TEXT NOT NULL)";
+const COMMIT_REVIEW: &str = "INSERT INTO org_attention(scope,revision,record) VALUES ($1,$2,(SELECT $3 FROM org_attention WHERE scope=$1 AND revision=$4)) ON CONFLICT(scope) DO UPDATE SET revision=CASE WHEN org_attention.revision=$4 THEN excluded.revision END,record=excluded.record RETURNING revision";
 const READ: &str = "SELECT record FROM org_attention WHERE scope=$1";
 const WRITE: &str = "INSERT INTO org_attention(scope,revision,record) SELECT $1,$2,$3 WHERE $4='0' OR EXISTS (SELECT 1 FROM org_attention WHERE scope=$1 AND revision=$4) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision,record=excluded.record WHERE org_attention.revision=$4 RETURNING revision";
 
@@ -59,6 +60,17 @@ pub(super) async fn save(
     version: u64,
     state: &impl Serialize,
 ) -> Result<()> {
+    save_review(team, scope, version, state, &[], None).await
+}
+
+pub(super) async fn save_review(
+    team: &Team,
+    scope: &impl Serialize,
+    version: u64,
+    state: &impl Serialize,
+    drafts: &[actions::PendingInsert],
+    result: Option<AttentionResult>,
+) -> Result<()> {
     let key = serde_json::to_string(scope)?;
     let prior = version
         .checked_sub(1)
@@ -74,16 +86,23 @@ pub(super) async fn save(
         }
         .into());
     }
-    let rows = team
-        .sql
-        .transaction(
-            "attention.write",
-            &[SqlStatement {
-                sql: WRITE,
-                params: vec![&key, &revision, &record, &prior],
-            }],
-        )
-        .await?;
+    let mut statements = vec![SqlStatement {
+        sql: if drafts.is_empty() && result.is_none() {
+            WRITE
+        } else {
+            COMMIT_REVIEW
+        },
+        params: vec![&key, &revision, &record, &prior],
+    }];
+    let receipt = result.map(|r| serde_json::to_string(&r)).transpose()?;
+    if let Some(receipt) = &receipt {
+        statements.push(SqlStatement {
+            sql: "INSERT INTO org_attention_results(scope,revision,record) VALUES ($1,$2,$3)",
+            params: vec![&key, &revision, receipt],
+        });
+    }
+    statements.extend(drafts.iter().flat_map(actions::PendingInsert::statements));
+    let rows = team.sql.transaction("attention.write", &statements).await?;
     if rows
         .first()
         .and_then(|r| r.first())

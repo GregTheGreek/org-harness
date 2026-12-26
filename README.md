@@ -6,6 +6,11 @@ publish it, and have the next person revise the existing checklist. The
 private conversation stays with its owner. A customer message stays pending
 until someone makes a separate decision about it.
 
+Active members can find [new task titles, progress and attention results](docs/TASKS.md#organization-work)
+with `organization_work`. New [reviewed knowledge](docs/ORGANIZATION-MEMORY.md#what-crosses-a-boundary)
+defaults to the organization. Personal preferences, private conversations and
+drafts stay with their owners.
+
 [Architecture and principles](docs/FOUNDATION.md) · [Crate map](crates/README.md) ·
 [Capability ledger](docs/IDEAS.md) · [Evidence and limits](docs/IDEAS.md#what-the-evidence-supports) ·
 [Contributor guide](AGENTS.md)
@@ -91,8 +96,8 @@ The [example Worker](docs/CLOUDFLARE.md#worker-and-adapter-coverage) authenticat
 Cloudflare Access requests to `POST /api`. Its plan routes are Claude and
 Codex. It supports private foreground recall, scheduled review, owner task
 execution and optional GitHub evidence. With a [connected account reader](docs/CLOUDFLARE.md#connected-account-reader),
-the owner can check messages and work together, revisit commitments and
-prepare replies for review. The owner can [select private conversations](docs/CLOUDFLARE.md#selected-private-sessions)
+one check can connect duplicate requests across conversations, revisit a
+commitment and queue several independent replies for review. The owner can [select private conversations](docs/CLOUDFLARE.md#selected-private-sessions)
 to help the agent recognize work already handled. Hosted spaces support people,
 shared documents, proposal review and task decisions. Agent mentions run
 only locally. The Worker leaves the optional hand disconnected.

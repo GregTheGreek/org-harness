@@ -340,6 +340,7 @@
  "snapshot.tasks[].details.rationale": "string",
  "snapshot.tasks[].details.title": "string",
  "snapshot.tasks[].format": "number",
+ "snapshot.tasks[].listing": "string",
  "snapshot.tasks[].revision": "number",
  "snapshot.tasks[].state": "object",
  "snapshot.tasks[].state.question": "string?",

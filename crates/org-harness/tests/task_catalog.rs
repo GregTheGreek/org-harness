@@ -317,6 +317,11 @@ fn catalog_rechecks_membership_and_rejects_forged_factory_scope() -> Result {
         .with_membership(directory.clone())
         .into_tools();
         assert!(call(&catalog, "list_tasks", json!({}), "session").await?.0);
+        assert!(
+            call(&catalog, "organization_work", json!({}), "session")
+                .await?
+                .0
+        );
         let mut org = directory.load().await?;
         org.set_member(
             &PrincipalId::new("owner")?,
@@ -326,6 +331,7 @@ fn catalog_rechecks_membership_and_rejects_forged_factory_scope() -> Result {
         directory.save(&org).await?;
         for (name, input) in [
             ("list_tasks", json!({})),
+            ("organization_work", json!({})),
             (
                 "create_task",
                 json!({"request_id":"intent","details":details("Title")}),

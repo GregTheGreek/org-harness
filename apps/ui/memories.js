@@ -19,7 +19,7 @@
   const forms = new Map(), errors = new Map(), details = new Map(), confirming = new Set();
   const page = document.getElementById('memories'), tab = document.getElementById('view-memories');
 
-  // Audiences this member may read, and whether they may write each. Private is always first and the default.
+  // Audiences this member may read, and whether they may write each.
   function audiences() {
     const list = [{id: 'personal', write: true}], m = membership?.status === 'active' ? membership : null;
     if (m?.project_access) list.push({id: 'project', write: m.project_access === 'write'});
@@ -426,7 +426,8 @@
   // Workflows hides the chat itself, so leaving for it must not show the chat again.
   document.getElementById('view-workflows').addEventListener('click', () => { if (open) { open = false; page.hidden = true; tab.classList.remove('on'); tab.setAttribute('aria-pressed', 'false'); } });
   page.querySelector('.mem-write').addEventListener('click', () => {
-    if (!writing) writing = {audience: 'personal', kind: 'preference', title: '', summary: '', document: '', id: fresh('note'), request: fresh('write'), at_ms: Date.now()};
+    const shared = writable('organization');
+    if (!writing) writing = {audience: shared ? 'organization' : 'personal', kind: shared ? 'reference' : 'preference', title: '', summary: '', document: '', id: fresh('note'), request: fresh('write'), at_ms: Date.now()};
     draw(); page.querySelector('.mem-new input')?.focus();
   });
   page.querySelector('.wf-refresh').addEventListener('click', load);

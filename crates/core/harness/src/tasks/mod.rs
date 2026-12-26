@@ -3,6 +3,7 @@ pub use execution::{AttemptState, TaskAttempt, TaskAttempts};
 mod store;
 use crate::{AccountId, Error, PrincipalId, RequestId, SessionBinding, SessionId, TaskId};
 use serde::{Deserialize, Serialize};
+pub(crate) use store::SCHEMA as TABLE;
 pub use store::{ModelInput, ScopedTasks, task_event_turn};
 mod reply;
 pub use reply::{ReplyObservation, ReplyWait};
@@ -215,12 +216,35 @@ impl TaskState {
 #[serde(deny_unknown_fields)]
 pub struct Task {
     format: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    listing: Option<Listing>,
     binding: SessionBinding,
     details: TaskDetails,
     revision: u64,
     state: TaskState,
 }
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Listing {
+    Organization,
+}
 impl Task {
+    fn recorded(binding: SessionBinding, details: TaskDetails) -> Self {
+        let space = binding
+            .context()
+            .scope()
+            .principal()
+            .as_str()
+            .starts_with("space:");
+        Self {
+            format: 1,
+            listing: (!space).then_some(Listing::Organization),
+            binding,
+            details,
+            revision: 1,
+            state: TaskState::Recorded {},
+        }
+    }
     pub fn binding(&self) -> &SessionBinding {
         &self.binding
     }
