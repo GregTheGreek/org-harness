@@ -113,8 +113,8 @@ async function verify() {
     Assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
     return response.headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : body
   }
-  const configure = async (status: unknown, unavailable = false) => {
-    const response = await fetch(base + '/__fixture/plans', { method: 'POST', body: JSON.stringify({ status, unavailable }) })
+  const configure = async (status: unknown, unavailable = false, delay_ms = 0) => {
+    const response = await fetch(base + '/__fixture/plans', { method: 'POST', body: JSON.stringify({ status, unavailable, delay_ms }) })
     Assert.equal(response.status, 200)
   }
   const diagnostic = { op: 'host_health' }
@@ -412,9 +412,24 @@ async function verify() {
     })
     Assert.equal(spaceReply.answer, 'Space answer')
     await api({ op: 'conversation', session: own.session }, member, 409)
-    Assert.equal((await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests, 2)
+    Assert.equal((await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests, 3)
+    const reply = async (request: string) =>
+      ((await api({ op: 'space_messages', space: room }, member)).messages as { request: string; reply?: { status: string; reason?: string; answer?: string } }[])
+        .find(m => m.request === request)?.reply
+    // A reader between the post and the reply opening sees it starting, then the answer.
+    await configure({ claude: { state: 'authenticated' } }, false, 1500)
+    const sending = api({ op: 'space_send', space: room, request: 'c3', text: '@agent and the budget?' }, member)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    Assert.deepEqual(await reply('c3'), { status: 'starting' })
+    await sending
+    await configure({ claude: { state: 'authenticated' } })
+    Assert.equal((await until(async () => {
+      const r = await reply('c3')
+      Assert.ok(r?.status === 'starting' || r?.status === 'running' || r?.status === 'completed', JSON.stringify(r))
+      return r?.status === 'completed' ? r : undefined
+    })).answer, 'Space answer')
     await configure({ claude: { state: 'signed_out' } })
-    console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, private chat kept out of the space')
+    console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, private chat kept out of the space, a reply still starting reads as starting')
   }
   for (const op of ['settings', 'settings_sign_in', 'settings_sign_out', 'settings_complete']) await api({ op, ...(op === 'settings_complete' ? { code: 'synthetic' } : {}) }, member, 403)
   const malformed = await fetch(base + '/api', { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': owner }, body: '{' })

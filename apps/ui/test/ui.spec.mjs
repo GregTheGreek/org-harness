@@ -66,7 +66,7 @@ test('in a space, people talk and @agent answers', async ({ page, open }) => {
   await open('/?space=launch-7f3a21')
   await expect(page.locator('#title')).toHaveText('Launch')
   await expect(thread(page)).toContainText('Three things are open')
-  await expect(thread(page)).toContainText('The agent did not answer because it was still replying')
+  await expect(thread(page)).toContainText('Still answering an earlier message here')
   // The mention list offers the agent and the other members.
   await page.locator('#message').fill('@')
   await expect(page.locator('#mentions .mention .name')).toHaveText(['Agent', 'Maya', 'Sam'])
@@ -74,7 +74,8 @@ test('in a space, people talk and @agent answers', async ({ page, open }) => {
   await expect(page.locator('#message')).toHaveValue('@agent ')
   await page.locator('#message').pressSequentially('which option is riskiest?')
   await page.keyboard.press('Enter')
-  await expect(thread(page)).toContainText('Working…')
+  // The reply is read again while it starts, so it shows without a reload.
+  await expect(thread(page)).toContainText('Starting…')
   await expect(thread(page)).toContainText('Which one should I do next?')
   await shot(page, 'space')
 })

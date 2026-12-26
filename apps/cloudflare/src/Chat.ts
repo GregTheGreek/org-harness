@@ -94,7 +94,9 @@ export async function create(options: create.Options) {
         },
       })
       if (input.event && report?.status === 'completed') await check()
-    } catch {
+    } catch (error) {
+      // The turn ends as interrupted; the reason stays in the host log, without model or member content.
+      console.error('chat turn failed:', input.request, error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : 'error')
       report = null
       job.abort.abort()
     } finally {

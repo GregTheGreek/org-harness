@@ -11,7 +11,7 @@ export { DirectoryObject, PlanVault } from '../host/Worker.ts'
 declare const decisionCheck: boolean
 
 type FixtureEnv = Env & { FIXTURE_JWKS: string }
-type PlanFixture = { status: unknown; unavailable?: boolean }
+type PlanFixture = { status: unknown; unavailable?: boolean; delay_ms?: number }
 
 export class OrganizationObject extends HostedOrganization {
   seedAccepted() {
@@ -77,6 +77,8 @@ export class MockPlans extends DurableObject<FixtureEnv> {
   async status() {
     const fixture = await this.ctx.storage.get<PlanFixture>('fixture')
     if (fixture?.unavailable) throw new Error('Synthetic vault unavailable')
+    // A slow vault holds a mention between its post and its reply opening.
+    if (fixture?.delay_ms) await new Promise(resolve => setTimeout(resolve, fixture.delay_ms))
     return fixture ? fixture.status : { claude: { state: 'signed_out' } }
   }
   async signOut() {
@@ -142,6 +144,10 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     // The space request carries only the space's conversation, never the member's private chat.
     if (body.includes('You are the agent in the shared space')) {
       if (/CLAUDE_PRIVATE_SENTINEL|PRIVATE_/.test(body)) throw new Error('Space agent received private context')
+      // Like a live Claude turn, the agent looks something up before it answers.
+      const latest = JSON.parse(body).messages.at(-1)
+      const toolResult = Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
+      if (!toolResult) return Provider.response({ name: 'memory_search', input: { query: 'launch' } }, 'claude')
       return Provider.response(null, 'claude', 'Space answer')
     }
     if (!body.includes('CLAUDE_PRIVATE_SENTINEL')) throw new Error('Unexpected Claude request')

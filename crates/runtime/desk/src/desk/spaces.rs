@@ -526,6 +526,9 @@ fn bounded(value: &Value, policy: &Policy) -> Result<()> {
     Ok(())
 }
 
+/// How long a mention may wait for its host to open or refuse the reply.
+const START_WINDOW_MS: i64 = 60_000;
+
 pub async fn messages(
     sql: Arc<dyn Sql + Send + Sync>,
     policy: &Policy,
@@ -559,6 +562,7 @@ pub async fn messages(
         .refusals(&scope, &mentions)
         .await?;
     let replies = replies(sql, policy, &scope, account).await?;
+    let now = super::now()?;
     let mut value = serde_json::to_value(&page)?;
     for (message, item) in page.messages.iter().zip(
         value["messages"]
@@ -581,9 +585,13 @@ pub async fn messages(
                     json!({"status":"running","stage":stage,"partial":partial})
                 }
                 (None, Some(state)) => serde_json::to_value(state)?,
-                // No host took the mention and none said why: the message
-                // predates recorded refusals or no host runs agents in spaces.
-                (None, None) => json!({"status":"unavailable"}),
+                // The host posts a mention before it opens the reply, so a
+                // reader can see it in between. Past that window, a mention
+                // nobody took or refused failed to start.
+                (None, None) if now.saturating_sub(message.at_ms) < START_WINDOW_MS => {
+                    json!({"status":"starting"})
+                }
+                (None, None) => json!({"status":"unavailable","reason":Refusal::Failed}),
             };
         }
     }

@@ -102,9 +102,13 @@ const handlers = {
     let m = s.messages.find(m => m.request === request)
     if (!m) {
       const mention = /(^|\s)@agent\b/i.test(text)
-      m = { request, sender: p, text, at_ms: Date.now(), ...(mention ? { mention, reply: { status: 'running', stage: 'thinking', partial: '' } } : {}) }
+      m = { request, sender: p, text, at_ms: Date.now(), ...(mention ? { mention, reply: { status: 'starting' } } : {}) }
       s.messages.push(m)
-      if (mention) later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: answerFor(text) } })
+      // Like the hosted desk, a mention shows as starting until its host opens the reply.
+      if (mention) later(() => {
+        m.reply = { status: 'running', stage: 'thinking', partial: '' }
+        later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: answerFor(text) } })
+      })
     }
     const seq = s.messages.indexOf(m) + 1
     return { seq, request, sender: m.sender, text: m.text, at_ms: m.at_ms, ...(m.mention ? { mention: true } : {}) }

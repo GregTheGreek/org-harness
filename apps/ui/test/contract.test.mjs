@@ -65,7 +65,9 @@ test('fields only the hosted Worker adds are still in its source', () => {
 
 // One turn or space reply against the Rust types. Returns problems.
 function turnState(state, where, reply = false) {
-  if (reply && state.status === 'unavailable') return Object.keys(state).every(k => ['status', 'reason'].includes(k)) && (!state.reason || refusals.includes(state.reason)) ? [] : [`${where}: ${JSON.stringify(state)}`]
+  // A mention its host has not opened yet carries no fields (desk/spaces.rs).
+  if (reply && state.status === 'starting') return Object.keys(state).length === 1 ? [] : [`${where}: ${JSON.stringify(state)}`]
+  if (reply && state.status === 'unavailable') return Object.keys(state).every(k => ['status', 'reason'].includes(k)) && refusals.includes(state.reason) ? [] : [`${where}: ${JSON.stringify(state)}`]
   // A running space reply carries only its stage and partial text (desk/spaces.rs).
   const variant = turnStates[state.status], fields = reply && state.status === 'running' ? ['stage', 'partial'] : variant ? [...variant.required, ...variant.optional] : null
   if (!fields) return [`${where}: unknown status ${state.status}`]

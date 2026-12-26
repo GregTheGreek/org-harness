@@ -91,7 +91,9 @@ async function api(op) {
 
 const chatOf = session => chats.find(c => c.session === session);
 const lastTurn = () => chatOf(current)?.turns.at(-1);
-const isRunning = chat => !!chat?.turns.some(t => t.state.status === 'running');
+// A space reply is live while its host starts it and while it runs.
+const isLive = turn => turn.state.status === 'running' || turn.state.status === 'starting';
+const isRunning = chat => !!chat?.turns.some(isLive);
 const threadsOf = chat => chats.filter(c => c.parent === chat.session).reverse();
 const hasLiveThreads = chat => threadsOf(chat).some(isRunning);
 const rootOf = chat => chat && (chatOf(chat.parent) || chat);
@@ -100,9 +102,9 @@ const currentSpace = () => spaceOf(chatOf(current)?.space);
 // A space's chat is people talking to each other. Only a message that mentions @agent asks the agent; its reply rides on that message.
 const spaceKey = id => `space:${id}`;
 const isSpaceChat = chat => chat?.kind === 'space';
-// Reads a space's messages after the ones already shown, page by page, again from the first reply still running.
+// Reads a space's messages after the ones already shown, page by page, again from the first reply still starting or running.
 async function spaceTurns(id, known = []) {
-  const live = known.findIndex(t => t.state.status === 'running'), turns = live < 0 ? [...known] : known.slice(0, live);
+  const live = known.findIndex(isLive), turns = live < 0 ? [...known] : known.slice(0, live);
   for (let after = turns.at(-1)?.seq || 0; ;) {
     const page = await api({op: 'space_messages', space: id, after});
     turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, prompt: m.text, at_ms: m.at_ms, seq: m.seq, mention: !!m.mention, state: m.reply || {status: 'completed'}})));
@@ -278,15 +280,15 @@ function renderChoices(offer) {
 }
 // Why the agent did not take a mention, as the host recorded it, and what to do next.
 const UNAVAILABLE = {
-  no_model: () => owner ? 'The agent did not answer because no model is signed in. Connect a model plan with the model button above, then mention @agent again.' : 'The agent did not answer because no model is signed in. Ask the organization owner to connect a model plan, then mention @agent again.',
-  model_unconfirmed: () => 'The agent did not answer because the host could not confirm the model sign-in. The organization owner should check the model plan, then mention @agent again.',
-  busy: () => 'The agent did not answer because it was still replying to an earlier message here. When that reply finishes, mention @agent again.',
-  too_long: () => 'The agent did not answer because the messages since its last reply are too long for one request. Mention @agent again with a shorter message.',
-  turn_limit: () => 'The agent did not answer because it reached its reply limit on this host. Ask the organization owner to raise the limit.',
-  failed: () => 'The agent could not start a reply. Mention @agent again. If this repeats, ask the organization owner to check the host logs.',
+  no_model: () => owner ? 'No model is signed in. Connect a plan with the model button above, then mention @agent again.' : 'No model is signed in. Ask the organization owner to connect a plan.',
+  model_unconfirmed: () => 'The host could not confirm the model sign-in. Ask the organization owner to check the model plan.',
+  busy: () => 'Still answering an earlier message here. Mention @agent again when that reply finishes.',
+  too_long: () => 'The messages since the last reply are too long for one request. Mention @agent again with less.',
+  turn_limit: () => 'The agent reached its reply limit on this host. Ask the organization owner to raise it.',
+  failed: () => 'The reply failed to start. Mention @agent again; if it repeats, ask the organization owner to check the host logs.',
 };
-const unavailable = reason => (UNAVAILABLE[reason] || (() => 'The agent did not answer this message. Mention @agent again to ask it.'))();
-const REASON = {cancelled: 'You stopped this reply.', failed: 'This reply failed before it finished.', host_restarted: 'The desk restarted before this reply finished.'};
+const unavailable = reason => (UNAVAILABLE[reason] || UNAVAILABLE.failed)();
+const REASON = {cancelled: 'You stopped this reply.', failed: 'This reply failed before it finished.', host_restarted: 'The desk restarted before this reply finished.', budget_exhausted: 'This reply used up its model request budget.', request_too_large: 'This request was too large for the model.', recovery_required: 'The agent could not recover from an earlier failed reply. Ask the organization owner to check the host logs.'};
 
 // Small Markdown subset, built as DOM nodes so model output can never inject markup.
 function inline(parent, text) {
@@ -687,6 +689,7 @@ function render(jump = false) {
     row(turn.sender || me, turn.at_ms, [picked ? pickedLine(turn.prompt, picked.label) : messageText(turn.prompt)], picked ? null : turn.prompt);
     const shown = status === 'completed' && answer && !perfunctory(answer), reply = [];
     if (shown) { reply.push(markdown(answer)); asked = choicesOf(answer); }
+    if (status === 'starting') reply.push(working('Starting…'));
     if (status === 'running') reply.push(working('Working…'));
     if (status === 'interrupted') {
       reply.push(node('div', 'status error', REASON[reason] || 'This reply did not finish.'));
@@ -740,7 +743,8 @@ function render(jump = false) {
   $('.foot').hidden = !!listing || !!missing; // nothing to send on a list page or an unavailable link
   const typed = !!$('#message').value.trim();
   // In a space, others keep writing while the agent works, so Stop shows only when the box is empty.
-  const stops = running && !(space && typed) && space?.role !== 'viewer';
+  // A space reply that is still starting has nothing to stop yet.
+  const stops = !!chat?.turns.some(t => t.state.status === 'running') && !(space && typed) && space?.role !== 'viewer';
   $('#message').placeholder = parent ? 'Message this thread' : space ? (phone.matches ? 'Message everyone' : 'Message everyone, or type @agent to ask the agent') : 'Type a message';
   const send = setIcon($('#send'), stops ? 'stop' : 'up');
   send.title = stops ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
