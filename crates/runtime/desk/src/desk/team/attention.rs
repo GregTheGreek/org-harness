@@ -1,4 +1,5 @@
 mod context;
+mod inbox;
 mod judgment;
 pub mod recent;
 mod sources;
@@ -32,6 +33,8 @@ pub struct Policy {
     recent_sessions: Vec<SessionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     feeds: Option<sources::Selection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    review_sessions: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +45,14 @@ pub enum Control {
         revision: u64,
         pin: CatalogPin,
         policy: Policy,
+    },
+    Mute {
+        revision: u64,
+        id: String,
+    },
+    Restore {
+        revision: u64,
+        id: String,
     },
     Pause {
         revision: u64,
@@ -70,6 +81,10 @@ pub enum Command {
         sweep: FeedCursor,
         status: u16,
         body: String,
+    },
+    Unchanged {
+        attempt: SessionId,
+        recent: Vec<recent::Receipt>,
     },
     Dispatch {
         attempt: SessionId,
@@ -186,6 +201,12 @@ struct State {
     deferred: BTreeMap<String, Deferred>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     drafts: BTreeMap<String, SessionId>,
+    #[serde(default)]
+    inbox: inbox::Inbox,
+    #[serde(default)]
+    last_completed_ms: Option<i64>,
+    #[serde(default)]
+    completed_digest: Option<String>,
     last: Option<Value>,
     handoff: Option<Value>,
 }
@@ -221,6 +242,7 @@ impl State {
             "status":status, "revision":self.revision, "alarm_ms":alarm, "grant":grant,
             "attempts":self.attempts, "requests":self.requests, "current":self.occurrence(),
             "follow_ups":{"waiting":self.revisit.len(),"earliest_ms":self.revisit.values().min()},
+            "inbox":self.inbox.active, "muted":self.inbox.muted, "last_completed_ms":self.last_completed_ms,
             "coverage":self.coverage, "last":self.last, "handoff":self.handoff
         })
     }
@@ -237,6 +259,8 @@ impl State {
         outcome: &str,
         task: Option<&TaskId>,
     ) -> Result<()> {
+        self.last_completed_ms = Some(now);
+        self.completed_digest = self.coverage.as_ref().map(|c| c.digest.clone());
         self.last = Some(json!({"at_ms":now,"outcome":outcome,"task":task}));
         self.phase = if grant.remaining == 0 {
             Phase::Exhausted
@@ -367,6 +391,28 @@ impl Team {
                 return Ok(reply);
             }
             Command::Control {
+                control: op @ (Control::Mute { .. } | Control::Restore { .. }),
+            } => {
+                let (revision, id, mute) = match op {
+                    Control::Mute { revision, id } => (revision, id, true),
+                    Control::Restore { revision, id } => (revision, id, false),
+                    _ => return Err(Error::InvalidRecord.into()),
+                };
+                if revision != state.revision || matches!(state.phase, Phase::Running { .. }) {
+                    return Err(Error::RevisionConflict.into());
+                }
+                if mute {
+                    state.inbox.active.remove(&id).ok_or(Error::NotFound)?;
+                    state.inbox.muted.insert(id);
+                } else {
+                    if !state.inbox.muted.remove(&id) {
+                        return Err(Error::NotFound.into());
+                    }
+                    state.inbox.restore(&id);
+                    state.reviewed.remove(&id);
+                }
+            }
+            Command::Control {
                 control: Control::Pause { revision },
             } => {
                 if revision != state.revision {
@@ -394,6 +440,8 @@ impl Team {
                 if pin != authority.record.pin()?
                     || policy.timeout_ms > host.timeout_ms
                     || policy.timeout_ms.get() > i32::MAX as u32
+                    || (policy.review_sessions == Some(true)
+                        && (policy.feeds.is_none() || policy.recent_sessions.is_empty()))
                     || (policy.feeds.is_none() && policy.page_items.get() > 100)
                     || policy.request_bytes.get() as usize > self.policy.request_bytes.get()
                 {
@@ -404,7 +452,11 @@ impl Team {
                 }
 
                 self.attention_targets(&scope, &pin, &policy).await?;
-                if state.route.as_ref() != Some(&authority.route) {
+                let reset = state.route.as_ref() != Some(&authority.route);
+                state.inbox.select(&policy, reset);
+                if reset {
+                    state.last_completed_ms = None;
+                    state.completed_digest = None;
                     state.coverage = None;
                     state.reviewed.clear();
                     state.covered.clear();
@@ -476,6 +528,7 @@ impl Team {
                     Command::Check { attempt, .. }
                     | Command::Page { attempt, .. }
                     | Command::FeedPage { attempt, .. }
+                    | Command::Unchanged { attempt, .. }
                     | Command::Dispatch { attempt, .. }
                     | Command::Recheck { attempt }
                     | Command::Finish { attempt, .. }
@@ -610,6 +663,20 @@ impl Team {
                                 }
                             }
                         }
+                        (Command::Unchanged { recent, .. }, Stage::Ready(mut pending))
+                            if grant.policy.review_sessions == Some(true)
+                                && pending.candidates.is_empty() =>
+                        {
+                            recent::check_receipts(&pending.targets, &recent)?;
+                            pending.recent = recent;
+                            if !pending.session_changes(&state, &grant.policy).is_empty()
+                                || digest(&self.attention_context(&scope, now).await?)?
+                                    != pending.context
+                            {
+                                return Err(Error::RevisionConflict.into());
+                            }
+                            state.complete(grant, now, "quiet", None)?;
+                        }
                         (Command::Dispatch { bytes, recent, .. }, Stage::Ready(mut pending))
                             if bytes <= grant.policy.request_bytes =>
                         {
@@ -620,6 +687,11 @@ impl Team {
                             }
                             recent::check_receipts(&pending.targets, &recent)?;
                             pending.recent = recent;
+                            if pending.candidates.is_empty()
+                                && pending.session_changes(&state, &grant.policy).is_empty()
+                            {
+                                return Err(Error::InvalidRecord.into());
+                            }
                             state.requests =
                                 state.requests.checked_add(1).ok_or(Error::InvalidRecord)?;
                             state.phase = Phase::Running {
@@ -630,7 +702,7 @@ impl Team {
                             };
                         }
                         (Command::Finish { report, .. }, stage) => {
-                            let mut pending = match stage {
+                            let pending = match stage {
                                 Stage::Sent(pending) if grant.policy.feeds.is_none() => pending,
                                 Stage::Verified(pending) if grant.policy.feeds.is_some() => pending,
                                 _ => return Err(Error::AccessDenied.into()),
@@ -642,13 +714,14 @@ impl Team {
                                 now,
                                 deadline,
                             };
-                            let recent = std::mem::take(&mut pending.recent);
+                            let recent =
+                                (!pending.recent.is_empty()).then(|| json!(&pending.recent));
                             drafts = self
                                 .finish_attention(&mut state, &pass, grant, pending, report)
                                 .await?;
-                            if !recent.is_empty() {
+                            if let Some(recent) = recent {
                                 state.last.as_mut().ok_or(Error::InvalidRecord)?["recent_sessions"] =
-                                    json!(recent);
+                                    recent;
                             }
                         }
                         _ => return Err(Error::AccessDenied.into()),

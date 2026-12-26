@@ -98,7 +98,12 @@ Codex. It supports private foreground recall, scheduled review, owner task
 execution and optional GitHub evidence. With a [connected account reader](docs/CLOUDFLARE.md#connected-account-reader),
 one check can connect duplicate requests across conversations, revisit a
 commitment and queue several independent replies for review. The owner can [select private conversations](docs/CLOUDFLARE.md#selected-private-sessions)
-to help the agent recognize work already handled. Hosted spaces support people,
+to help the agent recognize work already handled. With explicit permission
+a scheduled check also surfaces new personal decisions in those chats,
+even on a quiet day. Only the owner sees the reminders and their sources.
+The agent can [find an existing draft](docs/PROMPTS.md#draft-awareness)
+by destination and leave a [private handoff](docs/TASKS.md#lifecycle)
+for a scheduled follow-up. Hosted spaces support people,
 shared documents, proposal review and task decisions. Agent mentions run
 only locally. The Worker leaves the optional hand disconnected.
 

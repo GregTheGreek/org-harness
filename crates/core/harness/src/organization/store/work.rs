@@ -37,6 +37,7 @@ struct Entry {
 pub enum Outcome {
     Quiet,
     Drafted,
+    NeedsAttention,
     Proposed,
     Deferred,
     PossibleDuplicate,

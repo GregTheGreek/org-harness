@@ -2,13 +2,32 @@ pub(super) mod guidance;
 mod related;
 use super::*;
 use crate::{Error, MemoryId};
-use nanocode_durability_core::{Sql, SqlAccess, SqlRow, SqlStatement};
+use nanocode_durability_core::{Sql, SqlAccess, SqlDialect, SqlRow, SqlStatement};
 pub use related::{RelatedEntry, RelatedPage};
 use std::sync::Arc;
 
 const NOTES: &str = "CREATE TABLE IF NOT EXISTS org_memory (space TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, state TEXT NOT NULL, search_text TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (space,id))";
 const RECEIPTS: &str = "CREATE TABLE IF NOT EXISTS org_memory_receipts (space TEXT NOT NULL, request TEXT NOT NULL, digest TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(space,request))";
 const CLAIM: &str = "INSERT INTO org_memory_receipts (space,request,digest,id,revision) SELECT $1,$2,$3,$4,$5 WHERE (($6 = '0' AND NOT EXISTS (SELECT 1 FROM org_memory WHERE space = $1 AND id = $4)) OR EXISTS (SELECT 1 FROM org_memory WHERE space = $1 AND id = $4 AND revision = $6)) ON CONFLICT(space,request) DO NOTHING";
+const LOCK_REVIEW: &str = "SELECT 'locked' FROM pg_advisory_xact_lock(hashtextextended($1::text,hashtextextended($2::text,0)))";
+const CLAIM_REVIEW: [&str; 2] = [
+    "WITH a(space,request,digest,id,revision,search,record) AS (VALUES ($1,$2,$3,$4,$5,$6,$7))
+     INSERT INTO org_memory_receipts (space,request,digest,id,revision)
+     SELECT space,request,digest,id,revision FROM a WHERE NOT EXISTS (
+       SELECT 1 FROM org_memory n WHERE n.space=a.space AND (n.id=a.id OR (
+         n.state='active' AND n.search_text=a.search AND
+         json_extract(n.record,'$.state.note.kind','$.state.note.title','$.state.note.summary','$.state.note.document') =
+         json_extract(a.record,'$.state.note.kind','$.state.note.title','$.state.note.summary','$.state.note.document'))))
+     ON CONFLICT(space,request) DO NOTHING",
+    "WITH a(space,request,digest,id,revision,search,record) AS (VALUES ($1,$2,$3,$4,$5,$6,$7))
+     INSERT INTO org_memory_receipts (space,request,digest,id,revision)
+     SELECT space,request,digest,id,revision FROM a WHERE NOT EXISTS (
+       SELECT 1 FROM org_memory n WHERE n.space=a.space AND (n.id=a.id OR (
+         n.state='active' AND n.search_text=a.search AND
+         (n.record::jsonb #> '{state,note}') - 'provenance' =
+         (a.record::jsonb #> '{state,note}') - 'provenance')))
+     ON CONFLICT(space,request) DO NOTHING",
+];
 const COMMIT: &str = "WITH args(space,request,digest,id,revision,base,state,search,record) AS (VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)) INSERT INTO org_memory (space,id,revision,state,search_text,record) SELECT space,id,revision,state,search,record FROM args WHERE EXISTS (SELECT 1 FROM org_memory_receipts r WHERE r.space = args.space AND r.request = args.request AND r.digest = args.digest AND r.id = args.id AND r.revision = args.revision) AND ((base = '0' AND NOT EXISTS (SELECT 1 FROM org_memory n WHERE n.space = args.space AND n.id = args.id)) OR EXISTS (SELECT 1 FROM org_memory n WHERE n.space = args.space AND n.id = args.id AND n.revision = args.base)) ON CONFLICT(space,id) DO UPDATE SET revision = excluded.revision, state = excluded.state, search_text = excluded.search_text, record = excluded.record WHERE org_memory.revision = (SELECT base FROM args)";
 const RECEIPT: &str =
     "SELECT digest,id,revision FROM org_memory_receipts WHERE space = $1 AND request = $2";
@@ -171,7 +190,31 @@ impl ScopedMemory {
             NoteState::Forgotten => ("forgotten", String::new()),
         };
         let postings = related::postings(&search, &mutation.replacement)?;
-        let mut statements = vec![
+        let mut statements = Vec::new();
+        let dialect = self.store.sql.dialect();
+        let claim = if marker.is_none()
+            && mutation.expected.is_none()
+            && matches!(&mutation.replacement, NoteState::Active { note } if matches!(note.provenance, Provenance::MemberReview { .. }))
+        {
+            if dialect == SqlDialect::Postgres {
+                statements.push(SqlStatement {
+                    sql: LOCK_REVIEW,
+                    params: vec![&space, &search],
+                });
+            }
+            SqlStatement {
+                sql: dialect.pick(&CLAIM_REVIEW),
+                params: vec![
+                    &space,
+                    mutation.request.as_str(),
+                    &digest,
+                    mutation.id.as_str(),
+                    &next,
+                    &search,
+                    &encoded,
+                ],
+            }
+        } else {
             SqlStatement {
                 sql: CLAIM,
                 params: vec![
@@ -182,7 +225,10 @@ impl ScopedMemory {
                     &next,
                     &base,
                 ],
-            },
+            }
+        };
+        statements.extend([
+            claim,
             SqlStatement {
                 sql: COMMIT,
                 params: vec![
@@ -198,10 +244,6 @@ impl ScopedMemory {
                 ],
             },
             SqlStatement {
-                sql: RECEIPT,
-                params: vec![&space, mutation.request.as_str()],
-            },
-            SqlStatement {
                 sql: related::REMOVE,
                 params: vec![&space, mutation.id.as_str()],
             },
@@ -209,7 +251,7 @@ impl ScopedMemory {
                 sql: self.store.sql.dialect().pick(&related::INSERT),
                 params: vec![&space, mutation.id.as_str(), &next, &encoded, &postings],
             },
-        ];
+        ]);
         if let Some(marker) = marker {
             statements.push(SqlStatement {
                 sql: guidance::ACCEPT,
@@ -233,13 +275,17 @@ impl ScopedMemory {
                 params: vec![&space, mutation.id.as_str(), &next],
             });
         }
+        statements.push(SqlStatement {
+            sql: RECEIPT,
+            params: vec![&space, mutation.request.as_str()],
+        });
         let rows = self
             .store
             .sql
             .transaction("memory.commit", &statements)
             .await?;
         let receipt = rows
-            .get(2)
+            .last()
             .and_then(|rows| rows.first())
             .ok_or(Error::RevisionConflict)?;
         if text(receipt, 0)? != digest

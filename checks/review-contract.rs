@@ -412,6 +412,11 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     record["recall"] = json!({});
     let staged = command(&sql, complete_read(&record, &check["proposal"])).await?;
     assert_eq!(staged["output"]["published"], false);
+    let retried = command(&sql, complete_read(&record, &check["proposal"])).await?;
+    assert_eq!(
+        retried["output"],
+        json!({"pending":staged["output"]["pending"],"published":false,"status":"already_pending"})
+    );
     assert!(command(&sql,json!({"op":"tool","process":"host-one","attempt":attempt,"session":session,"name":"org_review_finish","input":{"result":"no_durable_signal"}})).await.is_err());
     command(&sql,json!({"op":"tool","process":"host-one","attempt":attempt,"session":session,"name":"org_review_finish","input":{"result":"proposals","skipped":"Unclear identity","question":"Which team?"}})).await?;
     assert!(
@@ -540,7 +545,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let dismissed=command(&sql,json!({"op":"control","identity":who,"command":{"op":"dismiss","revision":paused["state"]["revision"],"id":finished["state"]["pending"][0]["id"]}})).await?;
     assert!(dismissed["state"]["pending"].as_array().unwrap().is_empty());
     Ok(
-        json!({"input_provenance":intent::verify(&sql,&log,&who,&policy,&dismissed["state"]).await?,"private_recall":recall,"roles_and_provenance":true,"native_provider_privacy":true,"plain_and_framed_chunk_bounds":true,"missing_retained_gate_refused":true,"unsupported_context_not_empty":true,"reasoning_and_tools_excluded":true,"private_scope":true,"unfinished_window_visible":true,"explicit_opt_in":true,"no_duplicate_dispatch":true,"guards_and_source_required":true,"human_grounded_proposals":true,"read_memory_first":true,"typed_correction_rechecked":true,"joint_comparison":true,"completion_receipt":true,"durable_request_budget":true,"pause_and_review_cas":true,"explicit_audience_copy":true,"correction_conflict_rereview":true,"publication_receipt_recovery":true,"idempotent_explicit_retry":true,"shared_index_readback":true,"legacy_review_migration":true}),
+        json!({"input_provenance":intent::verify(&sql,&log,&who,&policy,&dismissed["state"]).await?,"private_recall":recall,"roles_and_provenance":true,"native_provider_privacy":true,"plain_and_framed_chunk_bounds":true,"missing_retained_gate_refused":true,"unsupported_context_not_empty":true,"reasoning_and_tools_excluded":true,"private_scope":true,"unfinished_window_visible":true,"explicit_opt_in":true,"no_duplicate_dispatch":true,"guards_and_source_required":true,"human_grounded_proposals":true,"read_memory_first":true,"typed_correction_rechecked":true,"joint_comparison":true,"completion_receipt":true,"durable_request_budget":true,"pause_and_review_cas":true,"explicit_audience_copy":true,"correction_conflict_rereview":true,"publication_receipt_recovery":true,"private_proposal_retry":true,"distinct_reviewed_additions":true,"idempotent_explicit_retry":true,"shared_index_readback":true,"legacy_review_migration":true}),
     )
 }
 
@@ -857,24 +862,54 @@ async fn publication_contract(sql: &Arc<dyn Sql + Send + Sync>, who: &Value) -> 
         approved["memory_request"]["command"]["operation"]["mutation"].clone(),
     )?;
     assert!(peer.receipt(&mutation).await.is_err());
+    copy["target"] = Value::Null;
+    copy["evidence"] = json!("Independent second review");
+    let create = |value: &Value| -> Result<memory::MemoryMutation> {
+        let typed: ReviewedCopy = serde_json::from_value(value.clone())?;
+        Ok(typed.mutation(memory.access().scope())?)
+    };
+    let commit = |mutation: &memory::MemoryMutation| Operation::Commit {
+        mutation: Box::new(mutation.clone()),
+    };
+    let duplicate = create(&copy)?;
+    let blocked = execute(&memory, limits, commit(&duplicate)).await?;
+    assert_eq!(blocked, json!({"status":"conflict"}));
+    assert!(memory.receipt(&duplicate).await?.is_none());
+    assert!(
+        memory
+            .inspect(&duplicate.space, &duplicate.id)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        memory
+            .read(&initial.space, &initial.id)
+            .await?
+            .revision
+            .get(),
+        3
+    );
+    let mut different = copy.clone();
+    different["kind"] = json!("reference");
+    let other_kind = create(&different)?;
+    assert_eq!(
+        execute(&memory, limits, commit(&other_kind)).await?["status"],
+        "saved"
+    );
+    copy["document"] = json!("Include an evidence link.");
     for audience in ["personal", "project", "organization"] {
         copy["audience"] = json!(audience);
-        copy["target"] = Value::Null;
-        let typed: ReviewedCopy = serde_json::from_value(copy.clone())?;
-        let mutation = typed.mutation(memory.access().scope())?;
+        let mutation = create(&copy)?;
+        let other = create(&copy)?;
         assert_eq!(
             serde_json::to_value(&mutation.space)?["visibility"],
             audience
         );
-        let saved = execute(
-            &memory,
-            limits,
-            Operation::Commit {
-                mutation: Box::new(mutation),
-            },
-        )
-        .await?;
+        let saved = execute(&memory, limits, commit(&mutation)).await?;
         assert_eq!(saved["current"]["revision"], 1);
+        assert_eq!(execute(&memory, limits, commit(&other)).await?, blocked);
+        assert!(memory.receipt(&other).await?.is_none());
+        assert_eq!(execute(&memory, limits, commit(&mutation)).await?, saved);
     }
     Ok(())
 }

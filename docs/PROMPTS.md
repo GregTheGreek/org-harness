@@ -454,16 +454,33 @@ A later insert may sort before the cursor. Restart discovery if concurrent
 edits matter and read the canonical revision before editing or reporting
 an outcome. No page grants approval.
 
-The item limit and stored record bytes both bound a page. Loading the index
-uses the brain state budget and a tool call uses its result budget. A single
-record too large to fit fails explicitly, as does an oversized rendered
-request or tool result. Destinations and metadata may persist in session
-history. A full action read can disclose its body to the authorized model.
+Use `actions_page({"search":{}})` for outstanding work, newest first.
+This includes pending review, approved, executing, unknown outcomes and
+rejected attempts. Choose explicit statuses for history. For example, to
+find a recent reply in a conversation whose ID contains “design”, use
+
+```json
+{"search":{"kind":"reply","recipient":"design","since_hours":24,"limit":2,"statuses":["pending_review","dismissed","verified"]}}
+```
+
+Keep the same `search` when passing `next` as `after`, even after an empty
+page. The cursor binds the query and account and preserves the time cutoff.
+The filter checks the structured recipient or conversation, ignoring case.
+It never searches bodies. Time uses positive whole hours since creation.
+Edits preserve the original time. Legacy entries with unknown creation time
+sort last and remain eligible with `created_at_ms: null`. The host sets
+the maximum page size.
+
+The brain bounds its index and each tool bounds its result. If the first
+record on an ID page exceeds the budget, Rust tries its metadata alone
+with `record_exceeds_budget: true`. Oversized metadata, rendered requests
+and full reads still fail explicitly. Destinations and metadata can persist
+in session history. A full read can disclose the body to the authorized model.
 
 Hosts supplying a complete list can still use `TurnContext::with_account_actions`.
-The older `actions_list` tool and full desk snapshots can span other accounts
-within the authorized scope. Those reads can exceed their budgets independently
-of the paged index.
+The model’s `actions_list`, `actions_read` and pages use the pinned account.
+Host desk snapshots can span authorized accounts. Full reads have their
+own byte budgets.
 
 `actions_dismiss` exposes the existing canonical withdrawal operation to the
 operator. It checks the bound session, scope, account, exact revision, lifecycle
@@ -533,6 +550,9 @@ their existing policy. The immutable binding selects the task, account and membe
 
 `TurnStart` adds a [`TaskSummary`](../crates/core/harness/src/tasks/mod.rs)
 in `task_start` with the ID, session, account, details, revision and state.
+A due check can carry an additional private `agent_message`. The wake
+guidance calls for current evidence, checking earlier effects and another
+check only if useful. Rust escapes tag delimiters in task data.
 [Current-task tools](../crates/runtime/harness/src/tasks/tools.rs) return
 details, revision and state with `binding.session` and the bound scope,
 task, read account and context revision. Neither projection repeats the

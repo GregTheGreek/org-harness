@@ -133,6 +133,16 @@ pub enum TaskState {
     },
 }
 impl TaskState {
+    fn holds_handoff(&self) -> bool {
+        matches!(
+            self,
+            Self::WaitingForFollowup { .. }
+                | Self::Running {
+                    cause: ResumeCause::FollowupDue { .. }
+                }
+        )
+    }
+
     /// Records the member behind an answer or an acceptance, for space tasks.
     fn attribute(&mut self, member: PrincipalId) {
         match self {
@@ -222,6 +232,8 @@ pub struct Task {
     details: TaskDetails,
     revision: u64,
     state: TaskState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    agent_message: Option<String>,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -229,6 +241,8 @@ enum Listing {
     Organization,
 }
 impl Task {
+    pub const AGENT_MESSAGE_MAX_UTF16: usize = 4_000;
+
     fn recorded(binding: SessionBinding, details: TaskDetails) -> Self {
         let space = binding
             .context()
@@ -243,6 +257,7 @@ impl Task {
             details,
             revision: 1,
             state: TaskState::Recorded {},
+            agent_message: None,
         }
     }
     pub fn binding(&self) -> &SessionBinding {
@@ -256,6 +271,9 @@ impl Task {
     }
     pub fn state(&self) -> &TaskState {
         &self.state
+    }
+    pub fn agent_message(&self) -> Option<&str> {
+        self.agent_message.as_deref()
     }
     pub fn authorize(&self, binding: &SessionBinding) -> Result<(), Error> {
         if &self.binding != binding {
@@ -285,6 +303,26 @@ impl Task {
             }
             next.details = details;
         } else {
+            let change = match change {
+                TaskChange::ScheduleWithHandoff {
+                    id,
+                    run_at_ms,
+                    instruction,
+                    agent_message,
+                } => {
+                    next.agent_message = agent_message;
+                    TaskChange::Schedule {
+                        id,
+                        run_at_ms,
+                        instruction,
+                    }
+                }
+                TaskChange::Schedule { .. } if matches!(self.state, TaskState::Running { .. }) => {
+                    next.agent_message = None;
+                    change
+                }
+                _ => change,
+            };
             let answers = matches!(change, TaskChange::Answer { .. } | TaskChange::Accept {});
             next.state = transition(&self.state, change, now_ms)?;
             if answers && let Some(member) = by {
@@ -294,6 +332,9 @@ impl Task {
         next.advance()
     }
     fn advance(mut self) -> Result<Self, Error> {
+        if !self.state.holds_handoff() {
+            self.agent_message = None;
+        }
         self.revision = self
             .revision
             .checked_add(1)
@@ -317,6 +358,18 @@ impl Task {
         }
         self.binding.authorize(self.binding.context().scope())?;
         self.details.validate()?;
+        if let Some(message) = self.agent_message() {
+            if !self.state.holds_handoff() {
+                return Err(Error::InvalidRecord);
+            }
+            text(message)?;
+            if message.encode_utf16().count() > Self::AGENT_MESSAGE_MAX_UTF16 {
+                return Err(Error::InvalidInput(format!(
+                    "agent_message exceeds {} UTF-16 units",
+                    Self::AGENT_MESSAGE_MAX_UTF16
+                )));
+            }
+        }
         self.state.validate()
     }
 }
@@ -383,6 +436,13 @@ pub enum TaskChange {
         id: RequestId,
         run_at_ms: i64,
         instruction: String,
+    },
+    #[serde(skip)]
+    ScheduleWithHandoff {
+        id: RequestId,
+        run_at_ms: i64,
+        instruction: String,
+        agent_message: Option<String>,
     },
     CancelFollowup {
         id: RequestId,

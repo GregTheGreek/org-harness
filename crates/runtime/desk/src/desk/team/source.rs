@@ -101,7 +101,11 @@ pub(super) async fn save_review(
             params: vec![&key, &revision, receipt],
         });
     }
-    statements.extend(drafts.iter().flat_map(actions::PendingInsert::statements));
+    statements.extend(
+        drafts
+            .iter()
+            .flat_map(actions::PendingInsert::indexed_statements),
+    );
     let rows = team.sql.transaction("attention.write", &statements).await?;
     if rows
         .first()

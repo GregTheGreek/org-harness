@@ -1517,7 +1517,7 @@ conversations, inactive records and relevant action statuses. Status
 lookups exclude draft bodies. A previous draft is evidence of a proposal.
 It cannot prove delivery or completion.
 
-The model can propose one unstarted task, leaving other changes eligible,
+Outside private session review, the model can propose one unstarted task, leaving other changes eligible,
 or return one `review` with a decision per change in priority order.
 `last.review` records the source key, reference, revision and decision.
 
@@ -1525,6 +1525,7 @@ or return one `review` with a decision per change in priority order.
 | --- | --- |
 | `draft` | Prepare an answer or a due follow-up. Allow one per account and thread within the owner's limit. |
 | `covered` | Cite an exact draft, evidence of resolution, or supporting context. Reconsider if that evidence changes or disappears. |
+| `attention` | Flag a personal decision, commitment or blocker in the owner’s inbox with its exact source reference. |
 | `quiet` | Record noise, handled work, ambiguity or no reply owed. |
 | `revisit` | Keep a specific future time. |
 | `later` | Leave excess work eligible when the draft limit is full. |
@@ -1574,7 +1575,7 @@ chats, for the duration of this series. Pause and enable a new series to
 change the selection. Omit the field or pass `[]` for checks without
 chat access. Existing grants keep that default.
 
-Only a changed issue eligible for triage triggers a read. In each selected
+By default, only eligible changes or due items trigger a read. In each selected
 session, Rust reads the SQL conversation and pairs user messages with final
 answers or waiting questions. It skips interrupted turns, tool calls, tool
 results and reasoning. Visible messages can themselves quote private material, including
@@ -1587,17 +1588,48 @@ request byte limit covers the complete provider request.
 
 The selected model receives these excerpts as untrusted history. Native
 request records can retain them in the private attention object. The
-organization receives `last.recent_sessions` with session and binding IDs,
-revision, time, inclusion, clipping and interrupted-turn count. The excerpts
-stay out of that receipt and shared memory. A proposed task is private model
-output and can reflect this context. Inspect it before starting or sharing it.
-The check has no tools and grants no permission to act.
+owner can read `last.recent_sessions` after inference, with session and
+binding IDs, revision, time, inclusion, clipping and interrupted-turn count.
+Excerpts stay out of that receipt and shared memory. With context-only
+access, a proposed task can reflect the conversation. Its title is visible
+to members. Choose this mode only for material suitable for that use.
+
+To look for new commitments even when the selected accounts have no
+changes, set `review_sessions: true` alongside `feeds` and a nonempty
+`recent_sessions`. This is a separate opt-in on a bounded scheduled grant.
+In this mode Rust separates human and assistant messages, preserving the
+ends of the latest exchange within 2,000 characters. Excerpts below 100
+UTF-16 units still stay out. A changed eligible revision calls for one
+decision per changed session. Active notices are reconsidered when other
+selected evidence changes. Unchanged work skips inference. This mode
+rejects task proposals. A session can only produce a private reminder or
+a quiet decision. A pending draft still requires a verified feed parent
+and separate approval. No check can send.
+
+Read `{"op":"attention","control":{"op":"read"}}`. The owner’s `inbox`
+maps each ID to a reason and a source reference or private session with
+its revision. It contains no model-written message. Mixed batches can
+both prepare drafts and add reminders. Other members see the check outcome
+and counts through `organization_work`. The latest attempt, complete source
+coverage and `last_completed_ms` are separate. An incomplete attempt never
+advances the last successful check. An unchanged pass keeps open reminders.
+
+Use the current attention revision and an exact inbox key between attempts.
+
+```json
+{"op":"attention","control":{"op":"mute","revision":12,"id":"session:01a29970-b4fd-7569-bbcb-214eb1e7e612"}}
+```
+
+A mute survives revisions of the same item. Use `restore` with a key from
+`muted` and the latest revision to make it eligible again. Neither operation
+authorizes a new run. Muting addresses the specific item. It cannot remove
+references to it from other evidence or previously retained requests.
 
 An active or unavailable chat stops the attempt. The host rechecks the grant
 around each read and checks revisions again before sending and before
 accepting the result. A detected change leaves the attempt incomplete.
 These checks span separate objects and cannot lock all chats at once or
-withdraw a request already sent. Chat activity alone never starts a check.
+withdraw a request already sent. Chat activity never creates a grant or alarm.
 
 ## Private history
 

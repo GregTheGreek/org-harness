@@ -30,6 +30,14 @@ parent or a linked closure can expire an untouched suggestion. An
 owner edit or copy endorsement preserves it for review. A prior action
 against the same account, thread and parent suppresses duplicate outreach.
 
+## Find earlier work
+
+The model can [search metadata](PROMPTS.md#draft-awareness) across its
+sessions on the bound account. Check the exact draft with `actions_read`
+before revising it. Include historical statuses when a recipient may have
+already received a reply. A rejected or uncertain attempt still needs
+inspection. Discovery grants no writer authority.
+
 ## Writer lifecycle
 
 These are the stored [action states](../crates/core/harness/src/actions.rs).

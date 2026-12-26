@@ -32,13 +32,27 @@ impl ActionTools {
         let this = Arc::new(self);
         let mut tools = vec![
             FunctionTool::new("actions_prepare","Create a durable editable message proposal for the host-bound account and task. This does not send. Reuse the same action ID when revising; after an uncertain result read that ID rather than creating a duplicate. Approval and dispatch are not model tools.",json!({"type":"object","properties":{"id":{"type":"string"},"destination":{"oneOf":[{"type":"object","properties":{"kind":{"const":"new_message"},"recipient":{"type":"string"}},"required":["kind","recipient"],"additionalProperties":false},{"type":"object","properties":{"kind":{"const":"reply"},"conversation":{"type":"string"},"parent_message":{"type":"string"}},"required":["kind","conversation","parent_message"],"additionalProperties":false}]},"body":{"type":"string"}},"required":["id","destination","body"],"additionalProperties":false}),this.clone()),
-            FunctionTool::new("actions_read","Read the canonical action, revision, reviewed payload, and current outcome. Provider acceptance and verified readback are separate. An executing or unknown action must be reconciled, never blindly resent.",json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}),this.clone()).parallel_tool_calls(true),
-            FunctionTool::new("actions_list","List full actions across authorized accounts and sessions in this project. This can expose bodies and exceed the result budget. Prefer bounded metadata for discovery when available.",json!({"type":"object","properties":{},"additionalProperties":false}),this.clone()),
+            FunctionTool::new("actions_read","Read the canonical action, revision, reviewed payload, and current outcome on this bound account. Provider acceptance and verified readback are separate. An executing or unknown action must be reconciled, never blindly resent.",json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}),this.clone()).parallel_tool_calls(true),
+            FunctionTool::new("actions_list","List full actions on this bound account across sessions in this project. This can expose bodies and exceed the result budget. Prefer bounded metadata for discovery when available.",json!({"type":"object","properties":{},"additionalProperties":false}),this.clone()),
             FunctionTool::new("actions_revise","Revise the body of an existing unexecuted proposal at its exact current revision. Read it first. This invalidates prior approval and requires a new host review. The account and destination stay unchanged; dispatched or uncertain work cannot be revised.",json!({"type":"object","properties":{"id":{"type":"string"},"revision":{"type":"integer","minimum":1},"body":{"type":"string"}},"required":["id","revision","body"],"additionalProperties":false}),this.clone()),
             FunctionTool::new("actions_dismiss","Withdraw an unexecuted draft only when the user explicitly abandons it or authorizes replacing a wrong-destination draft. Read the exact current revision first. Keep unclear intent pending, not dismissed for tidiness. Dismissal is terminal; it neither unsends nor cancels dispatched or uncertain work. After an uncertain call read the same ID instead of repeating it.",json!({"type":"object","properties":{"id":{"type":"string"},"revision":{"type":"integer","minimum":1},"reason":{"type":"string","minLength":1}},"required":["id","revision","reason"],"additionalProperties":false}),this.clone()),
         ];
-        if this.page_items.is_some() {
-            tools.push(FunctionTool::new("actions_page","Discover draft and action metadata on the bound account across sessions. Omit after for the first page or pass next as after. Continue until next is absent. Read the canonical action by ID before relying on its contents, destination or status. Pages can change between calls.",json!({"type":"object","properties":{"after":{"type":"string"}},"additionalProperties":false}),this));
+        if let Some(limit) = this.page_items {
+            tools.push(FunctionTool::new(
+                "actions_page",
+                "Discover metadata on this account across sessions. Omit search for all actions in ID order. Set search to {} for outstanding work newest first, or select statuses for history. Recipient matches part of a recipient or reply conversation, ignoring case. since_hours uses creation time and includes legacy entries with unknown time (null) last. Pass next as after with the same search until absent, even on empty pages. Pages can change. Read the canonical action by ID before relying on its contents, destination or status.",
+                json!({"type":"object","properties":{
+                    "after":{"type":"string"},
+                    "search":{"type":"object","properties":{
+                        "statuses":{"type":"array","items":{"type":"string","enum":["pending_review","approved","executing","outcome_unknown","rejected","accepted","verified","dismissed","expired"]},"minItems":1},
+                        "kind":{"type":"string","enum":["new_message","reply"]},
+                        "recipient":{"type":"string","minLength":1},
+                        "since_hours":{"type":"integer","minimum":1},
+                        "limit":{"type":"integer","minimum":1,"maximum":limit.get()}
+                    },"additionalProperties":false}
+                },"additionalProperties":false}),
+                this,
+            ));
         }
         tools
     }
@@ -81,7 +95,11 @@ impl ActionTools {
             }
             "actions_read" => {
                 let args: Read = serde_json::from_value(input)?;
-                serde_json::to_value(self.actions.read(&args.id).await?)?
+                let action = self.actions.read(&args.id).await?;
+                if action.message.account != *self.binding.context().read_account() {
+                    return Err(Error::NotFound);
+                }
+                serde_json::to_value(action)?
             }
             "actions_revise" => {
                 let args: Revise = serde_json::from_value(input)?;
@@ -107,21 +125,33 @@ impl ActionTools {
                 )?
             }
             "actions_page" => {
-                let args: Page = serde_json::from_value(input)?;
-                serde_json::to_value(
-                    self.actions
-                        .account_page(
-                            &self.binding,
-                            args.after.as_ref(),
-                            self.page_items.ok_or(Error::AccessDenied)?,
-                            self.max_bytes,
-                        )
-                        .await?,
-                )?
+                let limit = self.page_items.ok_or(Error::AccessDenied)?;
+                match serde_json::from_value(input)? {
+                    Page::Search { search, after } => serde_json::to_value(
+                        self.actions
+                            .search(
+                                &self.binding,
+                                search,
+                                after.as_deref(),
+                                limit,
+                                self.max_bytes,
+                            )
+                            .await?,
+                    )?,
+                    Page::All { after } => serde_json::to_value(
+                        self.actions
+                            .account_page(&self.binding, after.as_ref(), limit, self.max_bytes)
+                            .await?,
+                    )?,
+                }
             }
             "actions_list" => {
                 serde_json::from_value::<Empty>(input)?;
-                serde_json::to_value(self.actions.list(self.max_bytes).await?)?
+                serde_json::to_value(
+                    self.actions
+                        .list_bound(&self.binding, self.max_bytes)
+                        .await?,
+                )?
             }
             "actions_dismiss" => {
                 let args: Dismiss = serde_json::from_value(input)?;
@@ -193,9 +223,15 @@ struct Dismiss {
 #[serde(deny_unknown_fields)]
 struct Empty {}
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Page {
-    after: Option<ActionId>,
+#[serde(deny_unknown_fields, untagged)]
+enum Page {
+    Search {
+        search: ActionSearch,
+        after: Option<String>,
+    },
+    All {
+        after: Option<ActionId>,
+    },
 }
 
 impl FunctionHandler for ActionTools {

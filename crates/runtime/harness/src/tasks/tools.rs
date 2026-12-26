@@ -1,6 +1,6 @@
 use crate::{Error, RequestId, SessionBinding};
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
-use org_harness_core::tasks::{ReadbackRoute, ScopedTasks, Task, TaskChange};
+use org_harness_core::tasks::{ReadbackRoute, ScopedTasks, Task, TaskChange, TaskState};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{num::NonZeroUsize, sync::Arc};
@@ -8,7 +8,7 @@ use std::{num::NonZeroUsize, sync::Arc};
 fn task_result(task: &Task) -> Value {
     let binding = task.binding();
     let context = binding.context();
-    json!({
+    let mut result = json!({
         "binding": {
             "session": binding.session(),
             "context": {
@@ -21,7 +21,11 @@ fn task_result(task: &Task) -> Value {
         "details": task.details(),
         "revision": task.revision(),
         "state": task.state(),
-    })
+    });
+    if let Some(message) = task.agent_message() {
+        result["agent_message"] = json!(message);
+    }
+    result
 }
 
 pub struct TaskTools {
@@ -69,13 +73,13 @@ impl TaskTools {
             ),
             (
                 "schedule_current_task_follow_up",
-                "Persist one future current-task check-in, then stop. Choose this for an external wait, not a user question or recurring automation. State the condition, authorized checks and both outcomes. run_at_ms is Unix milliseconds. No task ID.",
-                json!({"revision":{"type":"integer","minimum":1},"run_at_ms":{"type":"integer","minimum":0},"instruction":{"type":"string","minLength":1}}),
+                "Schedule this task's next useful external check, then stop. Give the condition, authorized sources and plan for either outcome in instruction. Optionally pass only missing state or caveats in agent_message. Omit transcripts, secrets and approvals. run_at_ms is Unix milliseconds.",
+                json!({"revision":{"type":"integer","minimum":1},"run_at_ms":{"type":"integer","minimum":0},"instruction":{"type":"string","minLength":1},"agent_message":{"type":"string","minLength":1,"maxLength":Task::AGENT_MESSAGE_MAX_UTF16}}),
             ),
             (
                 "update_current_task_follow_up",
-                "Replace the pending one-shot follow-up at its exact task revision and returned ID. Keep both-outcome instructions self-contained.",
-                json!({"revision":{"type":"integer","minimum":1},"id":{"type":"string"},"run_at_ms":{"type":"integer","minimum":0},"instruction":{"type":"string","minLength":1}}),
+                "Change a pending check at its exact revision and ID. Supply only changed fields. Omit agent_message to preserve the handoff, set it to null to clear it, or replace it with concise state or caveats.",
+                json!({"revision":{"type":"integer","minimum":1},"id":{"type":"string"},"run_at_ms":{"type":"integer","minimum":0},"instruction":{"type":"string","minLength":1},"agent_message":{"type":["string","null"],"minLength":1,"maxLength":Task::AGENT_MESSAGE_MAX_UTF16}}),
             ),
             (
                 "cancel_current_task_follow_up",
@@ -94,7 +98,12 @@ impl TaskTools {
             ),
         ];
         definitions.into_iter().filter(|(name, ..)| *name != "wait_for_current_task_action" || this.readback.is_some()).map(|(name, description, properties)| {
-            let required: Vec<_> = properties.as_object().into_iter().flat_map(|map| map.keys()).filter(|key| key.as_str() != "request_id" || name == "delete_current_task_input_request").cloned().collect();
+            let required: Vec<_> = properties.as_object().into_iter().flat_map(|map| map.keys()).filter(|key| match key.as_str() {
+                "request_id" => name == "delete_current_task_input_request",
+                "agent_message" => false,
+                "run_at_ms" | "instruction" => name != "update_current_task_follow_up",
+                _ => true,
+            }).cloned().collect();
             FunctionTool::new(name, description, json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}), this.clone())
         }).collect()
     }
@@ -105,6 +114,7 @@ impl TaskTools {
         context: ToolContext<'_>,
     ) -> Result<Value, Error> {
         self.binding.check_call(context.session_id())?;
+        self.binding.check_call(context.root_session_id())?;
         let task = self.tasks.read(self.binding.context().task()).await?;
         task.authorize(&self.binding)?;
         let now = i64::try_from(nanocode_platform::unix_millis())
@@ -155,23 +165,17 @@ impl TaskTools {
                 let args: Schedule = serde_json::from_value(input)?;
                 (
                     args.revision,
-                    TaskChange::Schedule {
+                    TaskChange::ScheduleWithHandoff {
                         id: self.id(args.revision, "followup")?,
                         run_at_ms: args.run_at_ms,
                         instruction: args.instruction,
+                        agent_message: args.agent_message,
                     },
                 )
             }
             "update_current_task_follow_up" => {
                 let args: Update = serde_json::from_value(input)?;
-                (
-                    args.revision,
-                    TaskChange::Schedule {
-                        id: args.id,
-                        run_at_ms: args.run_at_ms,
-                        instruction: args.instruction,
-                    },
-                )
+                (args.revision, args.change(&task)?)
             }
             "cancel_current_task_follow_up" => {
                 let args: Cancel = serde_json::from_value(input)?;
@@ -190,6 +194,11 @@ impl TaskTools {
         };
         let preview = task.preview(expected, change.clone(), now)?;
         self.budget(&task_result(&preview))?;
+        if let TaskState::WaitingForFollowup { run_at_ms, .. } = preview.state() {
+            let wake = preview.preview(preview.revision(), TaskChange::Due {}, *run_at_ms)?;
+            self.budget(&task_result(&wake))?;
+            crate::prompt::task_start(&wake, self.max_bytes)?;
+        }
         let next = self
             .tasks
             .change(&self.binding, expected, change, now)
@@ -258,15 +267,49 @@ struct Schedule {
     #[serde(deserialize_with = "milliseconds")]
     run_at_ms: i64,
     instruction: String,
+    #[serde(default, deserialize_with = "provided")]
+    agent_message: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Update {
     revision: u64,
     id: RequestId,
-    #[serde(deserialize_with = "milliseconds")]
-    run_at_ms: i64,
-    instruction: String,
+    #[serde(default, deserialize_with = "provided_milliseconds")]
+    run_at_ms: Option<i64>,
+    #[serde(default, deserialize_with = "provided")]
+    instruction: Option<String>,
+    #[serde(default, deserialize_with = "provided")]
+    agent_message: Option<Option<String>>,
+}
+
+impl Update {
+    fn change(self, task: &Task) -> Result<TaskChange, Error> {
+        let TaskState::WaitingForFollowup {
+            id,
+            run_at_ms,
+            instruction,
+        } = task.state()
+        else {
+            return Err(Error::InvalidInput("no pending follow-up to update".into()));
+        };
+        if self.revision != task.revision() || &self.id != id {
+            return Err(Error::RevisionConflict);
+        }
+        if self.run_at_ms.is_none() && self.instruction.is_none() && self.agent_message.is_none() {
+            return Err(Error::InvalidInput(
+                "supply at least one follow-up change".into(),
+            ));
+        }
+        Ok(TaskChange::ScheduleWithHandoff {
+            id: self.id,
+            run_at_ms: self.run_at_ms.unwrap_or(*run_at_ms),
+            instruction: self.instruction.unwrap_or_else(|| instruction.clone()),
+            agent_message: self
+                .agent_message
+                .unwrap_or_else(|| task.agent_message().map(str::to_owned)),
+        })
+    }
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -279,6 +322,17 @@ struct Cancel {
 struct Outcome {
     revision: u64,
     summary: String,
+}
+
+fn provided<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
+}
+fn provided_milliseconds<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i64>, D::Error> {
+    milliseconds(deserializer).map(Some)
 }
 
 fn milliseconds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {

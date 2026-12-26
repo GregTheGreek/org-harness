@@ -5,6 +5,8 @@ use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod search;
+pub use search::{ActionSearch, SearchPage};
 mod page;
 pub use page::AccountActions;
 mod writer;
@@ -212,7 +214,10 @@ const OUTBOX: &str = "CREATE TABLE IF NOT EXISTS org_action_outbox (scope TEXT N
 const SAVE: &str = "INSERT INTO org_actions (scope,id,revision,record) SELECT $1,$2,$3,$4 WHERE $5 = '0' OR EXISTS (SELECT 1 FROM org_actions WHERE scope = $1 AND id = $2 AND revision = $5) ON CONFLICT(scope,id) DO UPDATE SET revision = excluded.revision,record = excluded.record WHERE org_actions.revision = $5 RETURNING record";
 const EVENT: &str = "INSERT INTO org_action_outbox (scope,id,revision,event,delivered) SELECT $1,$2,$3,$4,'no' WHERE EXISTS (SELECT 1 FROM org_actions WHERE scope = $1 AND id = $2 AND revision = $3 AND record = $5) ON CONFLICT(scope,id,revision) DO NOTHING";
 const READ: &str = "SELECT record FROM org_actions WHERE scope = $1 AND id = $2";
-const LIST: &str = "SELECT record FROM org_actions WHERE scope = $1 ORDER BY id";
+const LIST: [&str; 2] = [
+    "SELECT record FROM org_actions WHERE scope=$1 AND ($2='' OR json_extract(record,'$.message.account')=$2) ORDER BY id",
+    r#"SELECT record FROM org_actions WHERE scope=$1 AND ($2='' OR record::jsonb->'message'->>'account'=$2) ORDER BY id COLLATE "C""#,
+];
 const PENDING: &str = "SELECT event FROM org_action_outbox WHERE scope = $1 AND delivered = 'no' ORDER BY id,LENGTH(revision),revision";
 const EVENT_READ: &str =
     "SELECT event FROM org_action_outbox WHERE scope = $1 AND id = $2 AND revision = $3";
@@ -230,6 +235,10 @@ impl ActionStore {
                 },
                 SqlStatement {
                     sql: sql.dialect().pick(&page::BY_ACCOUNT),
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: search::CREATED,
                     params: vec![],
                 },
                 SqlStatement {
@@ -254,9 +263,19 @@ pub struct PendingInsert {
     id: ActionId,
     record: String,
     event: String,
+    created: String,
 }
 
 impl PendingInsert {
+    pub fn indexed_statements(&self) -> [SqlStatement<'_>; 3] {
+        let [insert, event] = self.statements();
+        [
+            search::stamp(&self.scope, &self.id, &self.created),
+            insert,
+            event,
+        ]
+    }
+
     pub fn statements(&self) -> [SqlStatement<'_>; 2] {
         [
             SqlStatement {
@@ -339,6 +358,7 @@ impl ScopedActions {
         Ok(PendingInsert {
             scope: serde_json::to_string(&self.scope)?,
             id: action.id,
+            created: nanocode_platform::unix_millis().to_string(),
             record,
             event,
         })
@@ -391,6 +411,22 @@ impl ScopedActions {
         Ok(action)
     }
     pub async fn list(&self, max_bytes: std::num::NonZeroUsize) -> Result<Vec<Action>, Error> {
+        self.list_matching(None, max_bytes).await
+    }
+    pub async fn list_bound(
+        &self,
+        binding: &crate::SessionBinding,
+        max_bytes: std::num::NonZeroUsize,
+    ) -> Result<Vec<Action>, Error> {
+        binding.authorize(&self.scope)?;
+        self.list_matching(Some(binding.context().read_account()), max_bytes)
+            .await
+    }
+    async fn list_matching(
+        &self,
+        account: Option<&AccountId>,
+        max_bytes: std::num::NonZeroUsize,
+    ) -> Result<Vec<Action>, Error> {
         let scope = serde_json::to_string(&self.scope)?;
         let rows = self
             .store
@@ -399,8 +435,8 @@ impl ScopedActions {
                 SqlAccess::Read,
                 "actions.list",
                 &[SqlStatement {
-                    sql: LIST,
-                    params: vec![&scope],
+                    sql: self.store.sql.dialect().pick(&LIST),
+                    params: vec![&scope, account.map_or("", AccountId::as_str)],
                 }],
             )
             .await?;
@@ -416,6 +452,9 @@ impl ScopedActions {
                 )
             })
             .collect::<Result<Vec<_>, Error>>()?;
+        if account.is_some_and(|a| actions.iter().any(|row| &row.message.account != a)) {
+            return Err(Error::InvalidRecord);
+        }
         budget(&actions, max_bytes)?;
         Ok(actions)
     }
@@ -676,25 +715,30 @@ impl ScopedActions {
         let next = action.revision.to_string();
         let base = expected.to_string();
         let (encoded, event) = action.encode()?;
+        let created;
+        let mut statements = Vec::new();
+        if expected == 0 {
+            created = nanocode_platform::unix_millis().to_string();
+            statements.push(search::stamp(&scope, &action.id, &created));
+        }
+        let result = statements.len();
+        statements.extend([
+            SqlStatement {
+                sql: SAVE,
+                params: vec![&scope, action.id.as_str(), &next, &encoded, &base],
+            },
+            SqlStatement {
+                sql: EVENT,
+                params: vec![&scope, action.id.as_str(), &next, &event, &encoded],
+            },
+        ]);
         let rows = self
             .store
             .sql
-            .transaction(
-                "actions.transition",
-                &[
-                    SqlStatement {
-                        sql: SAVE,
-                        params: vec![&scope, action.id.as_str(), &next, &encoded, &base],
-                    },
-                    SqlStatement {
-                        sql: EVENT,
-                        params: vec![&scope, action.id.as_str(), &next, &event, &encoded],
-                    },
-                ],
-            )
+            .transaction("actions.transition", &statements)
             .await?;
         let committed = rows
-            .first()
+            .get(result)
             .and_then(|rows| rows.first())
             .and_then(|row| row.first())
             .and_then(Option::as_deref)

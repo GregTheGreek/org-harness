@@ -185,6 +185,9 @@ file. Only build a capability here when these foundations cannot express it.
   session projects visible turns from its own SQL log. Rust assembles the
   prompt inside the attention object. The transport checks each revision
   before physical dispatch and before accepting the result.
+  With session review enabled, the [Rust inbox](../crates/runtime/desk/src/desk/team/attention/inbox.rs)
+  compares revisions and source coverage. For an unchanged pass it checks
+  the receipts and skips inference. Only the owner can read the pointers.
   The object relays the Rust deadline to a platform alarm and submits only
   the admitted attempt to `Session.run`. A disconnected object can settle
   an expired occurrence without recovering or replaying inference.

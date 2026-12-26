@@ -1,3 +1,5 @@
+#[path = "attention-inbox-contract.rs"]
+mod inbox;
 #[path = "attention-judgment-contract.rs"]
 mod judgment;
 use super::*;
@@ -154,6 +156,7 @@ async fn revisit(f: &Fixture) -> Result<()> {
     Ok(())
 }
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
+    Box::pin(inbox::verify(sql.clone())).await?;
     Box::pin(judgment::verify(sql.clone())).await?;
     let (mut f, policy, store, mut catalog) = fixture(sql.clone(), "joint").await?;
     f.read().await?;

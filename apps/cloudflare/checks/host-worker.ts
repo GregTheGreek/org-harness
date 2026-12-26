@@ -129,6 +129,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!url.endsWith('/page') || after !== null || snapshot !== null || account.self_identity !== 'me-' + account.id)
       throw new Error('Unbound read')
     if (limit === 6 && account.id === 'two') return new Response('Unavailable', { status: 503 })
+    if (limit === 8) return Response.json({ scope, account, after, snapshot: 'empty', next: null, total: 0, items: [] })
     if (limit === 7) return Response.json({ scope, account, after, snapshot: 'v1', next: null, total: 1, items: [{
       id: 'pair', reference: 'conversation:' + account.id, revision: 'r1', at_ms: 2000,
       summary: 'PAIR_REVIEW ' + account.id, event: { kind: 'message', thread: 'beta', author: 'peer' },
@@ -188,6 +189,15 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         guide: { title: 'Prepare a release brief', description: 'When a milestone approaches',
           instructions: 'Refresh the issues and verify blockers. Return a private draft for review.' },
       }))
+    }
+    if (body.includes('REVIEW_MY_CHOICE') && body.includes('Triage this private work queue')) {
+      const input = JSON.stringify(payload.input).replaceAll(String.fromCharCode(92), '')
+      const session = input.match(/"session_changes":\["([a-f0-9-]+)"\]/)?.[1]
+      if (!session || !input.includes('"changes":[]') || !input.includes('"human"') ||
+          payload.store !== false || payload.tools?.length || /STAGING_REVIEW_DONE|PRIVATE_|SOURCE_ONLY_SENTINEL/.test(body))
+        throw new Error('Review scope')
+      return Provider.response(null, 'codex', JSON.stringify({ decision: 'review', items: [],
+        sessions: [{ session, kind: 'attention', reason: 'decision' }] }))
     }
     if (body.includes('PAIR_REVIEW')) {
       if (!body.includes('PAIR_REVIEW one') || !body.includes('PAIR_REVIEW two') || payload.store !== false ||
@@ -325,6 +335,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const outputs = payload.input.filter((item: { type: string }) => item.type === 'function_call_output')
     if (body.includes('STAGING_CHANGED_AGAIN')) return Provider.response(null, 'codex')
     if (body.includes('Reconcile the launch brief')) return GitHub.step(body, outputs)
+    if (body.includes('REVIEW_MY_CHOICE')) return Provider.response(null, 'codex', 'ok')
     if (body.includes('REMEMBER_PRIVATE')) return remember(payload, 'Launch reviews happen on Thursdays.')
     if (body.includes('Exercise the reviewed release guide')) {
       if (!body.includes('REVIEWED_GUIDE') || !body.includes('github_issues_list') || /EARLY_CONTROL_|BODY_LEAK/.test(body))

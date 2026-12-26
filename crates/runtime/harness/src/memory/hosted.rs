@@ -275,7 +275,7 @@ struct Proposal {
     publication: Publication,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Draft {
     seq: u64,
@@ -289,7 +289,7 @@ struct Draft {
     correction: Option<Correction>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Correction {
     target: LearningTarget,
@@ -340,7 +340,7 @@ impl Run {
 
     fn propose(
         &mut self,
-        existing: usize,
+        existing: &[Proposal],
         policy: &Policy,
         draft: Draft,
         note: Option<&crate::memory::Note>,
@@ -377,7 +377,12 @@ impl Run {
         if note.is_some_and(|note| note.same_text(&draft.document)) {
             return Ok(json!({"status":"unchanged","published":false}));
         }
-        if existing + self.proposals.len() >= policy.proposals.get() as usize {
+        if let Some(prior) = self.proposals.iter().chain(existing).find(|p| {
+            p.source_session == self.source.session && p.request == request && p.draft == draft
+        }) {
+            return Ok(json!({"pending":prior.id,"published":false,"status":"already_pending"}));
+        }
+        if existing.len() + self.proposals.len() >= policy.proposals.get() as usize {
             return Err(invalid("private proposal budget exhausted"));
         }
         let proposal = Proposal {
@@ -417,12 +422,12 @@ fn authorization(state: &State) -> Value {
     json!({"op":"session","scope":state.binding.context().scope(),"session":state.binding.session(),"command":{"op":"conversation_authorize","binding":state.binding}})
 }
 fn active<'a>(
-    state: &'a mut State,
+    phase: &'a mut Phase,
     process: &str,
     attempt: &str,
     now: u64,
 ) -> Result<(&'a Policy, &'a mut Run), Error> {
-    match &mut state.phase {
+    match phase {
         Phase::Running { policy, run }
             if run.process == process && run.attempt == attempt && now < run.deadline_ms =>
         {
@@ -971,7 +976,7 @@ pub async fn execute(
             None
         }
         Command::Check { process, attempt } => {
-            active(state, &process, &attempt, now)?;
+            active(&mut state.phase, &process, &attempt, now)?;
             return Ok(json!({"authorized":true}));
         }
         Command::Dispatch {
@@ -980,7 +985,7 @@ pub async fn execute(
             bytes,
         } => {
             let total = state.requests;
-            let (policy, run) = active(state, &process, &attempt, now)?;
+            let (policy, run) = active(&mut state.phase, &process, &attempt, now)?;
             if bytes > policy.request_bytes.get().into()
                 || total >= policy.requests.get()
                 || run.requests >= policy.requests_per_attempt.get()
@@ -996,7 +1001,7 @@ pub async fn execute(
             attempt,
             invocation,
         } => {
-            let (_, run) = active(state, &process, &attempt, now)?;
+            let (_, run) = active(&mut state.phase, &process, &attempt, now)?;
             if invocation.session_id != run.session.as_str()
                 || invocation.root_session_id != run.session.as_str()
             {
@@ -1019,8 +1024,7 @@ pub async fn execute(
             output,
             proposal,
         } => {
-            let existing = state.pending.len();
-            let (policy, run) = active(state, &process, &attempt, now)?;
+            let (policy, run) = active(&mut state.phase, &process, &attempt, now)?;
             if !matches!(run.progress, Progress::Read) {
                 return Err(Error::AccessDenied);
             }
@@ -1032,7 +1036,7 @@ pub async fn execute(
                 if current != correction.target {
                     return Err(Error::RevisionConflict);
                 }
-                let output = run.propose(existing, policy, draft, Some(&note))?;
+                let output = run.propose(&state.pending, policy, draft, Some(&note))?;
                 Some(json!({"output":output}))
             } else {
                 run.reads
@@ -1048,14 +1052,14 @@ pub async fn execute(
             index,
         } => {
             let binding = state.binding.clone();
-            let (_, run) = active(state, &process, &attempt, now)?;
+            let (_, run) = active(&mut state.phase, &process, &attempt, now)?;
             run.progress.read()?;
             Some(
                 json!({"scope":binding.context().scope(),"account":binding.context().read_account(),"reviewed_at_ms":now,"memory_index":index,"untrusted_conversation":run.source,"coverage":"bounded committed native gates; omissions explicit; not a complete archive"}),
             )
         }
         Command::MemoryDone { process, attempt } => {
-            let (_, run) = active(state, &process, &attempt, now)?;
+            let (_, run) = active(&mut state.phase, &process, &attempt, now)?;
             if !matches!(run.progress, Progress::Read) {
                 return Err(Error::AccessDenied);
             }
@@ -1070,8 +1074,7 @@ pub async fn execute(
             input,
         } => {
             let binding = state.binding.clone();
-            let existing = state.pending.len();
-            let (policy, run) = active(state, &process, &attempt, now)?;
+            let (policy, run) = active(&mut state.phase, &process, &attempt, now)?;
             if session != run.session.as_str() || !tool_name(&name) {
                 return Err(Error::AccessDenied);
             }
@@ -1126,7 +1129,7 @@ pub async fn execute(
                         read["proposal"] = serde_json::to_value(draft)?;
                         return Ok(read);
                     }
-                    run.propose(existing, policy, draft, None)?
+                    run.propose(&state.pending, policy, draft, None)?
                 }
                 "org_review_finish" => {
                     #[derive(Deserialize)]

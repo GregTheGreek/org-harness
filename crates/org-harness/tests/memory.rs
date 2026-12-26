@@ -452,6 +452,55 @@ fn concurrent_editors_have_one_winner() -> Result {
     })
 }
 
+#[test]
+fn concurrent_reviewers_only_publish_an_identical_addition_once() -> Result {
+    let sql = sql()?;
+    runtime()?.block_on(async {
+        let store = MemoryStore::open(sql).await?;
+        let mut tasks = Vec::new();
+        for reviewer in ["alice", "bob"] {
+            let scope = scope(reviewer);
+            let mut addition = mutation(reviewer, reviewer, None, "State the decision first.");
+            addition.space = MemorySpace::organization(&scope);
+            let NoteState::Active { note } = &mut addition.replacement else {
+                unreachable!()
+            };
+            note.provenance = SharedReview {
+                evidence: format!("Reviewed by {reviewer}"),
+                uncertainty: "Single observation".into(),
+            }
+            .provenance(&scope, &addition.request);
+            let memory =
+                store.scoped(MemoryAccess::personal(scope).with_organization(Access::Write));
+            tasks.push(nanocode_executor::spawn(async move {
+                let result = memory.commit(&addition).await;
+                (memory, addition, result)
+            }));
+        }
+        let mut results = (0, 0);
+        for task in tasks {
+            let (memory, addition, result) = task.await?;
+            match result {
+                Ok(receipt) => {
+                    assert_eq!(memory.commit(&addition).await?, receipt);
+                    results.0 += 1;
+                }
+                Err(Error::RevisionConflict) => {
+                    assert!(memory.receipt(&addition).await?.is_none());
+                    assert!(matches!(
+                        memory.read(&addition.space, &addition.id).await,
+                        Err(Error::NotFound)
+                    ));
+                    results.1 += 1;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        assert_eq!(results, (1, 1));
+        Ok(())
+    })
+}
+
 struct LostAcknowledgment {
     inner: Arc<dyn Sql>,
     once: AtomicBool,

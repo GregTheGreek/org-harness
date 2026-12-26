@@ -19,7 +19,7 @@ export type Reply = { revision: number; status: string; alarm_ms?: number | null
 export function bind(env: Host.Env, kind: 'attention' | 'connection_learning', principal: string) {
   return async function command<T = Reply>(command: { op: string; control?: unknown; [key: string]: unknown }): Promise<T> {
     const control = (command.control as { op?: string } | null)?.op
-    const needsSource = kind === 'attention' ? control !== 'pause' && control !== 'read' : control !== 'discard'
+    const needsSource = kind === 'attention' ? (control === undefined || control === 'enable') : control !== 'discard'
     const source = command.op !== 'fail' && needsSource ? GitHub.source(env) : undefined
     const reader = kind === 'attention' && command.op !== 'fail' && needsSource ? Feeds.reader(env) : undefined
     const host = { source: source ?? null, reader, execution: { provider: env.MODEL_PROVIDER, model: env.MODEL }, timeout_ms: Host.chatPolicy.timeout_ms }
@@ -53,6 +53,7 @@ async function step(storage: DurableObjectStorage, env: Host.Env, command: Comma
   await check()
   let prompt = work.prompt
   let recent: Receipt[] | undefined
+  let idle = false
   if (work.targets) {
     const digests = []
     for (const target of work.targets) {
@@ -60,7 +61,8 @@ async function step(storage: DurableObjectStorage, env: Host.Env, command: Comma
       digests.push(await Host.session(env, target.session).attentionDigest(attempt, target))
     }
     const { execute } = Engine.bind({ storage, module: organizationModule, limits: Host.limits, sqlValueBytes: Host.sqlValueBytes }, 'chat')
-    const input = execute({ op: 'attention_prompt', prompt, targets: work.targets, digests }) as { prompt: string; recent: Receipt[] }
+    const input = execute({ op: 'attention_prompt', prompt, targets: work.targets, digests }) as { prompt: string; recent: Receipt[]; idle: boolean }
+    idle = input.idle
     prompt = input.prompt
     recent = input.recent
     await check()
@@ -71,6 +73,10 @@ async function step(storage: DurableObjectStorage, env: Host.Env, command: Comma
       const answer = await Host.session(env, target.session).attentionDigest(attempt, target, revision) as { verified?: boolean }
       if (answer.verified !== true) throw new Error('Attention context changed')
     }
+  }
+  if (idle) {
+    await verify()
+    return command({ op: 'unchanged', attempt, recent })
   }
   const send = Model.dispatch(env)
   const report = await Native.run({

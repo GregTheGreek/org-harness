@@ -22,7 +22,10 @@ includes current tasks and recent attention outcomes for the organization.
   result includes its time, outcome, number of drafts prepared and number
   of waiting follow-ups. Pass `next_before` as `before` for older results.
   A quiet check leaves previous outcomes available. A draft count describes
-  that check only. The owner checks current state before acting.
+  that check only. A `needs_attention` result identifies a check that
+  surfaced a personal decision, commitment or blocker. Only the owner
+  can read the [private inbox](CLOUDFLARE.md#selected-private-sessions)
+  and mute or restore an item.
 - The cursors are independent. A null next cursor ends that listing.
   Each call checks current membership, allowed project scopes and the
   directory revision. Start over if membership changes during paging.
@@ -202,6 +205,18 @@ then atomically create a continuation event. Stale or deleted questions reject a
 Follow-ups contain a due time and instructions covering both possible external
 outcomes. Updating or cancelling requires the pending ID and exact task revision.
 A due check-in resumes the existing task once. Elapsed time gives no evidence about an external event.
+
+`schedule_current_task_follow_up` accepts a separate `agent_message` of
+up to 4,000 UTF-16 units for a caveat or missing context. Keep the condition,
+permitted evidence and plan in `instruction`. Use `update_current_task_follow_up`
+with the pending ID, task revision and only the fields that changed.
+Omitting the note preserves it. A string replaces it and `null` clears it.
+A task has one pending stop condition. A stale edit cannot create a new one.
+
+The private task record carries the note into `current_task_read` and the
+due turn’s `task_start`. It stays out of summaries, organization listings
+and event payloads. Rust checks the size of the future wake before saving.
+A note cannot authorize execution, acceptance or a send.
 
 Withdrawing a question or follow-up queues a reassessment. If the current model
 turn persists a newer stop condition, the older reassessment becomes superseded.

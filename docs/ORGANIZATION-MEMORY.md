@@ -364,6 +364,16 @@ recover the subject. A following turn can reveal that a request was
 temporary. Only the current window can supply new evidence. See the
 [handoff exercise](IDEAS.md#memory-across-handoffs) for both directions.
 
+Retrying the same private proposal for the same session and request returns
+its pending ID without consuming another slot. At publication, SQL checks
+new member-reviewed additions against active notes in that audience. If
+kind, title, summary and document all match, a different approval conflicts
+even when the evidence or reviewer differs. No second note or approval
+receipt is created. Read current memory and decide whether to withdraw,
+edit or propose a targeted correction. Retries of a committed request
+still use its receipt. This check leaves paraphrases, directly authored
+notes, targeted edits and starter procedure upgrades to their own rules.
+
 For an existing note, the reviewer must read the current revision before
 proposing a replacement. A person checks the revision, edits a separate
 copy and approves the intended audience. See [hosted review](CLOUDFLARE.md#hosted-proposal-review-api). Access to another session through a history

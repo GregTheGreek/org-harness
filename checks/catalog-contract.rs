@@ -72,6 +72,9 @@ async fn call(
             .ok_or("expected text")?,
     )?)
 }
+#[path = "task-followup-contract.rs"]
+mod task_followup;
+
 async fn followups(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Result {
     let scope = Scope::new(
         OrganizationId::new("followups")?,
@@ -195,6 +198,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     );
     Box::pin(action_page_contract::verify(sql.clone())).await?;
     Box::pin(followups(sql.clone(), limits)).await?;
+    Box::pin(task_followup::verify(sql.clone(), bytes)).await?;
     let account = AccountId::new("bound-account")?;
     let base = ContextSnapshot::new(
         scope.clone(),
