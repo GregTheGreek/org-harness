@@ -66,8 +66,10 @@ export function fleet(options: fleet.Options) {
   const boxd = client(options)
   const where = options.region ? { region: options.region } : {}
   return {
-    async fork(template: string, keepSeconds: number): Promise<{ id: string; name: string }> {
-      const made = await boxd.machines.create({ fromSnapshot: template, isolated: true, deleteAfter: keepSeconds, labels: { harness: 'fork' }, ...where })
+    /** `name` and the `user` label say on the boxd dashboard whom the machine serves. */
+    async fork(template: string, keepSeconds: number, person: { name: string; user: string }): Promise<{ id: string; name: string }> {
+      const made = await boxd.machines.create({ fromSnapshot: template, isolated: true, deleteAfter: keepSeconds, name: person.name,
+        labels: { harness: 'fork', user: person.user }, ...where })
       return { id: made.id, name: made.name }
     },
     async keep(id: string, keepSeconds: number) { await boxd.machines.setDeleteAfter(id, keepSeconds, where) },

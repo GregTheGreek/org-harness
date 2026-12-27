@@ -89,6 +89,9 @@ function answer(name: string, request: Record<string, any>[]): unknown[] {
   if (name === 'CreateVmFromSnapshot') {
     Assert.equal(request[0]!.snapshot, 'org-harness-template')
     Assert.equal(request[0]!.isolated, true)
+    // Named and labelled for the owner (owner@example.test), so the boxd dashboard shows whom each machine serves.
+    Assert.match(request[0]!.name, /^owner-[0-9a-f]{6}$/)
+    Assert.deepEqual(request[0]!.labels, { harness: 'fork', user: 'owner' })
     const id = `vm-fork-${stub.forks.size + 1}`
     stub.forks.set(id, { status: 'running', files: new Map(), child: undefined })
     return [{ machine: { vmId: id, name: `fork-${stub.forks.size}`, status: 'running', os: 'linux', deleteAtMs: Date.now() + request[0]!.deleteAfterSecs * 1000, deleteAfterCron: '' } }]

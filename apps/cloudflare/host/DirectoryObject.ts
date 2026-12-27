@@ -253,7 +253,9 @@ export class DirectoryObject extends DurableObject<Env> {
       // Counted again: a fresh machine boxd deleted left the pool above.
       if ((await this.#pool()).length >= settings.maxMachines) return null
       try {
-        const made = await MachineBoxd.fleet(this.#where()).fork(settings.template, settings.keepSeconds)
+        // boxd names are host names, so the owner's email gives a lowercase name; the conversation's ID tells machines apart.
+        const user = this.env.OWNER_EMAIL.toLowerCase().split('@')[0]!.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'owner'
+        const made = await MachineBoxd.fleet(this.#where()).fork(settings.template, settings.keepSeconds, { name: `${user}-${session.replace(/-/g, '').slice(-6)}`, user })
         const forks = await this.ctx.storage.get<{ id: string; name: string }[]>('machineForks') ?? []
         await this.ctx.storage.put('machineForks', [...forks, made])
         return this.#take({ key: `machine:${made.id}`, ...made, fork: true }, session, url)

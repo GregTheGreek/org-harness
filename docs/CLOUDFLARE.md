@@ -2343,7 +2343,9 @@ to 60, optional `idle_seconds`, `name`, `template`, `max_machines` and `keep_hou
   machine plus two) it restores a fresh machine from the `template` snapshot
   (default `org-harness-template`, saved from the warm machine). The agent's
   `dev_machine_attach({fresh: true})` forks first, for work that should not
-  share a machine. Fresh machines are isolated, and boxd deletes each one by
+  share a machine. Fresh machines are named after the person they serve and
+  the conversation, such as `greg-1a2b3c`, labelled `user=greg` and
+  `harness=fork`, and isolated; and boxd deletes each one by
   itself `keep_hours` (default 24) after its last attach; a deleted one leaves
   the pool at the next attempt to use it. `inspect` lists every machine.
 - **Idle sleep:** each automatic attachment is released after `idle_seconds` (in
