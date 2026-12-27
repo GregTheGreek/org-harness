@@ -48,6 +48,34 @@ function run(command:unknown,allowed=true):any {
  trace.push({wire:JSON.stringify(command),tables,result});Assert.equal('value' in result,allowed,JSON.stringify(result));return result.value
 }
 const selection = {provider:'claude',model:'claude-opus-5-6'}
+for (const changed of ['missing', 'request', 'process', 'deadline_ms', 'none']) {
+  db.exec('BEGIN')
+  try {
+    const execute = (command: unknown): any => engine.execute(command)
+    execute({ op: 'bind', binding, selection })
+    const first = { request: 'turn', process: 'original' }
+    const send = execute({ op: 'control', identity, process: first.process, policy, active: null,
+      command: { op: 'send', request: first.request, prompt: 'Review the draft.' } })
+    const event = { type: 'input.accepted', request_id: identity.session, payload: { request_id: first.request } }
+    execute({ op: 'events', ...first, events: [{ request_id: first.request, event: { source: 'agent', event } }] })
+    execute({ op: 'dispatch', ...first, bytes: 1 })
+    const handoff = { ...first, deadline_ms: send.dispatch.deadline_ms }
+    const process = 'successor'
+    const result = execute({ op: 'adopt', identity, process, handoff: changed === 'missing' ? undefined :
+      changed === 'none' ? handoff : { ...handoff, [changed]: changed === 'deadline_ms' ? handoff.deadline_ms + 1 : 'other' } })
+    Assert.throws(() => execute({ op: 'check', ...first }))
+    if (changed === 'none') {
+      Assert.equal(result.dispatch.resume, true)
+      Assert.equal(result.dispatch.deadline_ms, handoff.deadline_ms)
+      Assert.equal(execute({ op: 'check', process, request: first.request }).budget.remaining, 1)
+      Assert.throws(() => execute({ op: 'restart', process, request: first.request }))
+    } else {
+      Assert.equal(result.dispatch, null)
+      const read = execute({ op: 'control', identity, process, policy, active: null, command: { op: 'read' } })
+      Assert.equal(read.conversation.turns.at(-1).state.reason, 'host_restarted')
+    }
+  } finally { db.exec('ROLLBACK') }
+}
 const routing = {per_turn:true,alternate:'claude-haiku-5-5',context_window:200000,max_tokens:1024,timeout_ms:5000}
 let active:string|null=null
 const control=(command:unknown,allowed=true,extra={})=>run({op:'control',identity,process:'host-one',policy,routing,active,command,...extra},allowed)
