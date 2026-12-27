@@ -33,7 +33,17 @@ export function create(options: create.Options): Machine {
       const result = await boxd.machines.exec(options.id, { command: argv, timeout: options.timeoutMs, ...where })
       return { exitCode: result.exitCode, stdout: result.stdout }
     },
-    async sleep() { await boxd.machines.hibernate(options.id, where) },
+    async sleep() {
+      // boxd reports `suspended` while it writes the memory image, then `hibernated` some seconds later.
+      await boxd.machines.hibernate(options.id, where)
+      const deadline = Date.now() + 90_000
+      for (;;) {
+        const status = await read()
+        if (asleep.has(status)) return
+        if (status !== 'suspended' && status !== 'running' || Date.now() >= deadline) throw new Error(`machine is ${status} after hibernate`)
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      }
+    },
     async status() {
       const status = await read()
       return awake.has(status) ? 'awake' : asleep.has(status) ? 'asleep' : 'unknown'

@@ -47,7 +47,9 @@ export class SessionObject extends DurableObject<Env> {
   /** Chat options that carry the hand while one is attached and ready. Session.connect reads `hand` at the start of each turn. */
   #handOptions(connection: NonNullable<Chat.create.Options['connection']>): Pick<Chat.create.Options, 'connection' | 'cells'> {
     if (!this.env.LOADER || !Host.devMachine(this.env)) return { connection }
-    const live = () => this.#handLive && this.#hand ? { bind: this.#hand.bind, remote: this.#hand.remote } : undefined
+    // The machine's attachment outlives a turn: the runtime disposes its remote when a turn ends, but only revoke, expiry or a failed call close it.
+    const remote: Hand.create.ReturnType['remote'] = async provider => ({ ...await this.#hand!.remote(provider), dispose: async () => {} })
+    const live = () => this.#handLive && this.#hand ? { bind: this.#hand.bind, remote } : undefined
     return { connection: Object.defineProperty(connection, 'hand', { get: live, enumerable: true }),
       cells: HostCells.create({ evaluate: LoaderCells.create({ loader: this.env.LOADER }) }) }
   }
