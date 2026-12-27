@@ -1,38 +1,35 @@
 <p align="center">
-  <img src="assets/brand/banner.svg" alt="Concordry / org-harness. Carry the work forward. Shared knowledge, private conversations and explicit approvals." width="100%" />
+  <img src="assets/brand/banner.svg" alt="remorse. Memory for people and agents. Your approval is required. Your enthusiasm is optional." width="100%" />
 </p>
 
-<h1 align="center">Concordry</h1>
+# remorse
 
-<p align="center"><strong>Organizational memory and continuity, built on nanocode.</strong></p>
+**Memory for people and agents. Your continued involvement is administratively necessary.**
 
-<p align="center">
-  <a href="#try-it-without-credentials">Try the demo</a> ·
-  <a href="#how-it-works">Architecture</a> ·
-  <a href="docs/IDEAS.md#what-the-evidence-supports">Evidence & limits</a> ·
-  <a href="#verify">Verify</a> ·
-  <a href="docs/BRAND.md">Brand kit</a>
-</p>
+[Orientation](#try-it-without-credentials) · [Architecture](#how-it-works) ·
+[Evidence & limits](docs/IDEAS.md#what-the-evidence-supports) · [Verify](#verify) · [Brand kit](docs/BRAND.md)
 
-Concordry is the display brand for **org-harness**, the Rust organizational layer above nanocode.
-Repository identity, package names, imports and commands stay unchanged.
+**ReMORSE** — **Re**viewed **M**emory, **O**rganizational **R**ecall & **S**coped **E**xecution.
+A Rust organizational layer built on nanocode: reviewed knowledge, ongoing tasks,
+private conversations and explicit approvals. The acronym has completed its own performance review.
 
-A conversation should not be the end of the work. A colleague can correct a release date,
-have an authorized reviewer publish it, and let the next person revise the existing checklist.
-The private conversation stays with its owner. A customer message stays pending until a separate decision authorizes it.
+A colleague corrects a release date. An authorized reviewer publishes the correction.
+The next person revises the existing checklist. The private conversation stays private;
+the customer message stays pending until someone separately authorizes it.
 
-## What carries forward
+## Standard procedure
 
-| Shared knowledge | Continuing work | Explicit decisions |
+| Department | Actual responsibility | Administrative observation |
 | --- | --- | --- |
-| Reviewed corrections and procedures, with scope and revisions | Existing tasks, questions, drafts and versioned deliverables | Separate review for publication, task acceptance and external actions |
-| Private transcripts and credentials stay private | A new conversation need not mean a new task | Preparing a draft never grants permission to send |
+| Memory | Reviewed corrections and procedures, with scope and revisions | Confidence is not a publication permission. |
+| Continuity | Existing tasks, questions, drafts and versioned deliverables | Repeating the briefing is not a team-building exercise. |
+| Approval | Separate decisions for publication, task acceptance and external actions | Preparing a draft does not grant permission to send it. A recurring disappointment. |
 
 Active members can find [new task titles, progress and attention results](docs/TASKS.md#organization-work)
 with `organization_work`. New [reviewed knowledge](docs/ORGANIZATION-MEMORY.md#what-crosses-a-boundary)
 defaults to the organization. Personal preferences, private conversations and drafts stay with their owners.
 
-**One model loop, not another agent stack.** Nanocode runs inference and durable recovery.
+**One model loop. The committee declined a second.** Nanocode runs inference and durable recovery.
 Portable Rust adds organizational memory, context, learning, task continuity and approval boundaries.
 Hosts authenticate members and supply resources. Optional workflows do not define the core.
 
@@ -42,8 +39,18 @@ You can take over a proposal without starting it. If a foreground turn
 breaks, inspect its [last observed activity](docs/CLOUDFLARE.md#api-admission-and-recovery)
 before deciding whether to continue.
 
+**Repository:** `odyslam/remorse`, formerly `odyslam/org-harness`.
+Crates, Rust imports, commands, state directories and deployment identifiers retain their
+`org-harness` names. No API or storage migration is required. Existing checkouts can update their remote:
+
+```sh
+git remote set-url origin https://github.com/odyslam/remorse.git
+```
+
+Use your existing remote's name if it is not `origin`. The folder itself need not move.
+
 [Architecture and principles](docs/FOUNDATION.md) · [Crate map](crates/README.md) ·
-[Capability ledger](docs/IDEAS.md) · [Contributor guide](AGENTS.md) · [Brand reference](docs/BRAND.md)
+[Capability ledger](docs/IDEAS.md) · [Contributor guide](AGENTS.md)
 
 ## Try it without credentials
 

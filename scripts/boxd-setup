@@ -18,7 +18,7 @@
 # refuses egress changes from inside a machine.
 set -eu
 
-repo=https://github.com/odyslam/org-harness
+repo=https://github.com/odyslam/remorse
 rust=1.97.1
 node=26.15.1
 hand=/opt/harness/hand

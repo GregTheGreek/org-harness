@@ -317,7 +317,7 @@ EVAL_AUTHORIZE=synthetic-org-to-chatgpt SHIPPY_REMOTE_BUILD=0 scripts/eval-codex
 ```
 
 The [driver](../checks/nanoeval.mjs) verifies the original seven task directories
-at [5935b0a](https://github.com/odyslam/org-harness/tree/5935b0a60b77ac4673e88cdf9dbb45fc90e8a164/evals)
+at [5935b0a](https://github.com/odyslam/remorse/tree/5935b0a60b77ac4673e88cdf9dbb45fc90e8a164/evals)
 and the Nanoeval pin. It schedules one attempt per task per arm, alternating
 which arm goes first. Each attempt starts with its own local workerd storage.
 The model is `gpt-6.3-astra`. Each turn has the fixture's five-request limit,

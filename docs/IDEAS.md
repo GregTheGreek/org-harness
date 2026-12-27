@@ -401,9 +401,9 @@ context. Both arms ran two complete repetitions per suite.
 
 | Suite and build | Arm | Passed | Failed | Verifier errors | Calls | Input | Cached | Uncached | Output | Total tokens | List equivalent |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Seven frozen tasks](https://github.com/odyslam/org-harness/commit/914c64da492d5fa8018adc317c70829701d9ef10) | Vanilla | 0/14 | 11 | 3 | 73 | 599,727 | 585,861 | 13,866 | 2,094 | 601,821 | $0.4290 |
+| [Seven frozen tasks](https://github.com/odyslam/remorse/commit/914c64da492d5fa8018adc317c70829701d9ef10) | Vanilla | 0/14 | 11 | 3 | 73 | 599,727 | 585,861 | 13,866 | 2,094 | 601,821 | $0.4290 |
 | Seven frozen tasks | Harness | 6/14 | 8 | 0 | 44 | 416,113 | 368,371 | 47,742 | 2,048 | 418,161 | $0.6112 |
-| [Workflows v1](https://github.com/odyslam/org-harness/commit/8d86dc94058d8738ac98f4bfec778f5f8c233eab) | Vanilla | 7/8 | 1 | 0 | 62 | 539,642 | 528,043 | 11,599 | 4,218 | 543,860 | $0.4727 |
+| [Workflows v1](https://github.com/odyslam/remorse/commit/8d86dc94058d8738ac98f4bfec778f5f8c233eab) | Vanilla | 7/8 | 1 | 0 | 62 | 539,642 | 528,043 | 11,599 | 4,218 | 543,860 | $0.4727 |
 | Workflows v1 | Harness | 8/8 | 0 | 0 | 69 | 698,983 | 665,749 | 33,234 | 4,578 | 703,561 | $0.7153 |
 
 Errors count against the denominator. The harness passed both recall cases
@@ -417,14 +417,14 @@ difference there.
 Estimated list cost rose 42.5% and 51.3% respectively. The longer stable
 prompt prefix produced no demonstrated savings. Cache state was uncontrolled,
 and list prices cannot establish subscription charges. See the
-[full run tables, earlier builds, costs and failure analysis](https://github.com/odyslam/org-harness/blob/d873f1fbcc2f37022f58650cd5ea42abb487964e/docs/IDEAS.md#live-codex-comparison)
+[full run tables, earlier builds, costs and failure analysis](https://github.com/odyslam/remorse/blob/d873f1fbcc2f37022f58650cd5ea42abb487964e/docs/IDEAS.md#live-codex-comparison)
 and the [comparison protocol](SDK.md#live-codex-comparison). The
 [later launch trial](#the-first-independent-trial) covers a different workload. The suites cannot establish a general quality advantage.
 
 ### Loop judgment
 
 Both arms ran on clean local revision `80bb9df` with the same pinned
-nanocode forks and `gpt-6.3-astra`. The [published implementation](https://github.com/odyslam/org-harness/commit/6fba2f4f085d1d2f81e2d948950c262641315f08)
+nanocode forks and `gpt-6.3-astra`. The [published implementation](https://github.com/odyslam/remorse/commit/6fba2f4f085d1d2f81e2d948950c262641315f08)
 differs from that revision only in the order of two display settings. Each
 task ran once per arm, with the starting arm alternating. The [seven
 tasks](SDK.md#live-codex-comparison) and [two-turn workflows](../checks/workflows-v1.md)
@@ -439,7 +439,7 @@ is included in input.
 | Workflows v1 | Harness | 4/4 | 0 | 0 | 35 | 401,149 | 370,297 | 2,433 | $0.4922548 |
 
 **Seven tasks.** Only harness shared recall passed. The pass and error
-counts match the [previous run](https://github.com/odyslam/org-harness/blob/95247fb769f7be38fe063793870057fd9ba5a669/docs/IDEAS.md#loop-judgment).
+counts match the [previous run](https://github.com/odyslam/remorse/blob/95247fb769f7be38fe063793870057fd9ba5a669/docs/IDEAS.md#loop-judgment).
 Both harness errors were chat timeouts. In the task case a read-only
 inspection found a durable `waiting` question with four tool starts and
 four results. The frozen client kept polling. Task recovery and answer
@@ -482,7 +482,7 @@ All eight original calls were metered. They used 57,096 input tokens (zero cache
 and 476 output tokens including nine reasoning tokens. The list-price
 estimate was $0.475808.
 
-**[Frozen rerun](https://github.com/odyslam/org-harness/commit/d3844b8b6a35476fffee8b58ea90b1ed799307af), 8 of 8 passed.**
+**[Frozen rerun](https://github.com/odyslam/remorse/commit/d3844b8b6a35476fffee8b58ea90b1ed799307af), 8 of 8 passed.**
 All eight calls were metered, with 57,269 input tokens including 5,504
 cached, 469 output tokens and a list-price estimate of $0.4350816. The
 similar-project response used `handled` this time. Replay still provides
@@ -490,8 +490,8 @@ the direct evidence for the `no_reply` correction. Some replies stated
 secondhand information too confidently. Neither live run used connected accounts, tools or sends.
 There was no vanilla arm or measurement of time saved.
 
-**Evidence and wording.** A fresh routing pass on [the starting build](https://github.com/odyslam/org-harness/commit/e81d5f581da4c6f8a8ae2e82df6cb78be002ef7a)
-and a complete pass on [the judgment build](https://github.com/odyslam/org-harness/commit/d4f37cac27cc1e746ceacfdf2a49a6fed74412bb)
+**Evidence and wording.** A fresh routing pass on [the starting build](https://github.com/odyslam/remorse/commit/e81d5f581da4c6f8a8ae2e82df6cb78be002ef7a)
+and a complete pass on [the judgment build](https://github.com/odyslam/remorse/commit/d4f37cac27cc1e746ceacfdf2a49a6fed74412bb)
 both passed 8/8. Two model reviewers independently applied a separate
 rubric fixed before dispatch to all 16 shuffled results without build IDs.
 They agreed on 7/8 and 8/8 respectively. One earlier draft implied access
@@ -512,7 +512,7 @@ metered at 29,467 input, zero cached and 379 output tokens ($0.250896
 list equivalent). Reviews containing independent observations now exclude
 task creation in the prompt and in Rust. The old failure remains counted.
 
-A [complete rerun](https://github.com/odyslam/org-harness/commit/3f76e1ca43c21530c1547f0632c581c8127eb11a)
+A [complete rerun](https://github.com/odyslam/remorse/commit/3f76e1ca43c21530c1547f0632c581c8127eb11a)
 with unchanged cases and grader passed **4/4**. The conflicting records
 produced a private decision, zero tasks and zero drafts. All four calls
 were metered at 29,251 input including 5,504 cached and 254 output
@@ -806,7 +806,7 @@ and left a private proposal. Neither needed the available reminder. The
 first launch trial [supplied the change](#the-first-independent-trial).
 
 The [protocol](SDK.md#reviewing-a-discovered-correction) used
-[`7c4954d`](https://github.com/odyslam/org-harness/commit/7c4954dc7c9ab5adf3ba3dc912435a82e7f6ff35)
+[`7c4954d`](https://github.com/odyslam/remorse/commit/7c4954dc7c9ab5adf3ba3dc912435a82e7f6ff35)
 and `gpt-6.3-astra` through the same pinned Rust loop and local workerd.
 The vanilla context control retained the scoped tools and blocking decisions.
 It omitted supplemental project instructions and successful guard context.
@@ -860,7 +860,7 @@ The draft was on page two. The guide was on page one.
 
 ### Semantic memory review
 
-On [953a48e](https://github.com/odyslam/org-harness/commit/953a48e7e722ae0a1f9a3323f58aadfcf0351b73),
+On [953a48e](https://github.com/odyslam/remorse/commit/953a48e7e722ae0a1f9a3323f58aadfcf0351b73),
 `gpt-6.3-astra` completed seven synthetic reviews through the actual
 [hosted loop](CLOUDFLARE.md#private-scheduled-memory-review) in local workerd.
 Each isolated SQL workspace had one human turn and a scripted acknowledgment.
@@ -886,7 +886,7 @@ restart. A second member could not open the private review.
 
 The final run recorded 38 model requests, 303,796 input tokens (244,221 cached)
 and 1,947 output tokens. Per-call usage reconciled with SQLite. The list-price
-estimate was $0.6522. The [initial build](https://github.com/odyslam/org-harness/commit/86d64df1285b95bc694574602f841f5dce8efcdb)
+estimate was $0.6522. The [initial build](https://github.com/odyslam/remorse/commit/86d64df1285b95bc694574602f841f5dce8efcdb)
 completed 0/7 with seven unmetered request errors. A separate probe
 identified an unsupported object enum.
 After sharing the foreground schema, a fresh smoke check completed in four
@@ -900,7 +900,7 @@ cover publication and recovery independently.
 ### Memory across handoffs
 
 **Six of six synthetic handoffs met the frozen checks.** On
-[c5cc907](https://github.com/odyslam/org-harness/commit/c5cc90797e7040c816e365b1752fd15f53fafbbc),
+[c5cc907](https://github.com/odyslam/remorse/commit/c5cc90797e7040c816e365b1752fd15f53fafbbc),
 `gpt-6.3-astra` made two independent decisions per case in local workerd.
 A private reviewer judged the new evidence. A colleague resumed a separate
 session that still contained the old procedure and a pending email.
@@ -991,7 +991,7 @@ The [read-only recheck](CLOUDFLARE.md#recheck-a-private-source-correction)
 returns a status without the issue text. These connector checks used
 scripted responses.
 
-[Build 935d97e](https://github.com/odyslam/org-harness/commit/935d97ee6f70f6b1ffda0df56c707b01c05c7ed1)
+[Build 935d97e](https://github.com/odyslam/remorse/commit/935d97ee6f70f6b1ffda0df56c707b01c05c7ed1)
 used `gpt-6.3-astra` through local workerd. All six attempts count.
 SQLite reconciled 116 model calls, 1,347,875 input tokens (1,220,234
 cached) and 5,722 output tokens. The $1.7381 list equivalent is an
@@ -1002,7 +1002,7 @@ and deployed behavior remain untested.
 
 ### Scope and effective conditions
 
-**Six of six complete handoffs passed** on [build 9be048f](https://github.com/odyslam/org-harness/commit/9be048fcae0bcdc250ed219479f13b5d606082aa)
+**Six of six complete handoffs passed** on [build 9be048f](https://github.com/odyslam/remorse/commit/9be048fcae0bcdc250ed219479f13b5d606082aa)
 in one full rerun of the [same six cases](#weak-labels-and-conflicting-evidence).
 The inputs, grader, driver, host fixtures, model and nanocode WASM were
 unchanged. The Rust harness changed [review and recall guidance](ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes).
@@ -1116,12 +1116,12 @@ per missed stage. Later stages inherited earlier help.
 The [vanilla adapter](../apps/cloudflare/checks/chat-worker.ts) removed
 organizational instructions and successful guard context. Both arms kept
 the same tools and blocking decisions. See the [archived protocol, inputs,
-all attempts and cost breakdown](https://github.com/odyslam/org-harness/blob/f0284d52c36241f652c71a145e98ce7dcb7fa87e/docs/IDEAS.md#the-first-independent-trial).
+all attempts and cost breakdown](https://github.com/odyslam/remorse/blob/f0284d52c36241f652c71a145e98ce7dcb7fa87e/docs/IDEAS.md#the-first-independent-trial).
 The graders were frozen independently and had no external review.
 
 #### Request limit recovery
 
-On [the first build](https://github.com/odyslam/org-harness/commit/9574d06081a44bfb01693ccb2a68cd24e9ae43f9),
+On [the first build](https://github.com/odyslam/remorse/commit/9574d06081a44bfb01693ccb2a68cd24e9ae43f9),
 vanilla exhausted preparation in every launch and 14 later inputs never
 reached inference. Both returning harness conversations left the checklist
 stale. [Recovery checks](../apps/cloudflare/checks/chat.ts) now cover final
@@ -1137,13 +1137,13 @@ simulated reminders and all metered tokens separately. Keep builds separate.
 | --- | --- | ---: | ---: | ---: | ---: |
 | Original vanilla | 0/4 → 0/4 | 12 | 109 | 1,032,792 | $1.2273 |
 | Original harness | 1/4 → 3/4 | 3 | 119 | 1,552,325 | $1.9148 |
-| [Intermediate](https://github.com/odyslam/org-harness/commit/526ae190027a8baaeba6c59f430e6195d7113d27) vanilla | 0/4 → 1/4 | 11 | 210 | 2,397,067 | $2.2474 |
+| [Intermediate](https://github.com/odyslam/remorse/commit/526ae190027a8baaeba6c59f430e6195d7113d27) vanilla | 0/4 → 1/4 | 11 | 210 | 2,397,067 | $2.2474 |
 | Intermediate harness | 4/4 → 4/4 | 0 | 117 | 1,544,580 | $1.9612 |
-| [Recovery](https://github.com/odyslam/org-harness/commit/35d00f9b5a59e105b6a0b50510dd84a2fbd58015) vanilla | 0/4 → 1/4 | 10 | 197 | 2,179,638 | $2.1447 |
+| [Recovery](https://github.com/odyslam/remorse/commit/35d00f9b5a59e105b6a0b50510dd84a2fbd58015) vanilla | 0/4 → 1/4 | 10 | 197 | 2,179,638 | $2.1447 |
 | Recovery harness | 3/4 → 3/4 | 1 | 121 | 1,633,098 | $2.0322 |
 
 The intermediate analyzer flagged two speculative vanilla requests refused
-before provider admission. The [reconciliation](https://github.com/odyslam/org-harness/blob/f0284d52c36241f652c71a145e98ce7dcb7fa87e/docs/IDEAS.md#why-the-complete-trial-ran-twice)
+before provider admission. The [reconciliation](https://github.com/odyslam/remorse/blob/f0284d52c36241f652c71a145e98ce7dcb7fa87e/docs/IDEAS.md#why-the-complete-trial-ran-twice)
 accounts for 329 attempts and 327 metered calls. Both arms then ran in full
 with hedging disabled. All six interrupted vanilla turns on that build
 admitted follow-ups. The harness updated the checklist unaided in all four

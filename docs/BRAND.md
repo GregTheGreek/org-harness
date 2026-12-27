@@ -1,110 +1,101 @@
-# Concordry
+# remorse
 
-Concordry is the display brand for `org-harness`: organizational memory and continuity built on nanocode.
-The name combines **concord**, or agreement, with **foundry**, a place where work takes shape.
-Pronounce it **CON-cord-ree**.
+**ReMORSE** expands to **Reviewed Memory, Organizational Recall & Scoped Execution**.
+Use lowercase **remorse** in the wordmark and ordinary prose. Use **ReMORSE** when explaining the acronym.
+The repository is `odyslam/remorse`. The technical package family remains `org-harness`.
 
-The signature is **Carry the work forward.**
-The supporting line is **Shared knowledge. Private conversations. Explicit approvals.**
+**Memory for people and agents.** is the product description.
+**Your approval is required. Your enthusiasm is optional.** is the signature line.
+**Department of Continued Involvement** is the fictional institutional voice, not a real department or product capability.
 
-## Product language
+## What it does
 
-Use **Concordry, the org-harness organizational layer**, on first mention.
-Keep package names, Rust imports, commands, environment variables, repository URLs and SDK pins unchanged.
-The display identity does not rename the runtime or imply a new release.
+remorse adds organizational memory, scoped context, reviewed learning, task continuity and explicit approval boundaries above nanocode.
+Nanocode owns inference and durable recovery. There is no second model loop.
+Private conversations, credentials and draft authority do not become shared merely because approved knowledge does.
+Publication, task acceptance and external actions remain distinct decisions.
 
-Concordry owns the organizational story, not the nanocode SDK story.
-Explain reviewed knowledge, scoped private history, task continuity and human decisions.
-Nanocode supplies inference and durable session recovery. Avoid claims of another model loop or universal autonomous execution.
+The name does not assert emotion, consciousness, faultlessness, trademark clearance or domain ownership.
+The identity uses original copy and geometry. Do not use Portal characters, Aperture marks, game dialogue, sound effects or implied Valve endorsement.
+The humor is procedural, not a claim that this software is GLaDOS.
 
-The name has no asserted trademark clearance or domain ownership.
-No provider endorsement is implied.
+## Voice
 
-## Brand assets
+A competent institution with an unreasonable attachment to paperwork. Helpful first, dry second.
+State the useful fact, then let one short sentence undermine the institution's dignity.
+The joke targets the system's bureaucracy, never the user's intelligence or circumstances.
 
-Open the [local showcase](../assets/brand/index.html) in a browser.
-It loads bundled fonts without network requests. It is a brand reference, not a running product or deployed website.
+| Setting | Copy |
+| --- | --- |
+| Primary signature | Your approval is required. Your enthusiasm is optional. |
+| Orientation | Your continued involvement is administratively necessary. |
+| Review | Confidence is not a publication permission. |
+| Continuity | Repeating the briefing is not a team-building exercise. |
+| Architecture | One model loop. The committee declined a second. |
+| Brand showcase | You remain in charge. We have filed an objection. The objection has no effect. Approval boundaries do. |
+
+These are presentation examples, not runtime strings or instructions to the model.
+Do not inject the brand personality into native prompts, tool contracts, evaluation inputs or task guidance.
+Keep permission requests, destructive controls, security warnings, errors and uncertain outcomes literal.
+Never imply that something was approved, sent, remembered, deleted or recovered unless the actual state supports it.
+Do not add fake status lamps, invented uptime, certification seals, performance claims or simulated live controls.
+A missing receipt requires reconciliation, not a joke about retrying.
+
+## Assets
+
+Open the [offline showcase](../assets/brand/index.html) in a browser.
+It is a brand reference, not a running product or a deployed site. Fonts and graphics load locally.
+Links to repository Markdown files open source documents rather than operational controls.
 
 | Asset | Use |
 | --- | --- |
-| [Mark](../assets/brand/mark.svg) | Forest mark on a light surface |
-| [Light mark](../assets/brand/mark_light.svg) | Parchment mark on a dark surface |
-| [Wordmark](../assets/brand/wordmark.svg) | Horizontal identity |
-| [Light wordmark](../assets/brand/wordmark_light.svg) | Horizontal identity on dark surfaces |
-| [Avatar](../assets/brand/avatar.svg) | 512 × 512 profile master |
+| [Mark](../assets/brand/mark.svg) / [reversed](../assets/brand/mark_light.svg) | Single-color identity |
+| [Wordmark](../assets/brand/wordmark.svg) / [reversed](../assets/brand/wordmark_light.svg) | Lowercase signature |
+| [Avatar](../assets/brand/avatar.svg) | 512 × 512 master |
 | [Repository banner](../assets/brand/banner.svg) | 1600 × 600 header |
-| [Social SVG](../assets/brand/social_card.svg) | 1200 × 630 composition |
-| [Social PNG](../assets/brand/social_card.png) | Upload-ready social image |
-| [Common ground](../assets/brand/common_ground.png) | Editorial artwork, not a technical diagram |
-| [Stylesheet](../assets/brand/brand.css) | Local fonts, color values and showcase layout |
+| [Social SVG](../assets/brand/social_card.svg) / [PNG](../assets/brand/social_card.png) | 1200 × 630 sharing image |
+| [Stylesheet](../assets/brand/brand.css) | Local font definitions, palette and responsive layout |
 
-The SVGs use outlined lettering. They need no installed fonts or external resources.
-Three open C forms share a center without merging. A separate keystone suggests an explicit decision.
-The geometry is a metaphor, not an access-control specification.
+Three upright strokes share a divided diagonal. The mark suggests separate records and a common line.
+It is an abstract printer's device, not an access-control diagram or approval indicator.
+Use at 32 pixels or larger. Keep one quarter of its width clear around a standalone mark.
+The SVG lettering is outlined and needs no installed font. Preserve proportions and open spaces.
+No gradients, shadows, glows, decorative borders or additional symbols.
 
-## Mark usage
+## Palette and typography
 
-Keep the paths, proportions and open spaces intact. Use the mark at 28 pixels or larger and the wordmark at 180 pixels or larger.
-Leave at least one quarter of the mark's height clear around a standalone signature.
-
-Use a single-color mark for small applications. The avatar may accent the keystone in apricot.
-Do not add shadows, glows, gradients or decorative outlines to the signature.
-Do not use the mark as a live security or approval indicator.
-
-## Palette
-
-| Name | Hex | Role |
+| Material | Value | Use |
 | --- | --- | --- |
-| Forest | `#142E2A` | Primary text and dark surfaces |
-| Parchment | `#F3EFE5` | Main background and reversed text |
-| Terracotta | `#AA462F` | Accent and secondary dark field |
-| Sage | `#D4E5C6` | Quiet highlights |
-| Apricot | `#F1B99C` | Warm supporting surfaces |
+| Ink | `#191C19` | Text, mark and dark fields |
+| Paper | `#F2F1EB` | Background and reversed text |
+| Oxide | `#A44716` | Small editorial labels on paper, not live status |
 
-Use forest text on parchment, sage and apricot. Use parchment text on forest or terracotta.
-Do not use sage or apricot text on parchment.
-Status needs a visible label, not color alone.
+Ink and paper do most of the work. Oxide is optional. Never communicate a state by color alone.
+Use paper on ink or ink on paper; oxide is reserved for paper backgrounds.
 
-## Typography
-
-| Role | Family | Weight | Fallback |
+| Role | Typeface | Weight | Fallback |
 | --- | --- | --- | --- |
-| Display | Instrument Serif | 400 | Georgia, serif |
-| Body | Space Grotesk | 400 and 500 | Arial, sans-serif |
-| Code | IBM Plex Mono | 400 | monospace |
+| Wordmark, headings and body | IBM Plex Sans | 400 | Arial, sans-serif |
+| Labels and technical matter | IBM Plex Mono | 400 | monospace |
 
-Reserve the serif for short headlines and the wordmark. Use the sans serif for explanations and navigation.
-Use monospace for commands, revision labels and source references.
-New interfaces should keep body text at 16 pixels or larger.
+Keep body text at least 16 pixels. Labels can be smaller when they are supplementary, not essential instructions.
+Use sentence case. Leave space. One joke per thought; the rest is useful information.
 
-## Voice and limits
+## Repository identity
 
-Prefer concrete language: review a correction, preserve a draft, continue a task.
-Separate a product ambition from observed behavior.
-Keep evidence, uncertainty and source freshness attached to claims.
+The GitHub name is `remorse`. Update clone URLs to `https://github.com/odyslam/remorse.git`.
+Existing local folders can retain their names. Use the checkout's actual remote name when changing its URL.
 
-Shared knowledge grants no private transcript, credential or Hand access.
-Draft review does not authorize sending. Memory publication and task acceptance are distinct decisions.
-Uncertain external effects require reconciliation, not silent replay.
+Crates, imports, executable names, environment variables, SDK pins, state paths, Cloudflare resource names and deployment identifiers are unchanged.
+The repository rename is not an API, persisted-format or infrastructure migration.
+The product client remains hosted by the Cloudflare Worker. The local desk is for development and credential-free checks.
 
-The Cloudflare Worker hosts the product client. The local headless desk supports development and credential-free checks.
-The brand showcase is neither host. It contains no account connection, login or operational controls.
+## Font provenance
 
-## Fonts and provenance
+The unmodified fonts come from [Google Fonts at a pinned revision](https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl).
+Source directories are `ibmplexsans` and `ibmplexmono`.
+Both use SIL Open Font License 1.1; keep the [Sans license](../assets/brand/fonts/ibmplexsans_OFL.txt) and
+[Mono license](../assets/brand/fonts/ibmplexmono_OFL.txt) with redistributed fonts.
+No paid font service is needed. Font licenses do not assign a license to the repository code or identity assets.
 
-Bundled fonts use SIL Open Font License 1.1. Preserve their copyright notices and licenses when redistributing them.
-They need no paid font-service subscription. Font licensing does not assign a license to the repository's code or original identity assets.
-
-| Font | Copyright and license |
-| --- | --- |
-| Instrument Serif | [Instrument Serif Project Authors](../assets/brand/fonts/instrumentserif_OFL.txt) |
-| Space Grotesk | [Space Grotesk Project Authors](../assets/brand/fonts/spacegrotesk_OFL.txt) |
-| IBM Plex Mono | [IBM Corp., reserved name Plex](../assets/brand/fonts/ibmplexmono_OFL.txt) |
-
-The unmodified TTFs come from [Google Fonts](https://github.com/google/fonts/tree/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl).
-Their source directories are `instrumentserif`, `spacegrotesk` and `ibmplexmono` at that revision.
-License text retains its wording with normalized whitespace.
-
-The common-ground sculpture uses OpenAI's built-in image generation tool.
-Its brief describes separate forest-green ceramic arcs around a shared center, a terracotta keystone and warm parchment studio lighting, without text.
-The SVG identity and compositions are editable vector assets, separate from the generated artwork.
+The production identity uses editable SVG and HTML/CSS. There are no generated raster illustrations or third-party character assets.
