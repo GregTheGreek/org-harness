@@ -195,6 +195,11 @@ uses the network. The checks use local fixtures.
 | Seven frozen scenarios on scripted Codex and Claude | `scripts/bootstrap-eval` after the Worker build | `scripts/check-eval` |
 | Four separate [two-turn workflows](checks/workflows-v1.md) on both providers | Same setup | `scripts/check-eval workflows-v1` |
 
+In an Amp orb, [`.agents/setup`](.agents/setup) installs every prerequisite above
+and prebuilds the Rust workspace and SDK. The project snapshot then starts warm.
+`scripts/check-cloudflare` runs its Worker checks in parallel. Set `CHECK_JOBS`
+to change how many run at once.
+
 [Worker build details](docs/CLOUDFLARE.md#build-and-verify) explain the
 artifact checks. [Offline Nanoeval](docs/SDK.md#offline-nanoeval) checks
 behavior under scripts. The [live comparison](docs/SDK.md#live-codex-comparison)

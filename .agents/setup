@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb and warms every build the checks use, so the project snapshot starts warm.
+# Amp reruns this on top of the last snapshot after master moves, so each step skips finished work.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+step() {
+    local name=$1 started=$SECONDS
+    shift
+    echo "setup: $name"
+    "$@"
+    echo "setup: $name took $((SECONDS - started))s"
+}
+
+rust() {
+    if ! command -v rustup >/dev/null && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+        curl --proto '=https' --tlsv1.2 -sSf --compressed https://sh.rustup.rs |
+            sh -s -- -y --profile minimal --default-toolchain none
+    fi
+    export PATH="$HOME/.cargo/bin:$PATH"
+    rustup show active-toolchain >/dev/null 2>&1 || rustup toolchain install
+}
+
+subtree() {
+    git subtree -h >/dev/null 2>&1 && return
+    local version exec_path
+    version=$(git --version | awk '{print $3}')
+    exec_path=$(git --exec-path)
+    curl -fsSL --compressed "https://raw.githubusercontent.com/git/git/v$version/contrib/subtree/git-subtree.sh" -o /tmp/git-subtree
+    sudo install -m 755 /tmp/git-subtree "$exec_path/git-subtree"
+}
+
+# npm ci always reinstalls, so skip it while the lockfile matches the last install.
+npm_ci() {
+    local dir=$1 marker=$1/node_modules/.setup-lock
+    shift
+    [ -f "$marker" ] && cmp -s "$dir/package-lock.json" "$marker" && return
+    (cd "$dir" && npm ci --no-audit --no-fund --silent "$@")
+    cp "$dir/package-lock.json" "$marker"
+}
+
+node_deps() {
+    npm_ci vendor/nanocode-ts --ignore-scripts
+    npm_ci apps/cloudflare --ignore-scripts
+    npm_ci apps/ui/test
+    (cd apps/ui/test && npx playwright install chromium-headless-shell webkit >/dev/null)
+    # WebKit runs the @touch tests in scripts/check-ui and needs system libraries.
+    if ! compgen -G '/usr/lib/*/libgtk-4.so.1' >/dev/null; then
+        (cd apps/ui/test && sudo env PATH="$PATH" npx playwright install-deps webkit >/dev/null)
+    fi
+}
+
+# Compile what scripts/check and scripts/check-cloudflare compile, so the snapshot keeps target/,
+# output/cloudflare-agent and ~/.cache/nanocode warm. The portable checks build and run in seconds.
+warm() {
+    export PATH="$HOME/.cargo/bin:$PATH"
+    scripts/bootstrap
+    (cd vendor/nanocode-ts && cargo fetch --locked --quiet)
+    # The SDK agent builds into its own target directory, so it runs beside the workspace build.
+    scripts/build-cloudflare &
+    cargo clippy --locked --offline --workspace --all-targets --no-deps --quiet
+    cargo test --locked --offline --workspace --no-run --quiet
+    cargo check --locked --offline --workspace --lib --target wasm32-unknown-unknown --quiet
+    cargo clippy --locked --offline -p org-harness-desk -p org-harness-cloudflare --lib --target wasm32-unknown-unknown --no-deps --quiet
+    cargo build --locked --offline -p org-harness-local --quiet
+    for check in foundation review catalog crm-parity; do scripts/check-$check >/dev/null; done
+    wait $!
+}
+
+# Incremental caches hold about 19 GB of target/ and only speed up recompiling a changed crate.
+# Dropping them keeps the compiled SDK and leaves the snapshot most of its 60 GB disk.
+prune() {
+    rm -rf target/*/incremental target/*/*/incremental output/check-* output/*-check-* output/cloudflare-checks-*
+}
+
+step rust rust
+step subtree subtree
+step node node_deps
+# Setup stops at 20 minutes. Stop warming earlier so a partial cache still reaches the snapshot.
+if ! step warm timeout "${SETUP_WARM_SECONDS:-1080}" bash -euo pipefail -c "$(declare -f warm); warm"; then
+    echo 'setup: warm build stopped early; the next setup run continues it' >&2
+fi
+step prune prune
