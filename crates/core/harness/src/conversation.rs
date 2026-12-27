@@ -262,8 +262,14 @@ impl Conversation {
 
 pub fn has_foreground_answer(answer: &str) -> bool {
     let (answer, _) = suggested(answer);
-    let content = handoff(answer).map_or(answer, |(_, question)| question);
-    !content.trim().is_empty()
+    has_content(answer)
+}
+
+fn has_content(answer: &str) -> bool {
+    !handoff(answer)
+        .map_or(answer, |(_, question)| question)
+        .trim()
+        .is_empty()
 }
 
 /// Splits a trailing `[replies]` block off a final response. A block that
@@ -532,15 +538,6 @@ impl ConversationLog {
         request: &RequestId,
         answer: Result<String, StopReason>,
     ) -> Result<(), Error> {
-        let answer = if answer
-            .as_ref()
-            .is_ok_and(|text| !has_foreground_answer(text))
-        {
-            let _ = self.mark(request, "empty_final", "").await;
-            Err(StopReason::Failed)
-        } else {
-            answer
-        };
         self.settle(request, answer.map(|answer| foreground_state(&answer)))
             .await
     }
@@ -561,7 +558,20 @@ impl ConversationLog {
         let TurnState::Running { partial, .. } = &turn.state else {
             return Err(Error::RevisionConflict);
         };
+        let missing = match &outcome {
+            Ok(TurnState::Completed { answer, .. }) => !has_content(answer),
+            Ok(TurnState::Waiting { question, .. }) => question.trim().is_empty(),
+            Ok(TurnState::Running { .. }) => return Err(Error::InvalidRecord),
+            _ => false,
+        };
+        if missing {
+            let _ = self.mark(request, "empty_final", "").await;
+        }
         turn.state = match outcome {
+            Ok(_) if missing => TurnState::Interrupted {
+                reason: StopReason::Failed,
+                partial: partial.clone(),
+            },
             Ok(state) => state,
             Err(reason) => TurnState::Interrupted {
                 reason,

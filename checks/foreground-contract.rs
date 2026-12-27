@@ -335,6 +335,21 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     let ended = log.load().await?;
     assert!(!ended.receipt(&reply, budget)?["poll"].as_bool().unwrap());
     assert!(ended.foreground_history(&reply).is_none());
+    let shared = org_harness::RequestId::new("shared")?;
+    log.admit(
+        shared.clone(),
+        "Answer the group".into(),
+        Some(&reply),
+        None,
+        "replacement",
+        7,
+    )
+    .await?;
+    log.progress(&shared, Stage::Thinking, "Partial only")
+        .await?;
+    log.finish(&shared, Ok("[replies]\nYes\nNo".into())).await?;
+    assert!(matches!(&log.load().await?.turns.last().unwrap().state,
+        org_harness::conversation::TurnState::Interrupted { reason: StopReason::Failed, partial } if partial=="Partial only"));
     let scope_actions = ActionStore::open(sql).await?.scoped(scope);
     for (id, session, task, account) in [
         ("a", "here", "job", "work"),

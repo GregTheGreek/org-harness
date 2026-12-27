@@ -59,25 +59,37 @@ impl Launch {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Running,
+    Stopping,
+    Settling,
+    Finished,
+}
+
 struct Permit {
     directory: OrganizationStore,
     binding: SessionBinding,
     /// The member who sent the turn and their membership when it started.
     member: PrincipalId,
     membership: Membership,
-    stopped: AtomicBool,
+    phase: Atom<Phase>,
     deadline: std::time::Instant,
 }
+impl Permit {
+    fn running(&self) -> bool {
+        self.phase.read(|phase| *phase == Phase::Running)
+            && std::time::Instant::now() < self.deadline
+    }
+}
+
 impl TurnAuthorization for Permit {
     fn check<'a>(
         &'a self,
         binding: &'a SessionBinding,
     ) -> nanocode_tool_host::embedded::HostFuture<'a, std::result::Result<(), Error>> {
         Box::pin(async move {
-            if binding != &self.binding
-                || self.stopped.load(Ordering::SeqCst)
-                || std::time::Instant::now() >= self.deadline
-            {
+            if binding != &self.binding || !self.running() {
                 return Err(Error::AccessDenied);
             }
             let org = self.directory.load().await?;
@@ -97,6 +109,7 @@ impl TurnAuthorization for Permit {
     }
 }
 struct Output {
+    permit: Arc<Permit>,
     log: ConversationLog,
     request: RequestId,
     answer: Atom<Option<String>>,
@@ -109,6 +122,9 @@ impl operator::ConversationOutput for Output {
     ) -> nanocode_tool_host::embedded::HostFuture<'a, Result<()>> {
         Box::pin(async move {
             use nanocode::agent::events::AgentEventKind;
+            if !self.permit.running() {
+                return Ok(());
+            }
             if self
                 .log
                 .observe_foreground(&self.request, event)
@@ -116,6 +132,9 @@ impl operator::ConversationOutput for Output {
                 .is_err()
             {
                 eprintln!("foreground observation unavailable");
+            }
+            if !self.permit.running() {
+                return Ok(());
             }
             let (stage, text) = match event.kind {
                 AgentEventKind::AssistantDelta => (
@@ -160,7 +179,29 @@ struct Active {
     request: RequestId,
     permit: Arc<Permit>,
     stop: Option<oneshot::Sender<()>>,
-    finished: Arc<AtomicBool>,
+}
+
+impl Active {
+    fn finished(&self) -> bool {
+        self.permit.phase.read(|phase| *phase == Phase::Finished)
+    }
+
+    fn request_stop(&mut self) -> Result<()> {
+        let accepted = self.permit.phase.update(|phase| match phase {
+            Phase::Running | Phase::Stopping => {
+                *phase = Phase::Stopping;
+                true
+            }
+            Phase::Settling | Phase::Finished => false,
+        });
+        if !accepted {
+            return Err("This reply is already settling. Read its durable receipt.".into());
+        }
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        Ok(())
+    }
 }
 pub(crate) struct Chat {
     root: PathBuf,
@@ -214,7 +255,7 @@ impl Chat {
         if self
             .active
             .as_ref()
-            .is_some_and(|active| !active.finished.load(Ordering::SeqCst))
+            .is_some_and(|active| !active.finished())
         {
             return Err("Stop the running foreground turn before you sign out.".into());
         }
@@ -229,7 +270,7 @@ impl Chat {
         else {
             return json!({"enabled":false});
         };
-        json!({"enabled":true,"backend":config.model.model.family().as_str(),"model":config.model.model.as_str(),"turns_remaining":config.turns.get() - self.attempted,"max_requests":config.model.requests,"max_output_tokens":config.model.output_tokens,"timeout_ms":config.model.timeout_ms,"active":self.active.as_ref().filter(|active| !active.finished.load(Ordering::SeqCst)).map(|active| json!({"session":active.session,"request":active.request}))})
+        json!({"enabled":true,"backend":config.model.model.family().as_str(),"model":config.model.model.as_str(),"turns_remaining":config.turns.get() - self.attempted,"max_requests":config.model.requests,"max_output_tokens":config.model.output_tokens,"timeout_ms":config.model.timeout_ms,"active":self.active.as_ref().filter(|active| !active.finished()).map(|active| json!({"session":active.session,"request":active.request}))})
     }
     /// Admits and runs one turn in `binding`, a member's private session or,
     /// with `space`, a space's session whose sender `permit` rechecks.
@@ -300,19 +341,18 @@ impl Chat {
         }
         self.attempted += 1;
         let output = Arc::new(Output {
+            permit: permit.clone(),
             log,
             request: request.clone(),
             answer: Atom::new(None),
             max_bytes: self.policy.workspace_bytes.get(),
         });
         let (stop, cancel) = oneshot::channel();
-        let finished = Arc::new(AtomicBool::new(false));
         self.active = Some(Active {
             session: binding.session().clone(),
             request: request.clone(),
             permit: permit.clone(),
             stop: Some(stop),
-            finished: finished.clone(),
         });
         let input = operator::Execution::Conversation {
             session: Some(binding.session().clone()),
@@ -346,7 +386,9 @@ impl Chat {
                 sql,
             )
             .await;
-            let reason = if permit.stopped.load(Ordering::SeqCst) {
+            let authorized = result.is_ok() && permit.check(&binding).await.is_ok();
+            let stopped = *permit.phase.set(Phase::Settling) == Phase::Stopping;
+            let reason = if stopped {
                 StopReason::Cancelled
             } else if space.is_none() && payload_refused.load(Ordering::SeqCst) {
                 StopReason::RequestTooLarge
@@ -356,7 +398,10 @@ impl Chat {
                 StopReason::Failed
             };
             let answer = match result {
-                Ok(()) => output.answer.read(Clone::clone).ok_or(reason),
+                Ok(()) if authorized && !stopped && std::time::Instant::now() < permit.deadline => {
+                    output.answer.read(Clone::clone).ok_or(reason)
+                }
+                Ok(()) => Err(reason),
                 Err(error) => {
                     eprintln!(
                         "foreground turn stopped; inspect private native history before continuing: {error}"
@@ -389,7 +434,7 @@ impl Chat {
             {
                 eprintln!("space turn did not close: {error}");
             }
-            finished.store(true, Ordering::SeqCst);
+            permit.phase.set(Phase::Finished);
         });
         Ok(())
     }
@@ -408,7 +453,7 @@ impl Chat {
         let busy = self
             .active
             .as_ref()
-            .is_some_and(|active| !active.finished.load(Ordering::SeqCst));
+            .is_some_and(|active| !active.finished());
         let (reason, error): (Refusal, Box<dyn std::error::Error + Send + Sync>) =
             match &self.launch {
                 None => (Refusal::NoModel, "no model is connected".into()),
@@ -509,7 +554,7 @@ impl Chat {
             binding: binding.clone(),
             member: sender.clone(),
             membership: org.members.get(sender).ok_or(Error::AccessDenied)?.clone(),
-            stopped: AtomicBool::new(false),
+            phase: Atom::new(Phase::Running),
             deadline: std::time::Instant::now()
                 .checked_add(Duration::from_millis(config.model.timeout_ms.get()))
                 .ok_or("chat timeout exceeds host clock range")?,
@@ -554,16 +599,9 @@ impl Chat {
         let active = self
             .active
             .as_mut()
-            .filter(|a| {
-                sessions.contains(&a.session)
-                    && &a.request == request
-                    && !a.finished.load(Ordering::SeqCst)
-            })
+            .filter(|a| sessions.contains(&a.session) && &a.request == request && !a.finished())
             .ok_or("This reply is no longer running.")?;
-        active.permit.stopped.store(true, Ordering::SeqCst);
-        if let Some(stop) = active.stop.take() {
-            let _ = stop.send(());
-        }
+        active.request_stop()?;
         Ok(json!({"stop_requested":true,"request":request}))
     }
 
@@ -632,9 +670,7 @@ impl Chat {
         if let Some(turn) = current.turns.last()
             && matches!(turn.state, TurnState::Running { .. })
             && !self.active.as_ref().is_some_and(|active| {
-                active.session == *session
-                    && active.request == turn.request
-                    && !active.finished.load(Ordering::SeqCst)
+                active.session == *session && active.request == turn.request && !active.finished()
             })
         {
             log.finish(&turn.request, Err(StopReason::Failed)).await?;
@@ -701,16 +737,9 @@ impl Chat {
                 let active = self
                     .active
                     .as_mut()
-                    .filter(|a| {
-                        a.session == session
-                            && a.request == request
-                            && !a.finished.load(Ordering::SeqCst)
-                    })
+                    .filter(|a| a.session == session && a.request == request && !a.finished())
                     .ok_or("This turn is no longer active. Reload its durable receipt.")?;
-                active.permit.stopped.store(true, Ordering::SeqCst);
-                if let Some(stop) = active.stop.take() {
-                    let _ = stop.send(());
-                }
+                active.request_stop()?;
                 Ok(json!({"stop_requested":true,"request":request}))
             }
             Operation::ConversationSend {
@@ -737,7 +766,7 @@ impl Chat {
                 if self
                     .active
                     .as_ref()
-                    .is_some_and(|active| !active.finished.load(Ordering::SeqCst))
+                    .is_some_and(|active| !active.finished())
                 {
                     return Err("A foreground turn is still running. Stop it or wait before sending another message.".into());
                 }
@@ -755,7 +784,7 @@ impl Chat {
                         .get(principal)
                         .ok_or(Error::AccessDenied)?
                         .clone(),
-                    stopped: AtomicBool::new(false),
+                    phase: Atom::new(Phase::Running),
                     deadline: std::time::Instant::now()
                         .checked_add(Duration::from_millis(config.model.timeout_ms.get()))
                         .ok_or("chat timeout exceeds host clock range")?,

@@ -463,13 +463,7 @@ fn foreground_revocation_and_timeout_prevent_late_tool_effects() -> Result<()> {
                     release.store(true, Ordering::SeqCst);
                 }
                 nanocode_platform::timeout(Duration::from_secs(10), async {
-                    while !chat
-                        .active
-                        .as_ref()
-                        .unwrap()
-                        .finished
-                        .load(Ordering::SeqCst)
-                    {
+                    while !chat.active.as_ref().unwrap().finished() {
                         nanocode_executor::yield_now().await;
                     }
                 })

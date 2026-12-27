@@ -744,9 +744,15 @@ pub(crate) fn execute_open(
                             writeln!(std::io::stderr(), "Working with authorized tools…")?;
                         }
                     }
-                    answer = &mut pending => break answer?,
+                    answer = &mut pending => break answer,
                 }
             };
+            if let Some(output) = output {
+                while let Some(event) = turn_events.try_recv() {
+                    output.event(&event).await?;
+                }
+            }
+            let answer = answer?;
             agent.flush().await?;
             if let Some(output) = output {
                 output.answer(answer.final_message().to_owned())?;

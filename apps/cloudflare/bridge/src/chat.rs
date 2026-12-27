@@ -1295,10 +1295,10 @@ pub async fn execute(
                     && r["request_id"].as_str() == Some(run.native().as_str())
                     && r["status"] == "completed"
             }) {
-                Ok(report["ok"]["message"]
+                report["ok"]["message"]
                     .as_str()
-                    .ok_or(Error::InvalidRecord)?
-                    .to_owned())
+                    .map(str::to_owned)
+                    .ok_or(StopReason::Failed)
             } else {
                 Err(StopReason::Failed)
             };
@@ -1313,7 +1313,7 @@ pub async fn execute(
                     .starts_with("space:");
             let completed = answer
                 .as_ref()
-                .is_ok_and(|text| shared || org_harness::conversation::has_foreground_answer(text));
+                .is_ok_and(|text| org_harness::conversation::has_foreground_answer(text));
             if shared {
                 log.finish(&request, answer).await?;
             } else {
