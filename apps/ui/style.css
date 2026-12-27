@@ -96,6 +96,7 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 /* Messages: compact rows. A run from one sender shares its avatar and name; the rest show their time on hover. */
 .msg { position: relative; display: flex; gap: 10px; margin: 10px -8px 0; padding: 3px 8px; border-radius: 6px; line-height: 20px; }
 .msg:first-child { margin-top: 0; } .msg.more { margin-top: 0; padding-top: 1px; }
+.msg.sending .msg-body { opacity: .55; } /* sent, not yet confirmed by the desk */
 .msg:hover { background: #0B0D0B05; }
 .msg > .avatar { width: 22px; height: 22px; margin-top: 1px; font-size: 11px; }
 .msg-gutter { flex: none; width: 22px; visibility: hidden; color: var(--muted); font-size: 11px; line-height: 20px; text-align: right; white-space: nowrap; }

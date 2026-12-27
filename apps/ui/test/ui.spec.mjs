@@ -99,6 +99,50 @@ test('in a space, people talk and @agent answers', async ({ page, open }) => {
   await shot(page, 'space')
 })
 
+test('a sent message shows at once and the app stays usable while it sends', async ({ page, open }) => {
+  await open('/?space=launch-7f3a21')
+  // Hold the post open, the way a slow desk would.
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  await page.route('**/api', async route => {
+    if (route.request().postDataJSON().op === 'space_send') await held
+    await route.continue()
+  })
+  await page.locator('#message').fill('Shipping the notes now')
+  await page.keyboard.press('Enter')
+  const sent = thread(page).locator('.msg.sending')
+  await expect(sent).toContainText('Shipping the notes now')
+  await expect(page.locator('#message')).toHaveValue('')
+  await page.locator('#message').fill('and a second one')
+  await page.keyboard.press('Enter')
+  await expect(sent).toHaveCount(2)
+  await shot(page, 'space-sending')
+  // Other chats open while the posts wait, and the messages are still there on return.
+  await page.locator('#chats').getByText('Summarize the Q1 board deck').click()
+  await expect(page.locator('#title')).toHaveText('Summarize the Q1 board deck')
+  await page.goBack()
+  await expect(sent).toHaveCount(2)
+  release()
+  await expect(sent).toHaveCount(0)
+  // Both arrived, in the order they were written.
+  const texts = await thread(page).locator('.msg-body').allTextContents()
+  const first = texts.findIndex(t => t.includes('Shipping the notes now')), second = texts.findIndex(t => t.includes('and a second one'))
+  expect(first).toBeGreaterThanOrEqual(0)
+  expect(second).toBeGreaterThan(first)
+})
+
+test('a private message the desk refused stays in the chat with Retry', async ({ page, open, desk }) => {
+  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await fetch(`${desk}/__mock/fail`, { method: 'POST', body: JSON.stringify({ op: 'conversation_send', error: 'The desk is busy.' }) })
+  await page.locator('#message').fill('Add a thank-you line')
+  await page.keyboard.press('Enter')
+  await expect(thread(page)).toContainText('Not confirmed')
+  await expect(page.locator('#notice')).toContainText('The desk is busy.')
+  await page.locator('#notice').getByRole('button', { name: 'Retry' }).click()
+  await expect(thread(page)).toContainText('Done. Here is a short answer to “Add a thank-you line”.')
+  await expect(thread(page)).not.toContainText('Not confirmed')
+})
+
 test('without @agent, the agent answers a question for it and stays out of people talking', async ({ page, open }) => {
   await open('/?space=launch-7f3a21')
   const agentRows = thread(page).locator('.msg-name', { hasText: 'Agent' })

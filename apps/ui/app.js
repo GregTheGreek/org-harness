@@ -37,12 +37,12 @@ let chats = [];           // {session, space, parent, origin, kind, title, archi
 let spaces = [];          // {id, name, goal, state, role, can_manage, members} for spaces this member belongs to
 let current = null;       // selected session ID; null is an unsaved new chat
 let host = {enabled: false};
-let pending = null;       // the submission in flight or unconfirmed; retries reuse its IDs
+let outbox = [];          // messages in flight or unconfirmed, oldest first; a retry reuses each one's IDs
 let member = '', query = '', spacesEnabled = false, owner = false;
 let names = {}, email = ''; // display names of active members by principal; the hosted Worker adds the member's sign-in email
 let plan = null;          // the owner's last `settings` reply: the model plan the desk host configured and its sign-in state
 let models = null;        // the hosted Worker's {available, roles}: the models its plan serves and the one each role uses
-let sending = false, ready = false, reviewed = null, problem = null, authGeneration = 0;
+let blank = 0, ready = false, reviewed = null, problem = null, authGeneration = 0;
 
 // Links: the address names the open chat (?chat=ID) or space (?space=ID), so it can be shared, reloaded, opened in
 // another tab and walked with back and forward. Access sign-in keeps the path and query, not a #fragment.
@@ -73,7 +73,7 @@ let sides = stored('chat-own-side', {});
 
 function lock() {
   authGeneration++; token = null; sessionStorage.removeItem('desk-token');
-  release(attached); attached = []; attachError = null; chats = []; spaces = []; names = {}; email = ''; current = null; missing = null; listing = null; pending = null; $('#dialog').close?.(); $('#dialog').replaceChildren(); sending = false; ready = false; spacesEnabled = false; reviewed = null; host = {enabled: false}; member = ''; query = '';
+  release(attached); attached = []; attachError = null; chats = []; spaces = []; names = {}; email = ''; current = null; missing = null; listing = null; outbox.forEach(j => release(j.images)); outbox = []; $('#dialog').close?.(); $('#dialog').replaceChildren(); ready = false; spacesEnabled = false; reviewed = null; host = {enabled: false}; member = ''; query = '';
   owner = false; plan = null; planLink = null; planProblem = null; planBusy = false; planConfirm = null; planCode = ''; clearTimeout(planTimer);
   $('#message').value = ''; $('#search').value = ''; problem = 'Access expired. Open a fresh private desk URL.';
   render();
@@ -95,6 +95,8 @@ async function api(op) {
 
 const chatOf = session => chats.find(c => c.session === session);
 const lastTurn = () => chatOf(current)?.turns.at(-1);
+// The open chat's messages in the outbox. A new chat's first message stays with the blank chat it was written in.
+const outgoing = () => listing || missing ? [] : outbox.filter(job => job.session ? job.session === current : !current && job.blank === blank);
 // A space reply is live while its host starts it and while it runs.
 const isLive = turn => turn.state.status === 'running' || turn.state.status === 'starting';
 const isRunning = chat => !!chat?.turns.some(isLive);
@@ -159,7 +161,7 @@ async function loadChat(session, space) {
   sortChats();
 }
 async function openChat(session) {
-  if (pending) return;
+  if (!session) blank++;
   if (phone.matches) { if (document.body.dataset.page) $('#view-all').click(); showSidebar(false); }
   current = session; missing = null; listing = null; reviewed = null; problem = null; showLink(); render(true);
   if (!phone.matches) $('#message').focus(); // a phone would raise its keyboard over the chat
@@ -168,44 +170,58 @@ async function openChat(session) {
   render(true);
 }
 
-// A lost response can hide accepted work, so a retry resends the same session and request IDs.
-async function submit() {
-  if (!pending || sending) return;
-  const job = pending, generation = authGeneration;
-  sending = true; problem = null; render(true);
+// A message shows in its chat at once and sends in the background, so the rest of the app stays usable meanwhile.
+// Messages to one chat go in the order they were written. A lost response can hide accepted work, so a retry
+// resends the same session and request IDs.
+function post(job) {
+  if (!outbox.includes(job)) outbox.push(job);
+  if (job.sending) return;
+  const earlier = outbox.slice(0, outbox.indexOf(job)).filter(j => j.sending && (j.session ? j.session === job.session : j.blank === job.blank && !job.session));
+  job.sending = true; job.problem = null;
+  job.done = Promise.allSettled(earlier.map(j => j.done)).then(() => deliver(job));
+  render(true);
+}
+async function deliver(job) {
+  const generation = authGeneration;
+  let sent = false;
   try {
     if (job.space) {
       // A picked suggestion names the message it answers, so a newer question to the agent makes it stale.
       const answered = job.choice ? chatOf(job.session)?.turns.find(t => t.request === job.answering)?.seq : undefined;
       await api({op: 'space_send', space: job.space, request: job.request, text: job.prompt, ...(answered ? {after: answered} : {}), ...sentImages(job)});
-      pending = null; release(job.images);
-      await loadChat(job.session);
-      return;
+    } else {
+      if (!job.session) {
+        job.review = job.review || await api({op: 'session_new', role: 'executive', previous: null});
+        const {session, digest} = job.review;
+        await api({op: 'session_create', session, role: 'executive', previous: null, digest});
+        // The new chat takes the place of the blank one it was written in, in the page and in history.
+        if (!current && !listing && !missing && job.blank === blank) { current = session; showLink(true); }
+        job.session = session;
+      }
+      await api({op: 'conversation_send', session: job.session, request: job.request, prompt: job.prompt, after: job.after, acknowledge: job.acknowledge, ...sentImages(job)});
     }
-    if (!job.session) {
-      job.review = job.review || await api({op: 'session_new', role: 'executive', previous: null});
-      const {session, digest} = job.review;
-      await api({op: 'session_create', session, role: 'executive', previous: null, digest});
-      job.session = current = session;
-      showLink(true); // the new chat takes the place of the blank one in history
-    }
-    await api({op: 'conversation_send', session: job.session, request: job.request, prompt: job.prompt, after: job.after, acknowledge: job.acknowledge, ...sentImages(job)});
-    pending = null; reviewed = null; release(job.images);
+    sent = true; release(job.images);
+    if (job.session === current && !job.space) reviewed = null;
     await loadChat(job.session, job.space);
-  } catch (error) { if (generation === authGeneration) problem = error.message; }
-  finally { if (generation === authGeneration) { sending = false; render(true); } }
+  } catch (error) { if (generation === authGeneration) { if (sent) problem = error.message; else job.problem = error.message; } }
+  finally {
+    if (generation === authGeneration) {
+      job.sending = false;
+      if (sent) outbox = outbox.filter(j => j !== job);
+      render(true);
+    }
+  }
 }
 // Check the saved chat before letting the person edit and send again.
-async function discard() {
-  const job = pending;
-  if (!job || sending) return;
+async function discard(job) {
+  if (job.sending) return;
   try {
     if (job.session) await loadChat(job.session, job.space);
-    pending = null; problem = null;
-    // A picked choice is not put back: its card returns, and the box may hold a draft.
-    if (!job.choice && !chatOf(job.session)?.turns.some(t => t.request === job.request)) { $('#message').value = job.prompt; attached = job.images || []; }
+    outbox = outbox.filter(j => j !== job);
+    // A picked choice is not put back: its card returns. A draft in the box stays after the returned text, and its images join the returned ones.
+    if (!job.choice && !chatOf(job.session)?.turns.some(t => t.request === job.request)) { message.value = [job.prompt, message.value.trim()].filter(Boolean).join('\n'); attached = [...(job.images || []), ...attached]; grow(); }
     else release(job.images);
-  } catch (error) { problem = error.message; }
+  } catch (error) { job.problem = error.message; }
   render(true);
 }
 async function stop(turn) {
@@ -249,7 +265,7 @@ function askingTurn() {
 // The open chat's offer. A private chat's owner answers it; in a space anyone who may write there can, never a viewer.
 function offerOf(blocked) {
   const turn = askingTurn(), space = currentSpace();
-  if (blocked || pending || !turn || turn.state.status !== 'completed' || dismissed.includes(`${current}/${turn.request}`)) return null;
+  if (blocked || outgoing().length || !turn || turn.state.status !== 'completed' || dismissed.includes(`${current}/${turn.request}`)) return null;
   if (space ? space.role === 'viewer' : turn.sender && turn.sender !== member) return null;
   const found = choicesOf(turn.state.answer);
   return found && {...found, session: current, request: turn.request, key: `${current}/${turn.request}`};
@@ -259,9 +275,8 @@ function dismiss(offer) { dismissed = [...dismissed, offer.key].slice(-200); sto
 // A pick is a regular reply in the chat it was offered in, sent only while that offer still stands.
 // `answering` names the turn it answers, for hosts that refuse a pick once a newer agent exchange exists.
 function choose(offer, option) {
-  if (pending || current !== offer.session || offerOf(false)?.key !== offer.key) { render(); return; }
-  pending = {session: current, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${option.label}`, choice: true, answering: offer.request, after: lastTurn()?.request || null, acknowledge: null};
-  submit();
+  if (current !== offer.session || offerOf(false)?.key !== offer.key) { render(); return; }
+  post({session: current, blank, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${option.label}`, choice: true, answering: offer.request, after: lastTurn()?.request || null, acknowledge: null, at: Date.now()});
 }
 // Replies that only acknowledge, such as "Got it" or "Sure, thanks", say nothing the thread needs. They stay in history.
 const perfunctory = text => !text.trim() || (text.length <= 60 && /^(?:(?:ok(?:ay)?|got it|sure|noted|will do|understood|on it|sounds good|thanks|thank you|acknowledged|👍)[\s.!,]*)+$/i.test(plainText(text)));
@@ -472,7 +487,7 @@ function latest(chat) {
 function row(chat, where) {
   const unread = isUnread(chat), space = !chat.parent && spaceOf(chat.space), threads = threadsOf(chat), failed = chat.turns.at(-1)?.state.status === 'interrupted';
   const wrap = node('div', `row${chat.session === current ? ' on' : ''}${unread ? ' new' : ''}`);
-  const link = button('', () => openChat(chat.session)); link.className = 'row-link'; link.disabled = !!pending;
+  const link = button('', () => openChat(chat.session)); link.className = 'row-link';
   if (chat.session === current) link.setAttribute('aria-current', 'true');
   const icon = mark(space ? 'knot' : chat.kind === 'hand' ? 'hand' : 'globe', space ? space.id : chat.session), text = node('span', 'row-text'), detail = [where, latest(chat)].filter(Boolean).join(' · ');
   if (unread) { const d = node('span', 'dot'); d.title = 'Unread'; icon.append(d); }
@@ -538,7 +553,7 @@ function renderAll(list) {
     const mains = open.map(space => roots.find(c => c.space === space.id)).filter(main => main && !pinned.includes(main));
     addSection(list, 'Spaces', mains, iconButton('plus', 'New space', newSpace), open.length ? '' : 'No spaces yet');
   }
-  const start = iconButton('plus', 'New chat', () => openChat(null)); start.disabled = !token || !!pending;
+  const start = iconButton('plus', 'New chat', () => openChat(null)); start.disabled = !token;
   addSection(list, spacesEnabled ? 'Independent chats' : 'Chats', alone, start, ready ? 'No chats yet' : '');
 }
 function renderSidebar() {
@@ -818,7 +833,7 @@ function render(jump = false) {
   $('#title').textContent = listing ? LISTS[listing] : chat ? titleOf(chat) : missing ? (ready ? 'Unavailable' : 'Opening…') : 'New chat';
   // Each crumb above the current page is a link to that page; a list page is the top, so it has none.
   crumb.textContent = parent ? titleOf(parent) : inSpaces ? 'Spaces' : 'Private'; crumb.href = parent ? linkOf(parent.session) : listLink(inSpaces ? 'spaces' : 'chats');
-  crumb.title = parent ? 'Back to the main chat' : inSpaces ? 'All spaces' : 'All private chats'; crumb.setAttribute('aria-disabled', String(!!pending));
+  crumb.title = parent ? 'Back to the main chat' : inSpaces ? 'All spaces' : 'All private chats';
   crumb.hidden = $('.chat-head .slash').hidden = !!listing;
   $('#share').hidden = !(space?.can_manage && space.state === 'open');
   // The owner's model button opens the plan; others see only the model name.
@@ -826,7 +841,7 @@ function render(jump = false) {
   model.replaceChildren(); model.disabled = !owner; model.className = owner ? 'model-button' : '';
   if (owner) { model.append(node('span', `led ${tone}`), node('span', undefined, tone === 'ok' && host.model ? host.model : label)); model.title = 'Model plan'; }
   else model.textContent = host.enabled && !space ? host.model || '' : '';
-  $('#new-chat').disabled = !token || !!pending;
+  $('#new-chat').disabled = !token;
   const pin = $('#pin'), isPinned = pins.includes(current);
   pin.hidden = !chat || !!parent || isArchived(chat); pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
   $('#more').hidden = !space && !manageable(chat); if ($('#more').hidden) showMenu(false);
@@ -870,7 +885,11 @@ function render(jump = false) {
     if (started.length) { const cards = node('div', 'thread-cards'); cards.append(...started.map(threadCard)); reply.push(cards); }
     if (reply.length) row('agent', null, reply, shown ? answer : null);
   }
-  if (pending && !chat?.turns.some(t => t.request === pending.request)) row(me, Date.now(), [pending.choice ? pickedLine(pending.prompt, pending.prompt.replace(/^@agent\s+/i, '')) : messageText(pending.prompt), ...pictures(pending.images?.map(i => i.preview)), sending ? working('Sending…') : node('div', 'status', 'Not confirmed')]);
+  // Messages still sending show like sent ones, dimmed; one the desk did not confirm says so.
+  for (const job of outgoing().filter(j => !chat?.turns.some(t => t.request === j.request))) {
+    row(me, job.at, [job.choice ? pickedLine(job.prompt, job.prompt.replace(/^@agent\s+/i, '')) : messageText(job.prompt), ...pictures(job.images?.map(i => i.preview)), ...(job.sending ? [] : [node('div', 'status', 'Not confirmed')])]);
+    if (job.sending) thread.lastChild.classList.add('sending');
+  }
   if (listing) {
     const spaced = listing === 'spaces', items = spaced ? spaces.map(s => chatOf(spaceKey(s.id))).filter(Boolean) : chats.filter(c => !c.parent && !spaceOf(c.space));
     const top = node('div', 'list-top'), add = button(spaced ? 'New space' : 'New chat', () => spaced ? newSpace() : openChat(null)); add.className = 'secondary';
@@ -897,13 +916,14 @@ function render(jump = false) {
     options.forEach(([label, action], i) => { const b = button('', action); b.className = 'option'; b.append(node('span', 'n', String(i + 1)), node('span', undefined, label)); notice.append(b); });
   };
   let blocked = true;
-  if (pending && !sending) tell(problem || 'Not confirmed.', ['Retry', submit], ['Edit', discard]);
+  const unsent = outgoing().find(j => !j.sending), sendingHere = outgoing().some(j => j.sending);
+  if (unsent) tell(unsent.problem || 'Not confirmed.', ['Retry', () => post(unsent)], ['Edit', () => discard(unsent)]);
   else if (problem) tell(problem, ...(token ? [['Reload', () => loadChats()]] : []));
   else if (missing || listing) { /* the thread says it is opening or unavailable, or lists chats; nothing can be sent */ }
   else if (space?.role === 'viewer') tell('You can read this space, but not write in it.');
   else if (space && space.state !== 'open') tell('This space is archived.', ...(space.can_manage ? [['Unarchive', () => setArchived(chat, false)]] : []));
   else if (isArchived(chat)) tell('This chat is archived.', ['Unarchive', () => setArchived(chat, false)]);
-  else if (!ready || (running && !space) || sending) { /* the thread already shows progress */ }
+  else if (!ready || (running && !space) || (sendingHere && !space)) { /* the thread already shows progress */ }
   else if (space) blocked = false;
   else if (!host.enabled || (owner && plan?.chat_waiting)) tell('No model is connected, so messages cannot be sent yet.', ...(owner ? [['Connect model', showPlan]] : []));
   else if (host.active && !space) tell('Another chat is still replying.');
@@ -950,7 +970,7 @@ function mentionQuery() {
 }
 function mentionOptions() {
   const chat = chatOf(current), space = currentSpace();
-  if (pending || (space && (space.role === 'viewer' || space.state !== 'open'))) return [];
+  if ((space && (space.role === 'viewer' || space.state !== 'open'))) return [];
   const people = isSpaceChat(chat) ? space.members.map(m => m.principal).filter(p => p !== member && p.toLowerCase() !== 'agent') : [];
   return [{id: 'agent', label: 'Agent'}, ...people.map(p => ({id: p, label: nameOf(p)}))];
 }
@@ -1024,9 +1044,8 @@ $('#composer').addEventListener('submit', e => {
   if ($('#send').disabled) return;
   const live = chatOf(current)?.turns.find(t => t.state.status === 'running');
   if (live && !(currentSpace() && message.value.trim())) { stop(live); return; }
-  if (pending) return;
-  pending = {session: current, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: message.value.trim(), images: attached, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null};
-  message.value = ''; attached = []; attachError = null; grow(); submit();
+  const job = {session: current, blank, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: message.value.trim(), images: attached, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null, at: Date.now()};
+  message.value = ''; attached = []; attachError = null; grow(); post(job);
 });
 $('#new-chat').addEventListener('click', () => openChat(null));
 // Images come from the picker, a paste into the box, or a drop anywhere on the chat.
@@ -1052,8 +1071,8 @@ function route() {
   if (target && !chatOf(target)) { current = null; listing = null; missing = target; render(true); return; }
   openChat(target);
 }
-function navigate(href) { if (pending) return; history.pushState(null, '', href); route(); }
-addEventListener('popstate', () => { if (pending) showLink(); else route(); }); // stay with a message in flight
+function navigate(href) { history.pushState(null, '', href); route(); }
+addEventListener('popstate', route);
 appLink($('#crumb'), listLink('chats'));
 $('#view-all').addEventListener('click', () => { query = $('#search').value = ''; $('#search').hidden = true; if (!phone.matches) showSidebar(true); renderSidebar(); });
 $('#model').addEventListener('click', showPlan);
@@ -1172,9 +1191,9 @@ setInterval(async () => {
   const live = chats.find(isRunning);
   ticks++;
   // Other people write in spaces at any time: follow the open space every second and look for news elsewhere every few seconds.
-  const shared = spacesEnabled && ready && !document.hidden && !pending && ticks % 3 === 0;
-  const open = isSpaceChat(chatOf(current)) && !document.hidden && !pending;
-  if (polling || sending || !token || !(live || host.active || shared || open)) return;
+  const shared = spacesEnabled && ready && !document.hidden && ticks % 3 === 0;
+  const open = isSpaceChat(chatOf(current)) && !document.hidden;
+  if (polling || outbox.some(j => j.sending) || !token || !(live || host.active || shared || open)) return;
   polling = true;
   // Redraw only on change, so reading, selecting text and scrolling are not disturbed.
   const shape = () => JSON.stringify([chats, spaces, host, problem]), before = shape();
