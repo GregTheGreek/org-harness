@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_vision_observations (session TEXT NOT NULL, request TEXT NOT NULL, family TEXT NOT NULL, PRIMARY KEY(session,request,family))";
 const MARK: &str = "INSERT INTO org_vision_observations (session,request,family)
-    SELECT $1,$2,$3 WHERE $3='prompt' OR EXISTS (
-        SELECT 1 FROM org_vision_observations WHERE session=$1 AND request=$2 AND family='prompt')
+    SELECT $1,$2,$3 WHERE $3 IN ('prompt','image') OR EXISTS (
+        SELECT 1 FROM org_vision_observations WHERE session=$1 AND request=$2 AND family IN ('prompt','image'))
     ON CONFLICT(session,request,family) DO NOTHING";
 
 #[derive(Deserialize)]
@@ -71,6 +71,15 @@ impl ConversationLog {
     }
 
     pub async fn observe_prompt(&self, request: &RequestId, prompt: &str) -> Result<(), Error> {
+        self.observe_input(request, prompt, false).await
+    }
+
+    pub async fn observe_input(
+        &self,
+        request: &RequestId,
+        prompt: &str,
+        has_images: bool,
+    ) -> Result<(), Error> {
         if !self
             .binding
             .context()
@@ -80,8 +89,13 @@ impl ConversationLog {
             .starts_with("space:")
         {
             self.mark(request, "admitted", "").await?;
-            if candidate(prompt) {
-                self.observe(request, "prompt").await?;
+            if !Turn::generated_request(request) {
+                if candidate(prompt) {
+                    self.observe(request, "prompt").await?;
+                }
+                if has_images {
+                    self.observe(request, "image").await?;
+                }
             }
         }
         Ok(())
@@ -113,21 +127,28 @@ impl ConversationLog {
             params: vec![self.binding.session().as_str(), request.as_str()],
         }]).await?;
         let mut observed = Vec::new();
-        let mut triggered = false;
+        let (mut prompt, mut image) = (false, false);
         for row in rows.first().ok_or(Error::InvalidRecord)? {
             let [Some(family)] = row.as_slice() else {
                 return Err(Error::InvalidRecord);
             };
             match family.as_str() {
-                "prompt" => triggered = true,
+                "prompt" => prompt = true,
+                "image" => image = true,
                 "browser_visual" | "local_file_context" | "document_context" => {
                     observed.push(family)
                 }
                 _ => return Err(Error::InvalidRecord),
             }
         }
-        Ok(triggered.then(
-            || json!({"mode":"shadow","request":request,"trigger":"prompt","observed":observed}),
+        let trigger = match (prompt, image) {
+            (false, false) => return Ok(None),
+            (true, false) => "prompt",
+            (false, true) => "image",
+            (true, true) => "image+prompt",
+        };
+        Ok(Some(
+            json!({"mode":"shadow","request":request,"trigger":trigger,"observed":observed}),
         ))
     }
 }

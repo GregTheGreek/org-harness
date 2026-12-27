@@ -345,6 +345,16 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
         7,
     )
     .await?;
+    log.observe_input(&shared, "", true).await?;
+    assert_eq!(log.grounding(&shared).await?.unwrap()["trigger"], "image");
+    let combined = org_harness::RequestId::new("combined")?;
+    log.observe_input(&combined, "Read this form", true).await?;
+    assert_eq!(
+        log.grounding(&combined).await?.unwrap()["trigger"],
+        "image+prompt"
+    );
+    log.observe_input(&wake, "Read this form", true).await?;
+    assert!(log.grounding(&wake).await?.is_none());
     log.progress(&shared, Stage::Thinking, "Partial only")
         .await?;
     log.finish(&shared, Ok("[replies]\nYes\nNo".into())).await?;

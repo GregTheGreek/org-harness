@@ -492,6 +492,8 @@ async function verify() {
       return turn?.state.status === 'completed' ? turn : undefined
     })
     Assert.equal((await api({op:'conversation_receipt',session:photo.session,request:'photo'})).inputs.images[0].unchanged_in_request, true)
+    Assert.deepEqual((await api({ op: 'conversation', session: photo.session })).host.vision_grounding,
+      { mode: 'shadow', request: 'photo', trigger: 'image', observed: [] })
     Assert.deepEqual([photoTurn.prompt, photoTurn.images, photoTurn.state.answer], ['', [sha(jpeg)], 'Image-only answer'])
     const big = await api({ op:'session_new', role:'executive' })
     await api({op:'session_create',session:big.session,role:'executive',digest:big.digest})

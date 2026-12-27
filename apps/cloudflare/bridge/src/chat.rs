@@ -995,7 +995,7 @@ pub async fn execute(
                         });
                         save(&*sql, limits, &state).await?;
                         if event.is_none() && !research_turn {
-                            log.observe_prompt(&request, &prompt).await?;
+                            log.observe_input(&request, &prompt, attached > 0).await?;
                         }
                         let procedure = event.is_none()
                             && automatic.is_none()
