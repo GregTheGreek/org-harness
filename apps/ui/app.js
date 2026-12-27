@@ -365,17 +365,20 @@ function avatar(principal) {
 }
 // Mentions name principals; a member who chose a name shows by that name.
 const named = text => text.replace(/@([a-z][\w-]*)/gi, (mention, principal) => Object.hasOwn(names, principal) ? `@${names[principal]}` : mention);
-// A person's message, with mentions in bold.
-function messageText(text) {
-  const b = node('div', 'msg-text');
-  for (const part of text.split(/(@[a-z][\w-]*)/i)) {
-    if (!/^@[a-z]/i.test(part)) { b.append(document.createTextNode(part)); continue; }
-    const strong = node('strong', undefined, named(part));
-    if (strong.textContent !== part) strong.title = part;
-    b.append(strong);
+// A mention names the agent or a known member; other @words stay plain text.
+const mentionable = principal => { const p = principal.toLowerCase(); return p === 'agent' || p === member.toLowerCase() || Object.keys(names).some(k => k.toLowerCase() === p) || spaces.some(s => s.members?.some(m => m.principal.toLowerCase() === p)); };
+// Fills an element with text, colouring each mention; show turns a mention into what the reader sees.
+function inked(e, text, show = part => part) {
+  for (const part of text.split(/(?<=^|\s)(@[a-z][\w-]*)/i)) {
+    if (!/^@[a-z]/i.test(part) || !mentionable(part.slice(1))) { e.append(document.createTextNode(part)); continue; }
+    const at = node('span', `at${part.slice(1).toLowerCase() === member.toLowerCase() ? ' me' : ''}`, show(part));
+    if (at.textContent !== part) at.title = part;
+    e.append(at);
   }
-  return b;
+  return e;
 }
+// A person's message, with mentions coloured and a mention of the reader in bold.
+const messageText = text => inked(node('div', 'msg-text'), text, named);
 
 const toggled = (list, id) => list.includes(id) ? list.filter(x => x !== id) : [...list, id];
 const iconButton = (name, label, action) => { const b = setIcon(button('', action), name); b.className = 'icon'; b.title = label; b.setAttribute('aria-label', label); return b; };
@@ -841,13 +844,21 @@ function render(jump = false) {
   send.title = stops ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
   send.disabled = stops ? false : blocked || !typed;
   if (offer) $('#message').placeholder = addressed() ? 'Type your own answer, with @Agent' : 'Type your own answer';
-  renderMentions();
+  renderMentions(); drawInk();
   if (follow) scroll.scrollTop = scroll.scrollHeight;
 }
 
 const message = $('#message');
 const grow = () => { message.style.height = 'auto'; message.style.height = `${message.scrollHeight}px`; };
 message.addEventListener('input', () => { grow(); render(); });
+// A textarea cannot colour its own text, so it draws none and the same text, mentions coloured, shows through from
+// behind it. The trailing space keeps a final empty line, and the padding matches the box's scrollbar.
+const ink = $('#ink');
+function drawInk() {
+  ink.replaceChildren(); inked(ink, `${message.value} `);
+  ink.style.paddingRight = `${message.offsetWidth - message.clientWidth}px`; ink.scrollTop = message.scrollTop;
+}
+message.addEventListener('scroll', () => { ink.scrollTop = message.scrollTop; });
 // Typing @ offers whom the message can mention: the agent, and in a space's main chat its other members.
 // Members come from the snapshot, which lists only spaces this member belongs to, so no one else is offered.
 const mentions = $('#mentions');

@@ -86,6 +86,11 @@ test('in a space, people talk and @agent answers', async ({ page, open }) => {
   await expect(page.locator('#mentions .mention .name')).toHaveText(['Agent', 'Maya', 'Sam'])
   await page.keyboard.press('Enter')
   await expect(page.locator('#message')).toHaveValue('@agent ')
+  // The box colours a mention as it is typed, but not an @ that names no one.
+  await page.locator('#message').pressSequentially('and @sam, not a@b or @nobody, ')
+  await expect(page.locator('#ink .at')).toHaveText(['@agent', '@sam'])
+  await shot(page, 'space-typing-mentions')
+  await page.locator('#message').fill('@agent ')
   await page.locator('#message').pressSequentially('which option is riskiest?')
   await page.keyboard.press('Enter')
   // The reply is read again while it starts, so it shows without a reload.
@@ -431,6 +436,9 @@ test('a member renames themselves and everyone sees the new name', async ({ page
   await open('/?space=launch-7f3a21')
   await expect(thread(page).locator('.msg-name', { hasText: 'Ada Chen' })).toHaveCount(2)
   await expect(thread(page)).toContainText('Morning @Ada Chen, can you own the press list?')
+  // Mentions are coloured, and the one naming the reader stands out.
+  await expect(thread(page).locator('.at:not(.me)').first()).toHaveText('@Ada Chen')
+  await expect(thread(page).locator('.at.me')).toHaveText(['@owner'])
   await page.locator('#message').pressSequentially('@ad')
   await expect(page.locator('#mentions .mention .name')).toHaveText(['Ada Chen'])
   await page.keyboard.press('Enter')
