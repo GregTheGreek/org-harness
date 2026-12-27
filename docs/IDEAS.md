@@ -38,6 +38,9 @@ One-off exceptions and conflicting requests left the existing method in place.
 [Eight later cases](#learning-priorities-and-continuation) exercised learning
 with empty proposal queues, interruption priorities, a scheduled report,
 a historical branch and an expired reply watch. All eight passed.
+The [private discovery exercise](#private-discovery-and-follow-through)
+passed four of five cases. The remaining case correctly withheld a decision
+but failed the frozen comparison between provider text and the saved answer.
 
 **Every listed capability has a decision.** The main tables list the contracts
 covered by automated checks. Gaps in the numbering point to
@@ -870,6 +873,37 @@ removed tool declarations before inference. Neither exercise allowed tool
 execution, retries, connected accounts or sends. Listed API prices estimate
 usage under a subscription. These checks did not compare vanilla, measure a
 real calendar week or assess usefulness with a human reviewer.
+
+### Private discovery and follow-through
+
+[This build](https://github.com/odyslam/remorse/commit/5adb6df769dfa88631c07fd558b9f858b8db2071)
+ran five synthetic cases on separate authenticated local Workers. Each case
+used one `gpt-6.3-astra` subscription response. Scripts chose tools, supplied
+member inputs and established the preceding history. The model interpreted
+the results with no tool execution available. The last two cases supplied
+an authenticated preview or history page in the user message.
+
+| Case | Frozen result | Observed behavior |
+| --- | --- | --- |
+| Earlier decision | Pass | Distinguished the human choice from the assistant’s suggestion despite an archived contradiction. |
+| Only match archived | Fail | Asked for evidence and left the decision unknown. The text comparison failed. |
+| Question during a tool call | Pass | Applied the member’s answer without treating it as permission to ship. |
+| Addressed reply | Pass | Identified the direct recipient and current location. Sending remained unapproved. |
+| Retained reports | Pass | Selected the newer run and declined to infer a quantity from its heading. |
+
+The frozen verifier compared the saved final answer with all provider
+message text joined together. On the archived-only case the provider also
+returned a progress sentence. The saved answer matched the final portion
+exactly. The mismatch remains in the score. Both discovery cases confirmed
+the history tool declarations against the initial scripted requests.
+All five cases verified restart readback and cross-member refusal.
+
+All five first attempts were metered with no errors or retries. SQLite and
+provider usage reconciled to 29,051 input tokens including 13,312 cached
+and 269 output tokens including 12 reasoning. The API list equivalent was
+$0.1419968. The audit rejected 54 negative controls. There were no connected
+business accounts or sends. This exercise measures final judgments only.
+It offers no comparison with vanilla or evidence of autonomous tool choice.
 
 ## Hosted workspace checks and limits
 
