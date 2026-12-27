@@ -17,7 +17,7 @@ const TYPES = { html: 'text/html', css: 'text/css', js: 'text/javascript' }
 const REPLY_MS = Number(process.env.REPLY_MS || 1500)
 
 let state, refusals, faults, deploys, images
-function reset() { state = scenario(Date.now()); refusals = []; faults = []; deploys = 0; images = new Map() }
+function reset() { state = { ...scenario(Date.now()), questions: [] }; refusals = []; faults = []; deploys = 0; images = new Map() }
 // Like the Worker (Images.ts): stores a send's data URLs under `images/<chat|space>/<id>/<sha256>` and returns the IDs.
 const store = (path, urls = []) => urls.map(url => {
   const [, type, data] = url.match(/^data:(image\/[a-z]+);base64,(.+)$/) || refuse('Images must be PNG, JPEG, GIF or WebP.', 400)
@@ -123,13 +123,31 @@ const handlers = {
     if (!chat.turns.some(t => t.request === request)) {
       const ids = store(`chat/${session}`, images)
       const t = { request, prompt, ...withImages(ids), at_ms: Date.now(), state: { status: 'running', process: 'mock', stage: 'thinking', partial: '' } }
-      chat.turns.push(t); later(() => { if (t.state.status === 'running') t.state = { status: 'completed', answer: answerFor(prompt, ids) } })
+      chat.turns.push(t)
+      // "ask me …" makes the agent stop mid-reply with a question, as the hosted request_member_input tool does; "which" offers choices.
+      if (/^ask me\b/i.test(prompt)) later(() => { if (t.state.status === 'running') state.questions.push({ session, id: `q-${request}`,
+        ticket: { request, call_id: 'call-1', tool: 'request_member_input', prompt: { question: 'Which city should I use?', choices: /which/i.test(prompt) ? ['Athens', 'Berlin'] : [] } }, state: { status: 'pending' } }) })
+      else later(() => { if (t.state.status === 'running') t.state = { status: 'completed', answer: answerFor(prompt, ids) } })
     }
     return { request, accepted: true, replayed: false }
+  },
+  // The hosted Worker's private tool questions (conversation/questions.rs): a pending page, and an answer that resumes the reply.
+  conversation_question: (p, { session, command }) => {
+    const chat = chatOf(p, session), mine = state.questions.filter(q => q.session === session)
+    if (command.op === 'pending') return { pending: mine.filter(q => q.state.status === 'pending').map(({ session, ...q }) => q), next: null }
+    const q = command.op === 'answer' && mine.find(q => q.id === command.id) || refuse('Question unavailable or already settled. Read the receipt before retrying.')
+    const { choices } = q.ticket.prompt, answer = command.answer
+    if (q.state.status !== 'pending' || !answer?.trim() || (choices.length && !choices.includes(answer))) refuse('Question unavailable or already settled. Read the receipt before retrying.')
+    q.state = { status: 'answered', answer }
+    const t = chat.turns.find(t => t.request === q.ticket.request)
+    later(() => { if (t.state.status === 'running') t.state = { status: 'completed', answer: `Using ${answer}.` } })
+    const { session: _, ...receipt } = q
+    return receipt
   },
   conversation_stop: (p, { session, request }) => {
     const t = chatOf(p, session).turns.find(t => t.request === request && t.state.status === 'running') || refuse('This reply is no longer running.')
     t.state = { status: 'interrupted', reason: 'cancelled', partial: '' }
+    for (const q of state.questions) if (q.session === session && q.ticket.request === request && q.state.status === 'pending') q.state = { status: 'cancelled' }
     return { stop_requested: true, request }
   },
   space_messages: (p, { space, after }) => {

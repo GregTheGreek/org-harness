@@ -22,7 +22,13 @@ export function rustOps(source, name) {
     if (depth === 0 && line === '}') break
     if (depth === 0) {
       const head = line.match(/^([A-Z]\w*)\s*(\{\s*\}|\{|,)?/)
-      if (head && !line.startsWith('#')) { variant = ops[snake(head[1])] = { required: [], optional: [] }; if (head[2] === '{') depth = 1 }
+      if (head && !line.startsWith('#')) {
+        variant = ops[snake(head[1])] = { required: [], optional: [] }
+        // A one-line variant such as `Read { id: RequestId },` carries its fields inline.
+        const inline = line.match(/\{(.+)\}/)
+        if (inline) for (const [, name, type] of inline[1].matchAll(/(\w+):\s*([^,]+)/g)) variant[/^Option</.test(type.trim()) ? 'optional' : 'required'].push(name)
+        else if (head[2] === '{') depth = 1
+      }
       continue
     }
     if (line.startsWith('}')) { depth = 0; continue }
@@ -46,6 +52,7 @@ const WORKER_OPS = {
   model_roles: { required: [], optional: ['roles'] },
   github: { required: [], optional: [] },
   github_disconnect: { required: [], optional: [] },
+  conversation_question: { required: ['session', 'command'], optional: [] },
 }
 
 // Fields the hosted Worker takes off a desk op before the desk reads it. The contract test checks each line in Worker.ts.

@@ -430,6 +430,10 @@ deadline still applies. A reply resumes the waiting tool in that turn.
    stays interrupted. A new turn can call `member_input_read` with the ID
    to recover the settled result without repeating the original operation.
 
+The app reads the pending page while a private reply runs. It shows the
+question in the reply, with any choices as buttons that send the answer.
+An open question takes the answer from the message box.
+
 Keep secrets out of questions and answers. The member's response supplies
 data only. Login, a task decision, publication and approval of an external
 action each require their own controls. The host excludes space, task and

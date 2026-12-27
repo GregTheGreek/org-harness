@@ -147,7 +147,7 @@ async function loadChats(quiet = false) {
     // Only the owner may read or change the model plan; other members never send `settings`.
     if (owner && !plan) await loadPlan();
     // One unreadable chat must not hide the others.
-    const loaded = await Promise.all(page.entries.map(({session, space, parent, origin, kind, title, archived}) => api({op: 'conversation', session}).then(r => r.conversation.turns, () => []).then(turns => ({session, space, parent, origin, kind, title, archived, turns}))));
+    const loaded = await Promise.all(page.entries.map(({session, space, parent, origin, kind, title, archived}) => api({op: 'conversation', session}).then(r => r.conversation.turns, () => []).then(turns => ({session, space, parent, origin, kind, title, archived, turns, question: chatOf(session)?.question}))));
     // A space the member just lost drops out of the list instead of failing the others.
     const shared = await Promise.all((snapshot.spaces || []).map(s => spaceTurns(s.id, chatOf(spaceKey(s.id))?.turns).then(turns => ({session: spaceKey(s.id), space: s.id, kind: 'space', turns}), () => null)));
     if (!token) return;
@@ -165,8 +165,24 @@ async function loadChat(session, space) {
   host = result.host;
   const chat = chatOf(session);
   const {turns} = result.conversation;
-  if (chat) chat.turns = turns; else chats.push({session, space, turns});
+  const question = turns.at(-1)?.state.status === 'running' ? await pendingQuestion(session, turns.at(-1).request) : null;
+  if (chat) Object.assign(chat, {turns, question}); else chats.push({session, space, turns, question});
   sortChats();
+}
+// A running private reply can stop to ask its member one question (the hosted Worker's `conversation_question`).
+// A desk without these questions refuses the read, and the reply just shows as working.
+async function pendingQuestion(session, request) {
+  try { return (await api({op: 'conversation_question', session, command: {op: 'pending', after: null}})).pending.find(q => q.ticket.request === request) || null; }
+  catch (_) { return null; }
+}
+let answered = []; // question IDs answered from this page, so a read that raced the answer cannot show them again
+const questionOf = chat => !isSpaceChat(chat) && chat?.question && isRunning(chat) && !answered.includes(chat.question.id) ? chat.question : null;
+async function answerQuestion(question, answer) {
+  const session = current;
+  answered = [...answered, question.id].slice(-50); render();
+  try { await api({op: 'conversation_question', session, command: {op: 'answer', id: question.id, answer}}); }
+  catch (error) { answered = answered.filter(id => id !== question.id); problem = error.message; }
+  render();
 }
 async function openChat(session) {
   if (!session) blank++;
@@ -290,9 +306,10 @@ function choose(offer, option) {
 function suggest(text) {
   post({session: current, blank, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${text}`, after: lastTurn()?.request || null, acknowledge: null, at: Date.now()});
 }
-function suggestionsOf(turn) {
+// Plain buttons under a reply: suggested replies, or the choices of the agent's question.
+function replyButtons(texts, pick) {
   const box = node('div', 'suggestions');
-  box.append(...turn.state.suggestions.map(text => { const b = button(text, () => suggest(text)); b.className = 'secondary'; return b; }));
+  box.append(...texts.map(text => { const b = button(text, () => pick(text)); b.className = 'secondary'; return b; }));
   return box;
 }
 // Replies that only acknowledge, such as "Got it" or "Sure, thanks", say nothing the thread needs. They stay in history.
@@ -1066,9 +1083,11 @@ function render(jump = false) {
     const shown = status === 'completed' && answer && !perfunctory(answer), reply = [];
     if (shown) { reply.push(markdown(answer)); asked = choicesOf(answer); }
     if (status === 'waiting') reply.push(markdown(turn.state.question));
-    if ((shown || status === 'waiting') && turn.state.suggestions?.length && turn === chat.turns.at(-1)) reply.push(suggested = suggestionsOf(turn));
+    if ((shown || status === 'waiting') && turn.state.suggestions?.length && turn === chat.turns.at(-1)) reply.push(suggested = replyButtons(turn.state.suggestions, suggest));
     if (status === 'starting') reply.push(working('Starting…'));
-    if (status === 'running') reply.push(working('Working…'));
+    const question = status === 'running' && questionOf(chat)?.ticket.request === turn.request && questionOf(chat);
+    if (question) { reply.push(markdown(question.ticket.prompt.question)); if (question.ticket.prompt.choices.length) reply.push(replyButtons(question.ticket.prompt.choices, choice => answerQuestion(question, choice))); }
+    else if (status === 'running') reply.push(working('Working…'));
     if (status === 'interrupted') {
       reply.push(node('div', 'status error', REASON[reason] || 'This reply did not finish.'));
       if (partial) { const more = node('details', 'partial'); more.append(node('summary', undefined, 'Show what it wrote before stopping'), markdown(partial)); reply.push(more); }
@@ -1109,6 +1128,7 @@ function render(jump = false) {
     options.forEach(([label, action], i) => { const b = button('', action); b.className = 'option'; b.append(node('span', 'n', String(i + 1)), node('span', undefined, label)); notice.append(b); });
   };
   let blocked = true;
+  const asking = questionOf(chat), typesAnswer = !!asking && !asking.ticket.prompt.choices.length;
   const unsent = outgoing().find(j => !j.sending), sendingHere = outgoing().some(j => j.sending);
   if (unsent) tell(unsent.problem || 'Not confirmed.', ['Retry', () => post(unsent)], ['Edit', () => discard(unsent)]);
   else if (problem) tell(problem, ...(token ? [['Reload', () => loadChats()]] : []));
@@ -1116,6 +1136,8 @@ function render(jump = false) {
   else if (space?.role === 'viewer') tell('You can read this space, but not write in it.');
   else if (space && space.state !== 'open') tell('This space is archived.', ...(space.can_manage ? [['Unarchive', () => setArchived(chat, false)]] : []));
   else if (isArchived(chat)) tell('This chat is archived.', ['Unarchive', () => setArchived(chat, false)]);
+  // An open question from the running reply takes a typed answer; a closed one takes only its buttons.
+  else if (typesAnswer) blocked = false;
   else if (!ready || (running && !space) || (sendingHere && !space)) { /* the thread already shows progress */ }
   else if (space) blocked = false;
   else if (!host.enabled || (owner && plan?.chat_waiting)) tell('No model is connected, so messages cannot be sent yet.', ...(owner ? [['Connect model', showPlan]] : []));
@@ -1125,22 +1147,23 @@ function render(jump = false) {
   else if (needsReview) tell('The last reply stopped early, but some work may have been done. Check it before you continue.', ['Continue', () => { reviewed = last.request; render(); }]);
   else blocked = false;
   if (attachError) notice.append(node('div', 'notice-text error', attachError));
-  renderAttached(!blocked && !listing && !missing);
+  renderAttached(!blocked && !listing && !missing && !asking);
   const offer = offerOf(blocked); renderChoices(offer);
   // Whoever could answer the reply may pick a suggestion: the chat's owner, or a space's contributors.
   if (suggested && (blocked || outgoing().length || (space ? space.role === 'viewer' : last.sender && last.sender !== member))) suggested.remove();
 
   $('.foot').hidden = !!listing || !!missing; // nothing to send on a list page or an unavailable link
   // A message needs text or an image.
-  const typed = !!$('#message').value.trim() || attached.length > 0;
+  const typed = !!$('#message').value.trim() || (attached.length > 0 && !asking);
   // In a space, others keep writing while the agent works, so Stop shows only when the box is empty.
   // A space reply that is still starting has nothing to stop yet.
-  const stops = !!chat?.turns.some(t => t.state.status === 'running') && !(space && typed) && space?.role !== 'viewer';
+  const stops = !!chat?.turns.some(t => t.state.status === 'running') && !((space || typesAnswer) && typed) && space?.role !== 'viewer';
   $('#message').placeholder = parent ? 'Message this thread' : space ? (phone.matches ? 'Message everyone' : 'Message everyone, or type @agent to ask the agent') : 'Type a message';
   const send = setIcon($('#send'), stops ? 'stop' : 'up');
   send.title = stops ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
   send.disabled = stops ? false : blocked || !typed;
   if (offer) $('#message').placeholder = addressed() ? 'Type your own answer, with @Agent' : 'Type your own answer';
+  if (typesAnswer && !blocked) $('#message').placeholder = 'Type your answer';
   renderMentions(); drawInk();
   if (follow) scroll.scrollTop = scroll.scrollHeight;
 }
@@ -1238,7 +1261,8 @@ $('#composer').addEventListener('submit', e => {
   e.preventDefault();
   const last = lastTurn();
   if ($('#send').disabled) return;
-  const live = chatOf(current)?.turns.find(t => t.state.status === 'running');
+  const live = chatOf(current)?.turns.find(t => t.state.status === 'running'), asking = questionOf(chatOf(current));
+  if (asking && !asking.ticket.prompt.choices.length && message.value.trim()) { answerQuestion(asking, message.value.trim()); message.value = ''; grow(); return; }
   if (live && !(currentSpace() && (message.value.trim() || attached.length))) { stop(live); return; }
   const job = {session: current, blank, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: message.value.trim(), images: attached, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null, at: Date.now()};
   message.value = ''; attached = []; attachError = null; grow(); post(job);

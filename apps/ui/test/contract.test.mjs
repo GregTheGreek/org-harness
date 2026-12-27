@@ -11,9 +11,10 @@ import { answer, control } from './mock.mjs'
 const root = new URL('../../../', import.meta.url), read = path => readFileSync(new URL(path, root), 'utf8')
 const shapes = JSON.parse(readFileSync(new URL('recorded-shapes.json', import.meta.url), 'utf8'))
 const ops = operations()
-// Nested commands the UI sends inside `change`, `memory_review`, `connection_learning` and `space_learning`.
+// Nested commands the UI sends inside `change`, `memory_review`, `connection_learning`, `space_learning` and `conversation_question`.
 const nested = { ...rustOps(read('crates/core/harness/src/desk/types.rs'), 'Command'), ...rustOps(read('crates/runtime/harness/src/memory/hosted.rs'), 'Control'),
-  ...rustOps(read('crates/runtime/desk/src/desk/team/learning.rs'), 'Control'), ...rustOps(read('crates/runtime/desk/src/desk/backend.rs'), 'SpaceLearning') }
+  ...rustOps(read('crates/runtime/desk/src/desk/team/learning.rs'), 'Control'), ...rustOps(read('crates/runtime/desk/src/desk/backend.rs'), 'SpaceLearning'),
+  ...rustOps(read('crates/core/harness/src/conversation/questions.rs'), 'Command') }
 const conversation = read('crates/core/harness/src/conversation.rs')
 const turnStates = rustOps(conversation, 'TurnState'), stopReasons = Object.keys(rustOps(conversation, 'StopReason')), stages = Object.keys(rustOps(conversation, 'Stage'))
 // A struct's serialized fields, required and optional. A field with `#[serde(default...)]` may be left out, as Rust leaves out
@@ -84,7 +85,7 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
     for (const [, op] of read(`apps/ui/${file}`).matchAll(/\{\s*op:\s*'(\w+)'/g)) sent.add(op)
   const unknown = [...sent].filter(op => !ops[op] && !nested[op])
   assert.deepEqual(unknown, [], `ops the desk would refuse: ${unknown.join(', ')}`)
-  for (const op of ['teammate_sign_ins', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
+  for (const op of ['teammate_sign_ins', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
 })
 
 test('fields only the hosted Worker adds or takes are still in its source', () => {

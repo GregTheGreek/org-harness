@@ -90,6 +90,34 @@ test('suggested replies send as a message and go once someone replies', async ({
   await expect(suggestions).toHaveCount(0)
 })
 
+test("the agent's question mid-reply takes a choice button or a typed answer", async ({ page, open }) => {
+  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  const choices = thread(page).locator('.suggestions button'), question = 'conversation_question'
+  await page.locator('#message').fill('Ask me which city to book')
+  await page.keyboard.press('Enter')
+  await expect(choices).toHaveText(['Athens', 'Berlin'])
+  await expect(thread(page).locator('.msg').last()).toContainText('Which city should I use?')
+  // A closed question takes only its choices; Stop still stops the reply.
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeEnabled()
+  await thread(page).locator('.msg').last().screenshot({ path: `${shots}question-choices.png` })
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === question && r.postDataJSON().command.op === 'answer')
+  await choices.getByText('Berlin').click()
+  expect((await sent).postDataJSON().command).toMatchObject({ answer: 'Berlin' })
+  await expect(choices).toHaveCount(0)
+  await expect(thread(page)).toContainText('Using Berlin.')
+
+  // An open question opens the box, and Send answers it instead of starting a new message.
+  await page.locator('#message').fill('Ask me a city')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#message')).toHaveAttribute('placeholder', 'Type your answer')
+  await expect(choices).toHaveCount(0)
+  await page.locator('#message').fill('Lisbon')
+  const typed = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === question && r.postDataJSON().command.op === 'answer')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  expect((await typed).postDataJSON().command).toMatchObject({ answer: 'Lisbon' })
+  await expect(thread(page)).toContainText('Using Lisbon.')
+})
+
 test('a failed reply shows in the chat list and in the chat', async ({ page, open }) => {
   await open('/')
   await expect(page.locator('#chats')).toContainText('Reply failed')

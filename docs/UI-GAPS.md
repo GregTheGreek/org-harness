@@ -1,12 +1,11 @@
 # Backend vs UI gaps
 
-The backend can do about 30 things a person would use that the app never offers. The most urgent: **the agent can stop mid-reply to ask you a question, and the app has no way to answer it**, so the chat looks stuck until the reply times out. Next come steering a reply while it's being written, sending a follow-up while a reply runs, and everything after a task is created (start, answer, accept, cancel).
+The backend can do about 30 things a person would use that the app never offers. The most urgent are steering a reply while it's being written, sending a follow-up while a reply runs, and everything after a task is created (start, answer, accept, cancel).
 
 This compares every request the desk and the hosted Worker accept with what `apps/ui` actually sends and shows, as of master on December 27, 2026. At that point the app sent 38 of the 95 kinds of request the backend accepts, and many of those 38 have sub-actions it never uses. The table lists only the features a person would touch, most useful first. "Missing" means the app has no trace of it, "Partial" means the app shows it but you can't act on it, and "Hidden by choice" means the app's code says it was left out deliberately. Everything here works on the hosted app unless the row says otherwise. When you wire one up, remove its row.
 
 | # | Feature | What it does for you | App today | Suggested home |
 | --- | --- | --- | --- | --- |
-| 1 | Answer the agent's question | Mid-reply, the agent can ask you one fact ("Which region?"), optionally with choices, and waits for your answer before it continues. | **Missing.** The reply keeps spinning until its time limit, then fails. | A question card inside the running reply, with the choices as buttons and a text box. |
 | 2 | Steer a reply in progress | Correct the agent while it's still writing ("use last quarter, not this one") without stopping and starting over. | **Missing.** While a reply runs, Send turns into Stop. | Keep the message box open during a reply; a "Correct this reply" send option. |
 | 3 | Queue the next message | Type your next request while a reply runs; it sends when the reply finishes. You can reorder, edit or delete queued messages. | **Missing.** Same Stop button; you have to wait. | Queued messages stacked under the running reply, each with edit and remove. |
 | 4 | Start a task | Moves a task that was created but never started into running. | **Partial.** The owner gets Start beside Archive in the task panel and Activity. Members and space tasks get no Start, because the hosted executor runs only the owner's private tasks. | Space tasks need an executor first. |
