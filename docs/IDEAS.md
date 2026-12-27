@@ -423,8 +423,9 @@ and the [comparison protocol](SDK.md#live-codex-comparison). The
 
 ### Loop judgment
 
-On the [task sweep and recovery build](https://github.com/odyslam/org-harness/commit/80bb9dfec49ccdfb69aca15b09467a9e210951a9),
-each arm used the same pinned nanocode forks and `gpt-6.3-astra`. Each
+Both arms ran on clean local revision `80bb9df` with the same pinned
+nanocode forks and `gpt-6.3-astra`. The [published implementation](https://github.com/odyslam/org-harness/commit/6fba2f4f085d1d2f81e2d948950c262641315f08)
+differs from that revision only in the order of two display settings. Each
 task ran once per arm, with the starting arm alternating. The [seven
 tasks](SDK.md#live-codex-comparison) and [two-turn workflows](../checks/workflows-v1.md)
 have separate graders. All 22 attempts and 130 calls count. Cached input
