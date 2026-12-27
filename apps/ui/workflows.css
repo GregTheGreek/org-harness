@@ -2,7 +2,7 @@
 body[data-page="workflows"] .rail-tab.on:not(#view-workflows) { background: none; color: #565A5A; }
 .workflows { flex: 1; min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
 .wf-top { max-width: 880px; margin: 0 auto; padding: 28px 28px 6px; display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
-.wf-top h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+.wf-top h1 { margin: 0; font-size: 17px; font-weight: 500; }
 .wf-top .hint { margin: 4px 0 0; }
 .wf-count { color: var(--text); font-weight: 550; }
 .wf-body { max-width: 880px; margin: 0 auto; padding: 8px 28px 48px; display: flex; flex-direction: column; gap: 12px; }
@@ -39,5 +39,5 @@ body[data-page="workflows"] .rail-tab.on:not(#view-workflows) { background: none
 .wf-run .spin { width: 11px; height: 11px; }
 .wf-empty { color: var(--muted); font-size: 13px; }
 @media (max-width: 760px) { .wf-disclose .wf-name { white-space: normal; overflow-wrap: anywhere; } .wf-flow { grid-template-columns: 1fr; } .wf-arrow { transform: rotate(90deg); justify-self: center; } .wf-top, .wf-body { padding-left: 16px; padding-right: 16px; } }
-@media (max-width: 640px) { .wf-top { flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 10px 12px 4px 8px; } .wf-top > div:not(.mem-top-actions) { display: contents; } .wf-top h1 { flex: 1; font-size: 20px; white-space: nowrap; } .wf-top .hint { order: 1; flex-basis: 100%; padding-left: 4px; } .wf-top .secondary, .wf-top .primary { padding: 6px 11px; font-size: 14px; } .wf-body { padding: 8px 12px calc(32px + env(safe-area-inset-bottom)); } .wf-head { padding-right: 12px; } .wf-details { padding: 0 12px 14px; } }
+@media (max-width: 640px) { .wf-top { flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 10px 12px 4px 8px; } .wf-top > div:not(.mem-top-actions) { display: contents; } .wf-top h1 { flex: 1; font-size: 15px; white-space: nowrap; } .wf-top .hint { order: 1; flex-basis: 100%; padding-left: 4px; } .wf-top .secondary, .wf-top .primary { padding: 6px 11px; font-size: 14px; } .wf-body { padding: 8px 12px calc(32px + env(safe-area-inset-bottom)); } .wf-head { padding-right: 12px; } .wf-details { padding: 0 12px 14px; } }
 @media (prefers-reduced-motion: reduce) { .wf-chevron { transition: none; } }
