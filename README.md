@@ -61,7 +61,7 @@ git remote set-url origin https://github.com/odyslam/remorse.git
 
 Use your existing remote's name if it is not `origin`. The folder itself need not move.
 
-[Architecture and principles](docs/FOUNDATION.md) · [Crate map](crates/README.md) ·
+[Architecture and principles](docs/FOUNDATION.md) · [Access control](docs/ACCESS.md) · [Crate map](crates/README.md) ·
 [Capability ledger](docs/IDEAS.md) · [Contributor guide](AGENTS.md)
 
 In a private chat, start with [`/procedure-id`](docs/CATALOG.md#invoking-a-procedure)
