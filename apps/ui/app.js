@@ -946,9 +946,23 @@ $('#pin').addEventListener('click', () => { pins = pins.includes(current) ? pins
 const search = $('#search');
 search.addEventListener('input', () => { query = search.value; renderSidebar(); });
 $('#search-toggle').addEventListener('click', () => { search.hidden = !search.hidden; search.value = query = ''; renderSidebar(); if (!search.hidden) search.focus(); });
+// On wider screens the sidebar slides out and back as Amp's does, and the page widens with it. Phones keep the drawer.
+let slide = 0;
 const showSidebar = show => {
-  $('#sidebar').hidden = !show; $('#show-side').hidden = show;
+  const side = $('#sidebar'), run = ++slide;
+  $('#show-side').hidden = show;
   $('#hide-side').setAttribute('aria-expanded', String(show)); $('#show-side').setAttribute('aria-expanded', String(show));
+  const still = phone.matches || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (still || side.hidden === !show && !side.classList.contains('slid')) { side.classList.remove('slid'); side.style.removeProperty('--side-width'); side.hidden = !show; return; }
+  if (show) {
+    side.classList.add('slid'); side.hidden = false; side.style.setProperty('--side-width', `${side.offsetWidth}px`);
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (run === slide) side.classList.remove('slid'); }));
+  } else {
+    side.style.setProperty('--side-width', `${side.offsetWidth}px`); side.classList.add('slid');
+    const done = () => { if (run === slide) { side.hidden = true; side.classList.remove('slid'); } };
+    side.addEventListener('transitionend', e => { if (e.target === side) done(); }, {once: true});
+    setTimeout(done, 320);
+  }
 };
 // Amp's shortcuts: Ctrl+B (⌘B on a Mac) shows or hides the sidebar, Ctrl+Shift+K searches chats and Alt+Enter starts a new chat.
 addEventListener('keydown', e => {

@@ -540,6 +540,7 @@ test('a new version offers an update that reloads into it', async ({ page, open 
   expect(await clear(), 'clear of the composer').toBe(true)
   await shot(page, 'update')
   await page.click('#hide-side')
+  await expect(page.locator('#sidebar')).toBeHidden()
   expect(await clear(), 'clear of the composer without the sidebar').toBe(true)
   await shot(page, 'update-no-sidebar')
   await page.setViewportSize({ width: 390, height: 844 })

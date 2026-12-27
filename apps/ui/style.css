@@ -43,6 +43,10 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .rail-tab:hover, .rail-tab.on { background: var(--selected); color: var(--text); } .rail-tab svg { width: 20px; height: 20px; stroke-width: 1.4; }
 
 .sidebar { flex: none; width: 256px; background: var(--side); display: flex; flex-direction: column; min-height: 0; }
+@media (min-width: 641px) {
+  .sidebar { transition: margin-left 0.26s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.22s ease-out; }
+  .sidebar.slid { margin-left: calc(-1 * var(--side-width, 256px)); opacity: 0; pointer-events: none; }
+}
 .side-head { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 12px 0 16px; }
 .side-head h2 { flex: 1; margin: 0; font-size: 13px; font-weight: 500; }
 #search { margin: 0 8px 8px; padding: 4px 10px; border: 0; border-radius: 6px; background: var(--bg); box-shadow: var(--ring); min-width: 0; }
@@ -218,7 +222,7 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 body:has(#update:not([hidden])) #chats { padding-bottom: 72px; }
 body:has(#update:not([hidden])):has(#sidebar[hidden]) .foot { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
 @media (max-width: 640px) { #update { left: calc(8px + env(safe-area-inset-left)); bottom: calc(8px + env(safe-area-inset-bottom)); } }
-@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } .sidebar.settling, .sidebar.settling::after { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .sidebar { transition: none !important; } .spin { animation-duration: 4s; } .sidebar.settling, .sidebar.settling::after { transition: none; } }
 
 /* Condensed replies: a pick is one line, and a stopped reply's partial text folds away. */
 .picked { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; }
