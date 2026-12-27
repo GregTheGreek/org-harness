@@ -106,7 +106,7 @@ The [system map](../docs/ARCHITECTURE.md#decision-map) traces calls between them
 | [host](../apps/cloudflare/host) | Space turns, isolated decisions and learning | `SpaceAgent` `Decision` `Procedure` |
 | [host](../apps/cloudflare/host) | Source reads, scheduled checks and assignments | `GitHub` `Feeds` `SourceTurn` `Attention` `Standing` |
 | [host](../apps/cloudflare/host) | Development machines and signed pushes | `Machine` `MachineBoxd` `GitHubPush` |
-| [ui](../apps/ui) | Client entry, views and local preview | `app` `activity` `memories` `workflows` `serve` |
+| [ui](../apps/ui) | Client entry, views and local preview | `app` `activity` `threads` `memories` `workflows` `serve` |
 
 ## Follow a change across layers
 

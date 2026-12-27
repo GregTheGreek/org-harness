@@ -142,6 +142,21 @@ export function scenario(now) {
     ],
   }
 
+  // Task transcripts (host `task_conversation`): each turn ran in the task's own session. A settled turn lists the tools
+  // it called under `steps`; a running one has them in its state.
+  const taskTurns = {
+    '01900000-0000-7000-8000-0000000000b1': [
+      turn('t-b1-1', 'Draft support macros for launch week: refunds, shipping delays, login trouble, pricing, cancellations and press inquiries.', now - 5 * HOUR,
+        done('Drafted six macros in **support/macros.md**:\n\n- Refunds\n- Shipping delays\n- Login trouble\n- Pricing\n- Cancellations\n- Press inquiries'),
+      ),
+      turn('t-b1-2', 'Make the refund one shorter', now - 4 * HOUR, done('Cut the refund macro to two sentences.')),
+    ],
+    '01900000-0000-7000-8000-0000000000b2': [
+      turn('t-b2-1', 'Check the press list with Maya before the embargo.', now - 3 * HOUR, { status: 'waiting', kind: 'question', question: 'Should trade press get the embargoed copy?' }),
+    ],
+  }
+  const taskSteps = { 't-b1-1': ['read_file', 'read_file', 'bash', 'bash', 'bash', 'write_file', 'github_push'], 't-b1-2': ['read_file', 'write_file'] }
+
   // An open to-do line the desk found in an imported document (desk `attention`), shown under Follow-ups.
   const attention = {
     'att-budget': { id: 'att-budget', title: 'Send the board the revised budget', origin: { kind: 'source', source: 'handbook', revision: 1, line: 4 },
@@ -172,5 +187,5 @@ export function scenario(now) {
       document: '# Prepare a follow-up\n\nCheck the source, then the destination, then draft for review with an independent readback.' },
     approval: { id: 'prepare-followup', change: { action: 'install' }, digest: 'g'.repeat(64) } } }
 
-  return { chats, spaces, workflows, memories, candidates, sources, tasks, spaceTasks, attention, reviews, learning, guidance, roles: { chat: MODEL, decision: 'claude-haiku-5-5', hand: MODEL }, names: {}, github: { maya: 'mayachen' }, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
+  return { chats, spaces, workflows, memories, candidates, sources, tasks, spaceTasks, taskTurns, taskSteps, attention, reviews, learning, guidance, roles: { chat: MODEL, decision: 'claude-haiku-5-5', hand: MODEL }, names: {}, github: { maya: 'mayachen' }, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
 }

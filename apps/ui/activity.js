@@ -23,7 +23,7 @@
   const icon = (name, className = 'act-icon') => { const e = node('span', className); e.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`); return e; };
   const button = (className, action, ...children) => { const b = node('button', className); b.type = 'button'; b.append(...children); b.addEventListener('click', action); return b; };
 
-  let open = false, data = null, problem = null, loading = false, loadedAt = 0;
+  let open = false, data = null, problem = null, loading = false, loadedAt = 0; // loading: the read under way, if any
   let filter = 'all', focus = null, selected = null; // filter: 'all' | 'private' | space ID; focus: a chat session, or null
 
   // What a person needs to know about each lifecycle state, in their words.
@@ -118,17 +118,21 @@
   // Every task under a task, by recorded origin, for counts and focus.
   function descendants(place, task, tree = treeOf(place)) { const kids = tree.children.get(task.id) || []; return kids.flatMap(k => [k, ...descendants(place, k, tree)]); }
 
-  async function load() {
-    if (loading || !app.signedIn()) return;
-    loading = true;
+  // `fresh` waits for a read that starts now, after a change, rather than one already under way.
+  async function load(fresh = false) {
+    if (!app.signedIn()) return;
+    if (loading) { await loading; if (!fresh) return; }
+    loading = read(); await loading; loading = false;
+  }
+  async function read() {
     const before = JSON.stringify([data, problem]);
     try { data = await app.api({op: 'activity'}); problem = null; } catch (error) { problem = error.message; }
-    loading = false; loadedAt = Date.now();
+    loadedAt = Date.now();
     // Redraw only on change, so focus, hover and scrolling survive the refresh.
     if (JSON.stringify([data, problem]) === before) return;
     if (selected && !find(selected)) selected = null; // access ended or the task was removed
     if (filter !== 'all' && !(data?.places || []).some(p => placeKey(p) === filter)) { filter = 'all'; focus = null; }
-    render();
+    render(); app.renderSidebar();
   }
 
   // The view sits in place of the chat; the sidebar stays, so choosing a chat there leaves this view.
@@ -168,7 +172,8 @@
     // The chevron only collapses the panel, as Amp's rail does. A task row opens that task in Activity.
     const collapse = button('icon details-collapse', () => { detailsOpen = false; store('details-open', detailsOpen); renderHere(); toggle.focus(); }, icon('arrow', ''));
     collapse.title = 'Hide details'; collapse.setAttribute('aria-label', collapse.title); collapse.setAttribute('aria-expanded', 'true');
-    head.append(node('h2', undefined, where.space ? work?.place.name || app.titleOf(chat) : app.titleOf(chat)), collapse);
+    const name = where.space ? work?.place.name || app.titleOf(chat) : app.titleOf(chat);
+    head.append(where.space ? button('details-title', () => window.threads.overview(where.space), node('h2', undefined, name)) : node('h2', undefined, name), collapse);
     const body = node('div', 'details-body');
     for (const [title, tones] of [...GROUPS, ['Archived']]) {
       const items = tones ? tasks.filter(t => tones.includes(statusOf(t)[0])).sort((a, b) => rank(a) - rank(b)) : work?.archived || [];
@@ -181,8 +186,8 @@
       if (opened) for (const task of items) {
         const [tone, label] = statusOf(task), text = node('span', 'act-task-text');
         text.append(node('span', 'name', task.details.title), node('span', `detail ${tone}`, failed(task) ? 'Run failed' : label));
-        const item = button('details-item', () => show({filter: placeKey(work.place), focus: work.place.kind === 'private' ? where.session : null, selected: task.id}));
-        item.append(tone === 'run' ? node('span', 'spin') : node('span', `details-dot ${tone}`), text);
+        const item = button('details-item', () => window.threads.open(task.id));
+        item.append(node('span', `ring ${failed(task) ? 'failed' : tone}`), text);
         const row = node('div', 'details-row'), actions = node('span', 'details-actions'); row.append(item);
         if (canStart(work.place, task)) actions.append(startButton(work.place, task));
         if (canArchive(work.place)) actions.append(archiveButton(work.place, task));
@@ -245,7 +250,7 @@
     const counts = node('div', 'act-counts'), count = (n, label) => { const c = node('div', 'act-stat'); c.append(node('span', 'n', String(n)), node('span', 'hint', label)); counts.append(c); };
     count(tasks.filter(t => ['needs', 'review'].includes(statusOf(t)[0])).length, 'Need you');
     count(tasks.filter(t => statusOf(t)[0] === 'run').length, 'Running');
-    count(tasks.length, 'Tasks');
+    count(tasks.length, 'Threads');
     const DAY = 86400000, start = new Date(); start.setHours(0, 0, 0, 0);
     const days = Array.from({length: 14}, (_, i) => start.getTime() - (13 - i) * DAY), per = days.map(() => 0);
     const chats = app.chats().filter(c => filter === 'all' || (filter === 'private' ? !c.space : c.space === filter));
@@ -298,7 +303,7 @@
   function renderGroup(place, tree, group) {
     const g = node('div', 'act-group'), target = originOf(place, group.session);
     const origin = target.open ? button('act-origin', target.open) : node('div', 'act-origin');
-    origin.append(icon('chat'), node('span', 'act-origin-name', target.title), node('span', 'hint', `started ${group.tasks.length} task${group.tasks.length === 1 ? '' : 's'}`));
+    origin.append(icon('chat'), node('span', 'act-origin-name', target.title), node('span', 'hint', `started ${group.tasks.length} thread${group.tasks.length === 1 ? '' : 's'}`));
     if (target.open) { origin.title = 'Open this chat'; origin.append(icon('arrow', 'act-icon go')); }
     g.append(origin, renderTasks(place, tree, group.tasks));
     return g;
@@ -308,7 +313,7 @@
     for (const task of tasks) {
       const branch = node('div', 'act-branch'), row = button(`act-task${selected === task.id ? ' on' : ''}`, () => { selected = selected === task.id ? null : task.id; render(); });
       const text = node('span', 'act-task-text'), kids = tree.children.get(task.id) || [];
-      const detail = [lastRun(task), kids.length ? `${kids.length} sub-task${kids.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+      const detail = [lastRun(task), kids.length ? `${kids.length} sub-thread${kids.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
       text.append(node('span', 'name', task.details.title)); if (detail) text.append(node('span', 'detail', detail));
       row.append(text, pill(task)); row.setAttribute('aria-expanded', String(selected === task.id));
       if (failed(task)) row.classList.add('failed');
@@ -328,12 +333,14 @@
     else if (task.origin) { const target = originOf(place, task.origin); add(target.title, target.open); }
     const close = button('icon', () => { selected = null; render(); }, icon('close', '')); close.title = 'Close'; close.setAttribute('aria-label', 'Close details');
     head.append(crumbs);
+    const thread = button('secondary act-open', () => window.threads.open(task.id), document.createTextNode('Open'));
+    head.append(thread);
     if (canStart(place, task)) head.append(startButton(place, task));
     if (canArchive(place)) head.append(archiveButton(place, task));
     head.append(close);
     pane.append(head, node('h2', 'act-title', task.details.title));
     const line = node('div', 'act-line'); line.append(pill(task), node('span', 'hint', [task.archived ? 'Archived' : '', lastRun(task)].filter(Boolean).join(' · '))); pane.append(line);
-    pane.append(node('p', 'act-scope', place.kind === 'private' ? 'Only you can see this task.' : `Everyone in ${place.name} can see this task.`));
+    pane.append(node('p', 'act-scope', place.kind === 'private' ? 'Only you can see this thread.' : `Everyone in ${place.name} can see this thread.`));
     const block = (label, text, className = '') => { const b = node('div', `act-block ${className}`); b.append(node('div', 'act-label', label)); b.append(typeof text === 'string' ? app.markdown(text) : text); pane.append(b); };
     if (state.status === 'waiting_for_input') block('The agent asked', state.question, 'needs');
     if (state.status === 'waiting_for_followup') block(`Next check-in ${when(state.run_at_ms)}`, state.instruction);
@@ -353,7 +360,7 @@
     if (kids.length) {
       const subs = node('div', 'act-subs');
       for (const kid of kids) { const b = button('act-sub', () => { selected = kid.id; render(); }, node('span', 'name', kid.details.title), pill(kid)); subs.append(b); }
-      block(`Started ${kids.length} sub-task${kids.length === 1 ? '' : 's'}`, subs);
+      block(`Started ${kids.length} sub-thread${kids.length === 1 ? '' : 's'}`, subs);
     }
   }
 
@@ -373,10 +380,11 @@
     count.textContent = n ? String(n) : ''; here.title = label; here.setAttribute('aria-label', `${label}${n ? `: ${n}` : ''}`);
     here.classList.toggle('live', !!n);
     renderDetails(where);
+    window.threads?.sync();
   }
 
   // Keep counts current, and follow running work closely while the view is open.
   setInterval(() => { if (!document.hidden && app.signedIn() && Date.now() - loadedAt > (open ? 3000 : 10000)) load(); }, 1000);
-  window.activity = {sync: renderHere};
+  window.activity = {sync: renderHere, load, data: () => data, find, statusOf, rank, failed, canArchive, hide: () => { if (open) { open = false; view.hidden = true; render(); } }};
   if (app.signedIn()) load();
 })();

@@ -700,19 +700,22 @@ function row(chat, where) {
   }
   if (isRunning(chat)) { const s = node('span', 'spin'); s.title = 'Agent is working'; wrap.append(s); }
   else if (chat.parent) wrap.append(node('span', `state${failed ? ' failed' : ''}`, failed ? 'Failed' : 'Done'));
-  if (!threads.length) return [wrap];
-  // Threads start open in the list and closed in search.
-  const tree = !query.trim(), open = tree ? !folded.includes(chat.session) : unfolded.includes(chat.session);
+  // Under it, the tasks it started (threads.js), each its own thread, as Amp nests a space's threads.
+  const tasks = query.trim() ? {rows: [], live: false} : window.threads?.rowsFor(chat) || {rows: [], live: false};
+  if (!threads.length && !tasks.rows.length) return [wrap];
+  // Chat threads start open in the list and closed in search; tasks start closed, as in Amp.
+  const tree = !query.trim() && threads.length > 0, open = tree ? !folded.includes(chat.session) : unfolded.includes(chat.session);
   const toggle = button('', () => {
     if (tree) { folded = toggled(folded, chat.session); store('chat-folded', folded); } else { unfolded = toggled(unfolded, chat.session); store('chat-unfolded', unfolded); }
     renderSidebar();
   });
   toggle.className = `threads-toggle${open ? ' open' : ''}`; toggle.title = `${open ? 'Hide' : 'Show'} threads`;
   toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-label', `${toggle.title} for ${titleOf(chat)}`);
-  toggle.append(node('span', hasLiveThreads(chat) ? 'live' : undefined, String(threads.length)), setIcon(node('span'), 'down')); wrap.append(toggle);
+  toggle.append(node('span', hasLiveThreads(chat) || tasks.live ? 'live' : undefined, String(threads.length + tasks.rows.length)), setIcon(node('span'), 'down')); wrap.append(toggle);
   if (!open) return [wrap];
   const list = node('div', 'tree');
   for (const thread of threads) { const branch = node('div', 'branch'); branch.append(...row(thread)); list.append(branch); }
+  for (const task of tasks.rows) { const branch = node('div', 'branch'); branch.append(task); list.append(branch); }
   return [wrap, list];
 }
 // Where the main chat started a thread, show it as a card that opens the thread.
@@ -750,7 +753,17 @@ function addSection(list, title, items, action, empty) {
   if (empty && !items.length) list.append(node('div', 'none', empty));
 }
 
+// "Need you" lists the threads waiting on the reader's answer or review, as Amp's filter does.
+let needOnly = false;
 function renderAll(list) {
+  const need = window.threads?.needing() || [];
+  if (needOnly && !need.length) needOnly = false;
+  if (need.length) {
+    const chip = button('', () => { needOnly = !needOnly; renderSidebar(); }); chip.className = `need-chip${needOnly ? ' on' : ''}`;
+    chip.setAttribute('aria-pressed', String(needOnly)); chip.append(node('span', 'n', String(need.length)), document.createTextNode(' Need you'));
+    list.append(chip);
+    if (needOnly) { list.append(...need); return; }
+  }
   const roots = chats.filter(c => !c.parent && !isArchived(c)), pinned = roots.filter(c => pins.includes(c.session)), rest = roots.filter(c => !pins.includes(c.session));
   const alone = rest.filter(c => !spaceOf(c.space)), open = spaces.filter(s => s.state !== 'archived');
   if (pinned.length) addSection(list, 'Pinned', pinned);
@@ -894,6 +907,9 @@ function showMenu(open) {
   const item = (label, action, className) => { const b = button(label, () => { showMenu(false); action(); }); b.setAttribute('role', 'menuitem'); if (className) b.className = className; return b; };
   // One menu, as in Amp: a space's settings (members and goal) first, then archive and delete for those who manage it.
   if (space) chatMenu.append(item('Space settings', () => showSpace(space)));
+  // On a phone the header keeps only the title; the sheet holds the overview and the pin too.
+  if (phone.matches && space) chatMenu.prepend(item('Overview', () => window.threads?.overview(space.id)));
+  if (phone.matches && !$('#pin').hidden) chatMenu.append(item(pins.includes(current) ? 'Unpin' : 'Pin', () => $('#pin').click()));
   if (manageable(chat)) chatMenu.append(item(archived ? 'Unarchive' : 'Archive', () => setArchived(chat, !archived)), item('Delete', () => confirmDelete(chat), 'danger-text'));
   chatMenu.firstChild.focus();
 }
@@ -1531,7 +1547,7 @@ for (const e of document.querySelectorAll('[data-icon]')) setIcon(e, e.dataset.i
 $('#view-team').addEventListener('click', showTeam);
 $('#me').addEventListener('click', showSettings);
 // The activity view (activity.js) is separate; it reads through this API and opens chats here.
-window.chatApp = {api, markdown, titleOf, chats: () => chats, signedIn: () => !!token, open: openChat,
+window.chatApp = {api, markdown, titleOf, chats: () => chats, signedIn: () => !!token, open: openChat, spaces: () => spaces, showSpace, renderSidebar, showSidebar,
   where: () => ({session: current, space: chatOf(current)?.space || null})};
 if (!token) problem = 'Open a private desk URL to sign in.';
 if (phone.matches && (linked() || listed())) showSidebar(false);

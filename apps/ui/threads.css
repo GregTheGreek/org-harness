@@ -1,0 +1,91 @@
+/* Space overview and task threads (threads.js). Builds on style.css and activity.css. */
+/* Going deeper, a page slides in over the last; going back, the page left slides off the one under it. */
+.pane { position: relative; }
+.pane { transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.22s ease-out; }
+.task-view.entering, .task-view.gone { transform: translateX(48px); opacity: 0; }
+.overview.entering, .overview.gone { transform: translateY(-12px); opacity: 0; }
+.tv-icon { display: grid; place-items: center; } .tv-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.grow { flex: 1; }
+
+/* Amp's status ring: an outline in the state's colour, a spinning arc while it runs. */
+.ring { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 1.6px solid #B5B8B8; }
+.ring.run { border-color: var(--accent); border-right-color: transparent; animation: spin 0.9s linear infinite; }
+.ring.needs { border-color: #D9962B; } .ring.review { border-color: var(--accent); }
+.ring.done { border-color: #2F8052; background: radial-gradient(circle, #2F8052 0 2.5px, transparent 3px); }
+.ring.wait { border-style: dashed; } .ring.off { border-color: #D5D8D5; } .ring.failed { border-color: var(--error); }
+
+/* The thread's header: back, a centred pill with the title and where it runs, then the overview and the menu. */
+.tv-head { gap: 4px; }
+.tv-pill { flex: 1; min-width: 0; max-width: min(420px, 70%); margin: 0 auto; display: flex; flex-direction: column; align-items: center; line-height: 14px; }
+.tv-title { max-width: 100%; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-sub { display: flex; align-items: center; gap: 5px; max-width: 100%; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tv-sub .ring { width: 8px; height: 8px; border-width: 1.4px; }
+.tv-thread { max-width: 672px; min-height: 100%; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; }
+.tv-prompt { display: flex; flex-direction: column; align-items: flex-end; margin: 18px 0 10px; } .tv-prompt:first-child { margin-top: 0; }
+.tv-bubble { max-width: 85%; background: var(--mine); border: 1px solid #0B0D0B17; border-radius: 10px; padding: 7px 11px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tv-bubble.clamped { max-height: 8.6em; overflow: hidden; mask-image: linear-gradient(#000 60%, transparent); -webkit-mask-image: linear-gradient(#000 60%, transparent); }
+.tv-show { border: 0; background: none; padding: 2px 4px; color: var(--muted); font-size: 12px; } .tv-show:hover { color: var(--text); }
+.tv-reply { line-height: 20px; overflow-wrap: anywhere; }
+.tv-reply .md p, .tv-reply .md ul, .tv-reply .md ol, .tv-reply .md .code { margin: 0 0 8px; }
+/* "Ran 5 tools ›": one muted line that opens into the tools in order. */
+.tv-steps { margin: 2px 0 8px; color: var(--muted); }
+.tv-steps summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; cursor: pointer; border-radius: 6px; padding: 2px 6px; margin-left: -6px; }
+.tv-steps summary::-webkit-details-marker { display: none; }
+.tv-steps summary:hover { color: var(--text); background: var(--selected); }
+.tv-steps summary .tv-icon svg { width: 14px; height: 14px; transition: transform 0.15s; } .tv-steps[open] summary .tv-icon svg { transform: rotate(90deg); }
+.tv-steps .spin { width: 10px; height: 10px; border-width: 1.6px; border-color: currentColor; border-right-color: transparent; }
+.tv-steps ol { margin: 4px 0 0; padding-left: 22px; font: 12px/18px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.tv-state { margin: 12px 0 0; border-radius: 10px; padding: 10px 14px; } .tv-state.needs { background: #FDF6EA; } .tv-state.done { background: #F2F8F4; }
+.tv-state .md > :last-child { margin-bottom: 0; }
+.tv-foot { flex: none; width: 100%; max-width: 672px; margin: 0 auto; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 8px; }
+.tv-error:empty, .tv-actions:empty { display: none; }
+.tv-actions { display: flex; justify-content: center; gap: 8px; }
+.tv-card { border-radius: 16px; box-shadow: var(--ring); background: #FAFAF8; display: flex; align-items: flex-end; gap: 6px; padding: 8px 8px 8px 14px; }
+.tv-card:focus-within { box-shadow: 0 0 0 1px rgba(0,0,0,0.16), 0 1px 2px rgba(0,0,0,0.05); }
+.tv-card textarea { flex: 1; min-width: 0; border: 0; outline: 0; background: none; resize: none; padding: 3px 0; line-height: 20px; max-height: 200px; }
+.tv-send { flex: none; width: 26px; height: 26px; border: 0; border-radius: 50%; background: var(--dark); color: var(--bg); display: grid; place-items: center; }
+.tv-send .tv-icon svg { width: 14px; height: 14px; stroke-width: 2; } .tv-send:disabled { background: #0B0D0B40; }
+
+/* The thread's menu, under its header like the chat's; a sheet from the bottom on a phone. */
+.sheet { position: absolute; top: 40px; right: 8px; z-index: 6; display: flex; flex-direction: column; min-width: 150px; padding: 5px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: 0 10px 30px rgba(0,0,0,0.12); }
+.sheet button { border: 0; border-radius: 8px; background: none; padding: 7px 12px; text-align: left; }
+.sheet button:hover, .sheet button:focus-visible { background: var(--selected); outline: none; }
+
+/* A space's overview: name and goal, the last 14 days, then threads by state. */
+.ov-scroll { padding: 0; }
+.ov-inner { max-width: 672px; margin: 0 auto; padding: 20px 24px 40px; }
+.ov-title { display: flex; align-items: center; gap: 6px; } .ov-title h1 { flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-goal { margin: 4px 0 0; color: var(--muted); }
+.ov-chart { display: flex; align-items: flex-end; gap: 16px; margin: 18px 0 22px; }
+.ov-bars { flex: 0 1 320px; height: 44px; display: flex; align-items: flex-end; gap: 3px; }
+.ov-bars span { flex: 1; border-radius: 2px; background: #2F805259; } .ov-bars span:last-child { background: #2F8052; }
+.ov-legend { flex: none; margin-left: auto !important; margin: 0; padding: 0; list-style: none; font-size: 11px; line-height: 15px; color: var(--muted); }
+.ov-legend li { display: flex; align-items: baseline; gap: 4px; } .ov-legend .n { min-width: 18px; text-align: right; color: var(--text); font-weight: 500; }
+.ov-group { margin: 0 0 10px; }
+.ov-group-head { display: flex; align-items: center; gap: 4px; width: 100%; height: 26px; border: 0; background: none; padding: 0 8px; color: var(--muted); font-size: 12px; }
+.ov-group-head:hover { color: var(--text); } .ov-group-head .line { flex: 1; height: 1px; margin: 0 6px; background: #0B0D0B14; }
+.ov-group-head .tv-icon svg { width: 13px; height: 13px; transform: rotate(90deg); transition: transform 0.15s; } .ov-group-head.closed .tv-icon svg { transform: none; }
+.ov-row { display: flex; align-items: center; gap: 12px; width: 100%; border: 0; border-radius: 8px; background: none; padding: 7px 8px; text-align: left; }
+.ov-row:hover, .ov-row.on { background: var(--selected); }
+.ov-row .ring { width: 14px; height: 14px; }
+
+/* The sidebar: threads nested under their chat, and the Need you filter. */
+.task-row .row-link .ring { margin: 0 4px 0 3px; }
+.need-chip { display: inline-flex; align-items: center; gap: 2px; height: 24px; margin: 2px 8px 6px; border: 0; border-radius: 12px; background: none; padding: 0 10px 0 8px; font-size: 12px; font-weight: 500; color: var(--muted); box-shadow: var(--ring); }
+.need-chip .n { color: #95600F; font-weight: 600; } .need-chip:hover { color: var(--text); } .need-chip.on { background: var(--selected); color: var(--text); box-shadow: none; }
+#title.linkish { cursor: pointer; } #title.linkish:hover { color: var(--muted); }
+.details-title { flex: 1; min-width: 0; display: flex; border: 0; background: none; padding: 0; text-align: left; } .details-title:hover h2 { color: var(--muted); }
+.act-open { flex: none; }
+
+@media (max-width: 640px) {
+  .task-view.entering, .task-view.gone { transform: translateX(100%); opacity: 1; }
+  .ov-inner { padding: 16px 16px 32px; }
+  .tv-thread { padding: 12px 14px 16px; }
+  .tv-card textarea { font-size: 16px; }
+  .tv-foot { padding: 0 8px calc(8px + env(safe-area-inset-bottom)); }
+  .tv-pill { max-width: none; }
+  /* Sheets rise from the bottom over a dimmed page, as in Amp. */
+  .sheet, #chat-menu { position: fixed; top: auto; left: 0; right: 0; bottom: 0; z-index: 20; border: 0; border-radius: 14px 14px 0 0; padding: 8px 8px calc(10px + env(safe-area-inset-bottom)); box-shadow: 0 0 0 100vmax rgba(30,32,32,0.25); }
+  .sheet button, #chat-menu button { padding: 12px 14px; font-size: 15px; }
+}
+@media (prefers-reduced-motion: reduce) { .pane { transition: none; } .ring.run { animation-duration: 3s; } }

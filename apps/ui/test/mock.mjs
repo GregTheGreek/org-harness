@@ -263,27 +263,27 @@ const handlers = {
     task.archived = archived
     return { id, archived }
   },
-  // As the desk's task change `start`: one of the caller's private tasks, unstarted, at its current revision.
+  // As the desk's task change: one of the caller's private tasks, at its current revision.
   tasks: (p, { command }) => {
     const task = (state.tasks[p] || []).find(t => t.id === command.id) || refuse('not found')
-    if (command.command !== 'change' || command.change?.command !== 'start') refuse('Only start is mocked.', 400)
-    if (task.revision !== command.revision) refuse('revision conflict')
-    if (task.state.status !== 'recorded') refuse('invalid input: only recorded tasks start')
-    task.state = { status: 'running', cause: { kind: 'start', started_by: p } }
-    return { ...task, revision: ++task.revision }
+    if (command.command !== 'change') refuse('Only change is mocked.', 400)
+    changeTask(p, task, command.revision, command.change)
+    return { ...task }
   },
-  // As the desk's space_task_change `start`: a contributor of an open space, on an unstarted task at its revision.
+  // As the desk's space_task_change: a contributor of an open space, on a task at its revision.
   space_task_change: (p, { space, id, revision, change }) => {
     const s = spaceOf(space, p)
     if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('access denied')
-    if (change?.command !== 'start') refuse('Only start is mocked.', 400)
     const task = (state.spaceTasks[space] || []).find(t => t.id === id) || refuse('not found')
-    if (task.revision !== revision) refuse('revision conflict')
-    if (task.state.status !== 'recorded') refuse('invalid input: only recorded tasks start')
-    task.state = { status: 'running', cause: { kind: 'start', started_by: p } }
-    task.revision++
+    changeTask(p, task, revision, change)
     const { origin, attempt, archived, ...summary } = task
     return { task: { ...summary, account: 'launch' }, worker_admitted: false }
+  },
+  // As the host's task_conversation: the turns of a task the caller's activity lists, settled ones with their tools.
+  task_conversation: (p, { session }) => {
+    const visible = [...(state.tasks[p] || []), ...state.spaces.filter(s => s.members.some(m => m.principal === p)).flatMap(s => state.spaceTasks[s.id] || [])]
+    if (!visible.some(t => t.session === session)) refuse('Task not found', 404)
+    return { turns: (state.taskTurns[session] || []).map(t => state.taskSteps[t.request] ? { ...t, steps: state.taskSteps[t.request] } : t) }
   },
   activity: (p) => ({ places: [{ kind: 'private', tasks: state.tasks[p] || [] },
     ...state.spaces.filter(s => s.members.some(m => m.principal === p)).map(s => ({ kind: 'space', name: s.name, role: roleIn(s, p), space: s.id, state: s.state, tasks: state.spaceTasks[s.id] || [] }))] }),
@@ -414,6 +414,24 @@ export async function answer(principal, request) {
 }
 export const control = { reset, refusals: () => refusals, edit: f => f(state), fail: f => faults.push({ times: 1, ...f }), deploy: () => { deploys++ } }
 
+// The task changes the UI sends, as the desk applies them: start, follow-up, answer, accept and cancel.
+function changeTask(p, task, revision, change) {
+  if (task.revision !== revision) refuse('revision conflict')
+  const status = task.state.status, turns = state.taskTurns[task.session] ||= []
+  const at = (prompt, s) => turns.push({ request: `t-${task.id}-${turns.length + 1}`, prompt, at_ms: Date.now(), state: s })
+  const running = { status: 'running', process: 'p', stage: 'thinking', partial: '', steps: [] }
+  if (change?.command === 'start') { if (status !== 'recorded') refuse('invalid input: only recorded tasks start'); task.state = { status: 'running', cause: { kind: 'start', started_by: p } }; at(task.details.description, running) }
+  else if (change?.command === 'followup') {
+    if (!['running', 'reviewable', 'completed', 'waiting_for_action'].includes(status)) refuse('invalid input: this task takes no follow-up')
+    task.state = { status: 'running', cause: { kind: 'user_followup', message: change.message, followed_by: p } }; at(change.message, running)
+  } else if (change?.command === 'answer') {
+    if (status !== 'waiting_for_input' || change.request !== task.state.request) refuse('invalid input: no such question')
+    task.state = { status: 'running', cause: { kind: 'input_answered', question: task.state.question, answer: change.answer, answered_by: p } }; at(change.answer, running)
+  } else if (change?.command === 'accept') { if (status !== 'reviewable') refuse('invalid input: only reviewable tasks accept'); task.state = { status: 'completed', summary: task.state.summary, accepted_by: p } }
+  else if (change?.command === 'cancel') { if (!change.reason?.trim()) refuse('invalid input: task text cannot be empty'); task.state = { status: 'cancelled', reason: change.reason } }
+  else refuse('Unknown task change.', 400)
+  task.revision++
+}
 const json = (response, status, body) => response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body))
 const body = request => new Promise(resolve => { let data = ''; request.on('data', c => { data += c }); request.on('end', () => resolve(data)) })
 
