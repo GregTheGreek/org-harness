@@ -40,6 +40,12 @@ pub enum Handoff {
 
 pub const HANDOFF_GUIDANCE: &str = "\n\nWhen progress requires the person to decide or take a browser step, finish the current turn. Put [waiting:human] or [waiting:browser] alone on the first line of the final response. Then explain what is ready, the exact decision or step needed and what remains. Never request secrets. Resume on their reply, recheck the result and keep separate action approvals. Do not use these markers for ordinary answers.";
 
+/// Asks a reply that people read in the app to offer its likely next messages as buttons.
+pub const REPLIES_GUIDANCE: &str = "\n\nWhen the final response ends by offering a next step or asking the person to choose, end it with a line holding only [replies], then one to three short replies the person would likely send next, one per line, such as Push or Keep it local. Each reply must be complete and true as sent, at most 80 characters. The app shows them as buttons and hides the block. Leave the block out otherwise.";
+const REPLIES: &str = "[replies]";
+const MAX_SUGGESTIONS: usize = 3;
+const SUGGESTION_CHARS: usize = 80;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StopReason {
@@ -62,9 +68,13 @@ pub enum TurnState {
     Waiting {
         kind: Handoff,
         question: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        suggestions: Vec<String>,
     },
     Completed {
         answer: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        suggestions: Vec<String>,
     },
     Interrupted {
         reason: StopReason,
@@ -237,8 +247,43 @@ impl Conversation {
 }
 
 pub fn has_foreground_answer(answer: &str) -> bool {
+    let (answer, _) = suggested(answer);
     let content = handoff(answer).map_or(answer, |(_, question)| question);
     !content.trim().is_empty()
+}
+
+/// Splits a trailing `[replies]` block off a final response. A block that
+/// breaks its shape stays in the text, where people can read it.
+fn suggested(answer: &str) -> (&str, Vec<String>) {
+    let Some(start) = answer.rfind(REPLIES) else {
+        return (answer, Vec::new());
+    };
+    let (body, block) = answer.split_at(start);
+    let mut lines = block[REPLIES.len()..].lines();
+    if !(body.is_empty() || body.ends_with('\n'))
+        || lines.next().is_some_and(|l| !l.trim().is_empty())
+    {
+        return (answer, Vec::new());
+    }
+    let replies: Vec<String> = lines
+        .map(|line| line.trim().trim_start_matches("- ").trim().to_owned())
+        .filter(|line| !line.is_empty())
+        .collect();
+    if replies.is_empty()
+        || replies.len() > MAX_SUGGESTIONS
+        || replies.iter().any(|r| r.chars().count() > SUGGESTION_CHARS)
+    {
+        return (answer, Vec::new());
+    }
+    (body.trim_end(), replies)
+}
+
+fn completed(answer: &str) -> TurnState {
+    let (answer, suggestions) = suggested(answer);
+    TurnState::Completed {
+        answer: answer.into(),
+        suggestions,
+    }
 }
 
 fn handoff(answer: &str) -> Option<(Handoff, &str)> {
@@ -251,11 +296,16 @@ fn handoff(answer: &str) -> Option<(Handoff, &str)> {
     Some((kind, question))
 }
 
-fn foreground_wait(answer: &str) -> Option<TurnState> {
-    handoff(answer).map(|(kind, question)| TurnState::Waiting {
-        kind,
-        question: question.into(),
-    })
+fn foreground_state(answer: &str) -> TurnState {
+    let (body, suggestions) = suggested(answer);
+    match handoff(body) {
+        Some((kind, question)) => TurnState::Waiting {
+            kind,
+            question: question.into(),
+            suggestions,
+        },
+        None => completed(answer),
+    }
 }
 
 pub(crate) const SCHEMA: &str =
@@ -441,11 +491,8 @@ impl ConversationLog {
         request: &RequestId,
         answer: Result<String, StopReason>,
     ) -> Result<(), Error> {
-        self.settle(
-            request,
-            answer.map(|answer| TurnState::Completed { answer }),
-        )
-        .await
+        self.settle(request, answer.map(|answer| completed(&answer)))
+            .await
     }
 
     pub async fn finish_foreground(
@@ -462,12 +509,13 @@ impl ConversationLog {
         } else {
             answer
         };
-        self.settle(
-            request,
-            answer
-                .map(|answer| foreground_wait(&answer).unwrap_or(TurnState::Completed { answer })),
-        )
-        .await
+        self.settle(request, answer.map(|answer| foreground_state(&answer)))
+            .await
+    }
+
+    /// Settles the running turn `request` with a state another log already parsed.
+    pub async fn settle_state(&self, request: &RequestId, state: TurnState) -> Result<(), Error> {
+        self.settle(request, Ok(state)).await
     }
 
     async fn settle(

@@ -221,13 +221,23 @@ impl HarnessPolicy {
     }
 
     pub fn project_instructions(&self) -> String {
-        let (task, handoff) = match self.mode {
-            Mode::Standard => ("", ""),
-            Mode::Foreground(_) => ("", org_harness_core::conversation::HANDOFF_GUIDANCE),
-            Mode::Task(..) => (org_harness_core::prompt::TASK_PROMPT, ""),
+        use org_harness_core::conversation::{HANDOFF_GUIDANCE, REPLIES_GUIDANCE};
+        // People read private and space replies in the app, which offers suggested replies.
+        let space = self
+            .binding
+            .context()
+            .scope()
+            .principal()
+            .as_str()
+            .starts_with("space:");
+        let (task, handoff, replies) = match self.mode {
+            Mode::Standard if space => ("", "", REPLIES_GUIDANCE),
+            Mode::Standard => ("", "", ""),
+            Mode::Foreground(_) => ("", HANDOFF_GUIDANCE, REPLIES_GUIDANCE),
+            Mode::Task(..) => (org_harness_core::prompt::TASK_PROMPT, "", ""),
         };
         format!(
-            "{}{}{task}{}{handoff}",
+            "{}{}{task}{}{handoff}{replies}",
             self.binding.context().operating_policy(),
             self.tool_guidance,
             self.bound_instructions

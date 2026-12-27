@@ -195,7 +195,7 @@ impl History {
                 self.last_attachment = attachment.take();
             }
             left -= 1;
-            if let TurnState::Completed { answer } = &old.state {
+            if let TurnState::Completed { answer, .. } = &old.state {
                 if turn.entries.len() < routing::RECENT - 1 {
                     turn.entries.push(Entry::Assistant {
                         text: answer.clone(),

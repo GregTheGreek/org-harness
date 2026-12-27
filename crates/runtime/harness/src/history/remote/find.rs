@@ -370,7 +370,7 @@ fn search(
     let mut left = CONTENT;
     let mut limited = log.revision == 0;
     'scan: for turn in log.turns.iter().rev().filter(|t| !t.programmatic()) {
-        let TurnState::Completed { answer } = &turn.state else {
+        let TurnState::Completed { answer, .. } = &turn.state else {
             continue;
         };
         let corrections = turn

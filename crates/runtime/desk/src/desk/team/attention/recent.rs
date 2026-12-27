@@ -105,7 +105,7 @@ impl Target {
         let mut messages = Vec::new();
         for turn in &conversation.turns {
             let response = match &turn.state {
-                TurnState::Completed { answer } => answer,
+                TurnState::Completed { answer, .. } => answer,
                 TurnState::Waiting { question, .. } => question,
                 TurnState::Interrupted { .. } => {
                     interrupted += 1;

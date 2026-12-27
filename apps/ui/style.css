@@ -198,6 +198,8 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 #dialog { width: min(440px, calc(100vw - 32px)); border: 0; border-radius: 8px; padding: 16px 18px 18px; color: var(--text); background: var(--bg); box-shadow: var(--menu-shadow), 0 16px 48px rgba(0,0,0,0.12); }
 #dialog::backdrop { background: rgba(11,13,11,0.2); }
 .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .dialog-head h2 { margin: 0; font-size: 15px; font-weight: 500; }
+/* Replies the agent suggested, under its latest message. */
+.suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .plain { border: 0; background: none; color: var(--muted); padding: 4px 0; } .plain:hover { color: var(--text); }
 #dialog p { margin: 8px 0 16px; }
 .dialog-form { display: flex; flex-direction: column; gap: 14px; }

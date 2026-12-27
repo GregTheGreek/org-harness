@@ -65,6 +65,31 @@ for (const [kind, question, after, prompt] of [
   expect((await sent).postDataJSON()).toMatchObject({ after, prompt, acknowledge: null })
 })
 
+test('suggested replies send as a message and go once someone replies', async ({ page, open }) => {
+  await open('/?chat=01900000-0000-7000-8000-000000000007')
+  const suggestions = thread(page).locator('.suggestions button')
+  await expect(suggestions).toHaveText(['Push', 'Keep it local'])
+  await expect(page.locator('#choices')).toBeHidden()
+  await thread(page).locator('.msg').last().screenshot({ path: `${shots}suggestions.png` })
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'conversation_send')
+  await suggestions.first().click()
+  expect((await sent).postDataJSON()).toMatchObject({ prompt: 'Push', after: 'o7-1' })
+  await expect(suggestions).toHaveCount(0)
+  await expect(thread(page)).toContainText('Done. Here is a short answer to “Push”.')
+  await expect(suggestions).toHaveCount(0)
+
+  // In a space's main chat a suggestion asks the agent with @Agent; a viewer gets no buttons.
+  await open('/?space=board-2c9e04', 'maya')
+  await expect(thread(page)).toContainText('The one-pager is ready')
+  await expect(suggestions).toHaveCount(0)
+  await page.goto('about:blank')
+  await open('/?space=board-2c9e04')
+  const spaceSent = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'space_send')
+  await suggestions.getByText('Share it with the board').click()
+  expect((await spaceSent).postDataJSON()).toMatchObject({ text: '@Agent Share it with the board' })
+  await expect(suggestions).toHaveCount(0)
+})
+
 test('a failed reply shows in the chat list and in the chat', async ({ page, open }) => {
   await open('/')
   await expect(page.locator('#chats')).toContainText('Reply failed')

@@ -446,6 +446,7 @@ fn task_prompt_requires_real_tools_and_fails_closed_at_native_hooks() -> Result 
             foreground.project_instructions(),
             foreground.clone().foreground().project_instructions()
         );
+        assert!(foreground.project_instructions().contains("[replies]"));
         let task_policy = foreground.task(tasks.clone(), limit())?.foreground();
         assert!(task_policy.required_hooks().turn_stop);
         assert!(
@@ -453,6 +454,7 @@ fn task_prompt_requires_real_tools_and_fails_closed_at_native_hooks() -> Result 
                 .project_instructions()
                 .contains("[waiting:human]")
         );
+        assert!(!task_policy.project_instructions().contains("[replies]"));
         assert!(!outcome.additional_context[0].contains("human text stays untouched"));
         invocation.root_session_id = "foreign".into();
         assert!(attached.lifecycle(&invocation).await.is_err());

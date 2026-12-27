@@ -737,6 +737,13 @@ apply. A reply can redirect the work. It grants no browser access or effect appr
 Interrupted turns still require acknowledgment. Task questions use their own tools.
 Upgrade readers before enabling writers that emit `waiting` receipts.
 
+Private and space replies may end with a line holding only `[replies]`, then
+one to three replies of at most 80 characters, one per line. The log removes
+the block and records `"suggestions":["Push","Keep it local"]` on the
+`completed` or `waiting` state. A block with another shape stays in the text.
+The app shows suggestions on the latest reply only and sends a pick as a
+normal message. Task turns receive no reply guidance.
+
 ### Full desk handler
 
 The bridge exports the shared portable operation handler (`desk_execute`) from

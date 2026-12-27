@@ -269,7 +269,7 @@ function offerOf(blocked) {
   const turn = askingTurn(), space = currentSpace();
   if (blocked || outgoing().length || !turn || turn.state.status !== 'completed' || dismissed.includes(`${current}/${turn.request}`)) return null;
   if (space ? space.role === 'viewer' : turn.sender && turn.sender !== member) return null;
-  const found = choicesOf(turn.state.answer);
+  const found = !turn.state.suggestions?.length && choicesOf(turn.state.answer);
   return found && {...found, session: current, request: turn.request, key: `${current}/${turn.request}`};
 }
 let dismissed = stored('chat-dismissed', []); // chat/turn IDs only
@@ -279,6 +279,15 @@ function dismiss(offer) { dismissed = [...dismissed, offer.key].slice(-200); sto
 function choose(offer, option) {
   if (current !== offer.session || offerOf(false)?.key !== offer.key) { render(); return; }
   post({session: current, blank, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${option.label}`, choice: true, answering: offer.request, after: lastTurn()?.request || null, acknowledge: null, at: Date.now()});
+}
+// Replies the agent suggested for its latest message, sent as the reader's own message. A space's main chat adds @Agent.
+function suggest(text) {
+  post({session: current, blank, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${text}`, after: lastTurn()?.request || null, acknowledge: null, at: Date.now()});
+}
+function suggestionsOf(turn) {
+  const box = node('div', 'suggestions');
+  box.append(...turn.state.suggestions.map(text => { const b = button(text, () => suggest(text)); b.className = 'secondary'; return b; }));
+  return box;
 }
 // Replies that only acknowledge, such as "Got it" or "Sure, thanks", say nothing the thread needs. They stay in history.
 const perfunctory = text => !text.trim() || (text.length <= 60 && /^(?:(?:ok(?:ay)?|got it|sure|noted|will do|understood|on it|sounds good|thanks|thank you|acknowledged|👍)[\s.!,]*)+$/i.test(plainText(text)));
@@ -1037,6 +1046,7 @@ function render(jump = false) {
   const me = member || 'you';
   // Replies stay condensed: no thinking or tool steps, picks as one line, bare acknowledgments hidden.
   let asked = null; // choices from the latest agent answer, to recognise a pick
+  let suggested = null; // the latest reply's suggested replies, until someone writes after it
   for (const turn of chat?.turns || []) {
     const {status, answer, partial, reason} = turn.state;
     const picked = asked?.options.find(o => o.label === turn.prompt.replace(/^@agent\s+/i, '').trim());
@@ -1050,6 +1060,7 @@ function render(jump = false) {
     const shown = status === 'completed' && answer && !perfunctory(answer), reply = [];
     if (shown) { reply.push(markdown(answer)); asked = choicesOf(answer); }
     if (status === 'waiting') reply.push(markdown(turn.state.question));
+    if ((shown || status === 'waiting') && turn.state.suggestions?.length && turn === chat.turns.at(-1)) reply.push(suggested = suggestionsOf(turn));
     if (status === 'starting') reply.push(working('Starting…'));
     if (status === 'running') reply.push(working('Working…'));
     if (status === 'interrupted') {
@@ -1110,6 +1121,8 @@ function render(jump = false) {
   if (attachError) notice.append(node('div', 'notice-text error', attachError));
   renderAttached(!blocked && !listing && !missing);
   const offer = offerOf(blocked); renderChoices(offer);
+  // Whoever could answer the reply may pick a suggestion: the chat's owner, or a space's contributors.
+  if (suggested && (blocked || outgoing().length || (space ? space.role === 'viewer' : last.sender && last.sender !== member))) suggested.remove();
 
   $('.foot').hidden = !!listing || !!missing; // nothing to send on a list page or an unavailable link
   // A message needs text or an image.

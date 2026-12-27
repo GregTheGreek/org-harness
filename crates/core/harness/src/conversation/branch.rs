@@ -56,7 +56,7 @@ impl ConversationLog {
             None => vec![],
         };
         for turn in &log.turns[..=at] {
-            let TurnState::Completed { answer } = &turn.state else {
+            let TurnState::Completed { answer, .. } = &turn.state else {
                 return Err(Error::InvalidInput(
                     "Choose a completed answer with a settled text history".into(),
                 ));

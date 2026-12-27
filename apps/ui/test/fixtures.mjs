@@ -39,6 +39,10 @@ export function scenario(now) {
       { session: '01900000-0000-7000-8000-000000000005', turns: [
         turn('o5-1', 'Check the supplier portal', now - 28 * HOUR, { status: 'waiting', kind: 'browser', question: 'Sign in to the portal in your browser, then let me know.' }),
       ] },
+      // The agent offered its likely next replies (conversation.rs `suggested`).
+      { session: '01900000-0000-7000-8000-000000000007', turns: [
+        turn('o7-1', 'Write the launch doc on the dev machine', now - 4 * HOUR, { ...done('Wrote **docs/LAUNCH.md** and committed it on the dev machine. Nothing is pushed yet.'), suggestions: ['Push', 'Keep it local'] }),
+      ] },
       { session: '01900000-0000-7000-8000-000000000006', archived: true, turns: [
         turn('o6-1', 'Plan the team offsite', now - 90 * HOUR, done('Here is a two-day plan with one workshop each morning.')),
       ] },
@@ -69,7 +73,9 @@ export function scenario(now) {
           state: { status: 'proposed' } } } } },
     { id: 'board-2c9e04', name: 'Board prep', goal: 'Prepare the Q2 board meeting', owner: 'owner', state: 'open', revision: 2,
       members: [{ principal: 'maya', role: 'viewer' }, { principal: 'owner', role: 'contributor' }],
-      messages: [{ request: 's2-1', sender: 'owner', text: 'Deck draft is in the shared drive.', at_ms: now - 30 * HOUR }] },
+      messages: [{ request: 's2-1', sender: 'owner', text: 'Deck draft is in the shared drive.', at_ms: now - 30 * HOUR },
+        { request: 's2-2', sender: 'owner', text: '@agent turn the deck notes into a one-pager', at_ms: now - 29 * HOUR, mention: true,
+          reply: { ...done('The one-pager is ready in the shared drive.'), suggestions: ['Share it with the board'] } }] },
     { id: 'hiring-91bd30', name: 'Hiring 2025', goal: 'Close the hiring plan', owner: 'owner', state: 'archived', revision: 7,
       members: [{ principal: 'owner', role: 'contributor' }],
       messages: [{ request: 's3-1', sender: 'owner', text: 'Plan approved; archiving.', at_ms: now - 200 * HOUR }] },

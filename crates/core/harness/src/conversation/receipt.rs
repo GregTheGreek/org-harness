@@ -60,7 +60,7 @@ impl Conversation {
         {
             return None;
         }
-        let TurnState::Waiting { kind, question } = &previous.state else {
+        let TurnState::Waiting { kind, question, .. } = &previous.state else {
             return None;
         };
         Some(ForegroundHistory::Reply(Reply {

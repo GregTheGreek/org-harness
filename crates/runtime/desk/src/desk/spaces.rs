@@ -928,7 +928,7 @@ async fn consider(
             m.text,
             attachment(m.attached)
         ));
-        if let Some((_, TurnState::Completed { answer })) = replies.get(&m.request) {
+        if let Some((_, TurnState::Completed { answer, .. })) = replies.get(&m.request) {
             let answer: String = answer.chars().take(PASS_REPLY_CHARS).collect();
             lines.push_back(format!("Agent: {answer}"));
         }
@@ -1310,7 +1310,7 @@ async fn hosted_settle(
     });
     if running {
         match state {
-            TurnState::Completed { answer } => log.finish(request, Ok(answer)).await?,
+            state @ TurnState::Completed { .. } => log.settle_state(request, state).await?,
             TurnState::Interrupted { reason, partial } => {
                 if !partial.is_empty() {
                     log.progress(request, Stage::Thinking, &partial).await?;

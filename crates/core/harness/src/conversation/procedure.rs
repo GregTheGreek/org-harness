@@ -182,7 +182,7 @@ impl Window {
             .ok_or(Error::RevisionConflict)?;
         if log.revision != self.revision
             || slice.len() > items.get() as usize
-            || !matches!(slice.last().map(|t| &t.state), Some(TurnState::Completed { answer }) if nonempty(answer))
+            || !matches!(slice.last().map(|t| &t.state), Some(TurnState::Completed { answer, .. }) if nonempty(answer))
         {
             return Err(Error::RevisionConflict);
         }
@@ -209,7 +209,7 @@ fn corrections(turn: &Turn) -> impl Iterator<Item = &super::Correction> {
 
 fn example_text(turn: &Turn) -> impl Iterator<Item = &str> {
     let reply = match &turn.state {
-        TurnState::Completed { answer } => answer.as_str(),
+        TurnState::Completed { answer, .. } => answer.as_str(),
         TurnState::Waiting { question, .. } => question.as_str(),
         _ => "",
     };

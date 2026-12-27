@@ -103,7 +103,9 @@ function turnState(state, where, reply = false) {
   const variant = turnStates[state.status], fields = reply && state.status === 'running' ? ['stage', 'partial'] : variant ? [...variant.required, ...variant.optional] : null
   if (!fields) return [`${where}: unknown status ${state.status}`]
   const keys = Object.keys(state).filter(k => k !== 'status').sort()
-  const problems = keys.join() === [...fields].sort().join() ? [] : [`${where}: ${state.status} has ${keys}, Rust has ${fields}`]
+  // Rust leaves out an empty optional field, such as `suggestions`.
+  const required = reply && state.status === 'running' ? fields : variant.required
+  const problems = required.every(k => keys.includes(k)) && keys.every(k => fields.includes(k)) ? [] : [`${where}: ${state.status} has ${keys}, Rust has ${fields}`]
   if (state.reason && !stopReasons.includes(state.reason)) problems.push(`${where}: reason ${state.reason}`)
   if (state.stage && !stages.includes(state.stage)) problems.push(`${where}: stage ${state.stage}`)
   return problems

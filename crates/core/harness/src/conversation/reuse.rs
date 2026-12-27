@@ -96,7 +96,7 @@ impl ConversationLog {
         }
         for turn in turns {
             if turn.programmatic()
-                || !matches!(&turn.state, TurnState::Completed { answer } if !answer.trim().is_empty())
+                || !matches!(&turn.state, TurnState::Completed { answer, .. } if !answer.trim().is_empty())
             {
                 continue;
             }

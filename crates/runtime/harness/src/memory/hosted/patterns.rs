@@ -108,7 +108,7 @@ pub(super) async fn signals(
             };
             log.turns.iter().any(|t| {
                 !t.programmatic()
-                    && matches!(&t.state,TurnState::Completed{answer} if !answer.trim().is_empty())
+                    && matches!(&t.state,TurnState::Completed{answer,..} if !answer.trim().is_empty())
                     && (t.request.as_str() == request
                         || t.corrections.iter().any(|c| {
                             c.request.as_str() == request

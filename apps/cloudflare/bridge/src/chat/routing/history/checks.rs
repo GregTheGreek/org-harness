@@ -8,6 +8,7 @@ fn turns(n: usize) -> Vec<RecordedTurn> {
             prompt: format!("Input {i}"),
             state: TurnState::Completed {
                 answer: format!("Answer {i}"),
+                suggestions: Vec::new(),
             },
             at_ms: i as i64,
         })
@@ -128,6 +129,7 @@ fn distinguish_current_and_assistant_activity_from_historical_user_claims() {
     );
     previous[1].state = TurnState::Completed {
         answer: "Checking payment status.".into(),
+        suggestions: Vec::new(),
     };
     assert_eq!(
         classify(&mut history, &previous, "Next"),
