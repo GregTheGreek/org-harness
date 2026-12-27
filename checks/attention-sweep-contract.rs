@@ -31,8 +31,8 @@ fn check(at: i64) -> Value {
 fn review(a: Value, b: Value) -> Value {
     json!({"decision":"review","items":[a,b],"briefing":[{"section":"hot","refs":[a["ref"]],"text":"The review window moved."}]})
 }
-pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
-    let (mut f, policy, store, mut catalog) = fixture(sql.clone(), "sweep").await?;
+async fn ready(sql: Arc<dyn Sql + Send + Sync>, org: &str) -> Result<(Fixture, Policy)> {
+    let (mut f, policy, store, mut catalog) = fixture(sql, org).await?;
     f.host["source"] = Value::Null;
     f.host["reader"] = json!("https://reader.invalid");
     catalog.accounts = serde_json::from_value(json!([
@@ -41,6 +41,100 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     ]))?;
     catalog.capabilities.clear();
     f.pin = json!(store.replace(Some(1), catalog).await?.pin()?);
+    Ok((f, policy))
+}
+
+async fn draft_support(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    let (f, _) = ready(sql, "covered-draft").await?;
+    enable(&f,json!({"accounts":[{"account":"mail","drafts":true},{"account":"tasks"}],"briefing":true,"draft_limit":1})).await?;
+    let work = f.run(11, json!({"op":"poll"})).await?;
+    let mail = vec![message("question", "peer", None)];
+    let queue = vec![message("repeat", "peer", None)];
+    let pass = collect(&f, &work["work"], mail.clone(), queue.clone()).await?;
+    let input = prompt(&pass)?;
+    let a = change(&input, "question")["ref"].clone();
+    let b = change(&input, "repeat")["ref"].clone();
+    let answer = json!({"decision":"review","items":[
+        {"kind":"draft","ref":a,"intent":"answer","body":"Which day works?","basis":{"kind":"question"}},
+        {"kind":"covered","ref":b,"by":a}
+    ],"briefing":[{"section":"hot","refs":[a,b],"text":"The delivery date needs a reply."}]});
+    let work = &pass["work"];
+    verify_again(&f, work, mail, queue).await?;
+    let result = f.run(14, finish(work, answer)).await?;
+    let last = &result["last"];
+    assert_eq!(last["actions"].as_array().unwrap().len(), 1);
+    assert_eq!(last["send_authorized"], false);
+    assert_eq!(last["review"][0]["basis"], json!({"kind":"question"}));
+    assert_eq!(
+        last["briefing"]["lines"][0]["sources"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    Ok(())
+}
+
+async fn supporting_sources(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    let (f, _) = ready(sql, "covered-sources").await?;
+    let mail = vec![
+        message("first", "peer", None),
+        message("second", "partner", None),
+    ];
+    let queue = vec![item("open")];
+    let pass = read(&f, mail.clone(), queue.clone()).await?;
+    let input = prompt(&pass)?;
+    let work = &pass["work"];
+    let instructions = work["instructions"].as_str().unwrap();
+    assert!(instructions.contains("already sees changes in the task list"));
+    assert!(instructions.contains("optional supporting evidence"));
+    let a = change(&input, "first")["ref"].clone();
+    let b = change(&input, "second")["ref"].clone();
+    let primary = change(&input, "x");
+    let c = &primary["ref"];
+    let mut answer = json!({"decision":"review","items":[
+        {"kind":"covered","ref":a,"by":c},
+        task(&primary,"Confirm delivery"),
+        {"kind":"attention","ref":b,"reason":"decision"}
+    ],"briefing":[{"section":"hot","refs":[a,c],"text":"The delivery date needs confirmation."}]});
+    verify_again(&f, work, mail, queue).await?;
+    for refs in [json!([a]), json!([a, b]), json!([a, c, a])] {
+        let mut bad = answer.clone();
+        bad["briefing"][0]["refs"] = refs;
+        assert!(f.run(14, finish(work, bad)).await.is_err());
+    }
+    let mut wrong = answer.clone();
+    wrong["items"][2] = task(&change(&input, "second"), "Review other dates");
+    wrong["briefing"][0]["refs"] = json!([a, b]);
+    assert!(f.run(14, finish(work, wrong)).await.is_err());
+    let mut split = answer.clone();
+    split["briefing"] = json!([
+        {"section":"hot","refs":[c],"text":"Delivery is pending."},
+        {"section":"hot","refs":[b,a],"text":"The time changed."}
+    ]);
+    assert!(f.run(14, finish(work, split)).await.is_err());
+    let mut quiet = answer.clone();
+    quiet["items"][1] = json!({"kind":"quiet","ref":c,"reason":"handled"});
+    assert!(f.run(14, finish(work, quiet)).await.is_err());
+    answer["briefing"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"section":"hot","refs":[b],"text":"Another decision is pending."}));
+    let saved = f.run(14, finish(work, answer)).await?;
+    let last = &saved["last"];
+    assert_eq!(last["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        last["briefing"]["lines"][0]["sources"],
+        json!([last["review"][1]["source"], last["review"][0]["source"]])
+    );
+    assert_eq!(f.read().await?["last"], *last);
+    Ok(())
+}
+
+pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    Box::pin(supporting_sources(sql.clone())).await?;
+    Box::pin(draft_support(sql.clone())).await?;
+    let (f, policy) = ready(sql.clone(), "sweep").await?;
     let store = org_harness::tasks::ScopedTasks::open(
         sql.clone(),
         policy.scope.clone(),

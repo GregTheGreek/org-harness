@@ -1734,6 +1734,14 @@ the decisions, rejects invented or repeated references, and prints up to
 responses fail the review. Each line in `last.briefing.lines` gives
 the source keys for lookup in `last.review`.
 
+A message marked `covered` can contribute evidence to the same line
+as the task or draft that covers it. Include both references there.
+Rust lists primary sources first. A supporting reference cannot stand
+alone, point to a different line or turn a quiet item into an alert.
+A rejected line prevents the whole review from committing. Citations explain
+the briefing. They confer no permission, leave the draft's evidence basis
+unchanged and never replace the approval checks.
+
 | Section | Admitted decisions |
 | --- | --- |
 | What's hot | A proposed task, a reply prepared for review or a personal decision, commitment or blocker |

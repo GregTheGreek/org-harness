@@ -240,7 +240,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | C08 | Suppress unchanged backlog and reconsider changed evidence. | [Private planning](LOCAL-DESK.md#quiet-unchanged-work), exact replies, closures and cited evidence versions suppress duplicates. A complete reread of the same accounts can expire an untouched suggestion on changed or withdrawn supporting evidence. Edits and endorsements survive. The [owner inbox](CLOUDFLARE.md#selected-private-sessions) supports mute and restore. Repeated judgments preserve the original alert time. | Checked | [Planning](../checks/planning-contract.rs), [linked evidence](../checks/attention-multi-contract.rs) and [changed citations](../checks/attention-judgment-contract.rs). Meaning across unlinked conversations still depends on model judgment. |
 | C09 | Local learning and attention can pause independently across restart. | [Workflow controls](../crates/runtime/desk/src/workflows.rs) read the underlying stores. Local source learning and attention have separate persistent toggles. Hosted private review has its own pause. | Checked | [Connection learning](CLOUDFLARE.md#connection-learning) and [attention](CLOUDFLARE.md#scheduled-attention) each recheck the relevant switch. Re-enabling a switch never renews an old grant. |
 | C10 | Resume/coalesce missed schedules without duplicate execution. | The [portable schedule check](../checks/desk-contract.rs) advances past coincident deadlines, reopens the desk and cancels before and after reservation. Only the remaining one-shot task starts after settlement. The shared alarm preserves task and review deadlines. An opt-in transient reader retry consumes a remaining attempt before dispatch. [Retry checks](../checks/attention-sweep-contract.rs) reject a second retry and any retry after model dispatch. | Checked | The [Worker check](../apps/cloudflare/checks/host.ts) kills workerd during attention dispatch. The same storage recovers the checkpoint and expires the request without a second dispatch. [Host recovery](../apps/cloudflare/checks/host-tasks.mjs) covers restart without replay. A deployed upgrade still needs verification. |
-| C11 | Separate recurring grants, model reservations, task execution and action evidence. | The [owner](CLOUDFLARE.md#connected-account-reader) selects the accounts and limits. A [task sweep](CLOUDFLARE.md#task-sweeps) can suggest, revise and dismiss review-only work, set future checks and return a private briefing. [Changed sources](../checks/attention-sweep-contract.rs) can reopen review of untouched suggestions across conversations. It cannot prepare replies. Each reply needs independent approval. Active members see [paged results](TASKS.md#organization-work). | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover independent draft statuses, unchanged repeats, review, owner-only controls and separately started tasks. No unattended sending or general recurring delegation. |
+| C11 | Separate recurring grants, model reservations, task execution and action evidence. | The [owner](CLOUDFLARE.md#connected-account-reader) selects the accounts and limits. A [task sweep](CLOUDFLARE.md#task-sweeps) can suggest, revise and dismiss review-only work, set future checks and return a private briefing. [Changed sources](../checks/attention-sweep-contract.rs) can reopen review of untouched suggestions across conversations. See the [live task sweep](#task-sweep-judgment) and its two misses. It cannot prepare replies. Each reply needs independent approval. Active members see [paged results](TASKS.md#organization-work). | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover independent draft statuses, unchanged repeats, review, owner-only controls and separately started tasks. No unattended sending or general recurring delegation. |
 
 ## Tools and product
 
@@ -544,11 +544,41 @@ Two model reviewers independently accepted all eight routing outputs from
 each of this and the earlier judgment build in a shuffled, blinded review.
 Both flagged a borderline secondhand claim in each set. The drafts credited
 the source and asked for evidence. This is a separate model assessment.
-There was no human rating or vanilla arm. The new [task mode](CLOUDFLARE.md#task-sweeps)
-has scripted Worker and native/WASM coverage only. These live cases exercise
+There was no human rating or vanilla arm. These live cases exercise
 communication and briefing judgment. The desk display fix for waits and
 reconsideration of unchanged suggestions after another conversation changes
 were verified separately offline after the live runs.
+
+### Task sweep judgment
+
+The [measured revision](https://github.com/odyslam/remorse/commit/80433667ead4ab5c28864f4e024345a74737aab8)
+ran [task mode](CLOUDFLARE.md#task-sweeps) in local workerd with two synthetic
+sources and `gpt-6.3-astra`. The cases and grader were frozen before use.
+Each case had one model call. Three began with an existing scripted suggestion.
+Every case counted, including incomplete reviews. The grader checked routing,
+citations, task identities, revisions and unstarted state after restart.
+
+| Structural passes | Model calls | Input | Cached in input | Output | List equivalent |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10/12 | 12 | 89,185 | 5,504 | 2,091 | $0.7552896 |
+
+One review cancelled the right suggestion and added a notice where the
+grader expected silence. Another recognized one obligation in two sources.
+The validator rejected the second citation and saved no task. No attempt
+called a tool, started a task, created a draft or authorized a send.
+This is a single-arm diagnostic. It measures neither human usefulness nor
+comparative effectiveness. The price estimate is separate from subscription billing.
+
+**Offline follow-up.** The original 12 answers reproduced both misses in
+a fresh Worker. The [citation rule](CLOUDFLARE.md#owner-briefing) now
+accepts a supporting source only alongside its exact task or draft.
+[Native and WASM cases](../checks/attention-sweep-contract.rs) reject an
+unrelated task, a missing reference and split or repeated citations.
+Replaying all 12 answers saved the single proposal with both sources
+and passed 11/12. The extra notice remained. The updated guidance asks
+the model to focus on consequences beyond the task list and distinguish
+proposed checks from scheduled execution. The replay cannot test those
+prompt changes. The live result remains 10/12.
 
 ## Hosted workspace checks and limits
 

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 pub(super) const INSTRUCTIONS: &str = r#"For this private owner briefing, a material change worth knowing that requires no action is {"kind":"finding","ref":1}. State the fact, never an imperative. Routine FYIs remain quiet.
 Include a "briefing" array beside "items". Explain what shifted across conversations and why it matters to someone returning after a few hours. Group connected developments into terse observations. Paraphrase only grounded information. Omit quotes, private excerpts, draft wording, counts, scanned apps, links and identifiers. Never imply approval, delivery or completion.
-Each line is {"section":"hot","refs":[1],"text":"one plain sentence"}. Cite exact numeric changes refs, once each. Use hot for proposed work, drafts and personal attention, watching for revisits, heads_up for every finding and nothing else. Give each finding its own line with one reference. Omit lesser details and empty sections. No Markdown, headings or bullets in text. The rendered brief including headings must fit 1000 UTF-16 units. Use [] only when there is nothing material."#;
+Each line is {"section":"hot","refs":[1],"text":"one plain sentence"}. Cite exact numeric changes refs, once each. A covered source is optional supporting evidence only on the same line as the task or draft that covers it. Use hot for proposed work, drafts and personal attention, watching for revisits, heads_up for every finding and nothing else. Give each finding its own line with one reference. Omit lesser details and empty sections. No Markdown, headings or bullets in text. The rendered brief including headings must fit 1000 UTF-16 units. Use [] only when there is nothing material."#;
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -109,16 +109,28 @@ pub(super) fn render(lines: Vec<Line>, receipts: &[Value]) -> Result<Brief> {
             return Err(Error::InvalidRecord.into());
         }
         let mut citations = BTreeMap::new();
+        let mut anchors = BTreeSet::new();
+        let mut required = BTreeSet::new();
         for reference in line.refs {
             let (rank, section, source) = available
                 .remove(&(reference as u64))
                 .ok_or(Error::InvalidRecord)?;
-            if section != Some(line.section) {
+            let receipt = &receipts[rank];
+            let kind = receipt["kind"].as_str().ok_or(Error::InvalidRecord)?;
+            let supporting = kind == "covered";
+            if supporting {
+                required.insert(receipt["by"].as_str().ok_or(Error::InvalidRecord)?);
+            } else if section != Some(line.section) {
                 return Err(Error::InvalidRecord.into());
+            } else if matches!(kind, "task" | "draft") {
+                anchors.insert(source);
             }
-            citations.insert(rank, source);
+            citations.insert((supporting, rank), source);
         }
-        let priority = *citations.keys().next().ok_or(Error::InvalidRecord)?;
+        if !required.is_subset(&anchors) {
+            return Err(Error::InvalidRecord.into());
+        }
+        let (_, priority) = *citations.keys().next().ok_or(Error::InvalidRecord)?;
         ordered.insert((line.section, priority), (line.text, citations));
     }
     if available
