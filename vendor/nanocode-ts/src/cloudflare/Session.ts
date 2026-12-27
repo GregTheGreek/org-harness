@@ -40,7 +40,7 @@ export async function drive(
   runtime: AgentRuntime.AgentRuntime,
   options: drive.Options,
 ): Promise<Contracts.TurnReport> {
-  const { session, request, prompt, metadata, signal } = options
+  const { images, metadata, prompt, request, session, signal } = options
   if (!request || request === options.recover) throw new Error('A fresh native request is required')
   await check(options)
   const pending = await runtime.pending(session)
@@ -58,7 +58,12 @@ export async function drive(
     await runtime.settings(options.settings)
     await check(options)
   }
-  const submitted = await runtime.submit(session, { request_id: request, prompt, metadata })
+  const submitted = await runtime.submit(session, {
+    ...(images?.length ? { images: [...images] } : {}),
+    metadata,
+    prompt,
+    request_id: request,
+  })
   if (submitted.submitted !== 'accepted')
     throw new Error('Native admission is uncertain; do not replay')
   let cancellation: Promise<unknown> | undefined
@@ -97,6 +102,7 @@ export async function drive(
 
 export declare namespace drive {
   type Options = {
+    images?: readonly string[] | undefined
     session: string
     request: string
     prompt: string
