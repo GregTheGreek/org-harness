@@ -35,7 +35,7 @@ flowchart TD
 
 | Role | Where it applies | What it allows |
 | --- | --- | --- |
-| Organization owner | The whole organization | Everything a member can do, plus roles, settings, the model plan, the connected-account catalog, teammate sign-in history, procedure upgrades and the development machine controls. Manages and deletes any space. Cannot be changed or revoked through the API. |
+| Organization owner | The whole organization | Everything a member can do, plus team membership and invites (`team`, `team_set`, `team_invite`), roles, settings, the model plan, the connected-account catalog, teammate sign-in history, procedure upgrades and the development machine controls. Manages and deletes any space. Cannot be changed or revoked through the API. |
 | Member | Their own scope | Private chats, personal memory, their project memory, read access to organization memory, and creating spaces. A member the Worker admits from `members` gets project write and organization read; the owner changes grants with `team_set`. |
 | Space owner | One space | The member who created it, always a contributor and never removable. Adds and removes people, archives, reopens and deletes the space. |
 | Space contributor | One space | Posts, mentions `@agent`, stops a reply, approves the space's drafts, decides on its tasks and publishes reviewed copies under their own grant. |
