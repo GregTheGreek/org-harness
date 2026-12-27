@@ -499,7 +499,7 @@ function showSettings() {
   // Applies at once and stays in this browser; Save is only for the name.
   const side = node('div', 'side-setting'), choices = node('div', 'segmented');
   choices.setAttribute('role', 'group'); choices.setAttribute('aria-label', 'Your messages');
-  for (const [value, text] of [['right', 'Right'], ['left', 'Left']]) {
+  for (const [value, text] of [['left', 'Left'], ['right', 'Right']]) {
     const choice = button(text, () => { sides = {...sides, [member]: value}; store('chat-own-side', sides); for (const b of choices.children) b.setAttribute('aria-pressed', String(b === choice)); render(); });
     choice.setAttribute('aria-pressed', String((sides[member] || 'right') === value)); choices.append(choice);
   }
