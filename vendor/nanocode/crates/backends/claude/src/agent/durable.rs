@@ -13,6 +13,50 @@ use std::collections::BTreeSet;
 const HOST_CRASHED: &str = "Tool execution interrupted by a host crash; outcome unknown. Do not assume it did not run or automatically repeat it.";
 
 impl ClaudeBuilder {
+    pub(crate) async fn retarget_resume(mut self, model: String) -> Result<Self> {
+        let invalid = || {
+            NanocodeError::InvalidCheckpoint(
+                "changing the Claude model requires a settled conversation".into(),
+            )
+        };
+        let facts = self
+            .policy
+            .as_ref()
+            .and_then(|policy| policy.facts())
+            .ok_or_else(invalid)?;
+        if !facts.read(crate::durability::ClaudeFold::idle).await? {
+            return Err(invalid());
+        }
+        let snapshot = self.restored.as_mut().ok_or_else(invalid)?;
+        if !snapshot.has_conversation() || snapshot.model.is_none() {
+            return Err(invalid());
+        }
+        let conversation = &mut snapshot.conversation;
+        if conversation.pending_continuation
+            || conversation.unresolved.is_some()
+            || conversation.resumed_usage.is_some()
+            || conversation.deferred.is_some()
+        {
+            return Err(invalid());
+        }
+        if self.claude.model == model {
+            return Ok(self);
+        }
+        conversation.previous_message_id = None;
+        conversation.container = None;
+        conversation.fallback_latch = FallbackLatch::Main;
+        conversation.escalated = false;
+        conversation.effort_pin = EffortPin::Unpinned;
+        snapshot.context = None;
+        snapshot.model = Some(model.clone());
+        self.folded_route = None;
+        self.folded_wire_seed = None;
+        self.folded_wire_body = None;
+        self.folded_system = None;
+        self.claude.model = model;
+        Ok(self)
+    }
+
     pub(crate) fn folded_execution_policy(
         self,
         policy: Arc<dyn ClaudeExecutionPolicy>,

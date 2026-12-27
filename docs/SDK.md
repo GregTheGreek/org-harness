@@ -303,6 +303,16 @@ file. Only build a capability here when these foundations cannot express it.
   reasoning effort. Codex can send a `configuration_update` while retaining
   the opening effort in the cache prefix. Read the latest update when
   checking effective effort. Review keeps its own private cursor and approval state.
+- **Switching models between turns** uses `CodexHarness::resume_model` or
+  `ClaudeHarness::resume_model` on a settled root backed by the SDK gate log.
+  Both restore the native conversation and discard model-specific wire state.
+  The stored format and session identity stay the same. The WASM binding
+  accepts `resume_model` with `select` for a change, `verify` for an exact
+  match or `observe` to read the restored model during recovery. The Rust
+  inbox reads the active agent's settings. The host validates the SDK's
+  `opened` callback against the bound session and model pair before recovery
+  can dispatch. Without this option the SDK keeps its existing restore path.
+  Routing policy and approval state remain in the Rust harness.
 - **Capability setup:** reject enabled backends missing required hooks, tool/hand
   contracts or subagent support. Four advertised providers do not establish
   feature parity; inspected native wrappers/services have narrower subagent or

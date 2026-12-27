@@ -480,6 +480,7 @@ as `MODEL_ROUTING`. For example, on a plan serving both of these models,
   "modelRouting": {
     "base": "gpt-6.3-astra",
     "alternate": "gpt-6.2-sol",
+    "per_turn": true,
     "context_window": 500000,
     "timeout_ms": 15000,
     "max_tokens": 1024,
@@ -491,8 +492,9 @@ as `MODEL_ROUTING`. For example, on a plan serving both of these models,
 Set `base` to the configured chat role. Choose two distinct models on the
 same Codex or Claude plan with the tools your work requires. The host
 operator confirms model availability and supplies the alternate's context
-window in tokens. Use an effort pair supported by both models or omit it
-for opening-turn selection only. For `Chat.create`, pass the object without
+window in tokens. Use canonical SDK model names for `per_turn`. Omit
+`effort` to use native defaults or choose levels supported by both models.
+For `Chat.create`, pass the object without
 `base` as `routing` alongside the existing model configuration. A chat
 request cannot specify a router, model or reasoning setting.
 
@@ -511,19 +513,35 @@ request cannot specify a router, model or reasoning setting.
    base setting. Withdrawal or cancellation stops the turn. If stopped
    during opening classification, an explicitly acknowledged follow-up
    can start the executor on the base model without replaying the selector.
-3. The first execution pins the chosen model for the session. When `effort`
-   is present, later turns adjust reasoning on that model. A hard follow-up
-   to an easy opening therefore uses higher effort on the alternate.
-   Request a new session to change the model. The main turn retains the
-   original memory, task and action-review hooks.
+3. With `per_turn: true`, each eligible turn starts from the configured
+   base. A light opening can lead to a harder follow-up on the base and
+   back to the alternate. Nanocode changes the executor only between
+   settled turns. It retains the session ID, native message roles, tool
+   results, memory hooks and pending approvals. No transcript is resubmitted
+   as a new instruction. All tool rounds in the turn use the same choice.
+4. After an interruption, inspect the receipts and explicitly acknowledge the
+   interrupted request. Recovery skips classification and checks the model
+   restored by nanocode before submitting the new prompt. A choice recorded
+   before an outage can differ from the last model that actually ran.
+   An unexpected session or model blocks submission. Acknowledgment grants
+   no approval and the host never retries the old request automatically.
+
+Omitting `per_turn` keeps the opening model pinned. With an effort pair
+the selector can still change reasoning on that model. Keep a single
+routing policy per session. A host-supplied `escalate` policy conflicts
+with per-turn routing.
 
 Read `host.routing` on the latest turn for the selected model, reason,
 request ID, whether the selector was charged and optional thinking level.
+`previous_model` records a change of selection. An interrupted turn's
+selection alone cannot establish dispatch or completion.
 Existing fixed sessions stay fixed. If a routed session's configuration
 changes, reads and stops remain available. Restore its exact configuration
 or use a fresh session for new work. Use a separate hand session when
 the alternate is pinned. [Worker checks](../apps/cloudflare/checks/routing.ts)
 inspect the outgoing model, effective effort and isolation across restarts.
+[Switch checks](../apps/cloudflare/checks/escalation.ts) exercise both
+providers with a draft revision and failures before and after dispatch.
 
 ### Private receipts and waits
 
@@ -1149,9 +1167,9 @@ Object class names are stable.
   `memory_review` operation controls review through the shared session alarm.
   Publishing a saved copy still requires explicit approval.
 - **Model** — the owner connects one Claude or ChatGPT plan for this organization.
-  Member and task turns use that plan. The SDK vault seals it, and the selected
-  model stays fixed for each private session. Switching models requires a new
-  session. Other library backends need their own qualified host transport.
+  Member and task turns use that plan. The SDK vault seals it. The base model
+  and any [routing policy](#adaptive-model-routing) bind at session creation.
+  Other library backends need their own qualified host transport.
 
 ### Configure a plan
 

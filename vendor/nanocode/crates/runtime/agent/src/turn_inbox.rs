@@ -1259,6 +1259,14 @@ impl<L: EventLog + ?Sized> TurnInbox<L> {
         self.agent.session_id()
     }
 
+    pub async fn refresh_model(
+        &mut self,
+    ) -> Result<nanocode_agent_core::ModelSelection, InboxError> {
+        let (active, _, _) = self.agent.settings().await?;
+        self.model = active.as_str().to_owned();
+        Ok(active)
+    }
+
     #[must_use]
     pub fn model(&self) -> &str {
         &self.model

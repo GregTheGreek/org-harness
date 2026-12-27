@@ -148,6 +148,7 @@ export type AgentConfiguration = {
   provider?: ModelProvider
   google?: GoogleOptions
   model?: string
+  resume_model?: 'select' | 'verify' | 'observe'
   thinking?: Thinking
   instructions?: string
   session_id: string
@@ -866,6 +867,7 @@ export type GuardDecision =
 export type LoopGuard = (invocation: GuardInvocation, signal: AbortSignal) => Promise<GuardDecision>
 
 export type RuntimeOptions = {
+  opened?(session: { session_id: string; model: string }): void
   loopGuard?: LoopGuard
   claudeHooks?: ClaudeHooks
   instructions?: string

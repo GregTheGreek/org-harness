@@ -214,6 +214,7 @@ fn resumed(fold: &CodexFold, state_id: &str) -> AgentResult<Option<Resumed>> {
 pub(crate) struct FactsOpened {
     pub(crate) policy: Arc<dyn ExecutionPolicy>,
     pub(crate) snapshot: Option<SessionSnapshot>,
+    settled: bool,
     pub(crate) settings: Option<super::Settings>,
     pub(crate) prompt_cache_retention: Option<crate::client::PromptCacheRetention>,
     pub(crate) prompt_cache_ttl: Option<crate::client::PromptCacheTtl>,
@@ -277,10 +278,12 @@ async fn opened(
         pending: nanocode_sync::Slot::new(Some(steers)),
         explicit_prompt_cache_key,
     };
+    let settled = open.is_none();
     if let Some(open) = open {
         policy.open.store(Some(Arc::new(open)));
     }
     Ok(FactsOpened {
+        settled,
         policy: Arc::new(policy),
         snapshot,
         settings,
@@ -307,10 +310,11 @@ pub(crate) async fn open_child(
     ))
 }
 
-pub(super) async fn keep_only_facts<F>(
+pub(crate) async fn keep_only_facts<F>(
     mut builder: CodexBuilder<F>,
     state: &DurableSession,
     log: Arc<dyn FactLog>,
+    resume_model: Option<crate::Model>,
 ) -> AgentResult<CodexBuilder<F>> {
     let state_id = state.state_id().to_owned();
     let explicit_prompt_cache_key = builder.explicit_prompt_cache_key().map(str::to_owned);
@@ -323,7 +327,16 @@ pub(super) async fn keep_only_facts<F>(
         builder = builder.session_id(session_id);
     }
     builder = builder.default_prompt_cache_key(state_id);
-    let opened = opened(state, log, explicit_prompt_cache_key).await?;
+    let mut opened = opened(state, log, explicit_prompt_cache_key).await?;
+    if let Some(model) = resume_model {
+        let snapshot = opened
+            .snapshot
+            .as_mut()
+            .filter(|_| opened.settled)
+            .ok_or_else(|| invalid("requires settled history to select a resume model"))?;
+        snapshot.retarget(model)?;
+        builder = builder.model(model);
+    }
     if !builder.prompt_cache_retention_explicit
         && let Some(retention) = opened.prompt_cache_retention
     {

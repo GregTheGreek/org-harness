@@ -48,17 +48,18 @@ function run(command:unknown,allowed=true):any {
  trace.push({wire:JSON.stringify(command),tables,result});Assert.equal('value' in result,allowed,JSON.stringify(result));return result.value
 }
 const selection = {provider:'claude',model:'claude-opus-5-6'}
-const routing = {alternate:'claude-haiku-5-5',context_window:200000,max_tokens:1024,timeout_ms:5000}
+const routing = {per_turn:true,alternate:'claude-haiku-5-5',context_window:200000,max_tokens:1024,timeout_ms:5000}
 let active:string|null=null
 const control=(command:unknown,allowed=true,extra={})=>run({op:'control',identity,process:'host-one',policy,routing,active,command,...extra},allowed)
 run({op:'bind',binding,selection:{provider:'unknown',model:'model'}},false)
 run({op:'bind',binding,selection:{provider:'codex',model:'model'}},false)
-for (const alternate of [selection.model,'gpt-6.2-astra','claude-a/b']) run({op:'bind',binding,selection,routing:{...routing,alternate}},false)
+for (const alternate of [selection.model,'gpt-6.2-astra','claude-a/b','claude-unrecognized']) run({op:'bind',binding,selection,routing:{...routing,alternate}},false)
 run({op:'bind',binding,selection,routing:{...routing,timeout_ms:0}},false)
 run({op:'bind',binding,selection,routing:{...routing,effort:{base:'low',light:'high'}}},false)
 run({op:'bind',binding,selection,routing})
 run({op:'bind',binding,selection})
 control({op:'read'},true,{routing:null})
+control({op:'send',request:'first',prompt:'forbidden'},false,{routing:{...routing,per_turn:false}})
 control({op:'send',request:'first',prompt:'forbidden'},false,{routing:null})
 control({op:'send',request:'first',prompt:'forbidden'},false,{policy:{...policy,timeout_ms:routing.timeout_ms}})
 run({op:'bind',binding,selection:{provider:'pi',model:'model'}},false)
@@ -92,7 +93,10 @@ route({...charge,bytes:1025},false)
 Assert.equal(route(charge).authorized,true)
 route(charge,false)
 route({...resolve,model:'foreign'},false)
-Assert.deepEqual(route(resolve).route,{model:routing.alternate,request:'first',reason:'classified_easy',charged:true})
+const settled = route(resolve)
+Assert.equal(settled.resume_model,'verify')
+route({step:'reopened',session_id:'session',model:routing.alternate,hand:false},false)
+Assert.deepEqual(settled.route,{model:routing.alternate,request:'first',reason:'classified_easy',charged:true})
 route(resolve,false)
 Assert.deepEqual(check().budget,{remaining:1,recovering:false})
 run({op:'dispatch',process:'host-one',request:'first',bytes:1025},false)

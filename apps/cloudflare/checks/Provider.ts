@@ -7,8 +7,7 @@ const sse = (events: [string, unknown][]) =>
     { headers: { 'content-type': 'text/event-stream' } },
   )
 let step = 0
-export function response(code: { name: string; input: unknown } | null, provider = 'claude', answer = 'ok') {
-  const s = step++
+export function response(code: { name: string; input: unknown } | null, provider = 'claude', answer = 'ok', s = step++) {
   const tool = code !== null
   if (provider === 'antigravity') {
     const part = code ? { functionCall: { name: code.name, args: code.input } } : { text: answer }

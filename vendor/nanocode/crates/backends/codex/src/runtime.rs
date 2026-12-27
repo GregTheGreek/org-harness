@@ -14,6 +14,7 @@ type Direct = Arc<dyn Fn(&HarnessRequest) -> bool + Send + Sync>;
 #[derive(Clone)]
 pub struct CodexHarness {
     client: OpenAi,
+    resume_model: Option<crate::Model>,
     settings: Settings,
     configure: Option<Hook>,
     client_for: Option<Route>,
@@ -30,6 +31,7 @@ impl CodexHarness {
     pub fn new(client: OpenAi) -> Self {
         Self {
             client,
+            resume_model: None,
             settings: Settings::default(),
             configure: None,
             client_for: None,
@@ -40,6 +42,12 @@ impl CodexHarness {
             headless: false,
             codesign: true,
         }
+    }
+
+    #[must_use]
+    pub const fn resume_model(mut self, model: crate::Model) -> Self {
+        self.resume_model = Some(model);
+        self
     }
 
     #[must_use]
@@ -185,6 +193,7 @@ impl RuntimeBackend for CodexHarness {
             .unwrap_or_else(|| self.client.clone());
         let settings = settings.or(&self.settings.clone().or(&defaults));
         let configure = self.configure.clone();
+        let resume_model = self.resume_model.filter(|_| spec.parent.is_none());
         let direct = self
             .direct_tools_for
             .as_ref()
@@ -201,7 +210,19 @@ impl RuntimeBackend for CodexHarness {
                 .is_some_and(AgentTools::has_code_mode_host);
             let subagents =
                 subagents.filter(|_| !direct || direct_subagents || spec.parent.is_some());
-            let fold_notice = !remote
+            if resume_model.is_some()
+                && (spec.checkpoint.is_some()
+                    || !spec
+                        .durable_state
+                        .as_ref()
+                        .is_some_and(|state| state.facts_only() && state.root_session()))
+            {
+                return Err(NanocodeError::InvalidRequest(
+                    "a resume model requires a gated Codex session".into(),
+                ));
+            }
+            let fold_notice = resume_model.is_none()
+                && !remote
                 && configure.is_none()
                 && spec.checkpoint.is_none()
                 && !matches!(settings.tools, Some(AgentTools::PerAgent(_)));
@@ -352,11 +373,19 @@ impl RuntimeBackend for CodexHarness {
                         Err(error) => return Err(error),
                     }
                 }
-                builder = nanocode_trace::Instrument::instrument(
-                    builder.session_id(session_id).durability(state),
-                    nanocode_trace::info_span!("codex.session.durability"),
-                )
-                .await?;
+                builder = builder.session_id(session_id);
+                builder = if let Some(model) = resume_model {
+                    let log = state.facts().ok_or_else(|| {
+                        NanocodeError::InvalidRequest("missing Codex gate log".into())
+                    })?;
+                    crate::durability::keep_only_facts(builder, &state, log, Some(model)).await?
+                } else {
+                    nanocode_trace::Instrument::instrument(
+                        builder.durability(state),
+                        nanocode_trace::info_span!("codex.session.durability"),
+                    )
+                    .await?
+                };
             } else if let Some(requested) = spec.options.session_id.as_deref() {
                 let session_id = requested.parse().map_err(|error| {
                     NanocodeError::InvalidRequest(format!(

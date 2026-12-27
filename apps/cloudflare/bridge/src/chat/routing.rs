@@ -6,6 +6,8 @@ use org_harness::routing::{self, Action, Decision, Entry, Plan, Reason, Turn, Us
 #[serde(deny_unknown_fields)]
 pub struct Config {
     alternate: String,
+    #[serde(default)]
+    per_turn: bool,
     context_window: NonZeroU32,
     timeout_ms: NonZeroU32,
     max_tokens: NonZeroU32,
@@ -46,6 +48,22 @@ impl Config {
                     "both routing models must belong to the admitted provider".into(),
                 ));
             }
+            if self.per_turn {
+                let known = match base.provider {
+                    Provider::Claude => ModelSelection::new(family.clone(), id)
+                        .as_claude()
+                        .is_some_and(|model| model.as_str() == id),
+                    Provider::Codex => {
+                        nanocode::Model::known(id).is_some_and(|model| model.as_str() == id)
+                    }
+                    _ => false,
+                };
+                if !known {
+                    return Err(Error::InvalidInput(
+                        "per-turn routing requires canonical SDK models".into(),
+                    ));
+                }
+            }
             if let Some(effort) = &self.effort {
                 let levels = Thinking::ALL;
                 let position = |thinking| levels.iter().position(|t| *t == thinking);
@@ -83,6 +101,7 @@ pub(super) enum Phase {
     Pending,
     Selecting,
     Charged,
+    Reopening,
     Ready {
         charged: bool,
     },
@@ -114,6 +133,8 @@ pub(super) struct Router {
 pub(super) struct Receipt {
     pub request: RequestId,
     pub model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    previous_model: Option<String>,
     reason: Reason,
     charged: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,7 +229,7 @@ impl Router {
         if hand
             || context.catalog().is_some()
             || run.requests_limit < 2
-            || self.last.is_some() && self.config.effort.is_none()
+            || self.last.is_some() && !self.config.per_turn && self.config.effort.is_none()
         {
             return Ok(Plan::Base {
                 reason: Reason::IneligibleModel,
@@ -275,16 +296,26 @@ impl Router {
     ) -> Result<Value, Error> {
         let charged = run.route.cost() != 0;
         let light = decision.action == Action::Alternate;
-        let model = self
-            .last
-            .as_ref()
-            .map(|r| &r.model)
-            .unwrap_or(if light {
-                &self.config.alternate
-            } else {
-                &base.model
-            })
-            .clone();
+        let previous = self.last.as_ref().map(|receipt| &receipt.model);
+        let requested = if light {
+            &self.config.alternate
+        } else {
+            &base.model
+        };
+        let model = if self.config.per_turn && !run.recovering {
+            requested
+        } else {
+            previous.unwrap_or(requested)
+        };
+        let previous_model = previous.filter(|&old| old != model).cloned();
+        let reopening = self.config.per_turn && run.recovering && previous.is_some();
+        let resume = if reopening {
+            "observe"
+        } else if previous_model.is_some() {
+            "select"
+        } else {
+            "verify"
+        };
         let thinking = self
             .config
             .effort
@@ -292,17 +323,25 @@ impl Router {
             .map(|e| if light { e.light } else { e.base });
         let receipt = Receipt {
             request: run.request.clone(),
-            model,
+            model: model.clone(),
+            previous_model,
             reason: decision.reason,
             charged,
             thinking,
         };
-        let reply = json!({"action":"run","route":receipt});
+        let mut reply = json!({"action":"run","route":receipt});
+        if self.config.per_turn {
+            reply["resume_model"] = json!(resume);
+        }
         self.last = Some(receipt);
         self.tool_failed = false;
         self.tools.clear();
         self.usage = Usage::default();
-        run.route = Phase::Ready { charged };
+        run.route = if reopening {
+            Phase::Reopening
+        } else {
+            Phase::Ready { charged }
+        };
         Ok(reply)
     }
 }
@@ -310,9 +349,20 @@ impl Router {
 #[derive(Deserialize)]
 #[serde(tag = "step", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
-    Plan { hand: bool },
-    Charge { bytes: u64 },
-    Resolve { answer: Option<String> },
+    Plan {
+        hand: bool,
+    },
+    Charge {
+        bytes: u64,
+    },
+    Resolve {
+        answer: Option<String>,
+    },
+    Reopened {
+        session_id: String,
+        model: String,
+        hand: bool,
+    },
 }
 
 pub(super) async fn advance(
@@ -325,6 +375,21 @@ pub(super) async fn advance(
         return Err(Error::AccessDenied);
     };
     match step {
+        Step::Reopened {
+            session_id,
+            model,
+            hand,
+        } if matches!(run.route, Phase::Reopening) => {
+            if session_id != state.binding.session().as_str()
+                || model != state.selection.model && (hand || model != router.config.alternate)
+            {
+                return Err(Error::BindingConflict);
+            }
+            let receipt = router.last.as_mut().ok_or(Error::InvalidRecord)?;
+            receipt.model = model;
+            run.route = Phase::Ready { charged: false };
+            Ok(json!({"authorized":true}))
+        }
         Step::Plan { hand } if matches!(run.route, Phase::Pending) => {
             match router.plan(&log.load().await?, run, hand)? {
                 Plan::Base { reason } => router.settle(

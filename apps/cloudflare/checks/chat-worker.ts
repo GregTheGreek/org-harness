@@ -11,7 +11,7 @@ export { OrganizationObject, SmallObject } from './worker.ts'
 
 type Env = { COMPARISON?: string; ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; CHATS: DurableObjectNamespace }
 type Setup = { binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; routing?: Chat.Routing; policy?: Partial<Chat.Policy> }
-type Script = { answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
+type Script = { failConnect?: boolean; answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
 function compared(organization: Session.Organization): Session.Organization {
   return { async execute(input) {
     const result = await organization.execute(input)
@@ -53,7 +53,15 @@ export class ChatObject extends DurableObject<Env> {
       const input = await this.ctx.storage.get<Setup>('fixtureSetup')
       if (!input) throw new Error('Unconfigured fixture')
       const live = this.env.COMPARISON ? JSON.parse(this.env.COMPARISON) : undefined
-      const organization = live?.arm === 'vanilla' ? compared(this.organization()) : this.organization()
+      let failConnect = false
+      const source = this.organization()
+      const organization = live?.arm === 'vanilla' ? compared(source) : { execute(command: unknown) {
+        if (failConnect && (command as { command?: { op: string } }).command?.op === 'manifest') {
+          failConnect = false
+          throw new Error('Fixture outage after classification')
+        }
+        return source.execute(command)
+      } }
       return Chat.create({ module, agentModule: agent, storage: this.ctx.storage, organization, binding: input.binding,
         limits: { page_items: 10, request_bytes: 2_097_152, result_bytes: 2_097_152, state_bytes: 2_097_152, tool_output_tokens: 4096 }, sqlValueBytes: 2_097_152,
         routing: live?.routing ?? input.routing,
@@ -91,10 +99,11 @@ export class ChatObject extends DurableObject<Env> {
           if (!plan) throw new Error('Missing script')
           const step = plan.steps.shift()!
           const answer = plan.verdict ?? plan.answer
+          failConnect = !!plan.failConnect
           delete plan.verdict
           await this.ctx.storage.put('fixtureScript', plan)
           if (plan.revoke) await this.organization().execute({ op: 'member', ...plan.revoke, membership: { status: 'revoked' } })
-          const response = Provider.response(step, input.provider, answer)
+          const response = Provider.response(step, input.provider, answer, requests.length - 1)
           if (!plan.slow) return response
           const body = await response.text()
           const marker = input.provider === 'claude' ? 'event: content_block_stop' : 'event: response.output_item.done'

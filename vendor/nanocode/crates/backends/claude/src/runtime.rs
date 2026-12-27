@@ -27,6 +27,7 @@ pub struct ClaudeHarness {
     host_reinvokes_root: bool,
     codesign: bool,
     deadline: Option<crate::Deadline>,
+    resume_model: Option<String>,
 }
 impl ClaudeHarness {
     #[must_use]
@@ -42,7 +43,14 @@ impl ClaudeHarness {
             host_reinvokes_root: false,
             codesign: true,
             deadline: None,
+            resume_model: None,
         }
+    }
+
+    #[must_use]
+    pub fn resume_model(mut self, model: impl Into<String>) -> Self {
+        self.resume_model = Some(model.into());
+        self
     }
 
     #[must_use]
@@ -201,6 +209,7 @@ impl RuntimeBackend for ClaudeHarness {
             .unwrap_or_else(|| self.client.clone());
         let settings = settings.or(&self.settings.clone().or(&defaults));
         let configure = self.configure.clone();
+        let resume_model = self.resume_model.clone().filter(|_| spec.parent.is_none());
         let surface = self
             .direct_tools_for
             .as_ref()
@@ -229,7 +238,8 @@ impl RuntimeBackend for ClaudeHarness {
             };
             let direct = surface == ToolSurface::Direct;
             #[cfg(not(nanocode_gates_only))]
-            let fold_notice = !remote
+            let fold_notice = resume_model.is_none()
+                && !remote
                 && configure.is_none()
                 && spec.checkpoint.is_none()
                 && !matches!(settings.tools, Some(AgentTools::PerAgent(_)));
@@ -242,10 +252,15 @@ impl RuntimeBackend for ClaudeHarness {
                     "the Claude harness requires a Claude model".into(),
                 ));
             }
+            if let Some(target) = &resume_model {
+                check_resume(&spec, target)?;
+            }
             let placement = Arc::clone(&spec.spawn_factory);
             let mut builder = nanocode_agent_core::Agent::builder(crate::Claude::new(
                 client,
-                spec.model.as_str(),
+                resume_model
+                    .as_deref()
+                    .unwrap_or_else(|| spec.model.as_str()),
             ))
             .thinking(spec.thinking)?
             .spawn_factory(Arc::clone(&spec.spawn_factory))
@@ -412,6 +427,9 @@ impl RuntimeBackend for ClaudeHarness {
                     nanocode_trace::info_span!(target: "nanocode", "claude.open.durability"),
                 )
                 .await?;
+                if let Some(model) = resume_model {
+                    builder = builder.retarget_resume(model).await?;
+                }
             } else if let Some(session_id) = spec.options.session_id.clone() {
                 builder = builder.session_id(session_id);
             }
@@ -423,6 +441,30 @@ impl RuntimeBackend for ClaudeHarness {
         })
     }
 }
+
+fn check_resume(spec: &HarnessRequest, target: &str) -> Result<()> {
+    let invalid = || {
+        NanocodeError::InvalidRequest(
+            "a resume model requires a gated Claude root session and a supported model".into(),
+        )
+    };
+    let state = spec.durable_state.as_ref().ok_or_else(invalid)?;
+    #[cfg(nanocode_gates_only)]
+    let root = state.record().is_some_and(|record| {
+        record.lineage == nanocode_agent_core::Lineage::root(state.state_id())
+    });
+    #[cfg(not(nanocode_gates_only))]
+    let root = state.root_session();
+    if spec.checkpoint.is_some()
+        || !state.facts_only()
+        || !root
+        || target.parse::<nanocode_agent_core::ClaudeModel>().is_err()
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
 #[cfg(target_family = "wasm")]
 fn claude_tools(
     workspace: PathBuf,

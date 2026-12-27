@@ -9,8 +9,8 @@ export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
 export type Command = { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown } | { op: 'stop'; request: string }
-export type Routing = { alternate: string; context_window: number; timeout_ms: number; max_tokens: number; effort?: { base: Contracts.Thinking; light: Contracts.Thinking } }
-type Routed = { action: 'run'; route: { model: string; thinking?: Contracts.Thinking } }
+export type Routing = { alternate: string; per_turn?: boolean; context_window: number; timeout_ms: number; max_tokens: number; effort?: { base: Contracts.Thinking; light: Contracts.Thinking } }
+type Routed = { action: 'run'; resume_model?: Contracts.AgentConfiguration['resume_model']; route: { model: string; thinking?: Contracts.Thinking } }
 type Selector = { action: 'classify'; instructions: string; prompt: string; model: string; timeout_ms: number; max_tokens: number }
 type Dispatch = { route: boolean; request: string; prompt: string; deadline_ms: number; recover: string | null; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
@@ -27,6 +27,8 @@ export async function create(options: create.Options) {
   options = { ...options, routing: structuredClone(options.routing), configuration: structuredClone(options.configuration), binding: structuredClone(options.binding), policy: structuredClone(options.policy), limits: { ...options.limits } }
   if (!Number.isSafeInteger(options.configuration.max_tokens) || options.configuration.max_tokens <= 0)
     throw new Error('Positive provider output-token policy required')
+  if (options.routing && (options.configuration.resume_model || options.routing.per_turn && options.configuration.escalate))
+    throw new Error('Conflicting model routing settings')
   const { sql, execute } = Engine.bind(options, 'chat')
   const process = crypto.randomUUID()
   const identity: Identity = { scope: options.binding.context.scope, session: options.binding.session }
@@ -78,7 +80,7 @@ export async function create(options: create.Options) {
       await check()
       const host = { ...options.connection }
       const base = options.configuration
-      let route: Routed['route'] = { model: base.model }
+      let routed: Routed = { action: 'run', route: { model: base.model } }
       if (input.route) {
         const step = (step: object) => command('route', { step })
         const plan = step({ step: 'plan', hand: !!host.hand }) as Routed | Selector
@@ -99,9 +101,10 @@ export async function create(options: create.Options) {
             signal.throwIfAborted()
           } catch { answer = null }
           await check()
-          route = (step({ step: 'resolve', answer }) as Routed).route
-        } else route = plan.route
+          routed = step({ step: 'resolve', answer }) as Routed
+        } else routed = plan
       }
+      const { route, resume_model } = routed
       const connection = await Session.connect({ organization: options.organization, ...identity,
         provider: base.provider, model: route.model, ...host, budget, sourceEvent: input.event, signal: job.abort.signal,
         ...(input.event ? {} : { turn: { request: input.request, prompt: input.prompt }, onResolutions(page: unknown) { resolutions = page } }) })
@@ -117,9 +120,13 @@ export async function create(options: create.Options) {
         },
         configuration: {
           ...Turn.configuration({ ...base, model: route.model }, identity.session), ...connection.configuration, scope: identity.session, hedge: input.hedge,
+          ...(resume_model ? { resume_model } : {}),
         },
         runtime: {
           ...connection.options,
+          ...(resume_model === 'observe' ? { opened({ session_id, model }: { session_id: string; model: string }) {
+            command('route', { step: { step: 'reopened', session_id, model, hand: !!host.hand } })
+          } } : {}),
           ...(options.cells ? { cells: options.cells } : {}),
           tools: { call: async (name, value, signal, context) => {
             await check()

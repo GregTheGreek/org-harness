@@ -3726,12 +3726,16 @@ async function create(
       try {
         const started = performance.now()
         const opened = (await internal.send('init', host ? { config, host } : { config })) as {
+          session_id: string
+          model: string
           attached_hands?: string[]
           mcp_unavailable?: string[]
           rejected?: { error: string; kind: string }
         }
         if (opened.rejected)
           throw new Contracts.HostFailureError(opened.rejected.error, opened.rejected.kind, true)
+        if (!state.counters.initializations)
+          state.options.opened?.({ session_id: opened.session_id, model: opened.model })
         for (const connection of opened.attached_hands ?? []) state.attached.add(connection)
         state.mcpUnavailable = opened.mcp_unavailable ?? []
         state.timings.record('sdk.open', performance.now() - started)

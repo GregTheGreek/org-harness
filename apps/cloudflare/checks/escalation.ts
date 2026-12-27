@@ -1,0 +1,124 @@
+import * as Assert from 'node:assert/strict'
+import { open } from './chat-fixture.ts'
+
+for (const provider of ['codex', 'claude']) {
+  const h = await open(provider)
+  const codex = provider === 'codex'
+  const model = codex ? 'gpt-6.3-astra' : 'claude-opus-5-6'
+  const alternate = codex ? 'gpt-6.2-sol' : 'claude-haiku-5-5'
+  const routing = { alternate, per_turn: true, context_window: 200000, max_tokens: 1024, timeout_ms: 5000,
+    ...(codex ? { effort: { base: 'high', light: 'low' } } : {}) }
+  const binding = h.binding(h.id)
+  const requests = async () => await h.fixture(h.id, 'requests') as any[]
+  try {
+    await h.admin({ op: 'initialize', owner: h.owner })
+    await h.admin({ op: 'register', scope: h.owner, binding })
+    await h.fixture(h.id, 'setup', { binding, provider, model, routing })
+    let after: string | null = null
+    let previous: string | undefined
+    let key: string | undefined
+    const opening = 'Draft a note about the March renewal.'
+    async function turn(request: string, prompt: string, difficulty: string | null, expected: string, tool?: object) {
+      const start = (await requests()).length
+      const answer = 'Recorded ' + request
+      const command = h.send(request, prompt, after)
+      const steps = [...(difficulty ? [null] : []), ...(tool ? [tool] : []), null]
+      await h.fixture(h.id, 'script', { steps, answer, verdict: difficulty && JSON.stringify({ difficulty }) })
+      await h.api(command)
+      const read = await h.until(v => v.conversation.turns.at(-1)?.state.status !== 'running')
+      Assert.deepEqual(read.conversation.turns.at(-1).state, { status: 'completed', answer })
+      const receipt = read.host.routing
+      Assert.equal(receipt.model, expected)
+      Assert.equal(receipt.previous_model, previous === expected ? undefined : previous)
+      Assert.equal(receipt.charged, !!difficulty)
+      const dispatched = (await requests()).slice(start)
+      Assert.equal(dispatched.length, steps.length)
+      if (difficulty) {
+        const selector = dispatched.shift()
+        Assert.equal(selector.model, alternate)
+        Assert.equal(selector.tools?.length ?? 0, 0)
+        for (const entry of selector.input ?? []) Assert.equal(entry.tools?.length ?? 0, 0)
+        Assert.doesNotMatch(JSON.stringify(selector), /Ask for Monday confirmation|Memory never grants permission/)
+      }
+      for (const body of dispatched) {
+        Assert.equal(body.model, expected)
+        const history = JSON.stringify(codex ? body.input : body.messages)
+        Assert.equal(history.split(opening).length, 2)
+        if (after) {
+          Assert.ok(history.includes('Recorded first'))
+          Assert.ok(history.includes('Ask for Monday confirmation.'))
+        }
+        if (codex) {
+          key ??= body.prompt_cache_key
+          Assert.ok(key && key === body.prompt_cache_key)
+          const update = body.input.filter((entry: any) => entry.type === 'configuration_update').at(-1)
+          Assert.equal(update?.reasoning?.effort ?? body.reasoning?.effort, expected === model ? 'high' : 'low')
+        }
+      }
+      await h.restart()
+      Assert.deepEqual((await h.api({ op: 'read' })).host.routing, receipt)
+      await h.api(command)
+      Assert.equal((await requests()).length, start + steps.length)
+      after = request
+      previous = expected
+    }
+    await turn('first', opening, 'easy', alternate, { name: 'actions_prepare', input: {
+      id: 'change', destination: { kind: 'new_message', recipient: 'review@example.test' }, body: 'Ask for Monday confirmation.' } })
+    await turn('second', 'Assess the tradeoffs and revise it.', 'hard', model, { name: 'actions_revise', input: {
+      id: 'change', revision: 1, body: 'Ask for Friday confirmation.' } })
+    await turn('third', 'Consider other constraints.', 'hard', model)
+    await turn('fourth', 'Suggest a title.', 'easy', alternate)
+    const before = (await requests()).length
+    await h.fixture(h.id, 'script', { steps: [null], failConnect: true, verdict: '{"difficulty":"hard"}' })
+    await h.api(h.send('outage', 'Evaluate the new proposal.', after))
+    const outage = await h.until(v => v.conversation.turns.at(-1).state.status !== 'running')
+    Assert.equal(outage.conversation.turns.at(-1).state.status, 'interrupted', JSON.stringify(outage.host.routing))
+    Assert.equal(outage.host.routing.model, model)
+    Assert.equal(outage.host.routing.previous_model, alternate)
+    await h.restart()
+    await h.fixture(h.id, 'script', { steps: [null], answer: 'Recovered' })
+    await h.api(h.send('check', 'Check existing work.', 'outage', 'outage'))
+    const recovered = await h.until(v => v.conversation.turns.at(-1).state.status !== 'running')
+    Assert.equal(recovered.conversation.turns.at(-1).state.answer, 'Recovered')
+    Assert.equal(recovered.host.routing.model, alternate)
+    Assert.deepEqual((await requests()).slice(before).map(body => body.model), [alternate, alternate])
+    after = 'check'
+    const count = (await requests()).length
+    await h.fixture(h.id, 'script', { steps: [null], slow: true, answer: 'Incomplete' })
+    await h.api(h.send('cancel', '/brief', after))
+    const deadline = AbortSignal.timeout(routing.timeout_ms)
+    while ((await requests()).length === count) {
+      deadline.throwIfAborted()
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    await h.api({ op: 'stop', request: 'cancel' })
+    const stopped = await h.until(v => v.conversation.turns.at(-1).state.status === 'interrupted')
+    Assert.equal(stopped.conversation.turns.at(-1).state.reason, 'cancelled')
+    Assert.equal(stopped.host.routing.model, model)
+    Assert.equal(stopped.host.routing.previous_model, alternate)
+    await h.restart()
+    await h.api(h.send('resume', 'Check the status.', 'cancel'), h.id, 'fixture-owner', 409)
+    await h.fixture(h.id, 'script', { steps: [null], answer: 'Still pending' })
+    await h.api(h.send('resume', 'Check the status.', 'cancel', 'cancel'))
+    const resumed = await h.until(v => v.conversation.turns.at(-1).state.status !== 'running')
+    Assert.equal(resumed.conversation.turns.at(-1).state.answer, 'Still pending')
+    Assert.equal(resumed.host.routing.reason, 'unsafe_turn_context')
+    Assert.equal(resumed.host.routing.charged, false)
+    Assert.deepEqual((await requests()).slice(count).map(body => body.model), [model, model])
+    Assert.equal(resumed.host.routing.model, model)
+    previous = model
+    after = 'resume'
+    await turn('fifth', '/brief', null, model)
+    const result = await h.admin({ op: 'session', scope: h.owner, session: h.id, command: {
+      op: 'tool', root_session_id: h.id, name: 'actions_list', input: {}, context: { session_id: h.id, turn_id: 'probe',
+        call_id: 'review', model: 'scripted', instruction_revision: null, origin: null, subagent: null } } })
+    const drafts = JSON.parse(result.output)
+    Assert.equal(drafts.length, 1)
+    Assert.equal(drafts[0].origin, h.id)
+    Assert.equal(drafts[0].revision, 2)
+    Assert.equal(drafts[0].state.status, 'pending_review')
+    console.log('PASS per-turn model changes preserve native conversation and pending review across restarts', provider)
+  } finally {
+    await h.stop()
+  }
+}

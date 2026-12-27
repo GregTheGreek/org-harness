@@ -562,6 +562,16 @@ impl SessionSnapshot {
         })
     }
 
+    pub(crate) fn retarget(&mut self, model: Model) -> Result<()> {
+        if self.model()? != model {
+            self.model = model.as_str().to_owned();
+            self.request_prefix = None;
+            self.continuation = None;
+            self.continuation_policy = None;
+        }
+        Ok(())
+    }
+
     pub(crate) fn into_resume(self) -> Result<SessionResume> {
         if self.version != SESSION_SNAPSHOT_VERSION {
             return Err(NanocodeError::InvalidCheckpoint(format!(

@@ -232,6 +232,16 @@ enum SubagentFacts {
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
+enum ResumeModel {
+    #[default]
+    Stored,
+    Observe,
+    Verify,
+    Select,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum CodexOrchestration {
     #[default]
     CodeMode,
@@ -356,6 +366,8 @@ struct Configuration {
     google: Option<Box<RawValue>>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    resume_model: ResumeModel,
     #[serde(default)]
     thinking: Option<String>,
     #[serde(default)]
@@ -1698,6 +1710,27 @@ async fn setup_executors(
 async fn open(mut config: Configuration) -> Result<Session, Opening> {
     let coalesce = Duration::from_millis(config.event_coalesce_ms);
     let model = config.model().map_err(configuration)?;
+    let select = matches!(config.resume_model, ResumeModel::Select);
+    if !matches!(config.resume_model, ResumeModel::Stored) {
+        if config.escalate.is_some() {
+            return Err(configuration("incompatible model escalation policies"));
+        }
+        if config.model.is_none() || config.child_lineage.is_some() {
+            return Err(configuration(
+                "model selection requires an explicit root model",
+            ));
+        }
+        match config.provider {
+            #[cfg(feature = "codex")]
+            Provider::Codex => {}
+            #[cfg(not(nanocode_codex_only))]
+            Provider::Claude => {}
+            #[cfg(feature = "antigravity")]
+            Provider::Antigravity => return Err(configuration("unsupported resume provider")),
+            #[cfg(feature = "pi")]
+            Provider::Pi => return Err(configuration("unsupported resume provider")),
+        }
+    }
     #[cfg(not(nanocode_gates_only))]
     let subagent_models = config.subagent_models().map_err(configuration)?;
     #[cfg(nanocode_gates_only)]
@@ -1892,6 +1925,11 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
             &instructions,
             hooks,
         );
+        let harness = if select && matches!(config.provider, Provider::Claude) {
+            harness.resume_model(model.as_str())
+        } else {
+            harness
+        };
         let harness = harness.headless(config.headless).codesign(config.codesign);
         match deadline {
             Some(deadline) => (
@@ -1962,6 +2000,11 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
                 codex_options,
                 &instructions,
             )?;
+            let harness = if select && matches!(config.provider, Provider::Codex) {
+                harness.resume_model(default)
+            } else {
+                harness
+            };
             Some(match deadline {
                 Some(deadline) => harness.deadline(nanocode::claude::Deadline::new(
                     deadline.at_ms,
@@ -2473,6 +2516,11 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
         .open(&config.session_id)
         .await
         .map_err(|error| Opening::Failed(error.to_string()))?;
+    if select && !log.pending().await.map_err(configuration)?.is_empty() {
+        return Err(configuration(
+            "settle the pending turn before changing models",
+        ));
+    }
     #[cfg(not(nanocode_gates_only))]
     let direct_without_subagents = !CHILD.get()
         && match config.provider {
@@ -2512,8 +2560,25 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
     )
     .await
     {
-        Ok((inbox, pump)) => {
+        Ok((mut inbox, pump)) => {
             bridge::spawn(pump);
+            if !matches!(config.resume_model, ResumeModel::Stored) {
+                let opened = inbox.refresh_model().await;
+                match opened {
+                    Ok(active)
+                        if active == model
+                            || matches!(config.resume_model, ResumeModel::Observe)
+                                && active.family() == model.family() => {}
+                    Ok(_) => {
+                        let _ = runtime.shutdown().await;
+                        return Err(configuration("active model differs from requested model"));
+                    }
+                    Err(error) => {
+                        let _ = runtime.shutdown().await;
+                        return Err(configuration(error));
+                    }
+                }
+            }
             #[cfg(not(nanocode_gates_only))]
             if let Some((subagents, resume)) = reopen {
                 subagents

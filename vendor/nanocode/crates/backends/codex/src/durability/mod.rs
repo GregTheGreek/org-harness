@@ -40,7 +40,7 @@ mod steers;
 
 pub use extract::CodexExtract;
 pub use facts::CodexFacts;
-pub(crate) use facts_only::open_child;
+pub(crate) use facts_only::{keep_only_facts, open_child};
 pub(crate) use fold::SteerReceipt;
 pub use fold::{CodexDecision, CodexFold, Settings};
 pub use format::CodexCheckpointFormat;
@@ -53,7 +53,7 @@ impl<F> DurableAgentExt for CodexBuilder<F> {
         if state.facts_only()
             && let Some(log) = state.facts()
         {
-            return facts_only::keep_only_facts(self, &state, log).await;
+            return keep_only_facts(self, &state, log, None).await;
         }
         let state_id = state.state_id().to_owned();
         let (owner, checkpoint) = state
