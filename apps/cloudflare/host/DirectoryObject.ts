@@ -108,7 +108,7 @@ export class DirectoryObject extends DurableObject<Env> {
       const organization = Host.organization(this.env)
       const owner = Host.owner(this.env)
       await organization.execute({ op: 'initialize', owner })
-      await organization.execute({ op: 'attach_task', scope: owner, task: task.binding.context.task })
+      await organization.execute({ op: 'attach_task', scope: task.binding.context.scope, task: task.binding.context.task })
       await stub.provision({ binding: task.binding, provider: this.env.MODEL_PROVIDER, model: this.env.MODEL })
       await stub.startTask(task, await this.ctx.storage.get<string>('hostOrigin'))
       return pass.next_due_ms

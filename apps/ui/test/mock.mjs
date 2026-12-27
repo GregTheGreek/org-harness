@@ -272,6 +272,19 @@ const handlers = {
     task.state = { status: 'running', cause: { kind: 'start', started_by: p } }
     return { ...task, revision: ++task.revision }
   },
+  // As the desk's space_task_change `start`: a contributor of an open space, on an unstarted task at its revision.
+  space_task_change: (p, { space, id, revision, change }) => {
+    const s = spaceOf(space, p)
+    if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('access denied')
+    if (change?.command !== 'start') refuse('Only start is mocked.', 400)
+    const task = (state.spaceTasks[space] || []).find(t => t.id === id) || refuse('not found')
+    if (task.revision !== revision) refuse('revision conflict')
+    if (task.state.status !== 'recorded') refuse('invalid input: only recorded tasks start')
+    task.state = { status: 'running', cause: { kind: 'start', started_by: p } }
+    task.revision++
+    const { origin, attempt, archived, ...summary } = task
+    return { task: { ...summary, account: 'launch' }, worker_admitted: false }
+  },
   activity: (p) => ({ places: [{ kind: 'private', tasks: state.tasks[p] || [] },
     ...state.spaces.filter(s => s.members.some(m => m.principal === p)).map(s => ({ kind: 'space', name: s.name, role: roleIn(s, p), space: s.id, state: s.state, tasks: state.spaceTasks[s.id] || [] }))] }),
   memory_search: (p, { audience = 'personal' }) => ({ entries: memoryList(p, audience).map(({ document, ...e }) => e), next: null, space: memorySpace(p, audience) }),

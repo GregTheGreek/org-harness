@@ -1,7 +1,7 @@
 use super::{advance_due, next_runnable};
 use crate::Result;
 use nanocode_turnlog::{WakeIndex, WakeRider, WakeSummary};
-use org_harness_runtime::{Error, RequestId, Scope, SessionBinding, tasks::*};
+use org_harness_runtime::{Error, PrincipalId, RequestId, Scope, SessionBinding, tasks::*};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -14,11 +14,14 @@ type Database = dyn nanocode_durability_core::Sql + Send + Sync;
 
 #[derive(Serialize)]
 pub(crate) struct Handoff {
-    binding: SessionBinding,
+    pub(crate) binding: SessionBinding,
     event: TaskEvent,
-    attempt: TaskAttempt,
-    request: RequestId,
+    pub(crate) attempt: TaskAttempt,
+    pub(crate) request: RequestId,
     prompt: String,
+    /// The member the turn runs as: who started the task, or the member of a private task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sender: Option<PrincipalId>,
 }
 
 impl Handoff {
@@ -30,6 +33,7 @@ impl Handoff {
             attempt,
             request,
             prompt,
+            sender: None,
         })
     }
 }
@@ -96,17 +100,24 @@ pub(crate) enum Pass {
     Settle { task: Handoff },
 }
 
+/// One pass over every scope the host runs tasks for, in order. At most one task
+/// turn runs at a time across them, and they share one wake index and one quota.
 pub(crate) async fn schedule(
     sql: Arc<Database>,
-    scope: Scope,
+    scopes: &[Scope],
+    quota_scope: &Scope,
     bytes: NonZeroUsize,
     now: i64,
     stale_ms: NonZeroU32,
     quota: Option<&str>,
 ) -> Result<Pass> {
-    let tasks = ScopedTasks::open(sql.clone(), scope.clone(), bytes).await?;
-    let attempts = TaskAttempts::open(sql.clone(), scope.clone(), bytes).await?;
-    let previous = attempts.list().await?;
+    let mut stores = Vec::with_capacity(scopes.len());
+    for scope in scopes {
+        let tasks = ScopedTasks::open(sql.clone(), scope.clone(), bytes).await?;
+        let attempts = TaskAttempts::open(sql.clone(), scope.clone(), bytes).await?;
+        let previous = attempts.list().await?;
+        stores.push((tasks, attempts, previous));
+    }
     let migrated = WakeIndex::migrate(&*sql).await?;
     let wakes = WakeIndex::new(sql.clone(), &migrated);
     let wake_key = |id: &str| format!("org-task/{id}");
@@ -116,7 +127,10 @@ pub(crate) async fn schedule(
             .ok_or(Error::InvalidRecord)?
             .try_into()?)
     };
-    if let Some((attempt, start)) = reservation(&previous) {
+    for (tasks, _, previous) in &stores {
+        let Some((attempt, start)) = reservation(previous) else {
+            continue;
+        };
         let task = tasks.read(&attempt.task).await?;
         if task.binding().session() != &attempt.session {
             return Err(Error::WrongSession.into());
@@ -132,31 +146,40 @@ pub(crate) async fn schedule(
         }
         return Ok(Pass::Settle { task: handoff });
     }
-    advance_due(&tasks, now).await?;
-    let listed = tasks.list().await?;
+    let mut listed = Vec::with_capacity(stores.len());
+    for (tasks, _, _) in &stores {
+        advance_due(tasks, now).await?;
+        listed.push(tasks.list().await?);
+    }
     let mut scheduled = BTreeMap::new();
-    let runnable = next_runnable(&listed, &previous);
+    let runnable = stores
+        .iter()
+        .zip(&listed)
+        .find_map(|((tasks, attempts, previous), listed)| {
+            next_runnable(listed, previous).map(|task| (tasks, attempts, task))
+        });
     let reset = if runnable.is_some() {
-        super::quota::charge(&*sql, &scope, quota, now, super::quota::Charge::Turn).await?
+        super::quota::charge(&*sql, quota_scope, quota, now, super::quota::Charge::Turn).await?
     } else {
         None
     };
     let admitted = if let Some(at) = reset {
         scheduled.insert(wake_key("quota"), at);
         None
-    } else if let Some(task) = runnable {
-        let handoff = reserve(&tasks, &attempts, task, now)
+    } else if let Some((tasks, attempts, task)) = runnable {
+        let handoff = reserve(tasks, attempts, task, now)
             .await?
             .ok_or(Error::RevisionConflict)?;
         scheduled.insert(wake_key(handoff.request.as_str()), deadline(now)?);
         Some(handoff)
     } else {
-        for (session, at) in followups(&listed) {
+        for (session, at) in listed.iter().flat_map(|listed| followups(listed)) {
             scheduled.insert(wake_key(session), u64::try_from(at)?);
         }
         None
     };
-    for (key, due) in wakes.due(i64::MAX as u64, listed.len()).await? {
+    let total = listed.iter().map(Vec::len).sum::<usize>();
+    for (key, due) in wakes.due(i64::MAX as u64, total).await? {
         if !key.starts_with("org-task/") {
             return Err(Error::InvalidInput(
                 "Hosted task scheduling requires a dedicated wake index".into(),

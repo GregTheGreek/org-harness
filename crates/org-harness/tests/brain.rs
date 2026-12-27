@@ -780,7 +780,7 @@ async fn check_references() -> Result {
         work(initial)?,
         json!({
             "artifacts":{"entries":[{"id":"a","revision":1}],"more":true},
-            "tasks":{"entries":[{"id":id,"revision":1}],"more":false}
+            "tasks":{"entries":[{"id":id,"revision":2}],"more":false}
         })
     );
     let foreign = binding("owner", "executive", "private-task", "personal")?;
@@ -806,9 +806,20 @@ async fn check_references() -> Result {
             .0
     );
     assert!(!call(&tools, "artifacts_write", replace, "origin").await?.0);
-    let edit = json!({"id":id,"revision":1,"details":details});
-    assert!(call(&tools, "update_task", edit.clone(), "origin").await?.0);
+    // create_task started the task, so only its own turn changes it now.
+    let edit = json!({"id":id,"revision":2,"details":details});
     assert!(!call(&tools, "update_task", edit, "origin").await?.0);
+    let started = brain
+        .tasks()
+        .read(&TaskId::new(id.as_str().unwrap())?)
+        .await?;
+    let summary = TaskChange::Outcome {
+        summary: "Done".into(),
+    };
+    brain
+        .tasks()
+        .change(started.binding(), 2, summary, 1)
+        .await?;
     drop((tools, brain, other_tools, other_brain));
     sql.close().await?;
     let sql = open(&root, "references.sqlite")?;
@@ -817,7 +828,7 @@ async fn check_references() -> Result {
         work(brain.load(&origin).await?)?,
         json!({
             "artifacts":{"entries":[{"id":"b","revision":1}],"more":false},
-            "tasks":{"entries":[{"id":id,"revision":2}],"more":false}
+            "tasks":{"entries":[{"id":id,"revision":3}],"more":false}
         })
     );
     let other_brain = Brain::open(sql.clone(), owner, other.clone(), budget).await?;

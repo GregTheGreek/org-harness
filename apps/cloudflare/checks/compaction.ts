@@ -32,7 +32,7 @@ export async function verifyCompactions({ provider, compactWindow, task, infer, 
     Assert.deepEqual(context.attachments, { 'renewal-terms': 'current' })
     Assert.deepEqual(context.session_work, {
       artifacts: { entries: [{ id: 'outline', revision: 1 }], more: false },
-      tasks: { entries: [{ id: task, revision: 1 }], more: false },
+      tasks: { entries: [{ id: task, revision: 2 }], more: false },
     })
     const summaries = pressure.requests.slice(1, -1)
     if (request === 'rapid-pressure') {

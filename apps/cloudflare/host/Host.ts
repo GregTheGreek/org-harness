@@ -55,7 +55,8 @@ export type Env = {
 export type Member = { principal: string; project: string }
 export type Setup = { binding: Chat.create.Options['binding']; provider: string; model: string }
 /** One admitted task turn, as the organization returned it. */
-export type Admitted = { binding: Setup['binding'] & { context: { task: string } }; event: unknown; attempt: unknown; request: string; prompt: string }
+/** `sender` is the member the turn runs as: who started the task, or the member of a private task. */
+export type Admitted = { binding: Setup['binding'] & { context: { task: string } }; event: unknown; attempt: unknown; request: string; prompt: string; sender?: string }
 export type DeskReply = { ok: unknown } | { error: string; denied: boolean }
 export type DeskHost = Session.Organization & { desk(command: unknown): Promise<DeskReply> }
 

@@ -97,6 +97,7 @@ pub enum Request {
         quota: Option<String>,
     },
     TaskDispatch {
+        binding: Box<org_harness::SessionBinding>,
         request: org_harness::RequestId,
         attempt: Box<org_harness::tasks::TaskAttempt>,
         timeout_ms: std::num::NonZeroU32,
@@ -270,6 +271,7 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             .await
             .map_err(|error| Error::InvalidInput(error.to_string()))?),
         Request::TaskDispatch {
+            binding,
             request,
             attempt,
             timeout_ms,
@@ -277,6 +279,7 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
         } => team
             .task_dispatch(
                 &command.principal,
+                &binding,
                 &request,
                 &attempt,
                 org_harness_desk::desk::now().map_err(|_| Error::InvalidRecord)?,

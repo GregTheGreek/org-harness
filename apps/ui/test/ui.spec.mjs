@@ -704,22 +704,24 @@ test('Activity starts a recorded task from its details', async ({ page, open }) 
   await expect(view.locator('.act-detail .act-start')).toHaveCount(0)
 })
 
-test('only the organization owner gets Start; space tasks have none', async ({ page, open }) => {
+const recordedVenue = () => control.edit(state => { state.spaceTasks['launch-7f3a21'].find(t => t.id === 'venue').state = { status: 'recorded' } })
+
+test('a space contributor starts a space task from the panel', async ({ page, open }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await open('/?space=launch-7f3a21')
-  await expect(page.locator('#details .details-item').first()).toBeVisible()
-  await expect(page.locator('#details .act-start')).toHaveCount(0)
-  await open('/', 'maya')
-  await page.click('#view-activity')
-  await expect(page.locator('#activity .act-place').first()).toBeVisible()
-  await expect(page.locator('#activity .act-start')).toHaveCount(0)
+  await open('/?space=launch-7f3a21', 'maya', recordedVenue)
+  const panel = page.locator('#details'), venue = panel.locator('.details-row', { hasText: 'Book the launch venue' })
+  await venue.hover()
+  await shot(page, 'details-space-start')
+  await venue.getByRole('button', { name: 'Start “Book the launch venue”' }).click()
+  await expect(panel.locator('.details-group', { hasText: 'Running' }).locator('.name')).toHaveText(['Book the launch venue'])
 })
 
-test('a space viewer gets no archive control', async ({ page, open }) => {
+test('a space viewer gets no archive or Start control', async ({ page, open }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await open('/?space=launch-7f3a21', 'sam')
-  await expect(page.locator('#details .details-item').first()).toBeVisible()
+  await open('/?space=launch-7f3a21', 'sam', recordedVenue)
+  await expect(page.locator('#details .details-item', { hasText: 'Not started' })).toBeVisible()
   await expect(page.locator('#details .act-archive')).toHaveCount(0)
+  await expect(page.locator('#details .act-start')).toHaveCount(0)
 })
 
 test('the owner sees teammates; sign-in status per person', async ({ page, open }) => {

@@ -1,6 +1,6 @@
 # Backend vs UI gaps
 
-The backend can do about 30 things a person would use that the app never offers. The most urgent are steering a reply while it's being written, sending a follow-up while a reply runs, and everything after a task is created: answering, accepting and cancelling it, and starting it for members and spaces (only the owner has Start).
+The backend can do about 30 things a person would use that the app never offers. The most urgent are steering a reply while it's being written, sending a follow-up while a reply runs, and everything after a task is created: answering, accepting and cancelling it.
 
 This compares every request the desk and the hosted Worker accept with what `apps/ui` actually sends and shows, as of master on December 27, 2026. At that point the app sent 38 of the 95 kinds of request the backend accepts, and many of those 38 have sub-actions it never uses. The table lists only the features a person would touch, most useful first. "Missing" means the app has no trace of it, "Partial" means the app shows it but you can't act on it, and "Hidden by choice" means the app's code says it was left out deliberately. Everything here works on the hosted app unless the row says otherwise. When you wire one up, remove its row.
 
@@ -8,7 +8,7 @@ This compares every request the desk and the hosted Worker accept with what `app
 | --- | --- | --- | --- | --- |
 | 2 | Steer a reply in progress | Correct the agent while it's still writing ("use last quarter, not this one") without stopping and starting over. | **Missing.** While a reply runs, Send turns into Stop. | Keep the message box open during a reply; a "Correct this reply" send option. |
 | 3 | Queue the next message | Type your next request while a reply runs; it sends when the reply finishes. You can reorder, edit or delete queued messages. | **Missing.** Same Stop button; you have to wait. | Queued messages stacked under the running reply, each with edit and remove. |
-| 4 | Start a task | Moves a task that was created but never started into running. | **Partial.** The owner gets Start beside Archive in the task panel and Activity. Members and space tasks get no Start, because the hosted executor runs only the owner's private tasks. | Space tasks need an executor first. |
+| 4 | Start a task | Moves a task that was created but never started into running. | **Done.** Start sits beside Archive in the task panel and Activity for a member's private tasks and an open space's tasks to its contributors. Tasks the agent records when someone asks start on their own. | — |
 | 5 | Answer a task that needs you | A task can pause and ask you something; your answer resumes it. Works for private tasks and space tasks. | **Partial.** Activity shows "Needs your answer" but has no way to answer. | Answer box in the task's detail panel. |
 | 6 | Accept or cancel a finished task | Approve a task's result, or cancel a task with a reason. | **Partial.** Activity shows "Ready for review" with no buttons. | Accept and Cancel in the task's detail panel. |
 | 7 | Create or hand off a task yourself | Write a task (title, why, details) and give it to yourself or to an agent role. | **Missing.** Only the agent creates tasks today. | "New task" button on the Activity page. |

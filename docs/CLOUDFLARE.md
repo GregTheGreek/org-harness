@@ -2837,11 +2837,14 @@ sequenceDiagram
   HEAD does not contain `origin/master`, 14 when HEAD already is
   `origin/master` (nothing to push) and 16 when GitHub rejects the push.
 - **Status:** each turn's instructions say whether the sender connected GitHub and as which login, so the agent answers without pushing. A sender who is not connected is told to click Connect in Settings. The instructions also say the machine holds no credential, so the agent never tries `gh auth` or a token.
-- **Tasks:** a task turn's sender is the member who started the task
-  (`started_by`), and a private task's later turns run as its member. Like the
-  owner's chat, the turn may wake the owner's machine for the task and reaches
-  it through the host address of the owner's last task request; a machine
-  attached during the turn is used through `dev_machine_exec`.
+- **Tasks:** a task turn's sender is the member the scheduler runs it as: a
+  private task's member, or the member who last started or answered a space
+  task. It gets the machine where that member's chat turn would: the owner in
+  a private chat, any contributor in a space. The turn may wake the machine for
+  the task and reaches it through the host address of the last task request or
+  chat turn; a machine attached during the turn is used through
+  `dev_machine_exec`. A space task, like the space's agent, never uses member
+  connectors.
 - **Spaces:** the sender is the member who wrote the message, so a push in a
   space uses that member's account. A sender who has not connected GitHub gets
   no push, and no other member's token is used instead.

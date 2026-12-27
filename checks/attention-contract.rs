@@ -395,7 +395,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let request = serde_json::from_value(task["request"].clone())?;
     let binding = serde_json::from_value(task["binding"].clone())?;
     f.team
-        .task_dispatch(&f.owner, &request, &attempt, now, timeout, None)
+        .task_dispatch(&f.owner, &binding, &request, &attempt, now, timeout, None)
         .await?;
     let mut offline = catalog.clone();
     offline.accounts[0].health = catalog::Health::Unavailable {
@@ -404,7 +404,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     store.replace(Some(1), offline).await?;
     assert!(
         f.team
-            .task_dispatch(&f.owner, &request, &attempt, now + 1, timeout, None)
+            .task_dispatch(&f.owner, &binding, &request, &attempt, now + 1, timeout, None)
             .await
             .is_err()
     );
@@ -413,7 +413,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     f.team.automatic_tasks(Some(f.owner.clone()));
     assert!(
         f.team
-            .task_dispatch(&f.owner, &request, &attempt, now + 2, timeout, None)
+            .task_dispatch(&f.owner, &binding, &request, &attempt, now + 2, timeout, None)
             .await
             .is_err()
     );

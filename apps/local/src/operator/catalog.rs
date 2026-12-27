@@ -49,14 +49,14 @@ impl HttpTransport for Model {
                     const before = await tools.list_tasks({});
                     if (before.entries.length || before.next) throw new Error('unexpected existing tasks');
                     const details = {title:'Initial task',rationale:'Supported by retained source A',description:'Read source A and prepare an evidence-backed outcome; no live source or approval assumed'};
-                    const first = await tools.create_task({request_id:'withdraw-intent',details});
-                    const retry = await tools.create_task({request_id:'withdraw-intent',details});
+                    const first = await tools.create_task({request_id:'withdraw-intent',details,start:false});
+                    const retry = await tools.create_task({request_id:'withdraw-intent',details,start:false});
                     if (retry.id !== first.id || retry.revision !== 1 || first.state.status !== 'recorded') throw new Error('creation was not idempotent recording');
                     const changed = await tools.update_task({id:first.id,revision:first.revision,details:{...details,title:'Same task revised'}});
                     const readback = await tools.read_task({id:first.id});
                     if (changed.id !== first.id || readback.revision !== 2 || readback.details.title !== 'Same task revised') throw new Error('same-ID update failed');
                     await tools.dismiss_task({id:readback.id,revision:readback.revision,reason:'User explicitly abandoned this task'});
-                    const kept = await tools.create_task({request_id:'keep-intent',details:{...details,title:'Keep for explicit user start'}});
+                    const kept = await tools.create_task({request_id:'keep-intent',details:{...details,title:'Keep for explicit user start'},start:false});
                     if (kept.state.status !== 'recorded') throw new Error('task implicitly started');
                     text('CATALOG_RECORDED_WITHOUT_START');
                 "#,

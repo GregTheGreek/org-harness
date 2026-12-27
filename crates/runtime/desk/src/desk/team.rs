@@ -474,16 +474,102 @@ impl Team {
         Ok(scope)
     }
 
+    /// The scopes the host runs tasks for, the owner's first: every active member's
+    /// private tasks, then every open space's.
+    async fn scheduler_scopes(&self, principal: &PrincipalId) -> Result<Vec<Scope>> {
+        let owner = self.scheduler_scope(principal).await?;
+        let org = self.directory.load().await?;
+        let mut scopes = vec![owner];
+        let members = org
+            .members
+            .keys()
+            .filter_map(|member| org.access(member).ok());
+        let spaces = org
+            .spaces
+            .keys()
+            .map(|id| Scope::space(org.organization.clone(), id));
+        for scope in members.map(|access| access.scope().clone()).chain(spaces) {
+            if org.authorize_scope(&scope).is_ok() && !scopes.contains(&scope) {
+                scopes.push(scope);
+            }
+        }
+        Ok(scopes)
+    }
+
+    /// The scope of a task turn the host runs, which must be one of `scheduler_scopes`.
+    async fn task_scope(&self, principal: &PrincipalId, binding: &SessionBinding) -> Result<Scope> {
+        let scope = binding.context().scope();
+        if !self.scheduler_scopes(principal).await?.contains(scope) {
+            return Err(Error::AccessDenied.into());
+        }
+        Ok(scope.clone())
+    }
+
+    /// The member a task turn runs as. A private task runs as its member. A space
+    /// task runs as the member who last started or answered it, in a space turn
+    /// admitted for them, so every check of the turn rechecks that they still
+    /// contribute to the space.
+    async fn task_sender(
+        &self,
+        binding: &SessionBinding,
+        request: &RequestId,
+    ) -> Result<PrincipalId> {
+        use org_harness_runtime::{spaces::SpaceTurns, tasks::ResumeCause};
+        let scope = binding.context().scope();
+        let org = self.directory.load().await?;
+        if org.space_of(scope).is_none() {
+            return Ok(scope.principal().clone());
+        }
+        let tasks =
+            tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), self.policy.workspace_bytes)
+                .await?;
+        let mut sender = None;
+        let mut revision = tasks.read(binding.context().task()).await?.revision();
+        while sender.is_none() && revision > 0 {
+            sender = match tasks.event_at(binding, revision).await {
+                Ok(event) => match event.cause {
+                    ResumeCause::Start { started_by } => started_by,
+                    ResumeCause::InputAnswered { answered_by, .. } => answered_by,
+                    _ => None,
+                },
+                Err(Error::NotFound) => None,
+                Err(error) => return Err(error.into()),
+            };
+            revision -= 1;
+        }
+        let sender = sender.ok_or("No member started this space task")?;
+        let turns = SpaceTurns::open(self.sql.clone()).await?;
+        // A turn a restart left open in this task's session belongs to an earlier, settled attempt.
+        if let Some(open) = turns.open_turn(binding.session()).await?
+            && &open.request != request
+        {
+            turns.finish(binding, &open.request).await?;
+        }
+        turns
+            .admit(
+                &org,
+                binding,
+                request.clone(),
+                sender.clone(),
+                super::now()?,
+            )
+            .await?;
+        Ok(sender)
+    }
+
     pub async fn task_active(&self, principal: &PrincipalId) -> Result<Option<SessionId>> {
-        let scope = self.scheduler_scope(principal).await?;
-        let attempts = org_harness_runtime::tasks::TaskAttempts::open(
-            self.sql.clone(),
-            scope,
-            self.policy.workspace_bytes,
-        )
-        .await?;
-        Ok(crate::task::reservation(&attempts.list().await?)
-            .map(|(attempt, _)| attempt.session.clone()))
+        for scope in self.scheduler_scopes(principal).await? {
+            let attempts = org_harness_runtime::tasks::TaskAttempts::open(
+                self.sql.clone(),
+                scope,
+                self.policy.workspace_bytes,
+            )
+            .await?;
+            if let Some((attempt, _)) = crate::task::reservation(&attempts.list().await?) {
+                return Ok(Some(attempt.session.clone()));
+            }
+        }
+        Ok(None)
     }
 
     pub async fn task_pass(
@@ -503,22 +589,55 @@ impl Team {
         stale_ms: std::num::NonZeroU32,
         quota: Option<&str>,
     ) -> Result<Value> {
-        let scope = self.scheduler_scope(principal).await?;
-        let pass = crate::task::schedule(
+        let scopes = self.scheduler_scopes(principal).await?;
+        let mut pass = crate::task::schedule(
             self.sql.clone(),
-            scope,
+            &scopes,
+            &self.policy.scope,
             self.policy.workspace_bytes,
             now,
             stale_ms,
             quota,
         )
         .await?;
+        // A settling turn reports the member it ran as, as its start did.
+        if let crate::task::Pass::Settle { task } = &mut pass {
+            let scope = task.binding.context().scope();
+            task.sender = match self.directory.load().await?.space_of(scope) {
+                None => Some(scope.principal().clone()),
+                Some(_) => org_harness_runtime::spaces::SpaceTurns::open(self.sql.clone())
+                    .await?
+                    .open_turn(task.binding.session())
+                    .await?
+                    .filter(|turn| turn.request == task.request)
+                    .map(|turn| turn.sender),
+            };
+        }
+        if let crate::task::Pass::Start { task, .. } = &mut pass {
+            match self.task_sender(&task.binding, &task.request).await {
+                Ok(sender) => task.sender = Some(sender),
+                Err(error) => {
+                    // The turn cannot run as anyone, so its attempt fails with the reason and the next pass goes on.
+                    tasks::TaskAttempts::open(
+                        self.sql.clone(),
+                        task.binding.context().scope().clone(),
+                        self.policy.workspace_bytes,
+                    )
+                    .await?
+                    .finish(&task.binding, &task.attempt, Err(error.to_string()), now)
+                    .await?;
+                    return Ok(json!({"state":"idle","next_due_ms":now}));
+                }
+            }
+        }
         Ok(serde_json::to_value(pass)?)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn task_dispatch(
         &self,
         principal: &PrincipalId,
+        binding: &SessionBinding,
         request: &RequestId,
         attempt: &tasks::TaskAttempt,
         now: i64,
@@ -526,13 +645,23 @@ impl Team {
         quota: Option<&str>,
     ) -> Result<()> {
         use crate::task::quota::{Charge, charge};
-        let scope = self.scheduler_scope(principal).await?;
+        let scope = self.task_scope(principal, binding).await?;
         let tasks =
             tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), self.policy.workspace_bytes)
                 .await?;
         let task = tasks.read(&attempt.task).await?;
-        let binding = task.binding();
-        self.catalog(&scope).await?.check(binding).await?;
+        task.authorize(binding)?;
+        self.catalog_for(binding).await?.check(binding).await?;
+        let org = self.directory.load().await?;
+        if org.space_of(&scope).is_some()
+            && org_harness_runtime::spaces::SpaceTurns::open(self.sql.clone())
+                .await?
+                .authorize(&org, binding)
+                .await?
+                .is_none_or(|turn| &turn.request != request)
+        {
+            return Err(Error::AccessDenied.into());
+        }
         let event = tasks.event_at(binding, attempt.revision).await?;
         if binding.session() != &attempt.session
             || task.state().terminal()
@@ -554,7 +683,7 @@ impl Team {
         {
             return Err(Error::RevisionConflict.into());
         }
-        if charge(&*self.sql, &scope, quota, now, Charge::Request)
+        if charge(&*self.sql, &self.policy.scope, quota, now, Charge::Request)
             .await?
             .is_some()
         {
@@ -572,7 +701,14 @@ impl Team {
         error: Option<String>,
     ) -> Result<Value> {
         let org = self.directory.load().await?;
-        let scope = org.access(principal)?.scope().clone();
+        // The host's task member settles any scope it runs; a member, only their own.
+        let scope = match self.task_scope(principal, binding).await {
+            Ok(scope) => scope,
+            Err(_) => org.access(principal)?.scope().clone(),
+        };
+        if binding.context().scope() != &scope {
+            return Err(Error::AccessDenied.into());
+        }
         let attempts =
             tasks::TaskAttempts::open(self.sql.clone(), scope.clone(), self.policy.workspace_bytes)
                 .await?;
@@ -583,10 +719,13 @@ impl Team {
                 .await?
                 .ok_or(Error::RevisionConflict)?;
             if !matches!(current.state, tasks::AttemptState::Finished { .. }) {
-                let catalog = self.catalog(&scope).await?;
-                let tasks =
-                    tasks::ScopedTasks::open(self.sql.clone(), scope, self.policy.workspace_bytes)
-                        .await?;
+                let catalog = self.catalog_for(binding).await?;
+                let tasks = tasks::ScopedTasks::open(
+                    self.sql.clone(),
+                    scope.clone(),
+                    self.policy.workspace_bytes,
+                )
+                .await?;
                 let task = tasks.read(&attempt.task).await?;
                 task.authorize(binding)?;
                 let authorized = match catalog.check(binding).await {
@@ -606,7 +745,24 @@ impl Team {
         attempts
             .finish(binding, attempt, result, super::now()?)
             .await?;
+        if org.space_of(&scope).is_some() {
+            let turns = org_harness_runtime::spaces::SpaceTurns::open(self.sql.clone()).await?;
+            if let Some(open) = turns.open_turn(binding.session()).await? {
+                turns.finish(binding, &open.request).await?;
+            }
+        }
         Ok(json!({"finished":true}))
+    }
+
+    /// The catalog of a task's own scope and account.
+    async fn catalog_for(&self, binding: &SessionBinding) -> Result<catalog::CatalogStore> {
+        Ok(catalog::CatalogStore::open(
+            self.sql.clone(),
+            binding.context().scope().clone(),
+            binding.context().read_account().clone(),
+            self.policy.workspace_bytes,
+        )
+        .await?)
     }
 
     async fn catalog(&self, scope: &Scope) -> Result<catalog::CatalogStore> {

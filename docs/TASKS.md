@@ -213,6 +213,11 @@ The task records the calling session as its origin in the same transaction, so
 the desk's `activity` read can show which chat or task started it. Tasks created
 another way have no origin.
 
+A task someone asks for starts at once: in a chat, a space reply (including one
+the space's first pass started) or a task turn, `create_task` records the task and
+then starts it as the member who asked, the private session's member or the
+sender of the space session's open turn. The task records them as `started_by`.
+
 Recording creates no continuation event and consumes no task-worker execution
 budget. Start remains an explicit human action in the desk or credential-free
 command interface. This intentionally does not reproduce a single-user design’s model-supplied
@@ -721,20 +726,25 @@ can answer an existing question through the authenticated local or hosted Team A
 {"op":"space_task_change","space":"planning","id":"plan","revision":3,"change":{"command":"answer","request":"date","answer":"Tuesday"}}
 ```
 
-Other changes are `accept` for a submitted result, `edit` with `details` and
-`cancel` with a `reason`. Each command must match the current revision, space
-account and task state. The task records who answered or accepted. The response
-contains the task summary and `worker_admitted: false`. These controls cannot
-start execution, submit a worker outcome, grant an account or authorize a send.
+Other changes are `start` for an unstarted task, `accept` for a submitted
+result, `edit` with `details` and `cancel` with a `reason`. Each command must
+match the current revision, space account and task state. The task records who
+started, answered or accepted. The response contains the task summary and
+`worker_admitted: false`; the hosted scheduler runs a started or answered task
+later. These controls cannot submit a worker outcome, grant an account or
+authorize a send.
 
 ## Boundaries
 
 Tasks and their answers remain private to the bound member/project scope, except
 a shared space's tasks, which belong to the space. Any contributor of the space
-can answer, edit, accept or cancel them with [`space_task_change`](#space-task-decisions),
-which records `answered_by` and `accepted_by`. The API offers no start or follow-up
-for space tasks, and no executor runs them. Every start records
-the member who started it as `started_by` in the `start` cause. The automatic executor requires a member scope and cannot run space tasks. Task
+can start, answer, edit, accept or cancel them with [`space_task_change`](#space-task-decisions),
+which records `started_by`, `answered_by` and `accepted_by`. The API offers no
+follow-up for space tasks. The hosted scheduler runs every active member's private
+tasks and every open space's tasks, one turn at a time under one organization quota.
+A space task's turn runs as the member who last started or answered it, in a space
+turn admitted for them, so each check of the turn rechecks that they still
+contribute; a member who left fails the attempt with that reason. Task
 execution reads shared organizational memory through existing membership permissions.
 No task answer automatically becomes an organizational memory or user approval.
 The local executor also installs scoped native history recall. It can retrieve

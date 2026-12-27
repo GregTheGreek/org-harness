@@ -241,12 +241,15 @@ pub async fn execute(
         | Command::Member { scope, .. }
         | Command::Session { scope, .. } => scope,
     };
-    // A space scope admits only its agent's own turn: the session commands that
-    // run one, without member connectors, task execution or memory review. The
-    // two hand commands pass here for the development machine; the session
-    // check below admits them only during a contributor's turn or between turns.
+    // A space scope admits only its agent's own turns: the session commands that
+    // run one, without member connectors or memory review. A space task's session
+    // also registers here, and its turns, which run in a space turn admitted for
+    // the member who started the task, pass the task permit like any task turn. The two hand commands pass here for the development machine;
+    // the session check below admits them only during a contributor's turn or
+    // between turns.
     if (requested_scope.principal().as_str().starts_with("space:")
         || requested_scope.project().as_str().starts_with("space:"))
+        && !matches!(&command, Command::AttachTask { .. })
         && !matches!(&command, Command::Session {
             command,
             github: None,
@@ -264,7 +267,9 @@ pub async fn execute(
                 | SessionCommand::Tool { .. }
                 | SessionCommand::BeforeTool { .. }
                 | SessionCommand::HandManage { .. }
-                | SessionCommand::HandAuthorize { .. }))
+                | SessionCommand::HandAuthorize { .. }
+                | SessionCommand::TaskInput { .. }
+                | SessionCommand::TaskTurnAuthorize { .. }))
     {
         return Err(Error::InvalidInput(
             "a space scope admits only its agent's turn; no other execution or data access permitted"

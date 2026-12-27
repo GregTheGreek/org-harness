@@ -286,7 +286,8 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   }
   let reply: DeskReply
   try {
-    if (op === 'tasks' && operation.command?.command !== 'event_receipt' && who.principal === Host.taskMember) {
+    // Any change may make a task runnable; the scheduler then runs it. The origin lets task turns reach the machine.
+    if ((op === 'tasks' && operation.command?.command !== 'event_receipt') || op === 'space_task_change') {
       const directory = Host.directory(env)
       await directory.wake(url.origin)
       try { reply = await desk(control) }

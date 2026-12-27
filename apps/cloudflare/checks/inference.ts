@@ -272,12 +272,9 @@ try {
   await denied({ target: '01a29970-b4fd-7569-bbcb-21508112cead', read: prepared.history_read.read }, /binding|conflict/, '/history-probe')
   await denied({ target: 'unbound-object', read: prepared.history_read.read }, /not found/, '/history-probe')
   const task = await call(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', 'create_task', { request_id: 'renewal', details: { title: 'Investigate renewal', rationale: 'Need evidence', description: 'Read current authorized sources, draft next steps, and ask before sending.' } })
+  // A task someone asks for starts at once, so its turn runs without a separate start.
+  Assert.equal(task.state.status, 'running')
   await send({ op: 'attach_task', scope: owner, task: task.id })
-  const recorded = await inference(owner, task.session, 'not-started', [])
-  Assert.equal(recorded.turn.report.status, 'failed')
-  Assert.equal(recorded.requests.length, 0)
-  await denied(session(owner, task.session, { ...policyStart, invocation: { session_id: task.session, root_session_id: task.session, event: 'turn_start' } }), /lacks required/)
-  await send(session(owner, task.session, { op: 'task_change', revision: 1, change: { command: 'start' } }))
   const neutralStop = await send(session(owner, task.session, { op: 'policy', available: { ...available, turn_stop: true }, invocation: { session_id: task.session, root_session_id: task.session, event: 'turn_stop' } }))
   Assert.match(neutralStop.decision.Block, /before stopping/)
 
@@ -414,13 +411,13 @@ try {
     Assert.deepEqual(turnContext(saved).attachments, { 'renewal-terms': 'current' })
     Assert.doesNotMatch(JSON.stringify(saved.requests), /ATTACHED_PRIVATE_TERMS/)
     const pending = (await call(owner, id, 'list_tasks', {})).entries.find((entry: any) => entry.details.description === 'UNRESOLVED_TASK_BODY')
-    Assert.equal(pending.state.status, 'recorded')
+    Assert.equal(pending.state.status, 'running')
     const lastSummary = await verifyCompactions({
       provider, compactWindow, turnContext, task: pending.id,
       infer: (request, options) => inference(owner, id, request, [{ name: 'actions_list', input: {} }, null], options),
       restart: async () => { await running.stop(); running = await launch() },
     })
-    Assert.equal((await call(owner, id, 'read_task', { id: pending.id })).state.status, 'recorded')
+    Assert.equal((await call(owner, id, 'read_task', { id: pending.id })).state.status, 'running')
     await running.stop()
     running = await launch()
     const update = mutation('private-rule', { visibility: 'personal', organization: 'org', principal: 'owner' })
@@ -447,7 +444,7 @@ try {
     Assert.equal(rule.title, update.replacement.note.title)
     Assert.deepEqual(fresh.session_work, {
       artifacts: { entries: [{ id: 'outline', revision: 2 }], more: false },
-      tasks: { entries: [{ id: pending.id, revision: 1 }], more: false },
+      tasks: { entries: [{ id: pending.id, revision: 2 }], more: false },
     })
     Assert.match(toolResult(restored.requests[1]), /UPDATED_AFTER_PRESSURE/)
     Assert.match(toolResult(restored.requests[2]), /UNRESOLVED_TASK_BODY/)
@@ -487,7 +484,7 @@ try {
     await change({ op: 'remove_source', id: 'renewal-terms' })
     const missing = await inference(owner, id, 'missing-file', [null], { compactWindow })
     Assert.deepEqual(turnContext(missing).attachments, { 'renewal-terms': 'missing' })
-    Assert.equal((await call(owner, id, 'read_task', { id: pending.id })).state.status, 'recorded')
+    Assert.equal((await call(owner, id, 'read_task', { id: pending.id })).state.status, 'running')
     Assert.deepEqual(await call(owner, id, 'actions_list', {}), [])
     console.log('PASS automatic compaction across restart: selected server guide, exact attachment, stale denial, identity, procedure, file and task references', provider)
   }

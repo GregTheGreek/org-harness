@@ -94,15 +94,15 @@
     b.title = task.archived ? 'Unarchive' : 'Archive'; b.setAttribute('aria-label', `${b.title} “${task.details.title}”`);
     return b;
   }
-  // As the desk's task start: an unstarted private task. Only the organization owner's private tasks run on the host,
-  // so only the owner starts them; space tasks have no executor.
-  const canStart = (place, task) => place.kind === 'private' && app.owner() && task.state.status === 'recorded' && !task.archived;
-  async function start(task) {
-    try { await app.api({op: 'tasks', command: {command: 'change', id: task.id, revision: task.revision, change: {command: 'start'}}}); } catch (error) { problem = error.message; render(); return; }
+  // As the desk's task start: an unstarted task the caller can act on, as for archive.
+  const canStart = (place, task) => canArchive(place) && task.state.status === 'recorded' && !task.archived;
+  async function start(place, task) {
+    const change = {id: task.id, revision: task.revision, change: {command: 'start'}};
+    try { await app.api(place.kind === 'space' ? {op: 'space_task_change', space: place.space, ...change} : {op: 'tasks', command: {command: 'change', ...change}}); } catch (error) { problem = error.message; render(); return; }
     task.state = {status: 'running', cause: {kind: 'start'}}; task.revision++; problem = null; render(); load();
   }
-  function startButton(task) {
-    const b = button('icon act-start', e => { e.stopPropagation(); start(task); }, icon('start', ''));
+  function startButton(place, task) {
+    const b = button('icon act-start', e => { e.stopPropagation(); start(place, task); }, icon('start', ''));
     b.title = 'Start'; b.setAttribute('aria-label', `Start “${task.details.title}”`);
     return b;
   }
@@ -184,7 +184,7 @@
         const item = button('details-item', () => show({filter: placeKey(work.place), focus: work.place.kind === 'private' ? where.session : null, selected: task.id}));
         item.append(tone === 'run' ? node('span', 'spin') : node('span', `details-dot ${tone}`), text);
         const row = node('div', 'details-row'), actions = node('span', 'details-actions'); row.append(item);
-        if (canStart(work.place, task)) actions.append(startButton(task));
+        if (canStart(work.place, task)) actions.append(startButton(work.place, task));
         if (canArchive(work.place)) actions.append(archiveButton(work.place, task));
         if (actions.childElementCount) row.append(actions);
         section.append(row);
@@ -328,7 +328,7 @@
     else if (task.origin) { const target = originOf(place, task.origin); add(target.title, target.open); }
     const close = button('icon', () => { selected = null; render(); }, icon('close', '')); close.title = 'Close'; close.setAttribute('aria-label', 'Close details');
     head.append(crumbs);
-    if (canStart(place, task)) head.append(startButton(task));
+    if (canStart(place, task)) head.append(startButton(place, task));
     if (canArchive(place)) head.append(archiveButton(place, task));
     head.append(close);
     pane.append(head, node('h2', 'act-title', task.details.title));

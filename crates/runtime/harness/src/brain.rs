@@ -237,6 +237,7 @@ impl Brain {
             )?
             .with_membership(self.directory.clone())
             .with_sources(self.desk.clone())
+            .with_start(self.turns.clone())
             .into_tools(),
         );
         tools.extend(

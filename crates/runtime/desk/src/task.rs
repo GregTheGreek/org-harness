@@ -1,6 +1,6 @@
 pub(crate) mod quota;
 mod schedule;
-pub(crate) use schedule::{admit, reservation, schedule};
+pub(crate) use schedule::{Pass, admit, reservation, schedule};
 
 use crate::{
     Result,

@@ -238,24 +238,24 @@ async fn task_quota_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let binding = serde_json::from_value(first["task"]["binding"].clone())?;
     let request = serde_json::from_value(first["task"]["request"].clone())?;
     let attempt: tasks::TaskAttempt = serde_json::from_value(first["task"]["attempt"].clone())?;
-    assert!(team.task_dispatch(&owner, &RequestId::new("wrong")?, &attempt, now, stale, quota).await.is_err());
-    assert!(team.task_dispatch(&PrincipalId::new("peer")?, &request, &attempt, now, stale, quota).await.is_err());
+    assert!(team.task_dispatch(&owner, &binding, &RequestId::new("wrong")?, &attempt, now, stale, quota).await.is_err());
+    assert!(team.task_dispatch(&PrincipalId::new("peer")?, &binding, &request, &attempt, now, stale, quota).await.is_err());
     let mut altered = attempt.clone();
     altered.state = tasks::AttemptState::Reserved { started_at_ms: now + 1 };
-    assert!(team.task_dispatch(&owner, &request, &altered, now + 1, stale, quota).await.is_err());
-    assert!(team.task_dispatch(&owner, &request, &attempt, reset, stale, quota).await.is_err());
-    team.task_dispatch(&owner, &request, &attempt, now, stale, quota).await?;
+    assert!(team.task_dispatch(&owner, &binding, &request, &altered, now + 1, stale, quota).await.is_err());
+    assert!(team.task_dispatch(&owner, &binding, &request, &attempt, reset, stale, quota).await.is_err());
+    team.task_dispatch(&owner, &binding, &request, &attempt, now, stale, quota).await?;
     drop(team);
     let mut team = Team::open_hosted(sql.clone(), policy.clone(), "resume".into()).await?;
     team.automatic_tasks(Some(owner.clone()));
     for limits in [None, changed] {
-        assert!(team.task_dispatch(&owner, &request, &attempt, now, stale, limits).await.is_err());
+        assert!(team.task_dispatch(&owner, &binding, &request, &attempt, now, stale, limits).await.is_err());
     }
-    team.task_dispatch(&owner, &request, &attempt, now, stale, quota).await?;
-    assert!(team.task_dispatch(&owner, &request, &attempt, now, stale, quota).await.is_err());
+    team.task_dispatch(&owner, &binding, &request, &attempt, now, stale, quota).await?;
+    assert!(team.task_dispatch(&owner, &binding, &request, &attempt, now, stale, quota).await.is_err());
     assert_eq!(team.task_pass(&owner, reset, stale).await?["state"], "settle");
     team.task_finish(&owner, &binding, &attempt, Some("Unconfirmed".into())).await?;
-    assert!(team.task_dispatch(&owner, &request, &attempt, now, stale, quota).await.is_err());
+    assert!(team.task_dispatch(&owner, &binding, &request, &attempt, now, stale, quota).await.is_err());
     assert!(team.task_pass(&owner, now, stale).await.is_err());
     assert!(team.task_pass_with_quota(&owner, now, stale, changed).await.is_err());
     assert_eq!(team.task_pass_with_quota(&owner, reset - 1, stale, quota).await?, json!({"state":"waiting","next_due_ms":reset}));
@@ -266,12 +266,12 @@ async fn task_quota_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let request = serde_json::from_value(second["task"]["request"].clone())?;
     let attempt: tasks::TaskAttempt = serde_json::from_value(second["task"]["attempt"].clone())?;
     assert_eq!(attempt.task.as_str(), "b");
-    team.task_dispatch(&owner, &request, &attempt, reset, stale, changed).await?;
+    team.task_dispatch(&owner, &binding, &request, &attempt, reset, stale, changed).await?;
     call(&mut team, &owner, json!({"op":"tasks","command":{"command":"change","id":"b","revision":attempt.revision,"change":{"command":"cancel","reason":"Withdraw"}}})).await?;
     drop(team);
     let mut team = Team::open_hosted(sql, policy, "cancelled".into()).await?;
     team.automatic_tasks(Some(owner.clone()));
-    assert!(team.task_dispatch(&owner, &request, &attempt, reset, stale, changed).await.is_err());
+    assert!(team.task_dispatch(&owner, &binding, &request, &attempt, reset, stale, changed).await.is_err());
     for _ in 0..2 {
         team.task_finish(&owner, &binding, &attempt, None).await?;
     }
@@ -820,8 +820,11 @@ async fn task_decision_contract(
         title: "Choose date".into(), rationale:"Plan the event".into(), description:"Check availability".into(),
     }).await?;
     let action = |revision:u64,change:Value| json!({"op":"space_task_change","space":"shared-work","id":"plan","revision":revision,"change":change});
-    assert!(call(team,owner,action(recorded.revision(),json!({"command":"start"}))).await.is_err());
-    let running=tasks.change(&binding,recorded.revision(),TaskChange::Start{},1).await?;
+    let start=action(recorded.revision(),json!({"command":"start"}));
+    assert!(call(team,peer,start.clone()).await.is_err());
+    let started=call(team,owner,start).await?;
+    assert_eq!(started["task"]["state"]["cause"]["started_by"], owner.as_str());
+    let running=tasks.read(&TaskId::new("plan")?).await?;
     let waiting=tasks.change(&binding,running.revision(),TaskChange::RequestInput{
         request:RequestId::new("date")?,message:"What date?".into()
     },2).await?;

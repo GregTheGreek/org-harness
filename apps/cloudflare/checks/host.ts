@@ -641,6 +641,21 @@ async function verify() {
         return r?.status === 'completed'
       })
     }
+    // A task a member asks for in a space starts at once and runs as them, in a space turn admitted for them.
+    const taskRoom = (await api({ op: 'space_create', name: 'Task room', goal: 'Track launch work' })).id as string
+    await api({ op: 'space_member', space: taskRoom, principal: 'member', role: 'contributor' })
+    await api({ op: 'space_send', space: taskRoom, request: 'task-space', text: '@agent SPACE_TASK track the launch checklist as a task.' }, member)
+    const spaceTask = await until(async () => {
+      const work = (await api({ op: 'activity' }, member)).places.find((p: { space?: string }) => p.space === taskRoom)?.tasks[0]
+      Assert.notEqual(work?.attempt?.state.status, 'failed', JSON.stringify(work))
+      return work?.state.status === 'reviewable' ? work : undefined
+    })
+    Assert.deepEqual([spaceTask.details.title, spaceTask.state.summary, spaceTask.attempt.state.status], ['Space launch checklist', 'Checklist ready.', 'finished'])
+    Assert.equal((await until(async () => {
+      const r = ((await api({ op: 'space_messages', space: taskRoom })).messages as { request: string; reply?: { status: string; answer?: string } }[]).find(m => m.request === 'task-space')?.reply
+      return r?.status === 'completed' ? r : undefined
+    })).answer, 'Task started.')
+    console.log('PASS hosted space task: a member asks, the agent records it, it starts as that member and runs to a result')
     await api({ op: 'model_roles', roles })
     // Delete: only the chat's member and the space's owner. Rust removes the records, the Worker erases the session
     // objects, a repeat succeeds so a failed erase can finish, and a deleted chat's ID is never bound again.

@@ -789,11 +789,12 @@ erasure path, and a space's tasks go only when the space is deleted.
 {"op":"archive_task","space":"planning","id":"plan","archived":true}
 ```
 
-A not-started private task shows Start beside archive, in the panel and in its
-Activity details, for the organization owner only: the hosted executor runs only
-the owner's private tasks, and space tasks have none. Start sends the task change
-`start`, which records the member as `started_by`; the task then lists under
-Running.
+A not-started task shows Start beside archive, in the panel and in its Activity
+details, wherever archive shows: the member's private tasks and the tasks of an
+open space they contribute to. Start sends the task change `start` (in a space,
+`space_task_change`), which records the member as `started_by`; the task then
+lists under Running and the hosted scheduler runs it as that member. Tasks the
+agent records when someone asks start on their own.
 
 ## Where the pieces live
 

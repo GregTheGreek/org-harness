@@ -501,15 +501,8 @@ try {
     await send({ op: 'attach_task', scope: owner, task: task.id })
     const manifest = await send(session(owner, task.session, { op: 'manifest' }))
     const control = { binding: manifest.binding, workbench: limits, expires: Date.now() + 300000 }
-    const unstartedGrant = await send(control, '/hand-control')
-    tokens.push(unstartedGrant.token)
-    const unstarted = client(unstartedGrant, task.session)
-    await ready(task.session, unstarted)
-    const blocked = await inference(owner, task.session, 'unstarted-task', [], { hand: true })
-    Assert.equal(blocked.turn.report.status, 'failed')
-    Assert.equal(blocked.requests.length, 0)
-    await unstarted.ended
-    await send(session(owner, task.session, { op: 'task_change', revision: 1, change: { command: 'start' } }))
+    // A task someone asks for starts at once, so its turn runs with the hand without a separate start.
+    Assert.equal(task.state.status, 'running')
     const taskGrant = await send(control, '/hand-control')
     tokens.push(taskGrant.token)
     const attached = client(taskGrant, task.session)

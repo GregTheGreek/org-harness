@@ -262,6 +262,12 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (JSON.parse(body).messages?.some((m: { content?: unknown }) => Array.isArray(m.content) && m.content.some((p: { type: string; text?: string }) => p.type === 'text' && p.text === '')))
       throw new Error('Empty text block')
     if (body.includes(passMarker)) return firstPass(body, JSON.parse(body), 'claude')
+    // The task a member asked for in a space runs as them: its start names them.
+    if (body.includes('<task_start>') && body.includes('Space launch checklist')) {
+      if (!/started_by\\*"\s*:\s*\\*"member/.test(body)) throw new Error('Space task lost its starter')
+      const done = JSON.parse(body).messages.at(-1)?.content?.some?.((part: { type: string }) => part.type === 'tool_result')
+      return done ? Provider.response(null, 'claude', 'Done.') : Provider.response({ name: 'current_task_outcome', input: { revision: 2, summary: 'Checklist ready.' } }, 'claude')
+    }
     // The space request carries only the space's conversation, never the member's private chat.
     if (body.includes('You are the agent in the shared space')) {
       if (!toolResultIn(body)) spaceModels.push(JSON.parse(body).model)
@@ -289,6 +295,9 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (pictures.some(p => p.type !== 'base64') || pictures.map(p => p.media_type).join() !== types.join() || (types.length > 0 && !body.includes('[attached an image]')))
         throw new Error('Space images missing or delivered again')
       const toolResult = Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
+      if (body.includes('SPACE_TASK')) return toolResult ? Provider.response(null, 'claude', 'Task started.')
+        : Provider.response({ name: 'create_task', input: { request_id: 'space-checklist',
+          details: { title: 'Space launch checklist', rationale: 'Asked for in the space.', description: 'Prepare the launch checklist.' } } }, 'claude')
       if (!toolResult) return Provider.response({ name: 'memory_search', input: { query: 'launch' } }, 'claude')
       // A provider failure after the tool call leaves the native turn open, as a live outage does.
       const asked = JSON.stringify(JSON.parse(body).messages.filter((m: { content: unknown }) => JSON.stringify(m.content).includes('You are the agent in the shared space')).at(-1))

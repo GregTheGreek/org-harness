@@ -1,4 +1,7 @@
-use crate::{Error, RequestId, SessionBinding, SessionId, TaskId, organization::OrganizationStore};
+use crate::{
+    Error, PrincipalId, RequestId, SessionBinding, SessionId, TaskId,
+    organization::OrganizationStore,
+};
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
 use org_harness_core::tasks::{
     ScopedTasks, TaskChange, TaskDetails, TaskSearch, TaskState, TaskSummary,
@@ -20,6 +23,7 @@ pub struct TaskCatalog {
     factory: Arc<dyn TaskBindingFactory>,
     directory: Option<OrganizationStore>,
     sources: Option<crate::desk::DeskStore>,
+    turns: Option<crate::spaces::SpaceTurns>,
     page_items: NonZeroU32,
     max_bytes: NonZeroUsize,
 }
@@ -38,6 +42,7 @@ impl TaskCatalog {
             factory,
             directory: None,
             sources: None,
+            turns: None,
             page_items,
             max_bytes,
         })
@@ -45,6 +50,25 @@ impl TaskCatalog {
     pub fn with_membership(mut self, directory: OrganizationStore) -> Self {
         self.directory = Some(directory);
         self
+    }
+    /// Starts each task `create_task` records, as the member who asked: the member
+    /// of a private session, or the sender of a space session's open turn.
+    pub fn with_start(mut self, turns: crate::spaces::SpaceTurns) -> Self {
+        self.turns = Some(turns);
+        self
+    }
+    async fn asker(&self) -> Result<Option<PrincipalId>, Error> {
+        let Some(turns) = &self.turns else {
+            return Ok(None);
+        };
+        let scope = self.tasks.scope();
+        if !scope.principal().as_str().starts_with("space:") {
+            return Ok(Some(scope.principal().clone()));
+        }
+        Ok(turns
+            .open_turn(self.binding.session())
+            .await?
+            .map(|turn| turn.sender))
     }
     pub fn with_sources(mut self, sources: crate::desk::DeskStore) -> Self {
         if !self
@@ -84,8 +108,8 @@ impl TaskCatalog {
             ),
             (
                 "create_task",
-                "Record source-grounded work for later explicit user start. First list tasks to avoid duplicates. Supply a stable request_id for this intent; reuse it after an uncertain response. The host chooses scope, account, department policy and attached session. No start_work, delegation, inference, send or approval occurs. Member task titles are visible to the whole organization. Keep private material out of titles. Include underlying job, evidence, constraints and success criteria in details.",
-                json!({"request_id":{"type":"string"},"details":details.clone()}),
+                "Record source-grounded work the user asked for and start it at once: the host runs it in the background in its own session as the member who asked, and the result shows as running. Pass start:false only when the person asked to record the work without starting it. First list tasks to avoid duplicates. Supply a stable request_id for this intent; reuse it after an uncertain response. The host chooses scope, account, department policy and attached session. No delegation, send or approval occurs. Member task titles are visible to the whole organization. Keep private material out of titles. Include underlying job, evidence, constraints and success criteria in details.",
+                json!({"request_id":{"type":"string"},"details":details.clone(),"start":{"type":"boolean"}}),
                 vec!["request_id", "details"],
             ),
             (
@@ -210,6 +234,7 @@ impl TaskCatalog {
                     revision: 1,
                     state: TaskState::Recorded {},
                 })?;
+                let mut created = false;
                 let current = match self.tasks.read(&id).await {
                     Ok(current) => current,
                     Err(Error::NotFound) => match self
@@ -217,7 +242,10 @@ impl TaskCatalog {
                         .create_from(binding.clone(), args.details.clone(), &self.binding)
                         .await
                     {
-                        Ok(current) => current,
+                        Ok(current) => {
+                            created = true;
+                            current
+                        }
                         Err(Error::RevisionConflict) => self.tasks.read(&id).await?,
                         Err(error) => return Err(error),
                     },
@@ -228,6 +256,29 @@ impl TaskCatalog {
                 if current.details() != &args.details {
                     return Err(Error::RevisionConflict);
                 }
+                // Only the call that records the task starts it; a retry returns it as it is.
+                let asker = match created && args.start != Some(false) {
+                    true => self.asker().await?,
+                    false => None,
+                };
+                let current = match asker {
+                    Some(member) => {
+                        let now = i64::try_from(nanocode_platform::unix_millis())
+                            .map_err(|error| Error::InvalidInput(error.to_string()))?;
+                        match self
+                            .tasks
+                            .change_by(&current_binding, 1, TaskChange::Start {}, Some(member), now)
+                            .await
+                        {
+                            Ok(started) => started,
+                            Err(Error::RevisionConflict) => {
+                                self.tasks.read(current_binding.context().task()).await?
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    _ => current,
+                };
                 self.value(&current.summary())
             }
             "update_task" => {
@@ -425,6 +476,9 @@ struct Proposal {
 struct Create {
     request_id: RequestId,
     details: TaskDetails,
+    /// False records the task without starting it.
+    #[serde(default)]
+    start: Option<bool>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -24,6 +24,8 @@ type Active = { request: string; abort: AbortController; chat?: Awaited<ReturnTy
 type TaskRun = Admitted & ({ state: 'due' | 'sent' } | { state: 'settling'; error: string | null })
 /** The tail of a machine command's output the agent sees; the omitted head is counted. */
 const execOutputChars = 50_000
+/** The host's HTTP origin from a hand URL. */
+const hostOrigin = (hand: string) => { const url = new URL(hand); url.protocol = url.protocol === 'ws:' ? 'http:' : 'https:'; return url.origin }
 const taskIdentity = (run: Admitted) => JSON.stringify([run.binding, run.event, run.attempt, run.request, run.prompt])
 
 export class SessionObject extends DurableObject<Env> {
@@ -92,7 +94,7 @@ export class SessionObject extends DurableObject<Env> {
     const which = `The development machine ${name} is attached as the \`workbench\` hand; name it when you report work on it.`
     const space = binding.context.scope.principal.startsWith('space:')
     if (space || this.#active)
-      return `${which} Its shell tools reach you at the next ${space ? 'message in this space' : 'turn of this task'}; until then run commands on it in this reply with dev_machine_exec, which starts in ~/work/remorse.`
+      return `${which} Its shell tools reach you at the next ${this.#active ? 'turn of this task' : 'message in this space'}; until then run commands on it in this reply with dev_machine_exec, which starts in ~/work/remorse.`
     if (this.#lastSend) this.#continuation = { identity: this.#lastSend.identity, after: this.#lastSend.request, url, sender: this.#sender }
     return `${which} End this reply now in one short sentence: the host continues the request at once in a new turn that has its shell.`
   }
@@ -297,6 +299,8 @@ export class SessionObject extends DurableObject<Env> {
               prompt: 'The development machine is attached now. Continue my previous request with it.' }, { machine: next.url, sender: next.sender })
               .catch(error => console.error('machine continuation not sent:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
             await this.#drainConversation()
+            // A turn may have recorded and started a task; the scheduler picks it up now.
+            await Host.directory(this.env).wake(this.#machineUrl && hostOrigin(this.#machineUrl)).catch(() => {})
           }))
         } })
     })().catch(error => { this.#chat = undefined; throw error })
@@ -499,7 +503,7 @@ export class SessionObject extends DurableObject<Env> {
   }
   async #finishTask(task: TaskRun & { state: 'settling' }): Promise<void> {
     const organization = Host.organization(this.env)
-    const reply = await organization.desk({ policy: Host.deskPolicy(this.env), principal: task.binding.context.scope.principal, automatic: Host.taskMember,
+    const reply = await organization.desk({ policy: Host.deskPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
       request: { kind: 'task_finish', binding: task.binding, attempt: task.attempt, error: task.error } })
     if (!('ok' in reply) || (reply.ok as { finished?: boolean } | null)?.finished !== true) throw new Error('Task settlement was not confirmed')
     await this.ctx.storage.transaction(async transaction => {
@@ -539,26 +543,25 @@ export class SessionObject extends DurableObject<Env> {
           dispatch(request, AbortSignal.any([signal, abort.signal]), timing, async () => {
             await checkTaskDispatch()
             const reply = await Host.organization(this.env).desk({
-              policy: Host.deskPolicy(this.env), principal: identity.scope.principal, automatic: Host.taskMember,
-              request: { kind: 'task_dispatch', request: task.request, attempt: task.attempt, timeout_ms: Host.chatPolicy.timeout_ms, quota: this.env.TASK_QUOTA },
+              policy: Host.deskPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
+              request: { kind: 'task_dispatch', binding: task.binding, request: task.request, attempt: task.attempt, timeout_ms: Host.chatPolicy.timeout_ms, quota: this.env.TASK_QUOTA },
             })
             if (!('ok' in reply) || (reply.ok as { charged?: boolean })?.charged !== true) throw new Error('Task dispatch refused')
             await beforePhysicalDispatch()
             await checkTaskDispatch()
           })
         const work: Promise<unknown>[] = []
-        // A task runs as the member who started it, with that member's chat tools; a private task's later turns run as its member.
-        const cause = (task.event as { cause?: { kind?: string; started_by?: string } } | null)?.cause
-        const sender = cause?.kind === 'start' && cause.started_by ? cause.started_by
-          : identity.scope.principal.startsWith('space:') ? undefined : identity.scope.principal
+        // A task runs as its sender, the member who started it, with the tools that member's chat turn gets: in a space any
+        // contributor gets the machine, in a private chat only the owner. A space's agent never uses a member's connectors.
+        const space = identity.scope.principal.startsWith('space:'), sender = task.sender
         const origin = await this.ctx.storage.get<string>('taskOrigin')
         this.#sender = sender
         this.#senderGithub = sender && GitHubPush.app(this.env) ? (await Host.github(this.env).githubAccount(sender).catch(() => null))?.login ?? null : null
-        this.#machineUrl = sender === Host.taskMember && origin && Host.devMachine(this.env) ? Host.handUrl(setup.binding.session, new URL(origin)) : undefined
+        this.#machineUrl = sender && (space || sender === Host.taskMember) && origin && Host.devMachine(this.env) ? Host.handUrl(setup.binding.session, new URL(origin)) : undefined
         if (this.#machineUrl) await Host.autoHand(this.env, setup.binding.session, this.#machineUrl, task.prompt)
         await this.#handReady()
         const chat = await Chat.create({ ...this.#options(setup), routing: 'configured', dispatch: taskDispatch, event: task.event,
-          ...this.#handOptions({ ...GitHub.connection(this.env, this.ctx.storage),
+          ...this.#handOptions(space ? {} : { ...GitHub.connection(this.env, this.ctx.storage),
             readback: this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : undefined }, true),
           finished: (_request, report) => { outcome.report = report as { status?: string } | null },
           waitUntil: pending => { work.push(pending); this.ctx.waitUntil(pending) } })

@@ -136,10 +136,11 @@ try {
   await denied(session(owner, 'owner-session', { ...handTool, context: { ...handTool.context, subagent: { id: 1 } } }), /not authorized/)
 
   const details = { title: 'Investigate renewal', rationale: 'Need evidence', description: 'Read current authorized sources, draft next steps, and ask before sending.' }
+  // A task someone asks for starts at once, as them.
   const task = await call(owner, 'owner-session', 'create_task', { request_id: 'renewal', details })
-  Assert.equal(task.state.status, 'recorded')
+  Assert.deepEqual([task.revision, task.state], [2, { status: 'running', cause: { kind: 'start', started_by: 'owner' } }])
   const work = await call(engineer, 'engineering-session', 'organization_work', {})
-  Assert.deepEqual(work.entries, [{ member: 'owner', task: task.id, revision: 1, title: details.title, status: 'recorded' }])
+  Assert.deepEqual(work.entries, [{ member: 'owner', task: task.id, revision: 2, title: details.title, status: 'running' }])
   Assert.equal((await send(session(engineer, 'engineering-session', tool('read_task', { id: task.id }, 'engineering-session')))).success, false)
   Assert.doesNotMatch(JSON.stringify(work), /Need evidence|draft next steps|owner-session/)
   Assert.deepEqual(await call(owner, 'owner-session', 'create_task', { request_id: 'renewal', details }), task)
@@ -149,8 +150,6 @@ try {
   Assert.ok(taskManifest.tools.some((entry: { name: string }) => entry.name === 'current_task_outcome'))
   const submit = () => session(owner, task.session, lifecycle(task.session, { hook_event_name: 'UserPromptSubmit', prompt: 'continue' }))
   const stop = () => session(owner, task.session, lifecycle(task.session, { hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Done' }))
-  Assert.ok((await send(submit())).decision.Block)
-  await send(session(owner, task.session, { op: 'task_change', revision: 1, change: { command: 'start' } }))
   const started = await send(submit())
   Assert.equal(started.decision, 'Continue')
   const start = started.additional_context.find((part: string) => part.startsWith('<task_start>'))

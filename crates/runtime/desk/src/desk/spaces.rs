@@ -407,13 +407,15 @@ impl TaskDecision {
         org.space_contributor(&scope, principal).map_err(refused)?;
         if !matches!(
             self.change,
-            TaskChange::Answer { .. }
+            TaskChange::Start {}
+                | TaskChange::Answer { .. }
                 | TaskChange::Accept {}
                 | TaskChange::Edit { .. }
                 | TaskChange::Cancel { .. }
         ) {
             return Err(Error::InvalidInput(
-                "space controls allow edits, answers, acceptance or cancellation only".into(),
+                "space controls allow starts, edits, answers, acceptance or cancellation only"
+                    .into(),
             )
             .into());
         }
@@ -1147,15 +1149,19 @@ async fn agent_session(
     scope: &Scope,
 ) -> Result<Option<SessionBinding>> {
     let registry = SessionRegistry::open(sql).await?;
-    let Some(session) = registry
+    // The agent's sessions bind their own ID as their task; a space task's session binds its task.
+    for session in registry
         .sessions(scope, policy.workspace_bytes)
         .await?
         .into_iter()
-        .next_back()
-    else {
-        return Ok(None);
-    };
-    Ok(Some(registry.load(scope, &session).await?))
+        .rev()
+    {
+        let binding = registry.load(scope, &session).await?;
+        if binding.context().task().as_str() == session.as_str() {
+            return Ok(Some(binding));
+        }
+    }
+    Ok(None)
 }
 
 /// Opens the agent's reply to message `seq`, which `principal` posted as
