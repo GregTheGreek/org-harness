@@ -395,6 +395,8 @@ function inked(e, text, show = part => part) {
 }
 // A person's message, with mentions coloured and a mention of the reader in bold.
 const messageText = text => inked(node('div', 'msg-text'), text, named);
+// A message's text, which an image-only message does not have, or its pick.
+const said = (prompt, picked) => picked ? [pickedLine(prompt, picked.label)] : prompt.trim() ? [messageText(prompt)] : [];
 // A message's images, by URL. Each opens full size.
 function pictures(urls) {
   if (!urls?.length) return [];
@@ -482,7 +484,8 @@ function latest(chat) {
   if (status === 'waiting') return plain(last.state.question);
   if (status === 'interrupted') return last.state.reason === 'cancelled' ? 'Stopped' : 'Reply failed';
   if (answer) return plain(answer);
-  return last.sender && last.sender !== member ? `${nameOf(last.sender)}: ${named(plain(last.prompt))}` : chat.turns.length > 1 || isSpaceChat(chat) ? `You: ${named(plain(last.prompt))}` : '';
+  const said = last.prompt.trim() ? named(plain(last.prompt)) : 'Image';
+  return last.sender && last.sender !== member ? `${nameOf(last.sender)}: ${said}` : chat.turns.length > 1 || isSpaceChat(chat) ? `You: ${said}` : '';
 }
 function row(chat, where) {
   const unread = isUnread(chat), space = !chat.parent && spaceOf(chat.space), threads = threadsOf(chat), failed = chat.turns.at(-1)?.state.status === 'interrupted';
@@ -870,7 +873,7 @@ function render(jump = false) {
     const {status, answer, partial, reason} = turn.state;
     const picked = asked?.options.find(o => o.label === turn.prompt.replace(/^@agent\s+/i, '').trim());
     if (answer || status !== 'completed' || mentionsAgent(turn.prompt)) asked = null;
-    row(turn.sender || me, turn.at_ms, [picked ? pickedLine(turn.prompt, picked.label) : messageText(turn.prompt), ...pictures(imageUrls(chat, turn.images))], picked ? null : turn.prompt);
+    row(turn.sender || me, turn.at_ms, [...said(turn.prompt, picked), ...pictures(imageUrls(chat, turn.images))], picked || !turn.prompt.trim() ? null : turn.prompt);
     const shown = status === 'completed' && answer && !perfunctory(answer), reply = [];
     if (shown) { reply.push(markdown(answer)); asked = choicesOf(answer); }
     if (status === 'waiting') reply.push(markdown(turn.state.question));
@@ -887,7 +890,7 @@ function render(jump = false) {
   }
   // Messages still sending show like sent ones, dimmed; one the desk did not confirm says so.
   for (const job of outgoing().filter(j => !chat?.turns.some(t => t.request === j.request))) {
-    row(me, job.at, [job.choice ? pickedLine(job.prompt, job.prompt.replace(/^@agent\s+/i, '')) : messageText(job.prompt), ...pictures(job.images?.map(i => i.preview)), ...(job.sending ? [] : [node('div', 'status', 'Not confirmed')])]);
+    row(me, job.at, [...(job.choice ? [pickedLine(job.prompt, job.prompt.replace(/^@agent\s+/i, ''))] : said(job.prompt)), ...pictures(job.images?.map(i => i.preview)), ...(job.sending ? [] : [node('div', 'status', 'Not confirmed')])]);
     if (job.sending) thread.lastChild.classList.add('sending');
   }
   if (listing) {
@@ -936,7 +939,8 @@ function render(jump = false) {
   const offer = offerOf(blocked); renderChoices(offer);
 
   $('.foot').hidden = !!listing || !!missing; // nothing to send on a list page or an unavailable link
-  const typed = !!$('#message').value.trim();
+  // A message needs text or an image.
+  const typed = !!$('#message').value.trim() || attached.length > 0;
   // In a space, others keep writing while the agent works, so Stop shows only when the box is empty.
   // A space reply that is still starting has nothing to stop yet.
   const stops = !!chat?.turns.some(t => t.state.status === 'running') && !(space && typed) && space?.role !== 'viewer';
@@ -1024,7 +1028,7 @@ message.addEventListener('keydown', e => {
   else return;
   e.preventDefault(); e.stopImmediatePropagation();
 });
-message.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (message.value.trim()) $('#composer').requestSubmit(); } });
+message.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (message.value.trim() || attached.length) $('#composer').requestSubmit(); } });
 // Choices take keys only when focus is on the card, or from an empty box with arrow keys, so typing never picks one.
 const choiceButtons = () => [...$('#choices').querySelectorAll('.choice')];
 message.addEventListener('keydown', e => {
@@ -1043,7 +1047,7 @@ $('#composer').addEventListener('submit', e => {
   const last = lastTurn();
   if ($('#send').disabled) return;
   const live = chatOf(current)?.turns.find(t => t.state.status === 'running');
-  if (live && !(currentSpace() && message.value.trim())) { stop(live); return; }
+  if (live && !(currentSpace() && (message.value.trim() || attached.length))) { stop(live); return; }
   const job = {session: current, blank, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: message.value.trim(), images: attached, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null, at: Date.now()};
   message.value = ''; attached = []; attachError = null; grow(); post(job);
 });

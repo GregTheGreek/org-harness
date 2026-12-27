@@ -346,10 +346,10 @@ impl ConversationLog {
             }
             return Ok((old, false));
         }
-        if prompt.trim().is_empty() || process.is_empty() {
-            return Err(Error::InvalidInput(
-                "message and process must be nonempty".into(),
-            ));
+        // Hosts check that a member's message has text or an image; the log
+        // holds only the text.
+        if process.is_empty() {
+            return Err(Error::InvalidInput("process must be nonempty".into()));
         }
         if old.turns.last().map(|turn| &turn.request) != after {
             return Err(Error::RevisionConflict);

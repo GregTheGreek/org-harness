@@ -1195,8 +1195,10 @@ Object class names are stable.
   space in one object named for the space. Reads add the image IDs to each turn or
   message as `images`. GET `/images/chat/<session>/<id>` and
   `/images/space/<space>/<id>` return an image to a member who can read that chat.
-  Every other request returns 404. A private turn passes its images to the model
-  as image input. A space reply receives the images posted since the last reply.
+  Every other request returns 404. A message needs text, images or both. A
+  private turn passes its images to the model as image input. A space reply
+  receives the images posted since the last reply, and its prompt marks each
+  message that carried images.
   Deleting the chat or space erases its images.
 - **Tasks** — the directory routes a single owner alarm to Rust
   [task scheduling](TASKS.md#hosted-execution). The organization stores

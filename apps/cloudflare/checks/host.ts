@@ -446,6 +446,21 @@ async function verify() {
     Assert.equal((await picture(`/images/space/${room}/${sha(png)}`, token('ody@example.test'))).status, 404)
     await api({ op: 'conversation', session: own.session }, member, 409)
     Assert.equal((await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests, 3)
+    // A message may be only images. Without text or an image it is refused, and a client cannot claim images it did not send.
+    const alone = await api({ op: 'space_send', space: room, request: 'c2', text: '', images: [jpeg] }, member)
+    Assert.deepEqual([alone.text, alone.attached, alone.mention], ['', 1, undefined])
+    await api({ op: 'space_send', space: room, request: 'c2x', text: ' ' }, member, 409)
+    await api({ op: 'space_send', space: room, request: 'c2y', text: '', attached: 3 }, member, 409)
+    const photo = await api({ op: 'session_new', role: 'executive' })
+    await api({ op: 'session_create', session: photo.session, role: 'executive', digest: photo.digest })
+    await api({ op: 'conversation_send', session: photo.session, request: 'empty', prompt: '' }, owner, 409)
+    await api({ op: 'conversation_send', session: photo.session, request: 'photo', prompt: '', images: [jpeg] })
+    const photoTurn = await until(async () => {
+      const turn = (await api({ op: 'conversation', session: photo.session })).conversation.turns[0]
+      Assert.notEqual(turn?.state.status, 'interrupted', JSON.stringify(turn?.state))
+      return turn?.state.status === 'completed' ? turn : undefined
+    })
+    Assert.deepEqual([photoTurn.prompt, photoTurn.images, photoTurn.state.answer], ['', [sha(jpeg)], 'Image-only answer'])
     const reply = async (request: string) =>
       ((await api({ op: 'space_messages', space: room }, member)).messages as { request: string; reply?: { status: string; reason?: string; answer?: string } }[])
         .find(m => m.request === request)?.reply

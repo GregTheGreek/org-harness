@@ -68,6 +68,9 @@ pub enum Input {
         #[serde(default)]
         event: Option<Box<TaskEvent>>,
         started_at_ms: Option<u64>,
+        /// How many images the host passes to the model with this message, which may then have no text.
+        #[serde(default)]
+        attached: u32,
     },
     Stop {
         request: RequestId,
@@ -437,6 +440,7 @@ pub async fn execute(
                                 acknowledge,
                                 event: None,
                                 started_at_ms: None,
+                                attached: 0,
                             },
                             Some(pending),
                         )
@@ -479,7 +483,13 @@ pub async fn execute(
                     mut acknowledge,
                     event,
                     started_at_ms,
+                    attached,
                 } => {
+                    if prompt.trim().is_empty() && attached == 0 {
+                        return Err(Error::InvalidInput(
+                            "a message needs text or an image".into(),
+                        ));
+                    }
                     if let Some(event) = &event {
                         let (expected, text) = task_event_turn(&identity.scope, event)?;
                         if event.session != identity.session

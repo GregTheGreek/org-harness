@@ -369,6 +369,16 @@ struct Posted {
     at_ms: i64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     mention: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    attached: u32,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 /// Whether a message asks the space's agent: it names `@agent` as a word.
@@ -389,6 +399,10 @@ pub struct SpaceMessage {
     /// The message asks the space's agent to answer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub mention: bool,
+    /// How many images the host stored with the message. A message with
+    /// images may have no text.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub attached: u32,
 }
 
 /// One page of a space's history after a known message. `next` is set when more
@@ -502,13 +516,16 @@ impl SpaceMessages {
         request: RequestId,
         sender: PrincipalId,
         text: String,
+        attached: u32,
         after: Option<u64>,
         now_ms: i64,
         max_bytes: NonZeroUsize,
     ) -> Result<SpaceMessage, Error> {
         organization.space_contributor(space, &sender)?;
-        if text.trim().is_empty() {
-            return Err(Error::InvalidInput("a message needs text".into()));
+        if text.trim().is_empty() && attached == 0 {
+            return Err(Error::InvalidInput(
+                "a message needs text or an image".into(),
+            ));
         }
         if text.len() > max_bytes.get() {
             return Err(Error::BudgetExceeded {
@@ -526,6 +543,7 @@ impl SpaceMessages {
             mention: mentions_agent(&text),
             text,
             at_ms: now_ms,
+            attached,
         };
         let encoded = serde_json::to_string(&posted)?;
         let after = after.map_or(i64::MAX.to_string(), |seq| seq.to_string());
@@ -554,6 +572,7 @@ impl SpaceMessages {
         if stored.request != posted.request
             || stored.sender != posted.sender
             || stored.text != posted.text
+            || stored.attached != posted.attached
         {
             return Err(Error::RequestConflict);
         }
@@ -629,6 +648,7 @@ fn message(row: &[Option<String>]) -> Result<SpaceMessage, Error> {
         text: posted.text,
         at_ms: posted.at_ms,
         mention: posted.mention,
+        attached: posted.attached,
     })
 }
 

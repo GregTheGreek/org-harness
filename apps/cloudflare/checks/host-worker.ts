@@ -198,6 +198,9 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (new Headers(init?.headers).get('authorization') !== 'Bearer PRIVATE_CLAUDE_PLAN') throw new Error('Incorrect Claude plan request')
     const body = new TextDecoder().decode(init?.body as Uint8Array)
     claudeRequests++
+    // Claude refuses an empty text block, so an image-only message must send none.
+    if (JSON.parse(body).messages?.some((m: { content?: unknown }) => Array.isArray(m.content) && m.content.some((p: { type: string; text?: string }) => p.type === 'text' && p.text === '')))
+      throw new Error('Empty text block')
     if (body.includes(passMarker)) return firstPass(body, JSON.parse(body), 'claude')
     // The space request carries only the space's conversation, never the member's private chat.
     if (body.includes('You are the agent in the shared space')) {
@@ -205,11 +208,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (/CLAUDE_PRIVATE_SENTINEL|PRIVATE_/.test(body)) throw new Error('Space agent received private context')
       // Like a live Claude turn, the agent looks something up before it answers.
       const latest = JSON.parse(body).messages.at(-1)
-      // The image on the mention that asks what is next arrives with it as an image block. Later requests carry it only
-      // in the history, and a new space session starts without it.
+      // The PNG on the mention that asks what is next arrives with it as an image block, and its prompt line notes it. The
+      // next mention receives the JPEG posted alone before it, noted the same way, with the PNG only in the history. A new
+      // session starts without either.
       const pictures: ReturnType<typeof imagesOf> = JSON.parse(body).messages.flatMap(imagesOf)
-      const pictured = /what is next\?(\\n)+Answer/.test(body)
-      if (pictures.length > 1 || (pictured && (pictures[0]?.type !== 'base64' || pictures[0].media_type !== 'image/png'))) throw new Error('Space image missing or delivered again')
+      const types = /and the budget\?(\\n)+Answer/.test(body) ? ['image/png', 'image/jpeg'] : /what is next\? \[attached an image\](\\n)+Answer/.test(body) ? ['image/png'] : []
+      if (pictures.some(p => p.type !== 'base64') || pictures.map(p => p.media_type).join() !== types.join() || (types.length > 0 && !body.includes('[attached an image]')))
+        throw new Error('Space images missing or delivered again')
       const toolResult = Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
       if (!toolResult) return Provider.response({ name: 'memory_search', input: { query: 'launch' } }, 'claude')
       return Provider.response(null, 'claude', 'Space answer')
@@ -220,6 +225,8 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       return Provider.response(null, 'claude', 'Fresh request')
     }
     if (body.includes('CHECK_OVERSIZED_REQUEST')) return new Response('Oversized', { status: 413 })
+    const only = JSON.parse(body).messages.flatMap(imagesOf) as ReturnType<typeof imagesOf>
+    if (!body.includes('CLAUDE_PRIVATE_SENTINEL') && only.length === 1 && only[0]!.media_type === 'image/jpeg') return Provider.response(null, 'claude', 'Image-only answer')
     if (!body.includes('CLAUDE_PRIVATE_SENTINEL')) throw new Error('Unexpected Claude request')
     const pictures: ReturnType<typeof imagesOf> = JSON.parse(body).messages.flatMap(imagesOf)
     if (pictures.length !== 2 || pictures.some(p => p.type !== 'base64' || !p.data) || pictures[1]!.media_type !== 'image/jpeg') throw new Error('Private images missing')

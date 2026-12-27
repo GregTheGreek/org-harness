@@ -203,6 +203,20 @@ test('images attach from the picker, a paste or a drop, and show in the sent mes
   await expect(page.locator('#dialog')).not.toBeVisible()
 })
 
+test('a message can be only an image', async ({ page, open }) => {
+  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await expect(page.locator('#send')).toBeDisabled()
+  await page.locator('#picker').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: await page.screenshot() })
+  await expect(page.locator('#send')).toBeEnabled()
+  await page.locator('#message').press('Enter')
+  const sent = thread(page).locator('.msg').filter({ has: page.locator('.msg-image') })
+  await expect(sent.locator('.msg-image img')).toHaveCount(1)
+  await expect(sent.locator('.msg-text')).toHaveCount(0)
+  await expect(thread(page)).toContainText('I can see the image you attached.')
+  await expect(page.locator('#chats .row.on .detail')).toContainText('I can see the image')
+  await shot(page, 'images-only')
+})
+
 test('an image goes with an @agent mention in a space @touch', async ({ page, open }) => {
   await open('/?space=launch-7f3a21', 'maya')
   const screen = await page.screenshot()

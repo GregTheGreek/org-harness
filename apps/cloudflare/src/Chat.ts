@@ -170,7 +170,7 @@ export async function create(options: create.Options) {
       let images: readonly string[] | undefined
       if (command.op === 'send') ({ images, ...command } = command)
       const result = execute({ op: 'control', identity: who, process, policy: options.policy, routing: options.routing, hand: !!options.connection?.hand, active: active?.request ?? null,
-        command: command.op === 'send' ? { ...command, started_at_ms } : command }) as Reply
+        command: command.op === 'send' ? { ...command, started_at_ms, ...(images?.length ? { attached: images.length } : {}) } : command }) as Reply
       if (result.dispatch) {
         if (active) throw new Error('Previous native execution is still settling')
         const job: Active = { request: result.dispatch.request, abort: new AbortController(), done: Promise.resolve() }

@@ -728,6 +728,15 @@ async fn new_binding(
     Ok(binding)
 }
 
+/// How a message line notes its images, which the model receives separately.
+fn attachment(images: u32) -> String {
+    match images {
+        0 => String::new(),
+        1 => " [attached an image]".into(),
+        n => format!(" [attached {n} images]"),
+    }
+}
+
 /// Colleagues' messages since the agent's last reply, oldest first, ending
 /// with the mention it answers. Fails with `BudgetExceeded` when even that
 /// mention does not fit one request.
@@ -769,7 +778,12 @@ pub async fn agent_prompt(
             lines.clear();
             continue;
         }
-        lines.push_back(format!("{}: {}", label(&message.sender), message.text));
+        lines.push_back(format!(
+            "{}: {}{}",
+            label(&message.sender),
+            message.text,
+            attachment(message.attached)
+        ));
     }
     let head = format!(
         "You are the agent in the shared space \"{}\" (goal: {}). Colleagues talk to each other here and mention @agent when they want you. These are their messages since your last reply, oldest first:\n\n",
@@ -882,7 +896,12 @@ async fn consider(
     let mut lines = std::collections::VecDeque::new();
     for m in page.messages.iter().filter(|m| m.seq <= seq) {
         let newest = if m.seq == seq { "NEWEST " } else { "" };
-        lines.push_back(format!("{newest}{}: {}", label(&m.sender), m.text));
+        lines.push_back(format!(
+            "{newest}{}: {}{}",
+            label(&m.sender),
+            m.text,
+            attachment(m.attached)
+        ));
         if let Some((_, TurnState::Completed { answer })) = replies.get(&m.request) {
             let answer: String = answer.chars().take(PASS_REPLY_CHARS).collect();
             lines.push_back(format!("Agent: {answer}"));
@@ -1297,6 +1316,7 @@ pub async fn send(
     space: &SpaceId,
     request: RequestId,
     text: String,
+    attached: u32,
     after: Option<u64>,
 ) -> Result<Value> {
     let message = SpaceMessages::open(sql)
@@ -1307,6 +1327,7 @@ pub async fn send(
             request,
             principal.clone(),
             text,
+            attached,
             after,
             super::now()?,
             policy.request_bytes,

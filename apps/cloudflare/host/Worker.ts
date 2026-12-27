@@ -212,7 +212,10 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     const read = await Images.read((operation as { images?: unknown }).images)
     if ('error' in read) return json(400, { error: read.error })
     images = read
+    // Only the Worker counts the images it stores; a client's own count is dropped.
     delete (operation as { images?: unknown }).images
+    delete (operation as { attached?: unknown }).attached
+    if (images.length) (operation as { attached?: number }).attached = images.length
   }
   const control = { kind: 'operation', operation, space_writers: op === 'space_writer' ? env.SPACE_WRITERS : undefined }
   const space = (operation as { space?: unknown }).space

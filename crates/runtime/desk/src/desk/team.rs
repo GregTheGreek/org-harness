@@ -1093,6 +1093,7 @@ impl Team {
                 space,
                 request,
                 text,
+                attached,
                 after,
             } => {
                 super::spaces::send(
@@ -1103,6 +1104,7 @@ impl Team {
                     &space,
                     request,
                     text,
+                    attached,
                     after,
                 )
                 .await

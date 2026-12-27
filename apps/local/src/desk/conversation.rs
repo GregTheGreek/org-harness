@@ -707,6 +707,10 @@ impl Chat {
                 acknowledge,
                 ..
             } => {
+                // The local desk takes no images, so every message needs text.
+                if prompt.trim().is_empty() {
+                    return Err(Error::InvalidInput("a message needs text".into()).into());
+                }
                 if let Some(turn) = current.turns.iter().find(|turn| turn.request == request) {
                     if promotion.is_some() || turn.prompt != prompt {
                         return Err(Error::RequestConflict.into());

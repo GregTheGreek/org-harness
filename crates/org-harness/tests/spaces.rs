@@ -1029,6 +1029,7 @@ fn first_pass_considers_each_message_once_within_daily_caps() -> Result {
                     request.clone(),
                     who("carol"),
                     format!("note {n}"),
+                    0,
                     None,
                     day,
                     NonZeroUsize::new(1000).unwrap(),

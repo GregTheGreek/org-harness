@@ -330,6 +330,9 @@ pub enum Operation {
         space: SpaceId,
         request: RequestId,
         text: String,
+        /// How many images the host stored with the message, which may then have no text.
+        #[serde(default)]
+        attached: u32,
         /// For a picked suggestion: the `seq` of the message the agent answered.
         after: Option<u64>,
     },
