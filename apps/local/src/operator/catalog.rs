@@ -29,7 +29,7 @@ impl HttpTransport for Model {
         Box::pin(async move {
             let body: Value = serde_json::from_str(&request.body)?;
             let wire = body.to_string();
-            if !wire.contains("Recording only preserves work for later explicit user start") {
+            if !wire.contains("Pass start:false unless the person wants work to begin now") {
                 return Err(model::invalid("missing effective catalog workflow"));
             }
             if !wire.contains("The additive recall field supplies host recall time") {

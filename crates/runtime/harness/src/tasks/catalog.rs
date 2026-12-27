@@ -108,7 +108,7 @@ impl TaskCatalog {
             ),
             (
                 "create_task",
-                "Record source-grounded work the user asked for and start it at once: the host runs it in the background in its own session as the member who asked, and the result shows as running. Pass start:false only when the person asked to record the work without starting it. First list tasks to avoid duplicates. Supply a stable request_id for this intent; reuse it after an uncertain response. The host chooses scope, account, department policy and attached session. No delegation, send or approval occurs. Member task titles are visible to the whole organization. Keep private material out of titles. Include underlying job, evidence, constraints and success criteria in details.",
+                "Record source-grounded work the person requested. On a host with automatic start, omitting start can launch a new task immediately as the requesting member. Pass start:false to track work for later or whenever immediate execution is unclear. Check the returned state before reporting that work began. First list tasks to avoid duplicates. Supply a stable request_id for this intent; reuse it after an uncertain response. The host chooses scope, account, department policy and attached session. No delegation, send or approval occurs. Member task titles are visible to the whole organization. Keep private material out of titles. Include underlying job, evidence, constraints and success criteria in details.",
                 json!({"request_id":{"type":"string"},"details":details.clone(),"start":{"type":"boolean"}}),
                 vec!["request_id", "details"],
             ),
