@@ -255,9 +255,9 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   if (op === 'space_send' && typeof space === 'string') {
     const posted = reply.ok as { request: string; seq: number; mention?: boolean }
     if (images.length) await Images.store(env, { space }).attachImages(posted.request, images, posted.seq)
-    if (posted.mention) await SpaceAgent.start(env, who, space, posted, url)
-    // Other messages get the first pass after the post returns, so posting never waits on a model.
-    else background(SpaceAgent.consider(env, who, space, posted, url))
+    // The agent starts or takes its first pass after the post returns, so posting never waits on the agent or a model.
+    // Readers see a mention as starting until its reply opens; one that never opens reads as failed.
+    background(posted.mention ? SpaceAgent.start(env, who, space, posted, url) : SpaceAgent.consider(env, who, space, posted, url))
   }
   if (op === 'space_messages' && typeof space === 'string')
     Images.label((reply.ok as { messages: { request: string }[] }).messages, await Images.store(env, { space }).attachedImages())
@@ -382,8 +382,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   // The images are stored before the turn starts, so a reader never sees the message without them.
   if (images.length) await stub.attachImages(request, images)
   const machine = command.op === 'send' && binding.context.scope.principal === 'owner' && Host.devMachine(env) ? Host.handUrl(session, options.url) : undefined
-  if (machine && command.op === 'send') await Host.autoHand(env, session, options.url, command.prompt)
-  const result = await stub.converse(identity, command, { machine }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
+  const result = await stub.converse(identity, command, { machine, ...(machine && command.op === 'send' ? { wake: command.prompt } : {}) }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
   if (command.op === 'page' || command.op === 'queue') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })

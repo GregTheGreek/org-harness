@@ -182,7 +182,7 @@ const main :Workerd.Worker = (
     text('CONTEXT_REVISION', 'machine-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
     text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)), text('FIXTURE_BOXD', boxd),
     text('MEMBERS', JSON.stringify({ 'member@example.test': { principal: 'member', project: 'engineering' } })),
-    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ id: machineId, endpoint: boxd, root: '/usr', lease_minutes: 10, idle_seconds: 2 })),
+    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ id: machineId, endpoint: boxd, root: '/usr', lease_minutes: 10, idle_seconds: 5 })),
     '(name = "LOADER", workerLoader = (id = "machine-cells"))',
     '(name = "ORGANIZATIONS", durableObjectNamespace = (className = "OrganizationObject"))',
     '(name = "SESSIONS", durableObjectNamespace = (className = "SessionObject"))',
@@ -418,7 +418,7 @@ try {
   Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
   Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
   Assert.equal((await api(hand_('inspect'))).machine.session, session)
-  // With no turn for the idle period (2 s here, 5 minutes by default), the machine goes back to sleep by itself.
+  // With no turn for the idle period (5 s here, 5 minutes by default), the machine goes back to sleep by itself.
   const deadline = Date.now() + 20_000
   while ((await api(hand_('inspect'))).machine.state !== 'Hibernated') {
     Assert.ok(Date.now() < deadline, 'the idle machine did not hibernate')

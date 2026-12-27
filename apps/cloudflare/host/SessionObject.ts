@@ -36,6 +36,8 @@ export class SessionObject extends DurableObject<Env> {
   /** The private chat turn after which the host continues with the machine the agent just attached. */
   #continuation: { identity: Chat.Identity; after: string; url: string } | undefined
   #lastSend: { identity: Chat.Identity; request: string } | undefined
+  /** The owner's message whose turn first decides whether to wake the development machine, and the text the decision reads. */
+  #wake: { request: string; text: string; url: string } | undefined
 
   async #setup(): Promise<Setup> {
     const setup = await this.ctx.storage.get<Setup>('hostSetup')
@@ -185,6 +187,14 @@ export class SessionObject extends DurableObject<Env> {
           },
         } }),
         dispatch: Model.dispatch(this.env),
+        // The decision model and a waking machine can take from seconds to minutes, so the turn waits for them, not the send.
+        beforeTurn: async request => {
+          const wake = this.#wake
+          if (wake?.request !== request) return
+          this.#wake = undefined
+          await Host.autoHand(this.env, setup.binding.session, wake.url, wake.text)
+          await this.#handReady()
+        },
         waitUntil: work => {
           this.#busy++
           this.ctx.waitUntil(work.finally(async () => {
@@ -217,10 +227,12 @@ export class SessionObject extends DurableObject<Env> {
   /**
    * Runs one chat command. `options.machine` is the hand URL when the owner sent the message, in a private chat or a space they
    * own: only then does a space's turn get the hand or the machine tool, so a member's message never reaches the machine.
+   * `options.wake` is the owner's text that decides, at the start of the turn, whether to wake the machine for it.
    */
-  async converse(identity: Chat.Identity, command: Chat.Command, options: { machine?: string | undefined } = {}) {
+  async converse(identity: Chat.Identity, command: Chat.Command, options: { machine?: string | undefined; wake?: string } = {}) {
     if (command.op === 'send') {
       this.#machineUrl = Host.devMachine(this.env) ? options.machine : undefined
+      this.#wake = this.#machineUrl && options.wake !== undefined ? { request: command.request, text: options.wake, url: this.#machineUrl } : undefined
       this.#lastSend = { identity, request: command.request }
       if (identity.scope.principal.startsWith('space:') && !options.machine) this.#handLive = false
       else await this.#handReady()

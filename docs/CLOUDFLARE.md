@@ -2332,9 +2332,10 @@ to 60, optional `idle_seconds`, `name`, `template`, `max_machines` and `keep_hou
 - **Automatic attach:** before each of those messages, the
   decision model answers YES or NO to whether the reply needs the machine (a
   shell, a repository, a build, tests or git). Messages in the session that
-  already holds the machine skip this pass. On YES the Worker attaches the
-  machine to that session before the turn, which waits for the wake (about
-  20 to 40 seconds). An automatic attachment moves to another session only
+  already holds the machine skip this pass. The pass runs at the start of the
+  turn, after the send has returned, so a slow decision or wake never holds
+  the message box. On YES the session attaches the machine before the turn
+  reads its tools, so the turn waits for the wake (about 20 to 40 seconds). An automatic attachment moves to another session only
   while its own session runs no turn. An explicit `enable` holds the machine
   until `revoke` and never moves or sleeps by itself. A failed attach leaves
   the turn to run without the hand.

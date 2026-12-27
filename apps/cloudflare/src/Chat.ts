@@ -78,6 +78,9 @@ export async function create(options: create.Options) {
     const timer = setTimeout(() => job.abort.abort(), input.deadline_ms - Date.now())
     try {
       await check()
+      // Runs after the send returned and before the turn reads its connection, so a hand it attaches serves this turn.
+      await options.beforeTurn?.(input.request)
+      await check()
       const host = { ...options.connection }
       const base = options.configuration
       let routed: Routed = { action: 'run', route: { model: base.model } }
@@ -201,6 +204,8 @@ export declare namespace create {
     cells?: Contracts.RuntimeOptions['cells']
     connection?: Pick<Session.connect.Options, 'hand' | 'machine' | 'history' | 'github' | 'readback'>
     waitUntil(promise: Promise<unknown>): void
+    /** Prepares the turn `request` after its send returned. A failure here interrupts the turn. */
+    beforeTurn?(request: string): Promise<void>
     /** The admitted task event, for a session that is attached to a task. */
     event?: unknown
     /** Called one time when a turn ends. `report` is null when the turn did not confirm cleanly. */

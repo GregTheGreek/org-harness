@@ -36,15 +36,16 @@ export async function start(env: Env, who: Member, space: string, message: { req
     if (!opened.binding || opened.prompt === undefined) return
     const { stub, identity } = await session(env, opened.binding, chat)
     // The development machine joins a space's reply only for the organization owner's own message in a space they own.
+    // The turn itself decides whether to wake the machine, so a slow decision or wake never delays the reply's start.
     const hand = who.principal === 'owner' && opened.owner === 'owner' && !!Host.devMachine(env)
-    if (hand) await Host.autoHand(env, opened.binding.session, url, opened.text ?? opened.prompt)
     const turns = await read(stub, identity)
     const last = turns.at(-1)
     // The reply sees the images posted since the last reply received any, with the messages its prompt carries.
     const store = Images.store(env, { space })
     const images = await store.undeliveredImages(message.seq, Host.imagePolicy.images)
     await stub.converse(identity, { op: 'send', request: message.request, prompt: opened.prompt, images: images.map(Images.dataUrl),
-      after: last?.request ?? null, acknowledge: last?.state.status === 'interrupted' ? last.request : null }, hand ? { machine: Host.handUrl(opened.binding.session, url) } : {})
+      after: last?.request ?? null, acknowledge: last?.state.status === 'interrupted' ? last.request : null },
+      hand ? { machine: Host.handUrl(opened.binding.session, url), wake: opened.text ?? opened.prompt } : {})
     await store.imagesDelivered(message.seq)
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)

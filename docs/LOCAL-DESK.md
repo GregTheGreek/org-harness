@@ -618,7 +618,9 @@ request and tool call, that the sender is still an active member and a contribut
 revoking them stops the reply. The desk runs one model turn at a time, so a
 mention during another reply posts as `unavailable` with reason `busy`; mention
 again when it finishes. The [host Worker](CLOUDFLARE.md#hosted-workspace-api)
-runs the same turn in the space session's own object. An
+runs the same turn in the space session's own object, and opens it after
+`space_send` returns, so a post never waits on the agent and readers see
+`starting` until the reply opens. An
 interrupted reply stays visible and the next mention continues without replaying it.
 
 It needs foreground chat enabled (`DESK_CHAT_AUTHORIZE` and a model) and shares
