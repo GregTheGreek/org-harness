@@ -161,7 +161,6 @@ measure() {
   [ -n "$dry" ] || mkdir -p "$out"
   save() { if [ -n "$dry" ]; then cat >/dev/null; else cat >"$out/$1"; fi; }
   since=$(date -u +%Y-%m-%dT%H:%MZ)
-  bx manage billing --json | save billing-before.json
   echo "== Wake (was $(state hibernated))"
   bx machine wake "$machine"
   trap 'hibernate' EXIT
@@ -171,13 +170,14 @@ measure() {
   on "$disk" | save disk-before.txt
   for check in $checks; do
     echo "== scripts/$check"
-    # The summary of systemd-run --wait gives runtime, CPU time, the cgroup
-    # memory peak (page cache included) and bytes written. --pipe streams the
-    # output, so the exec connection carries traffic and the idle clock stays reset.
+    # The summary of systemd-run --wait gives runtime and CPU time; its memory
+    # and IO lines read 0 on boxd, so the command prints its own cgroup's
+    # memory.peak (page cache included) last. --pipe streams the output, so the
+    # exec connection carries traffic and the idle clock stays reset.
     start=$(date +%s)
     log=/dev/null
     [ -n "$dry" ] || log=$out/$check.log
-    { on "sudo -n systemd-run --wait --pipe --collect --unit=harness-measure -p User=agent -p WorkingDirectory=/home/agent/work/org-harness -p MemoryAccounting=yes -p IOAccounting=yes -p CPUAccounting=yes /bin/bash -lc 'scripts/$check'" 2>&1 \
+    { on "sudo -n systemd-run --wait --pipe --collect --unit=harness-measure -p User=agent -p WorkingDirectory=/home/agent/work/org-harness -p MemoryAccounting=yes -p IOAccounting=yes -p CPUAccounting=yes /bin/bash -lc 'scripts/$check; rc=\$?; echo \"cgroup memory.peak: \$(cat /sys/fs/cgroup\$(cut -d: -f3 /proc/self/cgroup)/memory.peak)\"; exit \$rc'" 2>&1 \
       && echo 'boxd-machine: exit 0' || echo "boxd-machine: exit $?"; } | tee "$log"
     echo "$(($(date +%s) - start)) s wall" | save "$check.wall"
   done
@@ -185,20 +185,19 @@ measure() {
   on 'sudo -n du -sb /home/agent/work/org-harness/target /home/agent/work/org-harness/.deps /home/agent/work/org-harness/output /home/agent/.cargo /home/agent/.npm 2>/dev/null' | save sizes.txt || true
   hibernate
   trap - EXIT
-  bx manage billing --json | save billing-after.json
   bx machine usage "$machine" --since "$since" --json | save usage.json || true
   [ -z "$dry" ] || { echo 'Dry run: nothing measured.'; return; }
   {
     echo "# Phase 0 measurement for $machine, from $since"
     for check in $checks; do
       echo; echo "## scripts/$check"; cat "$out/$check.wall"
-      grep -E 'boxd-machine: exit|Service runtime|CPU time consumed|Memory peak|IO bytes written|Finished with result' "$out/$check.log" || echo 'no systemd-run summary'
+      grep -E 'boxd-machine: exit|Service runtime|CPU time consumed|cgroup memory.peak|Finished with result' "$out/$check.log" || echo 'no systemd-run summary'
     done
     echo; echo '## Disk (used bytes, bytes written to the root device)'
     paste "$out/disk-before.txt" "$out/disk-after.txt"
     echo; echo '## Sizes'; cat "$out/sizes.txt"
     echo; echo '## Credits'
-    echo "Balance before and after: $out/billing-before.json, $out/billing-after.json."
+    echo "Usage so far: $out/usage.json. An API key cannot read the org's billing balance."
     echo "boxd meters usage with up to 25 minutes of delay. Read the final cost later with:"
     echo "  boxd machine usage $machine --since $since"
   } | tee "$out/report.md"
