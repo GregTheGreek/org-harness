@@ -343,11 +343,11 @@ export class DirectoryObject extends DurableObject<Env> {
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next)
   }
   /** Runs one command on the machine attached to `session`, or returns null when none is. A failed call is reported, never sent again. */
-  async machineRun(session: string, argv: string[]): Promise<{ exitCode: number; stdout: string } | null> {
+  async machineRun(session: string, argv: string[], timeoutMs?: number): Promise<{ exitCode: number; stdout: string } | null> {
     const held = (await this.#records()).find(({ record }) => record.session === session && record.state === 'Attached')
     if (!held) return null
     const where = this.#where()
-    return MachineBoxd.create({ ...where, id: held.entry.id, wakeMs: where.timeoutMs }).runDetached(argv)
+    return MachineBoxd.create({ ...where, ...(timeoutMs ? { timeoutMs } : {}), id: held.entry.id, wakeMs: where.timeoutMs }).runDetached(argv)
   }
   // Each member's GitHub connection and the one-use push grants, only in the `github/<organization>` object.
   #githubStore: ReturnType<typeof GitHubPush.store> | undefined

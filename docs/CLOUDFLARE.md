@@ -2522,7 +2522,11 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
   `dev_machine_attach` tool and tell the agent the machine exists, so it
   wakes the machine itself instead of refusing. A hand cannot join a running
   turn: in a private chat the host continues the request in a new turn that
-  has the shell; in a space the next message gets it. The attached
+  has the shell; a space reply instead gets `dev_machine_exec`, which runs one
+  bash command as the agent user (default directory `~/work/remorse`, five
+  minutes per call, output tail of 50,000 characters with the omitted length
+  stated) on the machine it just attached, and the next message gets the full
+  hand. A failed call is reported, never run again. The attached
   hand is named `workbench`, and its instructions say that it is the boxd
   machine and that reports of shell work name the machine and full paths.
 - **Pool:** like Amp gives a thread an orb, each conversation that needs a

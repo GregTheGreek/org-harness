@@ -21,6 +21,8 @@ import * as Model from './Model.ts'
 
 type Active = { request: string; abort: AbortController; chat?: Awaited<ReturnType<typeof Chat.create>> }
 type TaskRun = Admitted & ({ state: 'due' | 'sent' } | { state: 'settling'; error: string | null })
+/** The tail of a machine command's output the agent sees; the omitted head is counted. */
+const execOutputChars = 50_000
 const taskIdentity = (run: Admitted) => JSON.stringify([run.binding, run.event, run.attempt, run.request, run.prompt])
 
 export class SessionObject extends DurableObject<Env> {
@@ -61,12 +63,14 @@ export class SessionObject extends DurableObject<Env> {
       organization: Host.organization(this.env), timeoutMs: Host.handPolicy.timeout_ms })
   }
   /** Chat options that carry the hand while one is attached and ready. Session.connect reads `hand` at the start of each turn. */
-  #handOptions(connection: NonNullable<Chat.create.Options['connection']>): Pick<Chat.create.Options, 'connection' | 'cells'> {
+  #handOptions(connection: NonNullable<Chat.create.Options['connection']>, space: boolean): Pick<Chat.create.Options, 'connection' | 'cells'> {
     if (!this.env.LOADER || !Host.devMachine(this.env)) return { connection }
     // The machine's attachment outlives a turn: the runtime disposes its remote when a turn ends, but only revoke, expiry or a failed call close it.
     const remote: Hand.create.ReturnType['remote'] = async provider => ({ ...await this.#hand!.remote(provider), dispose: async () => {} })
     const live = () => this.#handLive && this.#hand ? { bind: this.#hand.bind, remote } : undefined
     const machine = () => !this.#handLive && this.#machineUrl ? { attach: (fresh: boolean, signal: AbortSignal) => this.#attachMachine(this.#machineUrl!, fresh, signal) } : undefined
+    // A space reply cannot be continued by the host, so a machine it attaches is reached through this tool in the same reply.
+    const exec = () => space && !this.#handLive && this.#machineUrl ? { run: (cmd: string, workdir: string | undefined, signal: AbortSignal) => this.#exec(cmd, workdir, signal) } : undefined
     const push = () => {
       const app = GitHubPush.app(this.env)
       if (!app || !this.#sender) return undefined
@@ -74,7 +78,7 @@ export class SessionObject extends DurableObject<Env> {
       return { repository: app.repository, login: this.#senderGithub,
         run: this.#handLive && url ? (signal: AbortSignal) => this.#push(sender, url, signal) : undefined }
     }
-    return { connection: Object.defineProperties(connection, { hand: { get: live, enumerable: true }, machine: { get: machine, enumerable: true }, push: { get: push, enumerable: true } }),
+    return { connection: Object.defineProperties(connection, { hand: { get: live, enumerable: true }, machine: { get: machine, enumerable: true }, exec: { get: exec, enumerable: true }, push: { get: push, enumerable: true } }),
       cells: HostCells.create({ evaluate: LoaderCells.create({ loader: this.env.LOADER }) }) }
   }
   /** The agent's own request for a development machine. A private chat continues in a new turn that has the machine's shell. */
@@ -86,9 +90,25 @@ export class SessionObject extends DurableObject<Env> {
       return `No development machine could be attached now${name ? ` (${name} is ${record.state})` : ''}${record.reason ? `: ${record.reason}` : ''}. Say so plainly, and do not ask the person to run anything.`
     const which = `The development machine ${name} is attached as the \`workbench\` hand; name it when you report work on it.`
     if (binding.context.scope.principal.startsWith('space:'))
-      return `${which} Its shell reaches you at the next message in this space. Say it is ready and stop here.`
+      return `${which} Its shell tools reach you at the next message in this space; until then run commands on it in this reply with dev_machine_exec, which starts in ~/work/remorse.`
     if (this.#lastSend) this.#continuation = { identity: this.#lastSend.identity, after: this.#lastSend.request, url, sender: this.#sender }
     return `${which} End this reply now in one short sentence: the host continues the request at once in a new turn that has its shell.`
+  }
+  /** One command on the machine attached in this space reply, as the agent user. A lost reply is reported, never run again. */
+  async #exec(cmd: string, workdir: string | undefined, signal: AbortSignal): Promise<string> {
+    const { binding } = await this.#setup()
+    const script = 'cd -- "${2:-$HOME/work/remorse}" || exit 125\nexec bash -lc "$1" 2>&1'
+    let result: { exitCode: number; stdout: string } | null
+    try { result = await Host.machine(this.env).machineRun(binding.session, ['sudo', '-n', '-u', 'agent', '-H', '--', 'sh', '-c', script, 'exec', cmd, workdir ?? ''], Host.handPolicy.exec_timeout_ms) }
+    catch (error) {
+      console.error('machine command outcome unknown:', error instanceof Error ? error.message.slice(0, 200) : 'error')
+      return 'The command may or may not have run: the call failed or passed five minutes. Check its effects before running it again.'
+    }
+    signal.throwIfAborted()
+    if (!result) return 'No development machine is attached to this conversation. Call dev_machine_attach first.'
+    const output = result.stdout.length > execOutputChars
+      ? `[first ${result.stdout.length - execOutputChars} characters omitted]\n${result.stdout.slice(-execOutputChars)}` : result.stdout
+    return `exit ${result.exitCode}\n${output}`
   }
   /**
    * Pushes the machine's commits to GitHub as `sender`. The machine gets a one-use grant for this push, never the member's
@@ -241,7 +261,7 @@ export class SessionObject extends DurableObject<Env> {
             signal.throwIfAborted()
             return result
           },
-        } }),
+        } }, setup.binding.context.scope.principal.startsWith('space:')),
         dispatch: Model.dispatch(this.env),
         // The decision model and a waking machine can take from seconds to minutes, so the turn waits for them, not the send.
         beforeTurn: async request => {
@@ -477,7 +497,7 @@ export class SessionObject extends DurableObject<Env> {
         await this.#handReady()
         const chat = await Chat.create({ ...this.#options(setup), routing: Model.routing(this.env, setup), dispatch: taskDispatch, event: task.event,
           ...this.#handOptions({ ...GitHub.connection(this.env, this.ctx.storage),
-            readback: this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : undefined }),
+            readback: this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : undefined }, false),
           finished: (_request, report) => { outcome.report = report as { status?: string } | null },
           waitUntil: pending => { work.push(pending); this.ctx.waitUntil(pending) } })
         active.chat = chat

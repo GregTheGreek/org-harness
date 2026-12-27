@@ -62,7 +62,7 @@ async function run(vm: Vm, argv: string[]): Promise<{ exitCode: number; stdout: 
   // A push runs the host's script as the agent; here it runs as this user with the fixture's agent home.
   if (argv[2] === '-u') {
     Assert.deepEqual(argv.slice(0, 8), ['sudo', '-n', '-u', 'agent', '-H', '--', 'sh', '-c'])
-    pushes.push(argv.slice(10))
+    if (argv[9] === 'push') pushes.push(argv.slice(10))
     return await new Promise(resolve => ChildProcess.execFile('sh', argv.slice(7), { env: { ...process.env, HOME: agentHome } },
       (error, stdout, stderr) => resolve({ exitCode: error ? Number((error as { code?: unknown }).code ?? 1) : 0, stdout: stdout + stderr })))
   }
@@ -542,8 +542,19 @@ try {
   Assert.equal(sessions.length, 2)
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   await handExited()
+  // A machine the agent attaches during a space reply runs commands in that same reply.
+  const shellRoom = (await api({ op: 'space_create', name: 'Shell room', goal: 'Build' })).id as string
+  const sameReply = await said(shellRoom, 's1', ['NO', { name: 'dev_machine_attach', input: {} }, { name: 'dev_machine_exec', input: { cmd: 'echo space-$((5*5)) && pwd && exit 3', workdir: '/usr' } }, null])
+  Assert.equal(sameReply.reply.status, 'completed', JSON.stringify(sameReply.reply) + Buffer.concat(stub.logs))
+  Assert.ok(['dev_machine_attach', 'dev_machine_exec'].every(name => tools(sameReply.requests[1]!).includes(name)))
+  Assert.match(sameReply.requests[2]!, /attached as the `workbench` hand[^"]*dev_machine_exec/)
+  Assert.match(sameReply.requests[3]!, /exit 3\\nspace-25\\n\/usr/)
+  Assert.equal(sameReply.unused, 0)
+  Assert.equal(pushes.length, 0)
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  await handExited()
   calls(); forkCalls()
-  console.log('PASS in any space, every contributor\'s message can wake and use a machine')
+  console.log('PASS in any space, every contributor\'s message can wake and use a machine, and a machine attached mid-reply runs commands in that reply')
 
   // The agent wakes the machine itself when the decision said NO; the host continues in a new turn that has the shell.
   calls()

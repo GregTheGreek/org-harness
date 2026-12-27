@@ -101,6 +101,7 @@ export async function create(options: create.Options) {
         delete host.hand
         delete host.push
         delete host.machine
+        delete host.exec
       }
       const base = options.configuration
       let routed: Routed = { action: 'run', route: { model: base.model } }
@@ -252,7 +253,7 @@ export declare namespace create {
     routing?: Routing | undefined
     dispatch: Turn.ProviderDispatch
     cells?: Contracts.RuntimeOptions['cells']
-    connection?: Pick<Session.connect.Options, 'hand' | 'machine' | 'push' | 'history' | 'github' | 'readback'>
+    connection?: Pick<Session.connect.Options, 'hand' | 'machine' | 'exec' | 'push' | 'history' | 'github' | 'readback'>
     waitUntil(promise: Promise<unknown>): void
     /** Prepares the turn `request` after its send returned. A failure here interrupts the turn. */
     beforeTurn?(request: string): Promise<void>

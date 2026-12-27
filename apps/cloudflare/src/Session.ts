@@ -24,7 +24,9 @@ function isTurnCommand(command: unknown) {
 }
 
 const machineTool: Contracts.HostTool = { name: 'dev_machine_attach', effect: 'idempotent', parameters: { type: 'object', additionalProperties: false, properties: { fresh: { type: 'boolean', description: 'True forks a new machine from the organization template for work that should not share a machine with other conversations. Omit to reuse the machine this conversation had, or a free one.' } } },
-  description: 'Attach one of the organization\'s remote development machines (boxd Linux VMs with a shell, git, the code repository and a build toolchain) to this conversation as the `workbench` hand, waking or forking it as needed. Takes up to a minute. Its shell tools reach you in the next turn, not this one.' }
+  description: 'Attach one of the organization\'s remote development machines (boxd Linux VMs with a shell, git, the code repository and a build toolchain) to this conversation as the `workbench` hand, waking or forking it as needed. Takes up to a minute. Follow what it returns: its result says how you reach the shell.' }
+const execTool: Contracts.HostTool = { name: 'dev_machine_exec', effect: 'external', parameters: { type: 'object', additionalProperties: false, required: ['cmd'], properties: { cmd: { type: 'string', description: 'A bash command, run as the agent user in a login shell.' }, workdir: { type: 'string', description: 'Directory to run in. Default ~/work/remorse, the organization\'s checkout.' } } },
+  description: 'Run one shell command on the development machine dev_machine_attach attached in this reply, and return its exit code with stdout and stderr together. Each call gets up to five minutes. A failed call is reported, never run again.' }
 const pushTool: Contracts.HostTool = { name: 'github_push', effect: 'external', parameters: { type: 'object', additionalProperties: false, properties: {} },
   description: 'Push the committed work in ~/work/remorse on the attached development machine to master on GitHub, as the person who sent the current message and from their GitHub account. The checkout must be clean and contain origin/master. Commits made with the machine\'s own git identity are re-authored to that person. Master releases automatically, so push only after the checks pass.' }
 /** How pushing works this turn, from whether the sender connected GitHub and whether a machine is attached. */
@@ -70,7 +72,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   }
 
   return {
-    configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : []), ...(options.push?.run ? [pushTool] : [])], ...(remote?.configuration ?? {}) },
+    configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : []), ...(options.exec ? [execTool] : []), ...(options.push?.run ? [pushTool] : [])], ...(remote?.configuration ?? {}) },
     options: {
       ...(remote ? { remote } : {}),
       instructions: [manifest.project_instructions, remote?.instructions, options.machine ? machineInstructions : null, options.push ? pushInstructions(options.push) : null].filter(Boolean).join('\n\n'),
@@ -87,6 +89,11 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
       tools: {
         call: async (name, input, signal, context) => {
           if (options.machine && name === machineTool.name) return await options.machine.attach((input as { fresh?: unknown } | null)?.fresh === true, signal)
+          if (options.exec && name === execTool.name) {
+            const { cmd, workdir } = (input ?? {}) as { cmd?: unknown; workdir?: unknown }
+            if (typeof cmd !== 'string' || !cmd.trim()) throw new Error('cmd must be a non-empty string')
+            return await options.exec.run(cmd, typeof workdir === 'string' && workdir ? workdir : undefined, signal)
+          }
           if (options.push?.run && name === pushTool.name) return await options.push.run(signal)
           const reply = await execute({ op: 'tool', root_session_id: session, context, name, input }, signal) as ToolReply
           let result: ToolResult
@@ -136,6 +143,8 @@ export declare namespace connect {
     machine?: { attach(fresh: boolean, signal: AbortSignal): Promise<string> }
     /** GitHub pushes for the member who sent the message: their connected login, and `run` while a hand is attached. Set when the host has the GitHub App. */
     push?: { repository: string; login: string | null; run?: ((signal: AbortSignal) => Promise<string>) | undefined }
+    /** Offers the agent a shell tool for a machine attached during a space reply, whose hand cannot join that turn. Set with `machine` in a space. */
+    exec?: { run(cmd: string, workdir: string | undefined, signal: AbortSignal): Promise<string> }
     budget?(): Promise<unknown>
     onResolutions?(page: unknown): void
     onTurnContext?(context: readonly string[]): void

@@ -83,7 +83,7 @@ export const attentionRecheckMs = 3_600_000
 export const learningPolicy = { items: 10, timeout_ms: 60_000, request_bytes: 500_000 }
 
 // The development hand: one lease per attachment, at most an hour, and the frame size and call timeout the hand runs with.
-export const handPolicy = { max_lease_ms: 3_600_000, timeout_ms: 30_000, attach_wait_ms: 20_000, machine_timeout_ms: 30_000 }
+export const handPolicy = { max_lease_ms: 3_600_000, timeout_ms: 30_000, attach_wait_ms: 20_000, machine_timeout_ms: 30_000, exec_timeout_ms: 300_000 }
 export const handWorkbench = { request_bytes: 32768, result_bytes: 32768, file_bytes: 8192, workspace_bytes: 65536, paths: 32, path_bytes: 1024,
   fuel: 1_000_000, operations: 10_000, depth: 64, memory_bytes: 262144, timeout_ms: 5000, slice: 1024 }
 /** The development shell on the machine: commands run as the agent user under its home. */
