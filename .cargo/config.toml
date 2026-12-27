@@ -1,5 +1,5 @@
 [build]
-rustc-wrapper = ".deps/nanocode/scripts/buildcache"
+rustc-wrapper = "vendor/nanocode/scripts/buildcache"
 
 [env]
 SHIPPY_REMOTE_BUILD = "0"

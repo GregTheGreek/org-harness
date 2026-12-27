@@ -61,5 +61,11 @@ distinct.
   master under its own GitHub identity, unsigned, with no branch or pull request.
   Master releases automatically, so run the affected checks before every push.
 
-Changes inside an upstream checkout follow that repository's own instructions,
-including simulator, downstream, persisted-format and release gates where required.
+SDK source lives in the tracked `vendor/nanocode` and `vendor/nanocode-ts`
+subtrees. Edit and commit it in Remorse; do not create nested repositories or
+push an SDK fork as a prerequisite. Use `scripts/sdk-upstream` for updates and
+preserve subtree merge ancestry. See [the workflow](docs/SDK.md#updating-upstream).
+
+The SDK guides still govern code, simulator, downstream, persisted-format and
+release checks. Standalone Git/release commands in imported guides do not apply
+inside Remorse. Use root build scripts and Remorse delivery rules instead.

@@ -1,14 +1,5 @@
 #!/bin/sh
 set -eu
+[ "$#" = 0 ] || { echo 'Usage: scripts/verify-sdk; detached development tools use scripts/verify-checkout' >&2; exit 1; }
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-cd "$root"
-sdk=${1:-.deps/nanocode}
-expected=$(cat "${2:-nanocode.rev}")
-[ -e "$sdk/.git" ] && [ "$(git -C "$sdk" rev-parse HEAD)" = "$expected" ] || {
-  echo "SDK revision differs from ${2:-nanocode.rev}. Run the matching bootstrap." >&2
-  exit 1
-}
-[ -z "$(git -C "$sdk" status --porcelain --untracked-files=no)" ] || {
-  echo "$sdk has tracked changes" >&2
-  exit 1
-}
+exec "$root/scripts/sdk-source" >/dev/null

@@ -142,8 +142,8 @@ for guide in guides:
     require(guide.name in indexed, f"missing README entry for {guide.name}")
 sdk = (root / "docs/SDK.md").read_text()
 for repo in ("nanocode", "nanocode-ts"):
-    revision = (root / f"{repo}.rev").read_text().strip()
-    require(f"/{repo}/commit/{revision})" in sdk, f"stale {repo} pin in SDK guide")
+    require(f"](../{repo}.rev)" in sdk, f"missing {repo} import pin in SDK guide")
+    require((root / "vendor" / repo / "Cargo.toml").is_file(), f"missing vendored {repo} source")
 
 links = 0
 for file in [readme, root / "AGENTS.md", layout, *guides]:

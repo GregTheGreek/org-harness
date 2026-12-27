@@ -114,12 +114,12 @@ First acquire dependencies explicitly:
 
 ```sh
 scripts/bootstrap
-scripts/bootstrap-cloudflare /path/to/nanocode-ts /path/to/nanocode
+scripts/bootstrap-cloudflare
 ```
 
-Bootstrap defaults to the public pinned SDK and wrapper forks. Optional local
-repository paths must contain the same revisions. This is a source build, not an
-upstream release claim.
+Both SDK sources are tracked under `vendor/`. Bootstrap acquires locked
+dependencies without replacing source. Use the [subtree update workflow](SDK.md#updating-upstream)
+for upstream merges. This is a source build, not an upstream release claim.
 
 Then build and check without dependency downloads:
 
@@ -140,10 +140,11 @@ runs the SDK's own `build:ts`, then builds application WASM and the SDK's `front
 agent WASM with Antigravity and Pi enabled. The host imports package exports.
 The [boundary check](../apps/cloudflare/checks/boundaries.mjs) verifies the package location and catches deep imports and
 direct inbox driving in the application. The agent
-build reads the SDK from `.deps/nanocodex`. The wrapper's `sdk-revision.json`
-must name the exact commit in `nanocode.rev`. Bootstrap installs both Rust
-checkouts at that commit and the wrapper at `nanocode-ts.rev`.
-`scripts/verify-cloudflare-sdk` rejects mismatched or dirty checkouts.
+build reads the SDK through `vendor/nanocodex`, a tracked symlink to
+`vendor/nanocode`. Native and WASM builds share one Rust tree. The wrapper's
+`sdk-revision.json` must match the imported baseline in `nanocode.rev`.
+`scripts/verify-cloudflare-sdk` checks ancestry, metadata and actual source tree IDs.
+Tracked local SDK edits are supported; stage new files before building.
 Both builds are locked and offline.
 The application applies stricter indexed-access and optional-property checks against
 compiled dependency declarations. This is a focused source build, not a full
@@ -157,10 +158,11 @@ NANOCODE_AGENT_WASM=/path/to/verified/nanocode_wasm.wasm SHIPPY_REMOTE_BUILD=0 s
 
 This explicit artifact input preserves the application's compiler wrapper and avoids
 rebuilding the SDK inside a host workspace. The artifact must come from the exact
-`nanocode-ts.rev` and its SDK pin. The inference checks reject an old module without
-the callback ABI. An adjacent `artifact.json` must record `nanocode_ts`, `nanocode_ts_tree`, `sdk`, `sdk_tree`,
+imported revisions and actual working SDK trees, including local edits.
+The inference checks reject an old module without the callback ABI. An adjacent `artifact.json` must record `nanocode_ts`, `nanocode_ts_tree`, `sdk`, `sdk_tree`,
 `sha256` and `bytes`. The verifier checks both revisions and the artifact bytes
-before compiling or running checks. A receipt is local provenance, not a signed release.
+and both source trees before compiling or running checks. A receipt establishes
+local provenance, not a signed release.
 If the source build fails, preserve the compiler wrapper and inspect the
 toolchain and build logs. For a supplied module, use a source path outside
 `output/cloudflare-sdk/agent.wasm`. The build copies it to that destination
@@ -1074,7 +1076,8 @@ Object class names are stable.
 
 ### Configure a plan
 
-Run `scripts/bootstrap-cloudflare` to install the pinned forks before building.
+Run `scripts/bootstrap-cloudflare` to install the vendored SDK's locked dependencies
+before building.
 Use Node 26 for the host. From the repository root, build both WASM modules and
 prepare a private deployment file.
 

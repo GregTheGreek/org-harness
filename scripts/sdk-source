@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Verify vendored SDK inputs and identify the source trees used by this build."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+os.chdir(root)
+
+
+def git(*args, env=None):
+    return subprocess.check_output(['git', *args], env=env, text=True).strip()
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(f'SDK source: {message}')
+
+
+require(Path(git('rev-parse', '--show-toplevel')).resolve() == root, 'expected the Remorse repository')
+require(not git('ls-files', '--unmerged'), 'resolve the merge before building')
+revisions = {}
+for name in ('nanocode', 'nanocode-ts'):
+    path = root/'vendor'/name
+    require(path.is_dir() and not path.is_symlink(), f'vendor/{name} must contain tracked source')
+    require(not (path/'.git').exists(), f'vendor/{name} must not be a nested repository')
+    revision = (root/f'{name}.rev').read_text().strip()
+    require(re.fullmatch('[0-9a-f]{40}', revision), f'invalid {name}.rev')
+    require(subprocess.run(['git', 'merge-base', '--is-ancestor', revision, 'HEAD'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0,
+            f'{name}.rev must identify imported history; use a full clone, not a shallow clone')
+    entries = git('ls-files', '--stage', '--', f'vendor/{name}')
+    require(entries and not any(line.startswith('160000 ') for line in entries.splitlines()),
+            f'vendor/{name} must contain ordinary tracked files, not submodules')
+    flags = git('ls-files', '-v', '--', f'vendor/{name}')
+    require(not any(line[0].islower() or line.startswith('S ') for line in flags.splitlines()),
+            f'vendor/{name} must not hide source with assume-unchanged or skip-worktree')
+    require(not git('ls-files', '--others', '--exclude-standard', '--', f'vendor/{name}'),
+            f'stage new files in vendor/{name} before building; generated files must be ignored')
+    revisions[name] = revision
+alias = root/'vendor/nanocodex'
+require(alias.is_symlink() and os.readlink(alias) == 'nanocode', 'vendor/nanocodex must link to nanocode')
+require(git('ls-files', '--stage', '--', 'vendor/nanocodex').startswith('120000 '),
+        'vendor/nanocodex must be a tracked symlink')
+require(alias.resolve() == (root/'vendor/nanocode').resolve(), 'native and WASM must share one Rust tree')
+wrapper = json.loads((root/'vendor/nanocode-ts/sdk-revision.json').read_text())
+require(wrapper['revision'] == revisions['nanocode'], 'wrapper SDK revision must match nanocode.rev')
+
+with tempfile.TemporaryDirectory(prefix='sdk-index-') as temporary:
+    index = Path(temporary)/'index'
+    shutil.copyfile(git('rev-parse', '--git-path', 'index'), index)
+    env = {**os.environ, 'GIT_INDEX_FILE': str(index)}
+    subprocess.run(['git', 'add', '-u', '--', 'vendor/nanocode', 'vendor/nanocode-ts'], env=env, check=True)
+    tree = git('write-tree', env=env)
+    print(json.dumps({
+        'nanocode_ts': revisions['nanocode-ts'],
+        'nanocode_ts_tree': git('rev-parse', f'{tree}:vendor/nanocode-ts'),
+        'sdk': revisions['nanocode'],
+        'sdk_tree': git('rev-parse', f'{tree}:vendor/nanocode'),
+    }, sort_keys=True))

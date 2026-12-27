@@ -3,24 +3,27 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 scripts/verify-cloudflare-sdk
+source=$(scripts/sdk-source)
 mkdir -p output/cloudflare-sdk
 package=apps/cloudflare/node_modules/nanocode-ts
-[ "$package" -ef .deps/nanocode-ts ] || { echo "Cloudflare must resolve the pinned SDK" >&2; exit 1; }
-(cd .deps/nanocode-ts && npm run build:ts)
+[ "$package" -ef vendor/nanocode-ts ] || { echo "Cloudflare must resolve the vendored SDK" >&2; exit 1; }
+(cd vendor/nanocode-ts && npm run build:ts)
 cargo build --locked --offline -p org-harness-cloudflare --target wasm32-unknown-unknown
 if [ -n "${NANOCODE_AGENT_WASM:-}" ]; then
   test -f "$NANOCODE_AGENT_WASM"
   cp "$NANOCODE_AGENT_WASM" output/cloudflare-sdk/agent.wasm
+  cp "$(dirname -- "$NANOCODE_AGENT_WASM")/artifact.json" output/cloudflare-sdk/artifact.json
 else
-  (cd .deps/nanocode-ts && RUSTC_BOOTSTRAP=1 CARGO_PROFILE_FRONT_STRIP=false cargo build --locked --offline --profile front --no-default-features --features front,antigravity,pi --target wasm32-unknown-unknown --target-dir "$root/output/cloudflare-agent")
+  (cd vendor/nanocode-ts && RUSTC_BOOTSTRAP=1 CARGO_PROFILE_FRONT_STRIP=false cargo build --locked --offline --profile front --no-default-features --features front,antigravity,pi --target wasm32-unknown-unknown --target-dir "$root/output/cloudflare-agent")
   cp output/cloudflare-agent/wasm32-unknown-unknown/front/nanocode_wasm.wasm output/cloudflare-sdk/agent.wasm
 fi
-python3 - <<'PYRECEIPT'
-import hashlib, json, pathlib, subprocess
+[ "$source" = "$(scripts/sdk-source)" ] || { echo 'SDK source changed during the build; rebuild the artifact' >&2; exit 1; }
+if [ -z "${NANOCODE_AGENT_WASM:-}" ]; then
+python3 - "$source" <<'PYRECEIPT'
+import hashlib, json, pathlib, sys
 path = pathlib.Path('output/cloudflare-sdk/agent.wasm')
 data = path.read_bytes()
-tree = subprocess.check_output(['git', '-C', '.deps/nanocodex', 'rev-parse', 'HEAD^{tree}'], text=True).strip()
-ts_tree = subprocess.check_output(['git', '-C', '.deps/nanocode-ts', 'rev-parse', 'HEAD^{tree}'], text=True).strip()
-path.with_name('artifact.json').write_text(json.dumps({'nanocode_ts': pathlib.Path('nanocode-ts.rev').read_text().strip(), 'nanocode_ts_tree': ts_tree, 'sdk': pathlib.Path('nanocode.rev').read_text().strip(), 'sdk_tree': tree, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}, indent=2)+'\n')
+path.with_name('artifact.json').write_text(json.dumps({**json.loads(sys.argv[1]), 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}, indent=2)+'\n')
 PYRECEIPT
+fi
 NANOCODE_AGENT_WASM="$root/output/cloudflare-sdk/agent.wasm" scripts/verify-cloudflare-sdk

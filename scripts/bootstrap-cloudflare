@@ -1,12 +1,9 @@
 #!/bin/sh
 set -eu
+[ "$#" = 0 ] || { echo 'Usage: scripts/bootstrap-cloudflare (SDK source is tracked under vendor/)' >&2; exit 1; }
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
-rust=${2:-https://github.com/odyslam/nanocode}
-scripts/checkout-sdk .deps/nanocode nanocode.rev "$rust"
-scripts/checkout-sdk .deps/nanocode-ts nanocode-ts.rev "${1:-https://github.com/odyslam/nanocode-ts}"
-scripts/checkout-sdk .deps/nanocodex nanocode.rev "$rust"
 scripts/verify-cloudflare-sdk
-(cd .deps/nanocode-ts && cargo fetch --locked && npm ci --ignore-scripts --no-audit --no-fund)
+(cd vendor/nanocode-ts && cargo fetch --locked && npm ci --ignore-scripts --no-audit --no-fund)
 cd apps/cloudflare
 npm ci --ignore-scripts --no-audit --no-fund

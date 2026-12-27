@@ -63,8 +63,9 @@ Use your existing remote's name if it is not `origin`. The folder itself need no
 Use Git, the [pinned Rust toolchain](rust-toolchain.toml) with rustfmt, Clippy
 and `wasm32-unknown-unknown`, Python 3.11+ and Node.js 24+ with npm for the
 full checks. Use Node 26 for the [Worker](docs/CLOUDFLARE.md).
-Run commands from the repository root. Bootstrap fetches the
-[matched SDK](docs/SDK.md#pinned-build-inputs) and locked dependencies.
+Run commands from the repository root. A normal clone includes both
+[SDK subtrees](docs/SDK.md#pinned-build-inputs). Bootstrap fetches only locked
+Cargo and npm dependencies.
 The demo builds offline and needs only local loopback access.
 
 ```sh
@@ -80,6 +81,14 @@ correction, reopens work, revises a draft and loses a synthetic provider
 response. Recovery reconciles the original attempt without sending twice.
 The model and provider are scripted. SQLite, the nanocode loop, tool calls
 and process restarts are real. See [all three demos](docs/SDK.md#native-demonstrations).
+
+## SDK source
+
+Edit `vendor/nanocode` and `vendor/nanocode-ts` directly and commit changes
+with the application. No submodule initialization or SDK fork push is required.
+Use `scripts/sdk-upstream check` to inspect upstream updates and
+`scripts/sdk-upstream update` to merge them locally. Follow the
+[update and conflict workflow](docs/SDK.md#updating-upstream) before pushing.
 
 ## Use the local backend
 
@@ -172,6 +181,7 @@ uses the network. The checks use local fixtures.
 | --- | --- | --- |
 | Documentation and ledger | Python 3.11+ | `scripts/check-ledger` |
 | [Chat UI against a mock desk](docs/LOCAL-DESK.md#test-the-ui-without-rust), no Rust | Node 22+ | `scripts/check-ui` |
+| Subtree imports, merges and artifact integrity | Git with `git subtree`, Python 3.11+ | `scripts/check-sdk-subtrees` |
 | Native, portable Rust and local API | `scripts/bootstrap` | `scripts/check` |
 | Worker, SDK bindings and four scripted providers | `scripts/bootstrap-cloudflare` | `scripts/check-cloudflare` |
 | Seven frozen scenarios on scripted Codex and Claude | `scripts/bootstrap-eval` after the Worker build | `scripts/check-eval` |

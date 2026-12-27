@@ -6,43 +6,127 @@ in nanocode-ts and the application host in `apps/cloudflare`.
 
 ## Why the current pins use forks
 
-| Dependency | Upstream base | Pinned fork |
+| Dependency | Initial upstream base | Initial fork import |
 | --- | --- | --- |
 | Rust | [4492fcd4a](https://github.com/nanocodexyz/nanocode/commit/4492fcd4aaec705504eebddbd47ddafed2af076f) | [odyslam/nanocode at 6df98b6f9](https://github.com/odyslam/nanocode/commit/6df98b6f9ebcf5d5c857552101ab2a49232ede4c) |
 | TypeScript, WASM and Cloudflare | [6c7052a](https://github.com/nanocodexyz/nanocode-ts/commit/6c7052afcde6b83c63ca5120838db9a599571964) | [odyslam/nanocode-ts at 53bf9bc64](https://github.com/odyslam/nanocode-ts/commit/53bf9bc64630342349bea46a5b3c01eb040e103c) |
 
-The Rust fork adds `LoopGuard` at turn start, resume, before a tool and at
+The initial Rust fork adds `LoopGuard` at turn start, resume, before a tool and at
 completion for Claude, Codex, Antigravity and Pi. It preserves the host request
 ID across those checks. Blocking Claude lifecycle callbacks fail closed and
 interrupted callbacks retain their receipts. [Rust proposal #1635](https://github.com/nanocodexyz/nanocode/pull/1635)
 covers the generic changes. The fork also uses rusqlite 0.41 for the store
 and simulator.
 
-The wrapper retains the Claude callback API and exposes the native guard
+The imported wrapper retains the Claude callback API and exposes the native guard
 through `RuntimeOptions`, Cloudflare `App` and `Split`. It adds exact-request
 sessions, per-attempt plan checks and opt-in HTTPS for Codex subscriptions.
 [Wrapper proposal #347](https://github.com/nanocodexyz/nanocode-ts/pull/347)
-depends on the Rust proposal. The upstream wrapper base pins an older Rust
-commit. Switch both pins together when equivalent upstream APIs pass the
-native, WASM, denial, recovery and persisted-format checks.
+depends on the Rust proposal. The initial upstream wrapper base pins an older
+Rust commit. Keep the fork capabilities until equivalent upstream APIs pass native, WASM, denial, recovery
+and persisted-format checks. The import pins below record subsequent updates.
 
 ## Pinned build inputs
 
-[`nanocode.rev`](../nanocode.rev) selects the same Rust commit for native
-and WASM builds. [`nanocode-ts.rev`](../nanocode-ts.rev) selects the wrapper.
-Its [SDK revision](https://github.com/odyslam/nanocode-ts/blob/53bf9bc64630342349bea46a5b3c01eb040e103c/sdk-revision.json)
-must match the Rust pin. The forks contain the changes directly.
+The source lives in [`vendor/nanocode`](../vendor/nanocode) and
+[`vendor/nanocode-ts`](../vendor/nanocode-ts) as full-history Git subtrees.
+A normal clone includes both. There are no submodules or nested repositories.
+SDK and application changes can share an ordinary Remorse commit.
 
-`scripts/bootstrap` and `scripts/bootstrap-cloudflare` install detached
-checkouts. An upgrade accepts a clean ancestor or an exact tree from the
-previous patch series. It refuses to move a branch or replace tracked edits
-or an unknown divergent checkout. For a custom source, supply a local clone
-containing the exact revision. Preserve any independent work outside `.deps`.
+[`nanocode.rev`](../nanocode.rev) and [`nanocode-ts.rev`](../nanocode-ts.rev)
+record the last imported commits. The initial imports match the fork revisions
+above exactly. These pins describe ancestry, not the complete source after local
+edits. The Remorse commit and actual SDK tree IDs identify the integrated build.
 
-`scripts/verify-sdk` requires the exact commit and a clean tracked tree.
-`scripts/verify-cloudflare-sdk` also checks the wrapper pin and both Rust
-checkouts. A supplied agent WASM receipt binds the commit and tree IDs to
-the artifact length and digest. Rebuild the agent after changing either pin.
+The tracked `vendor/nanocodex` symlink points to `nanocode`. It preserves the
+wrapper's upstream relative paths without a second Rust copy. Cargo excludes
+the SDK workspaces from the application workspace. The native build, agent WASM
+and application WASM all consume the same Rust source.
+
+`scripts/bootstrap` and `scripts/bootstrap-cloudflare` acquire locked Cargo and
+npm dependencies only. They never clone, reset or update SDK source. Old local
+source arguments are rejected. Existing ignored `.deps/nanocode`,
+`.deps/nanocodex` and `.deps/nanocode-ts` checkouts are unused and left untouched.
+Preserve any independent edits before removing them manually.
+
+`scripts/verify-sdk` checks imported ancestry, ordinary tracked source, the
+compatibility symlink and the wrapper's `sdk-revision.json` against the Rust pin.
+Full Git history is required for ancestry verification; do not use shallow clones.
+Stage new SDK source files before building. Tracked edits are supported, including
+unstaged edits. Source marked `assume-unchanged` or `skip-worktree` is rejected.
+Generated output remains ignored. The verifier uses a temporary
+Git index and does not change the real index.
+
+`scripts/sdk-source` prints the imported revisions and actual working source tree
+IDs. `scripts/verify-cloudflare-sdk` checks these against a supplied agent artifact's
+receipt and verifies its length and digest. Builds reject source changes during
+compilation. Rebuild agent WASM after editing either subtree, even when import
+pins remain unchanged. Receipts establish local provenance, not a signed release.
+The local demo's `sdk_revision` field reports the imported Rust baseline only.
+
+## Updating upstream
+
+[`sdk-upstreams.json`](../sdk-upstreams.json) records the official repositories and
+branches. Fork-specific improvements remain ordinary source changes in Remorse.
+Full upstream ancestry lets Git merge future changes without replacing those
+improvements with an upstream snapshot. Do not squash subtree merges or rewrite
+import history. No separate SDK checkout or remote configuration is required.
+
+```sh
+scripts/sdk-upstream check                 # fetch and report, without source changes
+scripts/sdk-upstream update                # merge both configured upstream tips
+# Or update one subtree at an explicit reviewed commit or tag:
+scripts/sdk-upstream update nanocode <ref>
+scripts/sdk-upstream update nanocode-ts <ref>
+```
+
+Run updates on a clean `master`. The helper refuses existing edits, unrelated
+histories and overlapping Git operations. An already-imported upstream commit
+is a no-op, including an upstream tip behind our fork. It fetches exact targets
+before merging, preserves local changes and never pushes or deploys.
+
+The helper creates local subtree merge commits, updates the import pins and
+aligns the wrapper's SDK metadata to the selected Rust source. This alignment
+is not proof of API compatibility. Inspect the merges and pending changes,
+resolve integration issues, acquire dependencies, and run the gates before
+committing the pins and integration fixes:
+
+```sh
+scripts/bootstrap
+scripts/bootstrap-cloudflare
+SHIPPY_REMOTE_BUILD=0 scripts/check
+SHIPPY_REMOTE_BUILD=0 scripts/check-cloudflare
+```
+
+Run affected checks from the SDK contributor guides as well. Changes to public
+APIs or persisted formats retain their downstream and release gates. Run the
+scripted evaluation checks when behavior changes. Do not update frozen tasks,
+graders or evaluation pins as part of an SDK upgrade.
+
+A conflict stops without resetting source or discarding completed merges.
+Resolve and stage the conflict, commit the merge, then resume:
+
+```sh
+git add <resolved-files>
+git commit
+scripts/sdk-upstream continue
+```
+
+To abandon an active merge, use `git merge --abort`, then
+`scripts/sdk-upstream cancel`. Cancel removes only pending update metadata;
+earlier completed merge commits remain. Inspect and revert those explicitly
+if needed. Never reset unrelated work. Rebase with `--rebase-merges` when
+integrating concurrent Remorse commits, preserving subtree ancestry.
+
+New SDK changes need no fork push. If an upstream contribution is required,
+`git subtree split --prefix=vendor/nanocode` (or `vendor/nanocode-ts`) exports
+that subtree's history. Publishing it is a separate explicit operation.
+Upstream release scripts assume standalone repositories; do not run them from
+these subtrees. Use Remorse's root build and update scripts.
+
+The optional Nanoeval tool remains a separate pinned development checkout in
+`.deps/nanoeval`. Its `checkout-sdk`, `verify-checkout` and `check-sdk-pins`
+helpers are not used to install or update either vendored SDK.
 
 ## Capabilities that do not require fork changes
 
@@ -543,8 +627,8 @@ Report the first read separately from the first search rank.
 1. Find the actual consumer in the [crate map](../crates/README.md) or
    [host](CLOUDFLARE.md#ownership). Inspect the API and license at the revision
    you intend to install. The upstream inventory describes a dated inspection.
-2. For Rust or wrapper changes, check `sdk-revision.json`, the two Rust
-   checkouts and both revision files together. Keep [Cargo overrides](../Cargo.toml)
+2. For Rust or wrapper changes, check `sdk-revision.json`, both subtrees,
+   the compatibility symlink and both import revision files together. Keep [Cargo overrides](../Cargo.toml)
    and the [compiler wrapper](../.cargo/config.toml). Acquire dependencies
    separately from offline checks. Rebuild both WASM modules.
 3. Run [native and Worker checks](../README.md#verify). Exercise refusal,

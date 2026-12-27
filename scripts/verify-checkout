@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+sdk=${1:?checkout required}
+expected=$(cat "${2:?pin file required}")
+[ -e "$sdk/.git" ] && [ "$(git -C "$sdk" rev-parse HEAD)" = "$expected" ] || {
+  echo "SDK revision differs from $2. Run the matching bootstrap." >&2
+  exit 1
+}
+[ -z "$(git -C "$sdk" status --porcelain --untracked-files=no)" ] || {
+  echo "$sdk has tracked changes" >&2
+  exit 1
+}

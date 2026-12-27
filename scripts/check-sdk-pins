@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='sdk-pins-', dir=root/'output') as temp:
         return run(str(root/'scripts/checkout-sdk'), str(checkout), str(pin), str(source), ok=ok)
 
     def verify(ok=True):
-        return run(str(root/'scripts/verify-sdk'), str(checkout), str(pin), ok=ok)
+        return run(str(root/'scripts/verify-checkout'), str(checkout), str(pin), ok=ok)
 
     sync()
     verify()

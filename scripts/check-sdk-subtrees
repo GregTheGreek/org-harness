@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Exercise the SDK source and update workflow with isolated local Git repositories."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+(root/'output').mkdir(exist_ok=True)
+env = {**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1',
+       'GIT_AUTHOR_NAME': 'Fixture', 'GIT_AUTHOR_EMAIL': 'fixture@example.invalid',
+       'GIT_COMMITTER_NAME': 'Fixture', 'GIT_COMMITTER_EMAIL': 'fixture@example.invalid',
+       'GIT_EDITOR': 'true'}
+env.pop('NANOCODE_AGENT_WASM', None)
+
+
+def run(repo, *args, ok=True, extra=None):
+    result = subprocess.run(args, cwd=repo, env={**env, **(extra or {})}, capture_output=True, text=True)
+    if ok:
+        assert result.returncode == 0, (args, result.stdout, result.stderr)
+    return result
+
+
+def git(repo, *args):
+    return run(repo, 'git', *args).stdout.strip()
+
+
+def commit(repo, message):
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-qm', message)
+    return git(repo, 'rev-parse', 'HEAD')
+
+
+def init(path):
+    path.mkdir()
+    git(path, 'init', '-q', '--initial-branch=master')
+
+
+with tempfile.TemporaryDirectory(prefix='sdk-subtrees-', dir=root/'output') as temporary:
+    state = Path(temporary)
+    upstreams = {}
+    imported = {}
+    for name in ('nanocode', 'nanocode-ts'):
+        source = state/name
+        init(source)
+        (source/'Cargo.toml').write_text(f'[package]\nname="{name}"\n')
+        (source/'content').write_text('base\n')
+        (source/'.gitignore').write_text('/output/\n')
+        if name == 'nanocode-ts':
+            (source/'sdk-revision.json').write_text(json.dumps({'revision': imported['nanocode']})+'\n')
+        base = commit(source, 'base')
+        fork = state/f'{name}-fork'
+        run(state, 'git', 'clone', '-q', str(source), str(fork))
+        (fork/'fork-only').write_text('preserve local fork changes\n')
+        imported[name] = commit(fork, 'fork improvement')
+        upstreams[name] = {'repository': str(source), 'ref': 'refs/heads/master'}
+
+    app = state/'app'
+    init(app)
+    (app/'scripts').mkdir()
+    for name in ('sdk-source', 'sdk-upstream', 'verify-sdk', 'verify-cloudflare-sdk'):
+        shutil.copy2(root/'scripts'/name, app/'scripts'/name)
+    (app/'.gitignore').write_text('/output/\n')
+    (app/'sdk-upstreams.json').write_text(json.dumps(upstreams))
+    commit(app, 'application')
+    for name, revision in imported.items():
+        run(app, 'git', 'fetch', '-q', str(state/f'{name}-fork'), revision)
+        run(app, 'git', 'subtree', 'add', f'--prefix=vendor/{name}', revision)
+        (app/f'{name}.rev').write_text(revision+'\n')
+        commit(app, 'record import')
+    (app/'vendor/nanocodex').symlink_to('nanocode')
+    commit(app, 'share native and WASM source')
+
+    def script(name, *args, ok=True, extra=None):
+        return run(app, str(app/'scripts'/name), *args, ok=ok, extra=extra)
+
+    def source():
+        return json.loads(script('sdk-source').stdout)
+
+    original = source()
+    for name, key in (('nanocode', 'sdk_tree'), ('nanocode-ts', 'nanocode_ts_tree')):
+        assert original[key] == git(state/f'{name}-fork', 'rev-parse', 'HEAD^{tree}')
+    clone = state/'clone'
+    run(state, 'git', 'clone', '-q', '--no-local', str(app), str(clone))
+    run(clone, str(clone/'scripts/verify-sdk'))
+    assert not (clone/'vendor/nanocode/.git').exists()
+    assert (clone/'vendor/nanocodex').resolve() == clone/'vendor/nanocode'
+    assert git(clone, 'ls-files', '--stage', 'vendor/nanocodex').startswith('120000 ')
+
+    artifact = app/'output/agent.wasm'
+    artifact.parent.mkdir()
+    artifact.write_bytes(b'fixture artifact, not executable WASM')
+    receipt = {**original, 'sha256': hashlib.sha256(artifact.read_bytes()).hexdigest(), 'bytes': artifact.stat().st_size}
+    artifact.with_name('artifact.json').write_text(json.dumps(receipt))
+    artifact_env = {'NANOCODE_AGENT_WASM': str(artifact)}
+    script('verify-cloudflare-sdk', extra=artifact_env)
+    index = (app/'.git/index').read_bytes()
+    content = app/'vendor/nanocode/content'
+    content.write_text('local edit\n')
+    assert source()['sdk_tree'] != original['sdk_tree']
+    assert (app/'.git/index').read_bytes() == index
+    assert script('verify-cloudflare-sdk', extra=artifact_env, ok=False).returncode != 0
+    assert script('sdk-upstream', 'update', ok=False).returncode != 0
+    content.write_text('base\n')
+    for flag in ('assume-unchanged', 'skip-worktree'):
+        git(app, 'update-index', '--'+flag, 'vendor/nanocode/content')
+        assert script('verify-sdk', ok=False).returncode != 0
+        git(app, 'update-index', '--no-'+flag, 'vendor/nanocode/content')
+    generated = app/'vendor/nanocode/output'
+    generated.mkdir()
+    (generated/'cache').write_text('ignored build output')
+    assert source() == original
+    new = app/'vendor/nanocode/new-source'
+    new.write_text('new source')
+    assert script('verify-sdk', ok=False).returncode != 0
+    git(app, 'add', str(new))
+    assert source()['sdk_tree'] != original['sdk_tree']
+    git(app, 'rm', '-f', str(new))
+    assert source() == original
+    content.chmod(0o755)
+    assert source()['sdk_tree'] != original['sdk_tree']
+    content.chmod(0o644)
+    alias = app/'vendor/nanocodex'
+    alias.unlink()
+    alias.symlink_to('../elsewhere')
+    assert script('verify-sdk', ok=False).returncode != 0
+    alias.unlink()
+    alias.symlink_to('nanocode')
+    wrapper = app/'vendor/nanocode-ts/sdk-revision.json'
+    saved = wrapper.read_text()
+    wrapper.write_text(json.dumps({'revision': '0'*40}))
+    assert script('verify-sdk', ok=False).returncode != 0
+    wrapper.write_text(saved)
+    pin = app/'nanocode.rev'
+    pin.write_text('invalid\n')
+    assert script('verify-sdk', ok=False).returncode != 0
+    pin.write_text(imported['nanocode']+'\n')
+    artifact.write_bytes(b'changed artifact')
+    assert script('verify-cloudflare-sdk', extra=artifact_env, ok=False).returncode != 0
+    artifact.write_bytes(b'fixture artifact, not executable WASM')
+    script('verify-cloudflare-sdk', extra=artifact_env)
+    nested = app/'vendor/nanocode/.git'
+    nested.mkdir()
+    assert script('verify-sdk', ok=False).returncode != 0
+    nested.rmdir()
+    git(app, 'update-index', '--add', '--cacheinfo', f'160000,{imported["nanocode"]},vendor/nanocode/nested')
+    assert script('verify-sdk', ok=False).returncode != 0
+    git(app, 'update-index', '--force-remove', 'vendor/nanocode/nested')
+    assert source() == original
+
+    before = git(app, 'rev-parse', 'HEAD')
+    script('sdk-upstream', 'check')
+    script('sdk-upstream', 'update')
+    assert git(app, 'rev-parse', 'HEAD') == before
+    assert not git(app, 'status', '--porcelain')
+    assert source() == original
+    rust = state/'nanocode'
+    (rust/'upstream-only').write_text('new upstream capability\n')
+    newer = commit(rust, 'upstream change')
+    script('sdk-upstream', 'update')
+    assert (app/'vendor/nanocode/fork-only').read_text() == 'preserve local fork changes\n'
+    assert (app/'vendor/nanocode/upstream-only').read_text() == 'new upstream capability\n'
+    assert pin.read_text().strip() == newer
+    assert json.loads(wrapper.read_text())['revision'] == newer
+    assert source()['sdk_tree'] != original['sdk_tree']
+    assert script('verify-cloudflare-sdk', extra=artifact_env, ok=False).returncode != 0
+    commit(app, 'accept integration')
+    exported = git(app, 'subtree', 'split', '--prefix=vendor/nanocode')
+    assert git(app, 'rev-parse', exported+'^{tree}') == git(app, 'rev-parse', 'HEAD:vendor/nanocode')
+    script('sdk-upstream', 'update')
+    assert not git(app, 'status', '--porcelain')
+
+    content.write_text('application edit\n')
+    commit(app, 'local SDK edit')
+    (rust/'content').write_text('upstream edit\n')
+    conflicted = commit(rust, 'conflicting upstream edit')
+    assert script('sdk-upstream', 'update', 'nanocode', ok=False).returncode != 0
+    assert (app/'.git/MERGE_HEAD').exists()
+    assert (app/'.git/remorse-sdk-update.json').exists()
+    assert script('verify-sdk', ok=False).returncode != 0
+    content.write_text('resolved local and upstream edits\n')
+    commit(app, 'resolve subtree merge')
+    script('sdk-upstream', 'continue')
+    assert pin.read_text().strip() == conflicted
+    assert not (app/'.git/remorse-sdk-update.json').exists()
+    commit(app, 'accept resolved integration')
+    (rust/'content').write_text('another conflicting upstream edit\n')
+    commit(rust, 'second conflict')
+    assert script('sdk-upstream', 'update', 'nanocode', ok=False).returncode != 0
+    git(app, 'merge', '--abort')
+    script('sdk-upstream', 'cancel')
+    assert not git(app, 'status', '--porcelain')
+    assert content.read_text() == 'resolved local and upstream edits\n'
+    assert script('sdk-upstream', 'update', 'all', 'master', ok=False).returncode != 0
+    ts = state/'nanocode-ts'
+    (ts/'wrapper-update').write_text('upstream wrapper improvement')
+    wrapper_revision = commit(ts, 'wrapper update')
+    script('sdk-upstream', 'update', 'nanocode-ts', wrapper_revision)
+    assert (app/'nanocode-ts.rev').read_text().strip() == wrapper_revision
+    assert (app/'vendor/nanocode-ts/wrapper-update').read_text() == 'upstream wrapper improvement'
+    assert (app/'vendor/nanocode-ts/fork-only').exists()
+    assert json.loads(wrapper.read_text())['revision'] == conflicted
+    commit(app, 'accept wrapper integration')
+    unrelated = state/'unrelated'
+    init(unrelated)
+    (unrelated/'content').write_text('unrelated')
+    commit(unrelated, 'unrelated root')
+    upstreams['nanocode']['repository'] = str(unrelated)
+    (app/'sdk-upstreams.json').write_text(json.dumps(upstreams))
+    commit(app, 'select unrelated source')
+    assert script('sdk-upstream', 'update', 'nanocode', ok=False).returncode != 0
+    assert not (app/'.git/remorse-sdk-update.json').exists()
+    assert not git(app, 'status', '--porcelain')
+
+print('PASS SDK subtrees: exact imports, ordinary clone, shared Rust source, index preservation, '
+      'local/staged/mode fingerprints, hidden-source refusal, ignored output, stale receipts, malformed metadata, '
+      'nested repository/gitlink/dirty/unrelated refusal, no-op, fork preservation, export, conflicts, continue and cancel')

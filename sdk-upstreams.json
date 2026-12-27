@@ -1,0 +1,10 @@
+{
+  "nanocode": {
+    "repository": "https://github.com/nanocodexyz/nanocode.git",
+    "ref": "refs/heads/master"
+  },
+  "nanocode-ts": {
+    "repository": "https://github.com/nanocodexyz/nanocode-ts.git",
+    "ref": "refs/heads/master"
+  }
+}

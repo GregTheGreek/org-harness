@@ -12,7 +12,7 @@ members = [
     "apps/local",
     "apps/cloudflare/bridge",
 ]
-exclude = [".deps/nanocode", ".deps/nanocode-ts", ".deps/nanocodex"]
+exclude = ["vendor/nanocode", "vendor/nanocode-ts", "vendor/nanocodex"]
 resolver = "2"
 
 [workspace.package]
@@ -32,32 +32,32 @@ org-harness-nanocode = { path = "crates/integrations/nanocode" }
 org-harness-runtime = { path = "crates/runtime/harness" }
 org-harness-workbench = { path = "crates/integrations/workbench" }
 
-nanocode = { path = ".deps/nanocode/crates/nanocode", default-features = false, features = ["code-mode", "log-query"] }
-nanocode-agent = { path = ".deps/nanocode/crates/runtime/agent", default-features = false }
-nanocode-agent-core = { path = ".deps/nanocode/crates/core/agent" }
-nanocode-code-mode = { path = ".deps/nanocode/crates/runtime/code-mode" }
-nanocode-digest = { path = ".deps/nanocode/crates/core/digest" }
-nanocode-durability-core = { path = ".deps/nanocode/crates/core/durability" }
-nanocode-executor = { path = ".deps/nanocode/crates/core/executor" }
-nanocode-gatelog = { path = ".deps/nanocode/crates/core/gatelog" }
-nanocode-gates = { path = ".deps/nanocode/crates/runtime/gates" }
-nanocode-home = { path = ".deps/nanocode/crates/core/home" }
-nanocode-http = { path = ".deps/nanocode/crates/core/http" }
-nanocode-url = { path = ".deps/nanocode/crates/core/url" }
-nanocode-log-query-runtime = { path = ".deps/nanocode/crates/runtime/log-query" }
-nanocode-platform = { path = ".deps/nanocode/crates/core/platform" }
-nanocode-process = { path = ".deps/nanocode/crates/integrations/process" }
-nanocode-shell = { path = ".deps/nanocode/crates/core/shell" }
-nanocode-store-sqlite = { path = ".deps/nanocode/crates/integrations/store-sqlite" }
-nanocode-sync = { path = ".deps/nanocode/crates/core/sync" }
-nanocode-sys = { path = ".deps/nanocode/crates/core/sys" }
-nanocode-tls = { path = ".deps/nanocode/crates/core/tls" }
-nanocode-tool-host = { path = ".deps/nanocode/crates/runtime/tool-host" }
-nanocode-tool-runtime = { path = ".deps/nanocode/crates/integrations/tool-runtime" }
-nanocode-turnlog = { path = ".deps/nanocode/crates/core/turnlog" }
-nanocode-websocket = { path = ".deps/nanocode/crates/core/websocket" }
-nanocode-workspace = { path = ".deps/nanocode/crates/runtime/workspace" }
-nanocode-workspace-fs = { path = ".deps/nanocode/crates/core/workspace-fs" }
+nanocode = { path = "vendor/nanocode/crates/nanocode", default-features = false, features = ["code-mode", "log-query"] }
+nanocode-agent = { path = "vendor/nanocode/crates/runtime/agent", default-features = false }
+nanocode-agent-core = { path = "vendor/nanocode/crates/core/agent" }
+nanocode-code-mode = { path = "vendor/nanocode/crates/runtime/code-mode" }
+nanocode-digest = { path = "vendor/nanocode/crates/core/digest" }
+nanocode-durability-core = { path = "vendor/nanocode/crates/core/durability" }
+nanocode-executor = { path = "vendor/nanocode/crates/core/executor" }
+nanocode-gatelog = { path = "vendor/nanocode/crates/core/gatelog" }
+nanocode-gates = { path = "vendor/nanocode/crates/runtime/gates" }
+nanocode-home = { path = "vendor/nanocode/crates/core/home" }
+nanocode-http = { path = "vendor/nanocode/crates/core/http" }
+nanocode-url = { path = "vendor/nanocode/crates/core/url" }
+nanocode-log-query-runtime = { path = "vendor/nanocode/crates/runtime/log-query" }
+nanocode-platform = { path = "vendor/nanocode/crates/core/platform" }
+nanocode-process = { path = "vendor/nanocode/crates/integrations/process" }
+nanocode-shell = { path = "vendor/nanocode/crates/core/shell" }
+nanocode-store-sqlite = { path = "vendor/nanocode/crates/integrations/store-sqlite" }
+nanocode-sync = { path = "vendor/nanocode/crates/core/sync" }
+nanocode-sys = { path = "vendor/nanocode/crates/core/sys" }
+nanocode-tls = { path = "vendor/nanocode/crates/core/tls" }
+nanocode-tool-host = { path = "vendor/nanocode/crates/runtime/tool-host" }
+nanocode-tool-runtime = { path = "vendor/nanocode/crates/integrations/tool-runtime" }
+nanocode-turnlog = { path = "vendor/nanocode/crates/core/turnlog" }
+nanocode-websocket = { path = "vendor/nanocode/crates/core/websocket" }
+nanocode-workspace = { path = "vendor/nanocode/crates/runtime/workspace" }
+nanocode-workspace-fs = { path = "vendor/nanocode/crates/core/workspace-fs" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -81,15 +81,15 @@ codegen-units = 1
 strip = "symbols"
 
 [patch.crates-io]
-serde_derive = { path = ".deps/nanocode/crates/core/serde-derive" }
-serde = { path = ".deps/nanocode/crates/patches/serde" }
-serde_core = { path = ".deps/nanocode/crates/patches/serde_core" }
-serde_json = { path = ".deps/nanocode/crates/patches/serde_json" }
-rustls-platform-verifier = { path = ".deps/nanocode/crates/patches/rustls-platform-verifier" }
-graviola = { path = ".deps/nanocode/crates/patches/graviola" }
-rustls = { path = ".deps/nanocode/crates/patches/rustls" }
-rustls-pki-types = { path = ".deps/nanocode/crates/patches/rustls-pki-types" }
-rustls-webpki = { path = ".deps/nanocode/crates/patches/rustls-webpki" }
-itoa = { path = ".deps/nanocode/crates/core/itoa" }
-memchr = { path = ".deps/nanocode/crates/core/memchr" }
-unicode-normalization = { path = ".deps/nanocode/crates/core/unicode-normalization" }
+serde_derive = { path = "vendor/nanocode/crates/core/serde-derive" }
+serde = { path = "vendor/nanocode/crates/patches/serde" }
+serde_core = { path = "vendor/nanocode/crates/patches/serde_core" }
+serde_json = { path = "vendor/nanocode/crates/patches/serde_json" }
+rustls-platform-verifier = { path = "vendor/nanocode/crates/patches/rustls-platform-verifier" }
+graviola = { path = "vendor/nanocode/crates/patches/graviola" }
+rustls = { path = "vendor/nanocode/crates/patches/rustls" }
+rustls-pki-types = { path = "vendor/nanocode/crates/patches/rustls-pki-types" }
+rustls-webpki = { path = "vendor/nanocode/crates/patches/rustls-webpki" }
+itoa = { path = "vendor/nanocode/crates/core/itoa" }
+memchr = { path = "vendor/nanocode/crates/core/memchr" }
+unicode-normalization = { path = "vendor/nanocode/crates/core/unicode-normalization" }

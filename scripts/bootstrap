@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
+[ "$#" = 0 ] || { echo 'Usage: scripts/bootstrap (SDK source is tracked under vendor/)' >&2; exit 1; }
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
-scripts/checkout-sdk .deps/nanocode nanocode.rev "${1:-https://github.com/odyslam/nanocode}"
 scripts/verify-sdk
 cargo fetch --locked

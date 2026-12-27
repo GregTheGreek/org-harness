@@ -1,28 +1,18 @@
-#!/bin/sh
-set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-cd "$root"
-scripts/verify-sdk
-ts_revision=$(cat nanocode-ts.rev)
-scripts/verify-sdk .deps/nanocode-ts nanocode-ts.rev
-ts_tree=$(git -C .deps/nanocode-ts rev-parse "HEAD^{tree}")
-sdk_revision=$(python3 -c 'import json; print(json.load(open(".deps/nanocode-ts/sdk-revision.json"))["revision"])')
-[ "$sdk_revision" = "$(cat nanocode.rev)" ] || { echo 'native and WASM must use the same Rust SDK revision' >&2; exit 1; }
-scripts/verify-sdk .deps/nanocodex
-sdk_tree=$(git -C .deps/nanocode rev-parse "HEAD^{tree}")
-test "$(git -C .deps/nanocodex rev-parse "HEAD^{tree}")" = "$sdk_tree"
-if [ -n "${NANOCODE_AGENT_WASM:-}" ]; then
-  python3 - "$NANOCODE_AGENT_WASM" "$ts_revision" "$ts_tree" "$sdk_revision" "$sdk_tree" <<'PY'
+#!/usr/bin/env python3
+"""Verify the shared SDK source and an optional tree-bound agent artifact."""
 import hashlib
 import json
-import pathlib
-import sys
-path = pathlib.Path(sys.argv[1])
-receipt = json.loads(path.with_name('artifact.json').read_text())
-data = path.read_bytes()
-expected = {'nanocode_ts': sys.argv[2], 'nanocode_ts_tree': sys.argv[3], 'sdk': sys.argv[4], 'sdk_tree': sys.argv[5], 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
-for key, value in expected.items():
-    if receipt.get(key) != value:
-        sys.exit(f'agent artifact receipt mismatch: {key}')
-PY
-fi
+import os
+from pathlib import Path
+import subprocess
+
+root = Path(__file__).resolve().parents[1]
+source = json.loads(subprocess.check_output([root/'scripts/sdk-source'], text=True))
+if path := os.environ.get('NANOCODE_AGENT_WASM'):
+    artifact = Path(path)
+    receipt = json.loads(artifact.with_name('artifact.json').read_text())
+    data = artifact.read_bytes()
+    expected = {**source, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data)}
+    for key, value in expected.items():
+        if receipt.get(key) != value:
+            raise SystemExit(f'agent artifact receipt mismatch: {key}')

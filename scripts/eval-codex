@@ -8,9 +8,9 @@ case "$#:${1:-}" in
 esac
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
-scripts/verify-sdk .deps/nanoeval nanoeval.rev
+scripts/verify-checkout .deps/nanoeval nanoeval.rev
 NANOCODE_AGENT_WASM="$root/output/cloudflare-sdk/agent.wasm" scripts/verify-cloudflare-sdk
-test apps/cloudflare/node_modules/nanocode-ts -ef .deps/nanocode-ts
+test apps/cloudflare/node_modules/nanocode-ts -ef vendor/nanocode-ts
 cargo build --locked --offline -p org-harness-cloudflare --target wasm32-unknown-unknown
 cd apps/cloudflare
 umask 077
