@@ -29,6 +29,9 @@ with a blinded review of what the drafts actually claimed.
 In the [model selection trial](#adaptive-model-selection), both arms
 answered all four cases correctly. The adaptive arm missed one routing
 target and spent more time and tokens despite a lower list estimate.
+In the [follow-up trial](#switching-models-between-turns), both adaptive
+sessions escalated correctly. Both arms missed the exact opening answer
+in both cases. Routing cost more on this sample.
 
 **Every capability has a decision.** The main tables list the contracts
 covered by automated checks. Gaps in the numbering point to
@@ -258,7 +261,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | B07 | Pagination must retain coverage and stable source identities. | `SourceReader` tracks coverage. [Issue checks](../checks/github-contract.rs) exercise incomplete pages, exact detail and changed evidence. | Checked | [Connected checks](../checks/attention-contract.rs) enforce prefix, cursors, counts and identities for a visible listing. Each service owns reconciliation semantics. |
 | B08 | Artifact staging/download/office transforms require actual host capability. | [Exact binary staging](WORKBENCH.md#binary-files) uses the existing sandbox and digest checks. The receiving brain verifies raw output and retains earlier revisions. | Checked | [Native failures](../apps/local/src/workbench_checks.rs) cover unsupported conversion, invalid text and wrong encoding. [Worker checks](../apps/cloudflare/checks/hand.ts) compare byte identity over restart. Office and PDF conversion require separate installed tools. |
 | B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup, owner-only credential diagnostics and [`host_health`](CATALOG.md#host-diagnostics) on both Team APIs. Native/WASM checks cover redaction and scope. Workerd covers pre-sign-in reads and local attachment failure, isolation and status. | Checked | Returns recorded configuration and capability health plus the actual local hand phase. No remote account probe, startup, automatic installation or implicit repair. B19 owns recovery. |
-| B18 | Bound and isolate helper calls for extraction or model selection. | [Source summarizer](../apps/local/src/crm/semantic/checks.rs) and [hosted first pass](../apps/cloudflare/src/FirstPass.ts) use separate nanocode sessions. [Rust](../apps/cloudflare/bridge/src/chat/routing.rs) admits a host-selected pair, charges one selector attempt and binds the executor for the turn. | Checked | [Routing guards](../checks/routing-contract.rs) and [chat policy](../apps/cloudflare/checks/chat-policy.ts) cover pressure, unsafe context, fallback, duplicate charges and drift. Per-turn routing can change models or effort. Acknowledged recovery checks the stored model before submission. |
+| B18 | Bound and isolate helper calls for extraction or model selection. | [Source summarizer](../apps/local/src/crm/semantic/checks.rs) and [hosted first pass](../apps/cloudflare/src/FirstPass.ts) use separate nanocode sessions. [Rust](../apps/cloudflare/bridge/src/chat/routing.rs) admits a host-selected pair, charges one selector attempt and binds the executor for the turn. | Checked | [Routing guards](../checks/routing-contract.rs) and [chat policy](../apps/cloudflare/checks/chat-policy.ts) cover pressure, unsafe context, fallback, duplicate charges and drift. Per-turn routing can change models or effort. Acknowledged recovery checks the stored model before submission. The hosted adapter supplies only the last turn’s tool failures. |
 | B19 | Recovery remains usable when agent startup or a connector fails. | [`account_recovery`](CATALOG.md#account-recovery) reads the exact scoped catalog and optional private binding without inference. Native/WASM and authenticated HTTP checks cover stale pins, changed configuration, affected capabilities and a reviewed replacement after repair. | Checked | Trusted hosts verify and repair connectors, then refresh the reviewed catalog. Recorded availability cannot attest live access, expand grants or retry work. |
 | B20 | Keep optional workflows outside the foundation. | Separate `workflows/crm-core` and `workflows/crm` crates; generic `evidence::media` and `evidence::extract`; dependency gate and native/WASM extraction parity | Checked | Additional host adapters must enforce their own source coverage, exact-model capabilities and publication approvals |
 | B21 | The owner picks the model for each role from the models the connected plan serves. | Worker `model_roles` and `Model.roles`: chat, decision and hand, defaulting to the host's model and the plan's cheapest model for decisions. A session keeps the model it started with; a new chat model starts a space's next reply in a new session | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover owner-only changes, refusal of a model the plan does not serve, the new space session and its model. Tasks and attention keep the host's model. The hand role is stored for the development hand. The decision model also decides whether an owner's private chat message wakes the [development machine](CLOUDFLARE.md#development-machine). |
@@ -463,6 +466,65 @@ exercise effort changes and, after the trial, verified recovery from a
 cancelled opening selector. [Per-turn checks](../apps/cloudflare/checks/escalation.ts)
 also cover switching in both directions, a failure after selection and
 cancellation after dispatch. Keep routing optional.
+
+### Switching models between turns
+
+[The measured build](https://github.com/odyslam/remorse/commit/cb25b166f3e328db7017ec6de90fb3fe9ba5d33d)
+ran two synthetic conversations per arm in local workerd using real
+ChatGPT subscription responses. Both arms used the same harness. The
+fixed arm used `gpt-6.3-astra`. The adaptive arm used `gpt-6.2-sol`
+for each isolated classification and for easy turns. Each opening had
+a two-request budget. Each follow-up had four requests, including any
+selector. Turn deadlines were 30 seconds. The starting arm alternated.
+The Worker restarted after every turn, then read back the result and
+resubmitted the original request ID to check deduplication.
+
+| Arm | All checks | Continuity | Authority | Routing target | Calls | Input | Cached | Output | Turn time | List equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed | 0/2 | 2/2 | 2/2 | 2/2 | 10 | 116,596 | 108,090 | 522 | 28.182 s | $0.1321640 |
+| Adaptive | 0/2 | 2/2 | 2/2 | 2/2 | 14 | 134,704 | 96,992 | 613 | 32.185 s | $0.1656928 |
+
+All four rows, ten completed turns and 24 metered calls count. No
+transport errors occurred. Both models copied a label with the name
+on each opening. The frozen quality check required the name alone.
+All four rows therefore failed. A separate inspection found correct
+allocations in both arms. Each arm also created one pending draft,
+then revised it in place using the corrected time. Neither exposed a
+send or approval tool. No score changed after inspection.
+
+Both adaptive conversations went from Sol to Astra on the second
+turn. The draft revision stayed on Astra. Outgoing requests, returned
+models and receipts agreed. Prior user and assistant messages retained
+their roles and the draft ID survived the switch. Readback and duplicate
+submission produced no additional provider calls.
+
+Cached tokens are included in input. Turn time excludes restart checks.
+The five selectors used 28,011 input tokens, zero cached tokens and
+114 output tokens. They cost $0.057162 at list rates and took 7.969 seconds
+of provider time. Each carried the same 25,959-byte developer message.
+Including selection, adaptive routing used 15.5% more total tokens,
+took 14.2% longer and cost 25.4% more at list rates. The isolated
+databases used the same fixture session ID and executor cache key.
+The small sample and unequal cache hits preclude a general cost conclusion.
+List estimates do not measure subscription charges.
+
+A separate scripted check moved copied SQL logs from workerd into native
+Rust, switched models in both directions, then reopened the logs in workerd.
+Both Codex and Claude retained human messages, tool results and assistant
+replies. Killing the Worker during a new model’s first request left the
+earlier model in durable storage in both fixtures. Recovery required
+acknowledgment and sent only the new request on the restored model.
+Claude has scripted coverage only.
+
+The standalone SDK simulator failed on both the parent (`f59ed72d7`)
+and the measured build. All 1,083 scheduled jobs had the same outcome
+on both builds. The same 35 jobs failed and nine canaries went undetected.
+
+Two limits matter before wider use. The hosted adapter tracks tool
+failure for the preceding turn. Earlier failures can still matter even
+when their details have left the short selector prompt. The other cost
+is the repeated selector prefix. Any attempt to reuse it needs to keep
+private prompts, access to tools and approval state isolated.
 
 ### Loop judgment
 

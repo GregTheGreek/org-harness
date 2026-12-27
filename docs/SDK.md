@@ -313,6 +313,11 @@ file. Only build a capability here when these foundations cannot express it.
   `opened` callback against the bound session and model pair before recovery
   can dispatch. Without this option the SDK keeps its existing restore path.
   Routing policy and approval state remain in the Rust harness.
+  Keep the durable turn inbox when using these primitives. A process can
+  die after a direct `Agent::prompt` dispatch and before the next gate
+  write. A settled snapshot alone cannot prove that a request never left
+  the host. Record admission first and reconcile interrupted work before
+  choosing a different executor.
 - **Capability setup:** reject enabled backends missing required hooks, tool/hand
   contracts or subagent support. Four advertised providers do not establish
   feature parity; inspected native wrappers/services have narrower subagent or
