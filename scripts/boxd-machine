@@ -91,9 +91,9 @@ configure() {
   bx machine config set "$machine" idle.ignore-outbound off
   bx machine egress "$machine" "$list"
   if [ -z "$dry" ]; then
-    [ "$(boxd machine config get "$machine" auto-hibernate.timeout)" = 900 ] || { echo 'auto-hibernate did not read back as 900' >&2; exit 1; }
+    [ "$(boxd machine config get "$machine" auto-hibernate.timeout)" = 900s ] || { echo 'auto-hibernate did not read back as 900' >&2; exit 1; }
     [ "$(boxd machine config get "$machine" idle.ignore-outbound)" = off ] || { echo 'ignore outbound did not read back as off' >&2; exit 1; }
-    got=$(boxd machine get "$machine" --json | jq -r '.egressAllow // .egress_allow // [] | sort | join(",")')
+    got=$(boxd machine get "$machine" --json | jq -r '.egress // "" | split(", ") | sort | join(",")')
     want=$(printf '%s' "$list" | tr ',' '\n' | sort | paste -sd, -)
     [ "$got" = "$want" ] || { echo "egress reads back as: $got" >&2; exit 1; }
   fi
