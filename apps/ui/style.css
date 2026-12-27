@@ -81,7 +81,7 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .none { padding: 8px 12px; color: var(--muted); }
 
 /* Each page is a panel inset in the frame, as in Amp. */
-.chat, .workflows { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; margin: 2px 2px 2px 0; }
+.chat, .workflows, .activity { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; margin: 2px 2px 2px 0; }
 .chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .chat-head { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 12px; border-bottom: 1px solid #0B0D0B14; }
 .crumb { color: var(--muted); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; } .crumb:hover { color: var(--text); text-decoration: underline; } .crumb[aria-disabled="true"] { pointer-events: none; } .slash { color: #0B0D0B40; }
@@ -206,7 +206,7 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
   .sidebar .rail nav { grid-area: 4 / 1 / 5 / 3; flex-direction: row; gap: 4px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--border); }
   #view-team { grid-area: 4 / 2; align-self: start; margin: 9px 12px 0 0; }
   .rail-tab { width: 44px; height: 44px; }
-  .chat, .workflows { margin: 0; border: 0; border-radius: 0; }
+  .chat, .workflows, .activity { margin: 0; border: 0; border-radius: 0; }
   .chat-head { height: 44px; gap: 4px; padding: 0 8px; }
   .chat-head h1 { margin-left: 4px; }
   .crumb, .slash, #share, #model:not(.model-button) { display: none; }

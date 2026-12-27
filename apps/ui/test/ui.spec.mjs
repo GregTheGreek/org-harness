@@ -385,7 +385,14 @@ test('activity lists tasks by state', async ({ page, open }) => {
   const view = page.locator('#activity')
   await expect(view).toBeVisible()
   await expect(view.locator('.act-pill')).toHaveText(['Needs your answer', 'Ready for review', 'Not started', 'Done', 'Needs your answer', 'Ready for review', 'Done'])
+  await expect(view.locator('.act-stat .n')).toHaveText(['4', '0', '7'])
+  await expect(view.locator('.act-bar')).toHaveCount(14)
   await shot(page, 'activity')
+  await view.locator('.act-chip', { hasText: 'Launch' }).click()
+  await expect(view.locator('.act-stat .n')).toHaveText(['2', '0', '3'])
+  await view.getByText('Draft the support macros').click()
+  await expect(view.locator('.act-stats')).toHaveCount(0)
+  await expect(view.locator('.act-title')).toHaveText('Draft the support macros')
 })
 
 test('the owner sees teammates; sign-in status per person', async ({ page, open }) => {

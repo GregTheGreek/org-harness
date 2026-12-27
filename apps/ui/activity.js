@@ -199,9 +199,36 @@
     body.append(list);
     const picked = selected && find(selected);
     if (picked) { renderDetail(detail, picked.place, picked.task); body.append(detail); body.classList.add('with-detail'); }
+    else if (data) body.append(renderStats());
     const scrolled = [...view.querySelectorAll('.act-list, .act-detail')].map(e => [e.className, e.scrollTop]);
     view.replaceChildren(head, body);
     for (const [name, top] of scrolled) { const e = view.querySelector(`.${name.split(' ')[0]}`); if (e) e.scrollTop = top; }
+  }
+
+  // Amp's stats column: counts for what is shown, then messages per day in the chats you can open, over 14 days.
+  function renderStats() {
+    const pane = node('aside', 'act-stats'), tasks = data.places.filter(p => filter === 'all' || placeKey(p) === filter).flatMap(p => p.tasks);
+    const counts = node('div', 'act-counts'), count = (n, label) => { const c = node('div', 'act-stat'); c.append(node('span', 'n', String(n)), node('span', 'hint', label)); counts.append(c); };
+    count(tasks.filter(t => ['needs', 'review'].includes(statusOf(t)[0])).length, 'Need you');
+    count(tasks.filter(t => statusOf(t)[0] === 'run').length, 'Running');
+    count(tasks.length, 'Tasks');
+    const DAY = 86400000, start = new Date(); start.setHours(0, 0, 0, 0);
+    const days = Array.from({length: 14}, (_, i) => start.getTime() - (13 - i) * DAY), per = days.map(() => 0);
+    const chats = app.chats().filter(c => filter === 'all' || (filter === 'private' ? !c.space : c.space === filter));
+    for (const chat of chats) for (const turn of chat.turns) {
+      const i = Math.floor((turn.at_ms - days[0]) / DAY);
+      if (i >= 0 && i < 14) per[i]++;
+    }
+    const top = Math.max(1, ...per), total = per.reduce((a, b) => a + b, 0), chart = node('div', 'act-chart'), bars = node('div', 'act-bars');
+    for (const [i, n] of per.entries()) {
+      const bar = node('span', 'act-bar'); bar.style.height = `${n ? Math.max(8, Math.round(n / top * 100)) : 0}%`;
+      bar.title = `${new Date(days[i]).toLocaleDateString([], {month: 'short', day: 'numeric'})}: ${n} message${n === 1 ? '' : 's'}`;
+      bars.append(bar);
+    }
+    const legend = node('span', 'act-legend'); legend.append(node('span', 'swatch'), document.createTextNode(`${total} message${total === 1 ? '' : 's'}`));
+    chart.append(bars, legend);
+    pane.append(counts, node('div', 'act-stats-title', 'Last 14 days'), chart);
+    return pane;
   }
 
   function renderPlaces(list) {
@@ -209,18 +236,20 @@
     let shown = 0;
     for (const place of places) {
       const tree = treeOf(place), section = node('section', 'act-place'), head = node('div', 'act-place-head');
-      head.append(icon(place.kind === 'private' ? 'lock' : 'knot'), node('h2', undefined, placeName(place)));
-      head.append(node('span', 'hint', place.kind === 'private' ? 'Only you can see this' : `Shared with everyone in this space${place.role === 'viewer' ? ' · you can view' : ''}${place.state === 'archived' ? ' · archived' : ''}`));
+      head.append(node('h2', undefined, placeName(place)), node('span', 'line'));
+      const flags = [place.role === 'viewer' ? 'view only' : '', place.state === 'archived' ? 'archived' : ''].filter(Boolean).join(' · ');
+      if (flags) head.append(node('span', 'hint', flags));
+      head.append(node('span', 'count', String(place.tasks.length)));
       section.append(head);
       let groups = tree.groups, loose = tree.loose;
       if (focus && place.kind === 'private') { groups = groups.filter(g => g.session === focus); loose = []; }
       for (const group of groups) section.append(renderGroup(place, tree, group));
       if (loose.length) {
         const g = node('div', 'act-group'), origin = node('div', 'act-origin muted');
-        origin.append(icon('person'), node('span', 'act-origin-name', 'No recorded origin'), node('span', 'hint', 'Recorded by hand, by a host, or before origins were kept'));
+        origin.append(icon('person'), node('span', 'act-origin-name', 'No recorded origin'));
         g.append(origin, renderTasks(place, tree, loose)); section.append(g);
       }
-      if (!groups.length && !loose.length) section.append(node('div', 'none', focus ? 'This chat has not started any tasks.' : 'No agent work here yet.'));
+      if (!groups.length && !loose.length) section.append(node('div', 'none', focus ? 'No work from this chat yet' : 'No work yet'));
       shown += groups.length + loose.length;
       list.append(section);
     }
@@ -284,7 +313,6 @@
       for (const kid of kids) { const b = button('act-sub', () => { selected = kid.id; render(); }, node('span', 'name', kid.details.title), pill(kid)); subs.append(b); }
       block(`Started ${kids.length} sub-task${kids.length === 1 ? '' : 's'}`, subs);
     }
-    pane.append(node('p', 'hint act-foot', 'Shows the task, its state and run receipts. Transcripts and model reasoning stay out of this view.'));
   }
 
   // The header button shows how much work the open chat or space started.
