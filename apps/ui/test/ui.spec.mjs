@@ -83,6 +83,9 @@ test('in a space, people talk and @agent answers', async ({ page, open }) => {
   // A mention made while the agent was busy shows no error; the agent answers it when it is free.
   await expect(thread(page)).toContainText('@agent draft the support macros')
   await expect(thread(page)).not.toContainText('Still answering')
+  // A robot marks the messages the agent has taken up, including the waiting mention, and not people's chatter.
+  await expect(thread(page).locator('.msg', { hasText: '@agent draft the support macros' }).locator('.seen')).toHaveCount(1)
+  await expect(thread(page).locator('.msg', { hasText: 'Morning @maya' }).locator('.seen')).toHaveCount(0)
   // The mention list offers the agent and the other members.
   await page.locator('#message').fill('@')
   await expect(page.locator('#mentions .mention .name')).toHaveText(['Agent', 'Maya', 'Sam'])
