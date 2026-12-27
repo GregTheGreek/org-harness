@@ -30,6 +30,11 @@ export class SessionObject extends DurableObject<Env> {
   #handLive = false
   /** Chat turns still running in this object. The machine's idle release waits for them. */
   #busy = 0
+  /** The hand URL while the current turn's sender may use the development machine: the owner, in a private chat or a space they own. */
+  #machineUrl: string | undefined
+  /** The private chat turn after which the host continues with the machine the agent just attached. */
+  #continuation: { identity: Chat.Identity; after: string; url: string } | undefined
+  #lastSend: { identity: Chat.Identity; request: string } | undefined
 
   async #setup(): Promise<Setup> {
     const setup = await this.ctx.storage.get<Setup>('hostSetup')
@@ -52,8 +57,21 @@ export class SessionObject extends DurableObject<Env> {
     // The machine's attachment outlives a turn: the runtime disposes its remote when a turn ends, but only revoke, expiry or a failed call close it.
     const remote: Hand.create.ReturnType['remote'] = async provider => ({ ...await this.#hand!.remote(provider), dispose: async () => {} })
     const live = () => this.#handLive && this.#hand ? { bind: this.#hand.bind, remote } : undefined
-    return { connection: Object.defineProperty(connection, 'hand', { get: live, enumerable: true }),
+    const machine = () => !this.#handLive && this.#machineUrl ? { attach: (signal: AbortSignal) => this.#attachMachine(this.#machineUrl!, signal) } : undefined
+    return { connection: Object.defineProperties(connection, { hand: { get: live, enumerable: true }, machine: { get: machine, enumerable: true } }),
       cells: HostCells.create({ evaluate: LoaderCells.create({ loader: this.env.LOADER }) }) }
+  }
+  /** The agent's own request for the development machine. A private chat continues in a new turn that has the machine's shell. */
+  async #attachMachine(url: string, signal: AbortSignal): Promise<string> {
+    const { binding } = await this.#setup()
+    const record = await Host.machine(this.env).machineAuto(binding.session, url)
+    signal.throwIfAborted()
+    if (record.state !== 'Attached' || record.session !== binding.session)
+      return `The development machine could not be attached now: it is ${record.state}${record.session && record.session !== binding.session ? ' for another conversation' : ''}${record.reason ? ` (${record.reason})` : ''}. Say so plainly.`
+    if (binding.context.scope.principal.startsWith('space:'))
+      return 'The development machine is attached. Its shell (the `workbench` hand) reaches you at the owner\'s next message in this space. Say it is ready and stop here.'
+    if (this.#lastSend) this.#continuation = { identity: this.#lastSend.identity, after: this.#lastSend.request, url }
+    return 'The development machine is attached. End this reply now in one short sentence: the host continues the request at once in a new turn that has its shell (the `workbench` hand).'
   }
   async #handReady() {
     this.#handLive = !!this.#hand && await this.#hand.ready().then(() => true, () => false)
@@ -170,6 +188,11 @@ export class SessionObject extends DurableObject<Env> {
           this.ctx.waitUntil(work.finally(async () => {
             // The idle period of an automatic attachment starts when the session's last turn ends.
             if (--this.#busy === 0 && this.#handLive) await Host.machine(this.env).machineTouch(setup.binding.session).catch(() => {})
+            const next = this.#continuation
+            this.#continuation = undefined
+            if (next && this.#busy === 0) await this.converse(next.identity, { op: 'send', request: crypto.randomUUID(), after: next.after, acknowledge: null,
+              prompt: 'The development machine is attached now. Continue my previous request with it.' }, { machine: next.url })
+              .catch(error => console.error('machine continuation not sent:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
           }))
         } })
     })().catch(error => { this.#chat = undefined; throw error })
@@ -190,12 +213,14 @@ export class SessionObject extends DurableObject<Env> {
     return result
   }
   /**
-   * Runs one chat command. A space's turn gets the hand only when `options.hand` says the space's owner sent it, so a
-   * member's message never reaches the machine, even while it is attached to the space's session.
+   * Runs one chat command. `options.machine` is the hand URL when the owner sent the message, in a private chat or a space they
+   * own: only then does a space's turn get the hand or the machine tool, so a member's message never reaches the machine.
    */
-  async converse(identity: Chat.Identity, command: Chat.Command, options: { hand?: boolean } = {}) {
+  async converse(identity: Chat.Identity, command: Chat.Command, options: { machine?: string | undefined } = {}) {
     if (command.op === 'send') {
-      if (identity.scope.principal.startsWith('space:') && !options.hand) this.#handLive = false
+      this.#machineUrl = Host.devMachine(this.env) ? options.machine : undefined
+      this.#lastSend = { identity, request: command.request }
+      if (identity.scope.principal.startsWith('space:') && !options.machine) this.#handLive = false
       else await this.#handReady()
     }
     const result = await (await this.#open()).control(identity, command)

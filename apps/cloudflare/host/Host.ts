@@ -177,7 +177,7 @@ export function handUrl(session: string, url: URL) {
 }
 
 const handDecision = `You route one chat message. A remote Linux development machine with a shell, git and the organization's code repository can be attached for the reply.
-Answer YES when the reply needs it: running commands, reading or changing code in a repository, building, testing, installing packages or using git.
+Answer YES when the reply needs it: running commands, reading or changing code in a repository, downloading or cloning, building, testing, installing packages or using git, or when the message asks to use the dev machine, a hand, boxd or a shell.
 Answer NO for anything else, including questions answered from knowledge, memory or the conversation. Answer with one word: YES or NO.`
 
 /**

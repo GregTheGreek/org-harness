@@ -23,6 +23,10 @@ function isTurnCommand(command: unknown) {
   return op === 'manifest' || op === 'tool' || (op === 'guard' && invocation?.event.event === 'turn_start')
 }
 
+const machineTool: Contracts.HostTool = { name: 'dev_machine_attach', effect: 'idempotent', parameters: { type: 'object', additionalProperties: false, properties: {} },
+  description: 'Wake the organization\'s remote development machine (a boxd Linux VM with a shell, git, the code repository and a build toolchain) and attach it to this conversation as the `workbench` hand. Takes up to a minute. Its shell tools reach you in the next turn, not this one.' }
+const machineInstructions = 'The organization has a remote development machine (boxd), asleep while unused. When the request needs a real shell, a repository, a build, tests or git, call dev_machine_attach instead of saying you cannot, then follow what it returns. Until its shell is attached you have no machine: never say you ran, downloaded, cloned or changed anything on one, and never ask a person to run commands for you.'
+
 export async function connect(options: connect.Options): Promise<connect.ReturnType> {
   const scope = { ...options.scope }
   const session = options.session
@@ -58,10 +62,10 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   }
 
   return {
-    configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? [])], ...(remote?.configuration ?? {}) },
+    configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : [])], ...(remote?.configuration ?? {}) },
     options: {
       ...(remote ? { remote } : {}),
-      instructions: [manifest.project_instructions, remote?.instructions].filter(Boolean).join('\n\n'),
+      instructions: [manifest.project_instructions, remote?.instructions, options.machine ? machineInstructions : null].filter(Boolean).join('\n\n'),
       loopGuard: async (invocation, signal) => {
         const { resolutions, ...decision } = await execute({
           op: 'guard', invocation,
@@ -72,6 +76,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
       },
       tools: {
         call: async (name, input, signal, context) => {
+          if (options.machine && name === machineTool.name) return await options.machine.attach(signal)
           const reply = await execute({ op: 'tool', root_session_id: session, context, name, input }, signal) as ToolReply
           let result: ToolResult
           if ('source_correction' in reply) {
@@ -116,6 +121,8 @@ export declare namespace connect {
     provider?: string
     model?: string
     hand?: Pick<Hand.create.ReturnType, 'bind' | 'remote'>
+    /** Offers the agent a tool that wakes the development machine and attaches it to this session. Set only while no hand is attached. */
+    machine?: { attach(signal: AbortSignal): Promise<string> }
     budget?(): Promise<unknown>
     onResolutions?(page: unknown): void
     sourceEvent?: unknown

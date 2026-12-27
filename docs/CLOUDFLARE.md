@@ -2314,7 +2314,12 @@ to 60, optional `idle_seconds`) and the `LOADER` Worker Loader binding for Code 
   the hand sends only its grant as a bearer. Access bypasses `/hand/*`. The
   route answers 404 unless the machine is attaching or attached to that exact
   session, and the one-use grant then authenticates the connection.
-- **Automatic attach:** before each message in an owner's private chat, the
+- **Who:** the organization owner's messages, in their private chats and in
+  spaces they own. The organization admits hand commands in a space scope
+  only when the owner owns the space, and only between turns or during a turn
+  answering the owner, so a member's message never reaches the machine, even
+  while it is attached to that space's session.
+- **Automatic attach:** before each of those messages, the
   decision model answers YES or NO to whether the reply needs the machine (a
   shell, a repository, a build, tests or git). Messages in the session that
   already holds the machine skip this pass. On YES the Worker attaches the
@@ -2323,6 +2328,13 @@ to 60, optional `idle_seconds`) and the `LOADER` Worker Loader binding for Code 
   while its own session runs no turn. An explicit `enable` holds the machine
   until `revoke` and never moves or sleeps by itself. A failed attach leaves
   the turn to run without the hand.
+- **Agent attach:** while no hand is attached, those turns offer the
+  `dev_machine_attach` tool and tell the agent the machine exists, so it
+  wakes the machine itself instead of refusing. A hand cannot join a running
+  turn: in a private chat the host continues the request in a new turn that
+  has the shell; in a space the owner's next message gets it. The attached
+  hand is named `workbench`, and its instructions say that it is the boxd
+  machine and that reports of shell work name the machine and full paths.
 - **Idle sleep:** an automatic attachment is released after `idle_seconds` (in
   `machine`, default 300) with no running turn in its session. The
   `machine/<organization>` object's alarm runs the release; a failed release

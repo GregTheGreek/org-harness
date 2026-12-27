@@ -40,7 +40,7 @@ export async function start(env: Env, who: Member, space: string, message: { req
     const turns = await read(stub, identity)
     const last = turns.at(-1)
     await stub.converse(identity, { op: 'send', request: message.request, prompt: opened.prompt,
-      after: last?.request ?? null, acknowledge: last?.state.status === 'interrupted' ? last.request : null }, { hand })
+      after: last?.request ?? null, acknowledge: last?.state.status === 'interrupted' ? last.request : null }, hand ? { machine: Host.handUrl(opened.binding.session, url) } : {})
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)
     console.error('space agent did not start:', text.slice(0, 300))

@@ -422,6 +422,42 @@ try {
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   await handExited()
   console.log('PASS in a space the owner owns, only the owner\'s messages wake and use the machine; members\' turns and other spaces get no hand')
+
+  // The agent wakes the machine itself when the decision said NO; the host continues in a new turn that has the shell.
+  calls()
+  const asked = await turn(session, 'asked', ['NO', { name: 'dev_machine_attach', input: {} }, 'Attaching the machine.', shell, null], 'reuse')
+  Assert.equal(asked.state.status, 'completed', JSON.stringify(asked.state) + Buffer.concat(stub.logs))
+  Assert.ok(tools(asked.requests[1]!).includes('dev_machine_attach'))
+  Assert.match(asked.requests[1]!, /remote development machine \(boxd\)/)
+  Assert.match(asked.requests[2]!, /The development machine is attached/)
+  const continued = await (async () => {
+    const deadline = Date.now() + 30_000
+    for (;;) {
+      const turns = (await api({ op: 'conversation', session })).conversation.turns as { request: string; state: { status: string } }[]
+      const last = turns.at(-1)!
+      if (last.request !== 'asked' && (last.state.status === 'completed' || last.state.status === 'interrupted')) return last
+      Assert.ok(Date.now() < deadline, 'no continuation turn')
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  })()
+  Assert.equal(continued.state.status, 'completed', JSON.stringify(continued.state))
+  const after2 = await (await fetch(base + '/__fixture/requests')).json() as { requests: string[]; unused: number }
+  Assert.equal(after2.unused, 0)
+  Assert.deepEqual(tools(after2.requests[3]!), ['exec', 'wait'])
+  Assert.match(after2.requests[3]!, /This `workbench` hand is the organization's remote development machine/)
+  Assert.match(after2.requests[4]!, /auto-16/)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  // A hand that dropped, as when a release restarts the host, reconnects at the owner's next message.
+  stub.child!.kill('SIGKILL')
+  await handExited()
+  const dropped = await turn(session, 'dropped', [shell, null], continued.request)
+  Assert.equal(dropped.state.status, 'completed', JSON.stringify(dropped.state) + Buffer.concat(stub.logs))
+  Assert.match(dropped.requests[1]!, /auto-16/)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm', 'WakeVm', 'FsWrite', 'Exec start'])
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  await handExited()
+  console.log('PASS a dropped hand reconnects at the next message')
+  console.log('PASS the agent wakes the machine itself with dev_machine_attach, and the private chat continues in a turn with its shell')
 } catch (error) {
   console.error(Buffer.concat(logs).toString().slice(-4000))
   console.error(Buffer.concat(stub.logs).toString().slice(-2000))

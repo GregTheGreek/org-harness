@@ -364,8 +364,9 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
     : operation.op === 'conversation_page' ? { op: 'page', window: operation.window }
     : operation.op === 'conversation_stop' ? { op: 'stop', request }
     : { op: 'send', request, prompt: String(operation.prompt ?? ''), after: text(operation.after), acknowledge: text(operation.acknowledge) }
-  if (command.op === 'send' && binding.context.scope.principal === 'owner' && Host.devMachine(env)) await Host.autoHand(env, session, options.url, command.prompt)
-  const result = await stub.converse(identity, command) as { conversation: { turns?: unknown[] }; host: Record<string, unknown> }
+  const machine = command.op === 'send' && binding.context.scope.principal === 'owner' && Host.devMachine(env) ? Host.handUrl(session, options.url) : undefined
+  if (machine && command.op === 'send') await Host.autoHand(env, session, options.url, command.prompt)
+  const result = await stub.converse(identity, command, { machine }) as { conversation: { turns?: unknown[] }; host: Record<string, unknown> }
   if (command.op === 'page' || command.op === 'queue') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })
