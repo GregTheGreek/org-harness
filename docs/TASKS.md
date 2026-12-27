@@ -125,6 +125,34 @@ then `revise` for a recorded title, `reschedule` with future `at_ms` or
 or off-page step rejects the entire plan. The review does not apply
 changes, certify the description or grant execution authority.
 
+### Task groups
+
+A group organizes one member's tasks in the current project and read account.
+Grouping leaves the task binding, execution state, sharing and approvals
+unchanged. The desk accepts the following envelope. The model tool
+`task_groups` takes just the inner `request`.
+
+```json
+{"op":"tasks","command":{"command":"groups","request":{"op":"create","name":"Launch"}}}
+```
+
+1. Use `list` for active IDs and revisions. Use `include_archived:true` to
+   find retired IDs. Names are unique case-insensitively, including archived
+   groups. A list that exceeds the host byte budget fails explicitly.
+2. Use `read` with `task` to get `task_revision` and `assignment_revision`.
+   Pass both to `assign` as `task_revision` and `expected`, with the task ID
+   and `group: {id, revision}`. Use `clear` without the group to remove a link.
+   Read again after conflicts. Clearing a link retains its revision.
+3. Use `rename`, `archive` or `restore` with the current group ID and
+   revision. Rename also takes `name`. Archive blocks new assignments.
+   Existing links remain searchable with `list_tasks` and `search.group_id`.
+
+For a request for suggestions, `list_tasks` accepts review-only plans with
+a group on `create` or `assign_group` and exact task and assignment revisions.
+No plan changes a link. A scheduled task sweep can select an active group
+for a **new suggestion**. The proposal and link commit together or both
+fail. A sweep cannot reorganize existing tasks, create groups or start work.
+
 ## What the question scenario measures
 
 In the [task-question case](../evals/task-question) the foreground model can

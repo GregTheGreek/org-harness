@@ -708,6 +708,10 @@ fn artifact_tools_preserve_private_scope_membership_and_memory_approval_boundari
         let (ok, reference)=call(&tools,"artifacts_read",json!({"id":"link","revision":1}),binding.session().as_str()).await?;
         assert!(ok);
         assert_eq!(reference["link"],json!({"url":"https://example.invalid/work","fetched":false,"verified":false}));
+        let rows = json!({"id":"field-notes","expected":null,"rows":[{"id":"org.17","fields":[{"name":"region","value":"west","evidence":"directory@6","uncertainty":"unverified"}]}]});
+        let collection = json!({"id":"field-notes"});
+        assert!(!call(&tools,"artifacts_merge_rows",rows.clone(),"foreign-session").await?.0);
+        assert!(call(&tools,"artifacts_merge_rows",rows.clone(),binding.session().as_str()).await?.0);
         let read = json!({"id":"report","revision":1});
         assert!(call(&tools,"artifacts_read",read.clone(),binding.session().as_str()).await?.0);
         assert!(call(&tools,"memory_search",json!({"query":""}),binding.session().as_str()).await?.1["entries"].as_array().unwrap().is_empty());
@@ -721,16 +725,182 @@ fn artifact_tools_preserve_private_scope_membership_and_memory_approval_boundari
             let other = Brain::open(sql.clone(),owner.clone(),next.clone(),limits()).await?;
             let other_tools = other.tools(Arc::new(Factory(next)))?;
             assert_eq!(call(&other_tools,"artifacts_read",read.clone(),session).await?.0,allowed);
+            assert_eq!(call(&other_tools,"artifacts_read_rows",collection.clone(),session).await?.0,allowed);
         }
         let mut org = directory.load().await?;
         org.set_member(owner.principal(),PrincipalId::new("engineer")?,Membership::Revoked)?;
         directory.save(&org).await?;
-        for (name,input) in [("artifacts_read",read),("artifacts_list",json!({})),("artifacts_write",json!({"id":"after-revocation","expected":null,"document":document}))] {
+        for (name,input) in [("artifacts_read_rows",collection),("artifacts_merge_rows",rows),("artifacts_read",read),("artifacts_list",json!({})),("artifacts_write",json!({"id":"after-revocation","expected":null,"document":document}))] {
             assert!(!call(&tools,name,input,binding.session().as_str()).await?.0);
         }
         sql.close().await?;
         Ok(())
     })
+}
+
+#[test]
+fn private_collection_merges_only_scoped_fields_and_pages_immutable_revisions() -> Result {
+    runtime()?.block_on(verify_collection())
+}
+
+async fn verify_collection() -> Result {
+    const MERGE: &str = "artifacts_merge_rows";
+    const READ: &str = "artifacts_read_rows";
+    let root = root()?;
+    let sql = open(&root, "collection.sqlite")?;
+    let owner = scope("owner", "executive");
+    let session = binding("owner", "executive", "research", "work")?;
+    let mut bounds = limits();
+    bounds.memory.page_items = NonZeroU32::new(2).unwrap();
+    let brain = Brain::open(sql.clone(), owner.clone(), session.clone(), bounds).await?;
+    let tools = brain.tools(Arc::new(Factory(session)))?;
+    let field = |name: &str, value: &str, evidence: &str| json!({"name":name,"value":value,"evidence":evidence,"uncertainty":"unverified"});
+    let region = field("region", "east", "archive@1");
+    let name = field("name", "Alex", "archive@1");
+    let a = json!({"id":"source-A.1","fields":[name,region]});
+    let b = json!({"id":"source-B.1","fields":[name]});
+    let c = json!({"id":"source-C.2","fields":[region]});
+    let create = json!({"id":"notes","expected":null,"rows":[a,b]});
+    for invalid in [
+        json!({"id":"notes","rows":[a]}),
+        json!({"id":"notes","expected":0,"rows":[a]}),
+        json!({"id":"notes","expected":null,"rows":[a,b,c]}),
+        json!({"id":"notes","expected":null,"rows":[a,a]}),
+        json!({"id":"notes","expected":null,"rows":[{"id":"x","fields":[region,region]}]}),
+        json!({"id":"notes","expected":null,"rows":[{"id":"x","fields":[field("n"," ","missing")]}]}),
+        json!({"id":"notes","expected":null,"rows":[{"id":"x","fields":[field("n","v","")]}]}),
+    ] {
+        assert!(!call(&tools, MERGE, invalid, "research").await?.0);
+    }
+    let (ok, receipt) = call(&tools, MERGE, create.clone(), "research").await?;
+    assert!(ok, "{receipt}");
+    assert_eq!(
+        receipt,
+        json!({"id":"notes","revision":1,"added":2,"updated":0,"unchanged":0,"total":2})
+    );
+    assert!(!call(&tools, MERGE, create, "research").await?.0);
+    let west = field("region", "west", "archive@2");
+    let patch = json!({"id":"source-A.1","fields":[west]});
+    let edit = json!({"id":"notes","expected":1,"rows":[patch,c]});
+    let (ok, receipt) = call(&tools, MERGE, edit.clone(), "research").await?;
+    assert!(ok, "{receipt}");
+    assert_eq!(
+        receipt,
+        json!({"id":"notes","revision":2,"added":1,"updated":1,"unchanged":0,"total":3})
+    );
+    assert!(!call(&tools, MERGE, edit, "research").await?.0);
+    let noop = json!({"id":"notes","expected":2,"rows":[patch,c]});
+    assert_eq!(
+        call(&tools, MERGE, noop, "research").await?.1,
+        json!({"id":"notes","revision":2,"added":0,"updated":0,"unchanged":2,"total":3})
+    );
+    let first = call(&tools, READ, json!({"id":"notes"}), "research")
+        .await?
+        .1;
+    assert_eq!(
+        first["rows"],
+        json!([{"id":"source-A.1","fields":[name,west]},b])
+    );
+    assert_eq!(first["total"], 3);
+    assert_eq!(first["next"], "source-B.1");
+    for input in [
+        json!({"id":"notes","after":first["next"]}),
+        json!({"id":"notes","revision":2,"after":"missing"}),
+    ] {
+        assert!(!call(&tools, READ, input, "research").await?.0);
+    }
+    let added = json!({"id":"source-C.2","fields":[name]});
+    let update = json!({"id":"notes","expected":2,"rows":[added]});
+    assert!(call(&tools, MERGE, update, "research").await?.0);
+    let last = call(
+        &tools,
+        READ,
+        json!({"id":"notes","revision":first["revision"],"after":first["next"]}),
+        "research",
+    )
+    .await?
+    .1;
+    assert_eq!(last["rows"], json!([c]));
+    assert!(last["next"].is_null());
+    let latest = call(
+        &tools,
+        READ,
+        json!({"id":"notes","revision":3,"after":first["next"]}),
+        "research",
+    )
+    .await?
+    .1;
+    assert_eq!(
+        latest["rows"],
+        json!([{"id":"source-C.2","fields":[region,name]}])
+    );
+    let original = call(&tools, READ, json!({"id":"notes","revision":1}), "research")
+        .await?
+        .1;
+    assert_eq!(original["rows"], json!([a, b]));
+    let mut oversized = json!({"id":"notes","expected":3,"rows":[c]});
+    oversized["rows"][0]["fields"][0]["value"] =
+        json!("x".repeat(bounds.memory.result_bytes.get()));
+    assert!(!call(&tools, MERGE, oversized, "research").await?.0);
+    assert_eq!(
+        call(&tools, READ, json!({"id":"notes"}), "research")
+            .await?
+            .1["revision"],
+        3
+    );
+    let document = json!({"title":"Unrelated","kind":"json","body":"{}","summary":"Keep","evidence":"test","uncertainty":"unknown"});
+    assert!(
+        call(
+            &tools,
+            "artifacts_write",
+            json!({"id":"other","expected":null,"document":document}),
+            "research"
+        )
+        .await?
+        .0
+    );
+    assert!(
+        !call(
+            &tools,
+            MERGE,
+            json!({"id":"other","expected":1,"rows":[a]}),
+            "research"
+        )
+        .await?
+        .0
+    );
+    let shared = Scope::space(owner.organization().clone(), &SpaceId::new("group")?);
+    let context = ContextSnapshot::new(
+        shared.clone(),
+        TaskId::new("team")?,
+        AccountId::new("work")?,
+        Revision::new("task-v1")?,
+        vec![],
+        "Use authorized evidence".into(),
+    )?;
+    let store = artifacts::ScopedArtifacts::open(
+        sql.clone(),
+        shared,
+        AccountId::new("work")?,
+        bounds.state_bytes,
+    )
+    .await?;
+    let directory = OrganizationStore::open(sql.clone(), owner, bounds.state_bytes).await?;
+    let space = ArtifactTools::new(
+        SessionBinding::new(SessionId::new("team")?, context),
+        store,
+        directory,
+        bounds.memory.page_items,
+        bounds.memory.result_bytes,
+    )?
+    .into_tools();
+    assert!(
+        !space
+            .iter()
+            .any(|tool| matches!(tool.definition().name(), READ | MERGE))
+    );
+    sql.close().await?;
+    Ok(())
 }
 
 #[test]

@@ -189,6 +189,8 @@ one change through those boundaries.
 | Run or embed a host | [Local API](docs/LOCAL-DESK.md), [Cloudflare routes](docs/CLOUDFLARE.md), [provider support](docs/BACKENDS.md) |
 | Teach a correction and check its audience | [Memory and learning](docs/ORGANIZATION-MEMORY.md), [starter procedures](docs/ORGANIZATION-MEMORY.md#starter-procedures), [related notes and conflicts](docs/ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes), [hosted review](docs/CLOUDFLARE.md#hosted-proposal-review-api) |
 | Resume work after a question, timer or direct reply | [Task lifecycle](docs/TASKS.md#lifecycle), [event receipts](docs/TASKS.md#task-event-receipts), [approval and recovery](docs/ACTIONS.md) |
+| Organize new work | [Private captures](docs/LOCAL-DESK.md#private-captures), [task groups](docs/TASKS.md#task-groups), [research rows](docs/DELIVERABLES.md#private-research-rows) |
+| Integrate a read adapter | [Deferred reads](docs/CATALOG.md#deferred-reads), [observed JSON](docs/CATALOG.md#inspect-observed-json), [conversation members](docs/CATALOG.md#resolve-conversation-members) |
 | Save a versioned file or compute offline | [Deliverables](docs/DELIVERABLES.md), [workbench](docs/WORKBENCH.md) |
 | Integrate a department workflow | [Foundation boundary](docs/FOUNDATION.md#optional-workflows), [optional CRM example](docs/CRM.md) |
 | Check who can see or do something | [Access control](docs/ACCESS.md) |

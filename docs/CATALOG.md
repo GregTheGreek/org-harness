@@ -528,6 +528,58 @@ the reviewed account label and changes the pin.
   the session outright. A byte refusal requires a smaller page, and one
   oversized issue can remain unreadable.
 
+## Deferred reads
+
+A trusted adapter can use [`Team::deferred_read`](../crates/runtime/desk/src/desk/team/deferred.rs)
+when a provider accepts a lookup and finishes later. It must admit only
+read operations, validate arguments, bind the real provider ticket to
+that query and recheck credentials before transport. There is no model
+tool for reporting provider outcomes.
+
+1. Supply a claimed foreground session and a stable request ID with the
+   exact reviewed account, capability and arguments. Only a fresh
+   `Step::Claim` returning `Claimed` permits the adapter's first lookup.
+   After a lost response, use `Step::Read`. `Unconfirmed` requires
+   reconciliation. Never infer permission to relaunch from elapsed time.
+2. Use `Step::Report` with the receipt revision and `Waiting` plus the
+   ticket, or `Rejected` with an explicit reason. Poll that ticket through
+   the same adapter. Submit compact pages against the latest revision.
+3. Inspect coverage separately from job status. An incomplete page or
+   failed lookup proves no absence. A complete empty result covers only
+   the bound request. Changed account, configuration, catalog, session or
+   query invalidates reuse. Deleting the session removes its receipts.
+
+SQL retains a request digest, ticket and compact evidence. Keep credentials
+and raw bodies out of all fields. The host supplies polling and transport.
+
+## Inspect observed JSON
+
+Use `org_inspect_shape` in Code Mode on a result already obtained under
+the current grant (`{sample: {value: result}}`) or an exact private JSON
+revision (`{artifact: {id, revision}}`). Supply one input. A reference read
+includes the artifact digest. The tool makes no provider request and
+never promotes a sample into a trusted schema.
+
+Read `candidate_collections` and `scalar_paths`. A path such as
+`["items",null,"account.id"]` means each element of `items` has a
+possible key named `account.id`. Keys can themselves be sensitive.
+Array sizes describe the observed arrays. `stats.visited` counts nodes
+actually inspected. `truncated` signals the host path budget was reached.
+Check the requested fields and filters inside the computation. Return
+only the requested result. The host enforces a separate result byte bound.
+
+## Resolve conversation members
+
+An adapter supplies complete per-thread rosters of canonical identities to
+[`SourceReader<ThreadRoster>`](../crates/core/harness/src/evidence/roster.rs).
+Call `find_thread` with the available account and exact participant IDs
+after the last page. The resolver excludes the account itself, collapses
+duplicates and compares whole sets. A larger group cannot stand in for
+a direct conversation. Keep `Missing`, `Unique` and `Ambiguous` separate.
+Incomplete coverage, conflicting rosters and account changes are errors.
+A unique match still requires a current parent message, reviewed recipients
+and the ordinary [action approvals](ACTIONS.md).
+
 ## Checking what the model sees
 
 The [procedure-context task](../evals/procedure-context) installs two procedure

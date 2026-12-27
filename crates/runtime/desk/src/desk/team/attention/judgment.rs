@@ -282,6 +282,17 @@ impl Pending {
                     {
                         return Err(Error::AccessDenied.into());
                     }
+                    let group = match &change {
+                        sweep::Change::Suggest {
+                            group: Some(group), ..
+                        } => {
+                            if self.task_groups.get(&group.id) != Some(&group.revision) {
+                                return Err(Error::AccessDenied.into());
+                            }
+                            Some(group.clone())
+                        }
+                        _ => None,
+                    };
                     let dismissed = matches!(&change, sweep::Change::Dismiss { .. });
                     let staged = proposals
                         .stage(pass, settings, key, candidate, state, change)
@@ -291,6 +302,10 @@ impl Pending {
                     receipt["task_revision"] = json!(staged.revision());
                     if !dismissed {
                         task_ids.push(staged.id().clone());
+                    }
+                    if let Some(group) = group {
+                        receipt["group"] = json!(group);
+                        writes.groups.push(staged.assign_group(group)?);
                     }
                     writes.tasks.push(staged);
                 }

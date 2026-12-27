@@ -1,3 +1,5 @@
+#[path = "captures-contract.rs"]
+mod captures;
 #[path = "attention-clock-contract.rs"]
 mod clock;
 #[path = "attention-multi-contract.rs"]
@@ -125,6 +127,7 @@ async fn fixture(
 }
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    Box::pin(captures::verify(sql.clone())).await?;
     Box::pin(clock::verify(sql.clone())).await?;
     Box::pin(priority::verify(sql.clone())).await?;
     Box::pin(time_contract::verify(sql.clone())).await?;

@@ -240,6 +240,9 @@ pub enum Operation {
     HandDisconnect {
         id: String,
     },
+    Captures {
+        command: captures::Command,
+    },
     MemberClock {
         command: clock::Command,
     },
@@ -509,6 +512,12 @@ impl Backend {
     }
 
     pub async fn sweep(&mut self) -> Result<()> {
+        self.refresh_imports().await?;
+        self.desk.sweep_captures(super::now()?).await?;
+        Ok(())
+    }
+
+    pub(super) async fn refresh_imports(&mut self) -> Result<()> {
         self.recover().await?;
         let mut state = self.desk.load().await?;
         if state.needs_sweep() {
@@ -520,6 +529,11 @@ impl Backend {
 
     pub async fn handle(&mut self, op: Operation) -> Result<Value> {
         match op {
+            Operation::Captures { command } => {
+                let value = Box::pin(self.desk.captures(command, super::now()?)).await?;
+                self.budget(&value)?;
+                Ok(value)
+            }
             Operation::MemberClock { command } => Ok(self.desk.member_clock(command).await?),
             Operation::ArtifactList { after } => Ok(serde_json::to_value(
                 self.artifacts
@@ -714,7 +728,11 @@ impl Backend {
                 }
                 state.apply(command, super::now()?)?;
                 self.desk.save(&state).await?;
-                self.background_error = self.sweep().await.err().map(|error| error.to_string());
+                self.background_error = self
+                    .refresh_imports()
+                    .await
+                    .err()
+                    .map(|error| error.to_string());
                 Ok(json!({"ok":true,"background_error":self.background_error}))
             }
             Operation::MemorySearch {

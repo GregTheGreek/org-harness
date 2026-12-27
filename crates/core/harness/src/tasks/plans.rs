@@ -15,6 +15,7 @@ enum Kind {
     Revise,
     Reschedule,
     ClearSchedule,
+    AssignGroup,
     Dismiss,
 }
 
@@ -22,7 +23,7 @@ impl Kind {
     fn phase(self) -> u8 {
         match self {
             Self::Create => 0,
-            Self::Revise | Self::Reschedule | Self::ClearSchedule => 1,
+            Self::Revise | Self::Reschedule | Self::ClearSchedule | Self::AssignGroup => 1,
             Self::Dismiss => 2,
         }
     }
@@ -33,6 +34,8 @@ impl Kind {
 struct Reference {
     id: TaskId,
     revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assignment_revision: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
@@ -40,6 +43,8 @@ struct Reference {
 struct Operation {
     kind: Kind,
     tasks: Vec<Reference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<GroupRef>,
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
     #[serde(
@@ -79,12 +84,14 @@ impl TaskSearch {
         let line = |max| json!({"type":"string","minLength":1,"maxLength":max});
         let reference = json!({"type":"object","additionalProperties":false,"required":["id","revision"],
             "properties":{"id":{"type":"string"},"revision":{"type":"integer","minimum":1}}});
+        let mut task = reference.clone();
+        task["properties"]["assignment_revision"] = json!({"type":"integer","minimum":0});
         let op = json!({"type":"object","additionalProperties":false,"required":["kind","tasks"],
-            "properties":{"kind":{"type":"string","enum":[Create,Revise,Reschedule,ClearSchedule,Dismiss]},
-                "tasks":{"type":"array","minItems":1,"items":reference},"title":line(TASK_TITLE),
+            "properties":{"kind":{"type":"string","enum":[Create,Revise,Reschedule,ClearSchedule,AssignGroup,Dismiss]},
+                "tasks":{"type":"array","minItems":1,"items":task},"group":reference,"title":line(TASK_TITLE),
                 "at_ms":{"type":"integer","minimum":0}}});
         json!({"type":"array","maxItems":MAX_PLANS,
-            "description":"Only for a user asking for task suggestions. Inspect a page, then repeat its filters and cursor with distinct plans or [] to abstain. Keep a mixed request in one plan. Cite exact page IDs and revisions. Create first (new title based on cited work), then revise one recorded title or reschedule a pending follow-up to a future at_ms or clear_schedule, then dismiss recorded work last. Short title, one-line detail. No private material. Show only validated plans and explain rejects. Nothing is applied.",
+            "description":"Only for a user asking for task suggestions. Inspect a page, then repeat its filters and cursor with distinct plans or [] to abstain. Keep a mixed request in one plan. Cite exact page IDs and revisions. Create first (new title based on cited work), then revise one recorded title or reschedule a pending follow-up to a future at_ms or clear_schedule, then dismiss recorded work last. For private tasks, create may include group {id,revision} from task_groups. To propose assign_group, use an active group and include assignment_revision on each task (zero if absent). Short title, one-line detail. No private material. Show only validated plans and explain rejects. Nothing is applied.",
             "items":{"type":"object","additionalProperties":false,"required":["title","detail","ops"],
                 "properties":{"title":line(TITLE),"detail":line(DETAIL),
                     "ops":{"type":"array","minItems":1,"maxItems":MAX_OPS,"items":op}}}})
@@ -107,6 +114,7 @@ impl Operation {
     fn validate(
         &self,
         entries: &[Heading],
+        groups: &[TaskGroup],
         changed: &mut BTreeSet<TaskId>,
         titles: &mut BTreeSet<String>,
         now: i64,
@@ -115,7 +123,17 @@ impl Operation {
         if self.tasks.is_empty() || self.tasks.len() > entries.len() {
             return Err("cite tasks from this page");
         }
+        if let Some(group) = &self.group
+            && (!matches!(self.kind, Create | AssignGroup)
+                || !groups
+                    .iter()
+                    .any(|g| g.id == group.id && g.revision == group.revision && !g.archived))
+        {
+            return Err("cite an active group revision for creation or assignment");
+        }
         match self.kind {
+            AssignGroup if self.group.is_some() && self.title.is_none() && self.at_ms.is_none() => {
+            }
             Create | Revise if self.at_ms.is_none() => {
                 let title = self
                     .title
@@ -142,13 +160,22 @@ impl Operation {
             if entry.revision != target.revision {
                 return Err("stale task revision");
             }
+            if self.kind == AssignGroup {
+                if target.assignment_revision != Some(entry.assignment_revision.unwrap_or(0))
+                    || entry.group_id.as_ref() == self.group.as_ref().map(|g| &g.id)
+                {
+                    return Err("check the current group and assignment revision");
+                }
+            } else if target.assignment_revision.is_some() {
+                return Err("assignment revisions are only for group changes");
+            }
             if !seen.insert(&target.id)
                 || (self.kind != Create && !changed.insert(target.id.clone()))
             {
                 return Err("duplicate task target");
             }
             match self.kind {
-                Create => {}
+                Create | AssignGroup => {}
                 Revise | Dismiss if entry.status == "recorded" => {}
                 ClearSchedule | Reschedule
                     if entry.status == "waiting_for_followup"
@@ -163,6 +190,7 @@ impl Operation {
 fn validate(
     input: Value,
     entries: &[Heading],
+    groups: &[TaskGroup],
     now: i64,
     number: usize,
 ) -> Result<Plan<Operation>, Rejected> {
@@ -194,7 +222,7 @@ fn validate(
             return Err(failure("order creates, changes, then dismissals"));
         }
         phase = op.kind.phase();
-        op.validate(entries, &mut changed, &mut titles, now)
+        op.validate(entries, groups, &mut changed, &mut titles, now)
             .map_err(failure)?;
         ops.push(op);
     }
@@ -205,7 +233,11 @@ fn validate(
     })
 }
 
-pub(super) fn review(plans: Vec<Value>, entries: &[Heading]) -> Result<Review, Error> {
+pub(super) fn review(
+    plans: Vec<Value>,
+    entries: &[Heading],
+    groups: &[TaskGroup],
+) -> Result<Review, Error> {
     if plans.len() > MAX_PLANS {
         return Err(Error::InvalidInput(format!(
             "provide at most {MAX_PLANS} plans"
@@ -219,7 +251,7 @@ pub(super) fn review(plans: Vec<Value>, entries: &[Heading]) -> Result<Review, E
     };
     let mut seen = BTreeSet::new();
     for (i, input) in plans.into_iter().enumerate() {
-        match validate(input, entries, now, i + 1) {
+        match validate(input, entries, groups, now, i + 1) {
             Ok(plan) => {
                 let mut intent = plan.ops.clone();
                 for op in &mut intent {

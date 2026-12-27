@@ -24,6 +24,8 @@ pub struct DeskState {
     pub reviews: BTreeMap<String, MemoryReview>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub history: BTreeMap<SessionId, HistoryCheckpoint>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub captures: BTreeMap<RequestId, super::captures::Capture>,
     pub attention: BTreeMap<String, AttentionItem>,
     pub endorsements: BTreeMap<String, Endorsement>,
     pub last_sweep: Option<SweepReceipt>,
@@ -44,6 +46,7 @@ impl DeskState {
             candidates: BTreeMap::new(),
             reviews: BTreeMap::new(),
             history: BTreeMap::new(),
+            captures: BTreeMap::new(),
             attention: BTreeMap::new(),
             endorsements: BTreeMap::new(),
             last_sweep: None,
@@ -204,6 +207,9 @@ pub enum AttentionOrigin {
         source: String,
         revision: u64,
         line: usize,
+    },
+    Capture {
+        id: RequestId,
     },
     Reminder,
 }

@@ -170,7 +170,82 @@ async fn discovery(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     Ok(())
 }
 
+async fn groups(sql: Arc<dyn Sql + Send + Sync>, stale: bool) -> Result<()> {
+    let (mut f, policy) = ready(
+        sql.clone(),
+        if stale {
+            "sweep-stale-group"
+        } else {
+            "sweep-groups"
+        },
+    )
+    .await?;
+    let command =
+        |request: Value| json!({"op":"tasks","command":{"command":"groups","request":request}});
+    let add = |name: &str| command(json!({"op":"create","name":name}));
+    let old = call(&mut f.team, &f.owner, add("Retired")).await?;
+    let archive =
+        |g: &Value| command(json!({"op":"archive","id":g["id"],"revision":g["revision"]}));
+    call(&mut f.team, &f.owner, archive(&old)).await?;
+    let group = call(&mut f.team, &f.owner, add("Launch")).await?;
+    let mail = vec![message("first", "peer", None)];
+    let queue = vec![item("open")];
+    let pass = read(&f, mail.clone(), queue.clone()).await?;
+    let input = prompt(&pass)?;
+    assert_eq!(input["task_groups"].as_array().unwrap().len(), 1);
+    assert_eq!(input["task_groups"][0]["id"], group["id"]);
+    let first = task(&change(&input, "first"), "Review dates");
+    let mut second = task(&change(&input, "x"), "Prepare options");
+    let work = &pass["work"];
+    verify_again(&f, work, mail, queue).await?;
+    let store = org_harness::tasks::ScopedTasks::open(
+        sql.clone(),
+        policy.scope.clone(),
+        policy.workspace_bytes,
+    )
+    .await?;
+    for invalid in [
+        old,
+        json!({"id":"unknown","revision":1}),
+        json!({"id":group["id"],"revision":2}),
+        json!({"op":"create","name":"Unapproved"}),
+    ] {
+        second["change"]["group"] = invalid;
+        assert!(
+            f.run(14, finish(work, review(first.clone(), second.clone())))
+                .await
+                .is_err()
+        );
+        assert!(store.list().await?.is_empty());
+    }
+    second["change"]["group"] = group.clone();
+    let batch = finish(work, review(first, second));
+    if stale {
+        call(&mut f.team, &f.owner, archive(&group)).await?;
+        assert!(f.run(15, batch).await.is_err());
+        assert!(store.list().await?.is_empty() && store.proposals().await?.is_empty());
+        assert!(f.read().await?["last"].is_null());
+    } else {
+        let result = f.run(15, batch).await?;
+        assert_eq!(result["last"]["review"][1]["group"], group);
+        let task = &result["last"]["tasks"][1];
+        let mut reopened = Team::open_hosted(sql, policy, "reopened".into()).await?;
+        let assignment = call(
+            &mut reopened,
+            &f.owner,
+            command(json!({"op":"read","task":task})),
+        )
+        .await?;
+        assert_eq!(assignment["group_id"], group["id"]);
+        assert_eq!(assignment["assignment_revision"], 1);
+        assert_eq!(store.proposals().await?.len(), 2);
+    }
+    Ok(())
+}
+
 pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    Box::pin(groups(sql.clone(), false)).await?;
+    Box::pin(groups(sql.clone(), true)).await?;
     Box::pin(discovery(sql.clone())).await?;
     Box::pin(supporting_sources(sql.clone())).await?;
     Box::pin(draft_support(sql.clone())).await?;

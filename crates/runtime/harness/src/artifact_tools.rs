@@ -1,3 +1,4 @@
+mod rows;
 use crate::{ArtifactId, Error, SessionBinding, artifacts::*, organization::OrganizationStore};
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
 use serde::Deserialize;
@@ -33,7 +34,7 @@ impl ArtifactTools {
     }
     pub fn into_tools(self) -> Vec<FunctionTool> {
         let this = Arc::new(self);
-        [
+        let mut tools: Vec<_> = [
             (
                 "artifacts_list",
                 "Discover saved reports, plans and data files across this member/project/account's sessions. Returns metadata, not file bodies or a complete organization-wide inventory. Follow next with after. Saving a file does not publish memory, approve, send or accept a task.",
@@ -56,13 +57,34 @@ impl ArtifactTools {
                     },"required":["title","summary","kind","body","evidence","uncertainty"],"additionalProperties":false}
                 },"required":["id","expected","document"],"additionalProperties":false}),
             ),
-        ].into_iter().map(|(name, description, schema)| FunctionTool::new(name, description, schema, this.clone())).collect()
+            (
+                "org_inspect_shape",
+                "Inspect a JSON sample already obtained from an authorized read, or a saved JSON artifact at its exact revision. In Code Mode pass the result directly. Returns observed array and scalar paths, with null for each array element. Keys can contain private data. No fetch, execution, schema guarantee or proof of coverage.",
+                json!({"type":"object","properties":{
+                    "sample":{"type":"object","properties":{"value":{}},"required":["value"],"additionalProperties":false},
+                    "artifact":{"type":"object","properties":{"id":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["id","revision"],"additionalProperties":false}
+                },"additionalProperties":false}),
+            ),
+        ].into_iter().map(|(name, description, schema)| FunctionTool::new(name, description, schema, this.clone())).collect();
+        if this.member() {
+            tools.extend(rows::tools(this));
+        }
+        tools
+    }
+    fn member(&self) -> bool {
+        !self
+            .binding
+            .context()
+            .scope()
+            .principal()
+            .as_str()
+            .starts_with("space:")
     }
     async fn authorize(&self) -> Result<(), Error> {
         self.directory
             .load()
             .await?
-            .authorize_scope(self.binding.context().scope())?;
+            .authorize_session(&self.binding)?;
         self.store.authorize(&self.binding)
     }
     async fn execute(
@@ -72,8 +94,48 @@ impl ArtifactTools {
         context: ToolContext<'_>,
     ) -> Result<Value, Error> {
         self.binding.check_call(context.session_id())?;
+        self.binding.check_call(context.root_session_id())?;
         self.authorize().await?;
         let value = match name {
+            "org_inspect_shape" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Sample {
+                    value: Value,
+                }
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Reference {
+                    id: ArtifactId,
+                    revision: std::num::NonZeroU64,
+                }
+                #[derive(Deserialize)]
+                #[serde(rename_all = "snake_case")]
+                enum Input {
+                    Sample(Sample),
+                    Artifact(Reference),
+                }
+                match serde_json::from_value(input)? {
+                    Input::Sample(data) => {
+                        crate::evidence::observed_shape(&data.value, self.page_items)
+                    }
+                    Input::Artifact(reference) => {
+                        let record = self
+                            .store
+                            .read(&reference.id, Some(reference.revision.get()))
+                            .await?;
+                        if record.info.kind != ArtifactKind::Json {
+                            return Err(Error::InvalidInput("inspect a JSON artifact".into()));
+                        }
+                        let mut result = crate::evidence::observed_shape(
+                            &serde_json::from_str(&record.document.body)?,
+                            self.page_items,
+                        );
+                        result["artifact"] = json!({"id":reference.id,"revision":reference.revision,"digest":record.info.body_digest});
+                        result
+                    }
+                }
+            }
             "artifacts_list" => {
                 let args: List = serde_json::from_value(input)?;
                 serde_json::to_value(
@@ -107,17 +169,23 @@ impl ArtifactTools {
                 let info = self.store.write(&self.binding, write, at_ms).await?;
                 serde_json::to_value(info)?
             }
+            rows::READ if self.member() => self.read_rows(serde_json::from_value(input)?).await?,
+            rows::MERGE if self.member() => self.merge_rows(serde_json::from_value(input)?).await?,
             _ => return Err(Error::AccessDenied),
         };
         self.authorize().await?;
-        let required = serde_json::to_vec(&value)?.len();
+        self.check_size(&value)?;
+        Ok(value)
+    }
+    fn check_size(&self, value: &impl serde::Serialize) -> Result<(), Error> {
+        let required = serde_json::to_vec(value)?.len();
         if required > self.result_bytes.get() {
             return Err(Error::BudgetExceeded {
                 required,
                 allowed: self.result_bytes.get(),
             });
         }
-        Ok(value)
+        Ok(())
     }
 }
 impl FunctionHandler for ArtifactTools {

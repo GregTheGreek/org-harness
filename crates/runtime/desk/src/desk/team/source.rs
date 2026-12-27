@@ -106,6 +106,7 @@ pub(super) struct Writes {
     pub notes: BTreeMap<(String, MemoryId), String>,
     pub drafts: Vec<actions::PendingInsert>,
     pub tasks: Vec<tasks::StagedProposal>,
+    pub groups: Vec<tasks::ProposalGroup>,
 }
 
 pub(super) async fn save_review(
@@ -176,6 +177,7 @@ pub(super) async fn save_review(
             .iter()
             .flat_map(tasks::StagedProposal::statements),
     );
+    statements.extend(writes.groups.iter().map(tasks::ProposalGroup::statement));
     statements.extend(
         writes
             .drafts

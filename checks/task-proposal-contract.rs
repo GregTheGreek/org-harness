@@ -186,6 +186,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, bytes: NonZeroUsize) -> Res
     for task in tasks.list().await? {
         assert!(tasks.pending_events(task.binding()).await?.is_empty());
     }
+    Box::pin(groups(sql, &tasks, &peer, &catalog, bytes)).await?;
     Box::pin(plans(tasks, bind("wait")?, bytes)).await
 }
 
@@ -296,5 +297,166 @@ async fn plans(tasks: ScopedTasks, binding: SessionBinding, bytes: NonZeroUsize)
     );
     assert_eq!(before, tasks.list().await?);
     assert_eq!(pending, tasks.pending_events(&binding).await?);
+    Ok(())
+}
+
+async fn groups(
+    sql: Arc<dyn Sql + Send + Sync>,
+    tasks: &ScopedTasks,
+    peer: &ScopedTasks,
+    catalog: &[FunctionTool],
+    bytes: NonZeroUsize,
+) -> Result {
+    let group = |op| call(catalog, "task_groups", op, "review", "review");
+    let query = |id: Value| {
+        call(
+            catalog,
+            "list_tasks",
+            json!({"search":{"group_id":id}}),
+            "review",
+            "review",
+        )
+    };
+    let before = tasks.list().await?;
+    let create = json!({"op":"create","name":"Launch"});
+    assert!(
+        call(catalog, "task_groups", create.clone(), "review", "foreign")
+            .await
+            .is_err()
+    );
+    assert!(group(json!({"op":"create","name":" "})).await.is_err());
+    assert!(
+        tasks
+            .group_command(
+                &AccountId::new("imports")?,
+                serde_json::from_value(create.clone())?,
+                NonZeroUsize::MIN
+            )
+            .await
+            .is_err()
+    );
+    let first = group(create.clone()).await?;
+    let id = &first["id"];
+    assert_eq!(group(json!({"op":"list"})).await?[0]["id"], *id);
+    assert!(group(json!({"op":"create","name":"LAUNCH"})).await.is_err());
+    let other = group(json!({"op":"create","name":"Calendar"})).await?;
+    let rename = |name: &str| group(json!({"op":"rename","id":id,"revision":1,"name":name}));
+    assert!(rename("Calendar").await.is_err());
+    let current = rename("Release").await?;
+    assert_eq!(current, json!({"id":id,"revision":2}));
+    assert!(rename("Stale").await.is_err());
+    let assign = |task: &str, revision: u64, expected: u64, g: &Value| {
+        group(
+            json!({"op":"assign","task":task,"task_revision":revision,"expected":expected,"group":g}),
+        )
+    };
+    assert!(assign("owner", 1, 0, &first).await.is_err());
+    assert!(assign("owner", 2, 0, &current).await.is_err());
+    assert!(assign("elsewhere", 1, 0, &current).await.is_err());
+    assert!(
+        group(json!({"op":"read","task":"elsewhere"}))
+            .await
+            .is_err()
+    );
+    assert!(
+        peer.groups(&AccountId::new("imports")?, true)
+            .await?
+            .is_empty()
+    );
+    assert!(
+        tasks
+            .groups(&AccountId::new("personal")?, true)
+            .await?
+            .is_empty()
+    );
+    let task = json!({"op":"read","task":"owner"});
+    assert_eq!(group(task.clone()).await?["assignment_revision"], 0);
+    assert_eq!(
+        assign("owner", 1, 0, &current).await?["assignment_revision"],
+        1
+    );
+    assert!(assign("owner", 1, 0, &other).await.is_err());
+    let review = |g: &Value, expected: u64| {
+        call(
+            catalog,
+            "list_tasks",
+            json!({"search":{"group_id":id,"plans":[{
+            "title":"File release work","detail":"Review only","ops":[
+                {"kind":"create","title":"Prepare date review","tasks":[{"id":"owner","revision":1}],"group":g},
+                {"kind":"assign_group","tasks":[{"id":"owner","revision":1,"assignment_revision":expected}],"group":g}
+            ]}]}}),
+            "review",
+            "review",
+        )
+    };
+    let filed = review(&other, 1).await?;
+    assert_eq!(filed["plan_review"]["review_only"], true);
+    assert_eq!(filed["plan_review"]["plans"][0]["ops"][1]["group"], other);
+    assert_eq!(group(task.clone()).await?["group_id"], *id);
+    assert_eq!(
+        review(&other, 0).await?["plan_review"]["rejected"][0]["operation"],
+        2
+    );
+    assert_eq!(
+        review(&current, 1).await?["plan_review"]["rejected"][0]["operation"],
+        2
+    );
+    assert_eq!(
+        review(&first, 1).await?["plan_review"]["rejected"][0]["operation"],
+        1
+    );
+    let archived = group(json!({"op":"archive","id":id,"revision":2})).await?;
+    assert_eq!(
+        review(&archived, 1).await?["plan_review"]["rejected"][0]["operation"],
+        1
+    );
+    assert_eq!(
+        group(json!({"op":"list"})).await?.as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        group(json!({"op":"list","include_archived":true})).await?[1]["archived"],
+        true
+    );
+    assert!(
+        group(json!({"op":"create","name":"Release"}))
+            .await
+            .is_err()
+    );
+    assert!(assign("other", 1, 0, &archived).await.is_err());
+    assert!(assign("other", 1, 0, &current).await.is_err());
+    let heading = query(id.clone()).await?["entries"][0].clone();
+    assert_eq!(heading["id"], "owner");
+    assert_eq!(heading["assignment_revision"], 1);
+    let reopened = ScopedTasks::open(sql, tasks.scope().clone(), bytes).await?;
+    let assignment = reopened
+        .group_command(
+            &AccountId::new("imports")?,
+            serde_json::from_value(task.clone())?,
+            bytes,
+        )
+        .await?;
+    assert_eq!(assignment["group_id"], *id);
+    let restored = group(json!({"op":"restore","id":id,"revision":3})).await?;
+    assert_eq!(
+        assign("owner", 1, 1, &other).await?["assignment_revision"],
+        2
+    );
+    assert_eq!(query(id.clone()).await?["entries"], json!([]));
+    assert_eq!(
+        assign("owner", 1, 2, &restored).await?["assignment_revision"],
+        3
+    );
+    let clear = |expected: u64| {
+        group(json!({"op":"clear","task":"owner","task_revision":1,"expected":expected}))
+    };
+    assert!(clear(1).await.is_err());
+    assert_eq!(clear(3).await?["assignment_revision"], 4);
+    assert!(assign("owner", 1, 0, &restored).await.is_err());
+    let unassigned = group(task).await?;
+    assert_eq!(unassigned["assignment_revision"], 4);
+    assert!(unassigned["group_id"].is_null());
+    assert_eq!(before, tasks.list().await?);
+    assert!(tasks.proposals().await?.is_empty());
     Ok(())
 }

@@ -78,9 +78,17 @@ impl DeskStore {
         let mut updated = state.clone();
         updated.revision = increment(state.revision)?;
         let encoded = serde_json::to_string(&updated)?;
-        if encoded.len() > self.max_bytes.get() {
+        let required = if updated.pending_captures() == 0 {
+            encoded.len()
+        } else {
+            let mut processed = updated.clone();
+            processed.process_pending(i64::MAX)?;
+            processed.revision = u64::MAX;
+            serde_json::to_vec(&processed)?.len().max(encoded.len())
+        };
+        if required > self.max_bytes.get() {
             return Err(Error::BudgetExceeded {
-                required: encoded.len(),
+                required,
                 allowed: self.max_bytes.get(),
             });
         }
@@ -106,6 +114,9 @@ impl DeskStore {
 }
 
 fn valid_format(state: &DeskState) -> bool {
+    if state.format < 5 && !state.captures.is_empty() {
+        return false;
+    }
     if state.format < 4
         && (!state.history.is_empty()
             || state.sources.values().any(|source| {
@@ -140,7 +151,7 @@ fn valid_format(state: &DeskState) -> bool {
                     .values()
                     .all(|candidate| candidate.target.is_none())
         }
-        3 | 4 => true,
+        3..=5 => true,
         _ => false,
     }
 }

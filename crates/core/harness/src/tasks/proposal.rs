@@ -35,6 +35,19 @@ impl StagedProposal {
         self.revision
     }
 
+    pub fn assign_group(&self, group: GroupRef) -> Result<ProposalGroup, Error> {
+        if !matches!(self.write, Write::Insert) {
+            return Err(Error::AccessDenied);
+        }
+        let task: Task = serde_json::from_str(&self.record)?;
+        Ok(ProposalGroup::new(
+            self.scope.clone(),
+            task.binding().context().read_account().clone(),
+            self.id.clone(),
+            group,
+        ))
+    }
+
     pub fn statements(&self) -> [SqlStatement<'_>; 2] {
         let scope = self.scope.as_str();
         let id = self.id.as_str();

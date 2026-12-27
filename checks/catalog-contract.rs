@@ -6,6 +6,8 @@ mod action_resolution_contract;
 mod foreground_contract;
 #[path = "hosted-desk-contract.rs"]
 mod hosted_desk_contract;
+#[path = "observations-contract.rs"]
+mod observations;
 #[path = "planning-contract.rs"]
 mod planning_contract;
 #[path = "roles-contract.rs"]
@@ -228,6 +230,39 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             &old_tools,
             "org_catalog_list",
             json!({"kind":"accounts"}),
+            "legacy",
+            "legacy"
+        )
+        .await
+        .is_err()
+    );
+    Box::pin(observations::verify(&old_brain, &old_tools)).await?;
+    let captures = "org_captures_recent";
+    assert_eq!(
+        call(&old_tools, captures, json!({}), "legacy", "legacy").await?["total"],
+        0
+    );
+    assert!(
+        call(
+            &old_tools,
+            captures,
+            json!({"limit":101}),
+            "legacy",
+            "legacy"
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        call(&old_tools, captures, json!({}), "other", "other")
+            .await
+            .is_err()
+    );
+    assert!(
+        call(
+            &old_tools,
+            captures,
+            json!({"op":"handle","ids":["one"]}),
             "legacy",
             "legacy"
         )

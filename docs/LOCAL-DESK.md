@@ -1055,6 +1055,40 @@ retry. Failed passes do not advance the completed source-revision anchor. Paused
 phases are recorded as paused, not successfully checked. Startup exposes a
 recoverable pass failure instead of preventing API access.
 
+### Private captures
+
+Use the authenticated desk API for a short note submitted outside chat.
+The caller supplies an immutable ID, text and intent. The desk supplies
+member, project, account and time. A capture never becomes a user turn,
+an imported document, a memory candidate or an approved action.
+
+```json
+{"op":"captures","command":{"op":"submit","id":"note-31","kind":"follow_up","entry":"Check the handoff date."}}
+```
+
+Use the same outer `op` for each command below.
+
+| Command | Result |
+| --- | --- |
+| `{"op":"pending","limit":10}` | Unhandled entries, oldest first. Check `total` and `more`. |
+| `{"op":"recent","within_hours":24,"limit":10}` | Newest first, including handled notes. The model can use only this capture operation through `org_captures_recent`. |
+| `{"op":"handle","ids":["note-31"],"disposition":"process"}` | Process the named pending entries in one revision. A `follow_up` opens a private attention item. A `context` note stays available for recall. |
+| `{"op":"handle","ids":["note-31"],"disposition":"dismiss"}` | Record dismissal without creating work. Previously handled IDs return zero new changes. |
+
+The default lookback is 24 hours, up to 168. Lists default to 50 and
+allow 1–100 entries. Model reads also honor the installed page and byte
+limits. Handle 1–100 IDs at a time. An unknown ID rejects the whole batch.
+Retry a lost submission with the same ID and content. A changed payload
+conflicts. Reading, reopening and import refresh leave pending items alone.
+
+The local desk tick, an explicit `{"op":"sweep"}` or a due authorized
+[hosted attention pass](CLOUDFLARE.md#scheduled-attention) processes pending
+items when attention is enabled. A hosted member without a schedule can
+use the explicit command. Pausing attention preserves pending work and
+allows explicit dismissal. The SQL revision reserves space for handling
+before accepting new data. The recent window limits reads only. Captures
+remain in the member's durable desk, including after dismissal.
+
 ### Import coverage
 
 `snapshot.desk.last_sweep.coverage` stores the last completed

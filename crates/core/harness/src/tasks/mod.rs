@@ -8,7 +8,8 @@ use crate::{AccountId, Error, PrincipalId, RequestId, SessionBinding, SessionId,
 use serde::{Deserialize, Serialize};
 pub(crate) use store::SCHEMA as TABLE;
 pub use store::{
-    ModelInput, ScopedTasks, StagedProposal, TaskSearch, TaskSearchPage, task_event_turn,
+    GroupCommand, GroupRef, ModelInput, ProposalGroup, ScopedTasks, StagedProposal, TaskGroup,
+    TaskSearch, TaskSearchPage, task_event_turn,
 };
 mod reply;
 pub use reply::{ReplyObservation, ReplyWait};

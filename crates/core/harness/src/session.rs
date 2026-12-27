@@ -283,6 +283,7 @@ impl SessionRegistry {
             "DELETE FROM org_archived_sessions WHERE session_id = $1",
             "DELETE FROM org_conversations WHERE session = $1",
             "DELETE FROM org_tool_questions WHERE session = $1",
+            "DELETE FROM org_deferred_reads WHERE session_id = $1",
             "DELETE FROM org_harness_sessions WHERE session_id = $1",
         ] {
             statements.push(SqlStatement {
@@ -339,6 +340,7 @@ impl SessionRegistry {
             RECOVERY,
             ARCHIVED,
             "CREATE TABLE IF NOT EXISTS org_session_starts (session_id TEXT PRIMARY KEY, state TEXT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS org_deferred_reads (session_id TEXT NOT NULL, request TEXT NOT NULL, revision TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY(session_id,request))",
             recall::INDEX,
             recall::PROGRESS,
             recall::START,

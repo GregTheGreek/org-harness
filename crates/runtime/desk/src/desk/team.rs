@@ -1,4 +1,5 @@
 pub mod attention;
+mod deferred;
 mod discovery;
 pub mod learning;
 mod source;
@@ -112,7 +113,7 @@ impl Team {
                 this.host.recover(&desk, &this.policy).await?;
             }
         }
-        this.sweep().await?;
+        this.maintain(false).await?;
         Ok(this)
     }
 
@@ -152,6 +153,10 @@ impl Team {
     }
 
     pub async fn sweep(&mut self) -> Result<()> {
+        self.maintain(true).await
+    }
+
+    async fn maintain(&mut self, tick: bool) -> Result<()> {
         let org = self.directory.load().await?;
         for (principal, membership) in &org.members {
             if matches!(membership, Membership::Active { .. }) {
@@ -177,7 +182,12 @@ impl Team {
                     .err()
                 };
                 let desk = self.desk(principal, &org).await?;
-                let sweep_error = desk.sweep().await.err();
+                let sweep_error = if tick {
+                    desk.sweep().await
+                } else {
+                    desk.refresh_imports().await
+                }
+                .err();
                 let errors: Vec<_> = task_error
                     .into_iter()
                     .chain(sweep_error)
@@ -1266,7 +1276,7 @@ impl Team {
             } => {
                 let desk = self.desk(principal, &org).await?;
                 let command = crate::workflows::toggle(&desk.desk.load().await?, &id, enabled)?;
-                desk.handle(Operation::Change { revision, command }).await
+                Box::pin(desk.handle(Operation::Change { revision, command })).await
             }
             Operation::OrganizationWork { after, before } => {
                 let viewer = org.access(principal)?;
@@ -1502,7 +1512,7 @@ impl Team {
                     None
                 };
                 let desk = self.desk(principal, &org).await?;
-                let mut result = desk.handle(op).await?;
+                let mut result = Box::pin(desk.handle(op)).await?;
                 if let Some(tasks) = tasks {
                     result["tasks"] = tasks;
                 }

@@ -118,6 +118,7 @@ impl Suggestion {
 pub(super) enum Change {
     Suggest {
         details: TaskDetails,
+        group: Option<tasks::GroupRef>,
         #[serde(default)]
         labels: Vec<String>,
         #[serde(default)]
@@ -199,6 +200,7 @@ impl<'a> Review<'a> {
                 details,
                 labels,
                 checks,
+                ..
             } if prior.is_none() && !candidate.inactive => (None, details, labels, checks),
             Change::Revise {
                 id,

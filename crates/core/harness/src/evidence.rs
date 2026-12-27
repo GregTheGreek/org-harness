@@ -1,4 +1,9 @@
+pub mod deferred;
 pub mod media;
+mod roster;
+pub use roster::{ThreadMatch, ThreadRoster};
+mod shape;
+pub use shape::observed_shape;
 
 use crate::{AccountId, Error, Revision};
 use serde::{Deserialize, Serialize};

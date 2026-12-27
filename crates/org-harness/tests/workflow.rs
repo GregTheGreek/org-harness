@@ -125,6 +125,12 @@ fn workflow_follows_the_actual_tool_surface_without_phantom_capabilities() {
     assert!(review.contains("exact source permitted"));
     assert!(!review.contains("org_sources_search"));
     assert!(!review.contains("actions_prepare"));
+    assert!(!review.contains("org_inspect_shape"));
+    assert!(!review.contains("org_captures_recent"));
+    let intake = tool_guidance(&["org_captures_recent", "org_inspect_shape"]);
+    assert!(intake.contains("previously handled"));
+    assert!(intake.contains("actual keys and headers"));
+    assert!(intake.contains("Prefer scoped structured reads"));
 }
 
 #[test]

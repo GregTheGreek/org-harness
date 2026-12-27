@@ -285,6 +285,13 @@ try {
   Assert.equal(question.hooks.filter((hook: any) => hook.result?.decision === 'block').length, 1)
   const waiting = await call(owner, task.session, 'current_task_read', {})
   Assert.equal(waiting.state.status, 'waiting_for_input')
+  const collectionId = 'regional-notes'
+  const initial = { id: 'source.17', fields: [
+    { name: 'name', value: 'PRIVATE_COLLECTION_ONLY', evidence: 'directory@1', uncertainty: 'unverified' },
+    { name: 'region', value: 'east', evidence: 'directory@1', uncertainty: 'unverified' },
+  ] }
+  const savedRows = await call(owner, '01a29970-b4fd-7569-bbcb-21508112cead', 'artifacts_merge_rows', { id: collectionId, expected: null, rows: [initial] })
+  Assert.deepEqual(savedRows, { id: collectionId, revision: 1, added: 1, updated: 0, unchanged: 0, total: 1 })
   await running.stop()
   running = await launch()
   await send({ op: 'memory_correction', scope: owner, mutation: { ...correction, expected: 2, request: 'forget-shared', at_ms: 3, replacement: { state: 'forgotten' } } })
@@ -315,6 +322,27 @@ try {
   Assert.match(toolResult(editedFile.requests[1]), /PRIVATE_DELIVERABLE_ONLY/)
   Assert.match(toolResult(editedFile.requests.at(-1)), /Revised plan after restart/)
   Assert.deepEqual((await call(owner, deliverableSession, 'artifacts_read', { id: 'renewal-plan', revision: 1 })).document, document)
+  const observed = await call(owner, deliverableSession, 'org_inspect_shape', { artifact: { id: collectionId, revision: 1 } })
+  Assert.equal(observed.coverage, 'observed_sample_only')
+  Assert.ok(observed.candidate_collections.length > 0)
+  Assert.doesNotMatch(JSON.stringify(observed), /PRIVATE_COLLECTION_ONLY/)
+  const region = { name: 'region', value: 'west', evidence: 'directory@2', uncertainty: 'pending review' }
+  const patch = { id: collectionId, expected: 1, rows: [{ id: initial.id, fields: [region] }] }
+  const revision = await inference(owner, deliverableSession, 'revise-research', [
+    { name: 'artifacts_read_rows', input: { id: collectionId } },
+    { name: 'artifacts_merge_rows', input: patch },
+    { name: 'artifacts_read_rows', input: { id: collectionId, revision: 2 } }, null,
+  ])
+  Assert.equal(revision.turn.report.status, 'completed')
+  Assert.match(toolResult(revision.requests[1]), /PRIVATE_COLLECTION_ONLY/)
+  Assert.match(toolResult(revision.requests[3]), /directory@2/)
+  const latest = await call(owner, deliverableSession, 'artifacts_read_rows', { id: collectionId })
+  Assert.deepEqual(latest, { id: collectionId, revision: 2, total: 1, rows: [{ id: initial.id, fields: [initial.fields[0], region] }], next: null })
+  Assert.deepEqual((await call(owner, deliverableSession, 'artifacts_read_rows', { id: collectionId, revision: 1 })).rows, [initial])
+  Assert.equal((await send(session(owner, deliverableSession, tool('artifacts_merge_rows', patch, deliverableSession)))).success, false)
+  Assert.equal((await send(session(engineer, engineerBinding.session, tool('artifacts_read_rows', { id: collectionId }, engineerBinding.session)))).success, false)
+  Assert.equal((await call(owner, deliverableSession, 'actions_list', {})).length, 0)
+  console.log('PASS private research rows retain field evidence across sessions and restart, reject stale merges and stay owner-scoped')
 
   Assert.deepEqual(await call(owner, task.session, 'current_task_read', {}), waiting)
   const resumedHistory = await inference(owner, '01a29970-b4fd-7569-bbcb-21508112cead', 'history-after-restart', [{ name: 'history_query', input: { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query } }, null])

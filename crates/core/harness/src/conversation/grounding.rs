@@ -115,7 +115,10 @@ impl ConversationLog {
         if name.contains("view_image") || name.contains("ocr") {
             self.observe(request, "local_file_context").await?;
         }
-        if matches!(name.as_str(), "org_sources_read" | "artifacts_read") {
+        if matches!(
+            name.as_str(),
+            "org_sources_read" | "artifacts_read" | "artifacts_read_rows" | "org_captures_recent"
+        ) {
             self.observe(request, "document_context").await?;
         }
         Ok(())

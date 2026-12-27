@@ -113,6 +113,28 @@ can read an exact private input and save a verified output by revision.
 Use [disposable inspection](PROMPTS.md#disposable-attachment-inspection) locally
 for a one-time file question. The Worker accepts explicitly retained imports.
 
+## Private research rows
+
+Use `artifacts_merge_rows` for incremental research over several sessions.
+Choose a stable source-qualified ID for each row. Each field carries its
+own evidence and uncertainty. Names and candidate addresses alone cannot
+establish identity.
+
+```json
+{"id":"research","expected":null,"rows":[{"id":"directory.17","fields":[{"name":"region","value":"west","evidence":"directory.17.r3","uncertainty":"awaiting confirmation"}]}]}
+```
+
+Create with `expected:null`. Patch the same artifact with its current
+positive revision. Omitted rows and fields stay intact. A receipt gives
+added, updated, unchanged and total row counts. An identical patch against
+the current version keeps that revision. A stale patch conflicts.
+
+Read `artifacts_read_rows` with `id`, then pass `next` as `after` together
+with the returned `revision`. This keeps later pages on the same version.
+The host bounds page size, input and response bytes. Reuse is private to
+the same member, project and read account. External synchronization, memory
+publication and sending require their own separate controls.
+
 ## Opaque binary delivery
 
 Upload through the authenticated Team endpoint. The body must be nonempty,

@@ -43,6 +43,9 @@ pub enum Command {
         role: RoleId,
         details: TaskDetails,
     },
+    Groups {
+        request: GroupCommand,
+    },
     List {},
     Read {
         id: TaskId,
@@ -214,6 +217,14 @@ pub async fn apply(
                 sql,
                 policy.workspace_bytes,
             )
+            .await?
+        }
+        Command::Groups { request } => {
+            Box::pin(tasks.group_command(
+                &AccountId::new("local-imports")?,
+                request,
+                policy.workspace_bytes,
+            ))
             .await?
         }
         Command::List {} => serde_json::to_value(tasks.list().await?)?,

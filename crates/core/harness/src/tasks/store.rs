@@ -3,6 +3,9 @@ use super::*;
 mod action;
 #[path = "delegation.rs"]
 mod delegation;
+#[path = "groups.rs"]
+mod groups;
+pub use groups::{GroupCommand, GroupRef, ProposalGroup, TaskGroup};
 #[path = "input.rs"]
 mod input;
 pub use input::{ModelInput, task_event_turn};
@@ -75,6 +78,14 @@ impl ScopedTasks {
                 },
                 SqlStatement {
                     sql: delegation::SCHEMA,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: groups::GROUPS,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: groups::LINKS,
                     params: vec![],
                 },
                 SqlStatement {

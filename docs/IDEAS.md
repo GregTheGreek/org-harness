@@ -49,11 +49,11 @@ numbering point to [SDK responsibilities and exclusions](#scope-decisions).
 
 | Scope | Checked | SDK | Excluded | Open | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Foundation | 108 | 3 | 13 | 1 | 125 |
+| Foundation | 114 | 3 | 13 | 1 | 131 |
 | Shared spaces | 8 | 0 | 1 | 0 | 9 |
 | Backend portability | 8 | 2 | 1 | 0 | 11 |
 | Optional CRM | 13 | 0 | 0 | 0 | 13 |
-| All capabilities | 137 | 5 | 15 | 1 | 158 |
+| All capabilities | 143 | 5 | 15 | 1 | 164 |
 
 Use the [verification map](#verification-map) to find each check. The eight
 [research findings](#non-features-to-preserve) are separate from these counts.
@@ -92,6 +92,14 @@ out of the implementation queue. Use the [acceptance questions](#acceptance-beyo
 to distinguish a passing fixture from a measured business outcome.
 
 ### Transfer decisions
+
+The 15 exclusions apply to specific product surfaces. A review of 80
+omitted tool entry points recovered six reusable behaviors below. Use
+[private research rows](DELIVERABLES.md#private-research-rows) (F13),
+[task groups](TASKS.md#task-groups) (T14), [capture handling](LOCAL-DESK.md#private-captures)
+(C19) and [adapter primitives](CATALOG.md#deferred-reads) (B24–B26).
+The remaining surfaces use installed tools, compose existing operations
+or belong to a host. The private inventory records each decision separately.
 
 A checked row covers the behavior and limits in that row. SDK rows reuse a
 nanocode primitive. Exclusions and non-features are deliberate skips.
@@ -145,6 +153,7 @@ account, source-day or business-destination requirement.
 | F10 | Members can attach images to a hosted chat or space message, and the model reads them as images. | The chat client sends data URLs with `conversation_send` and `space_send`. [Images.ts](../apps/cloudflare/host/Images.ts) checks them, the chat's session object stores them, and `Chat.ts` passes them to the native turn. | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) assert Claude image blocks on a private message and a space mention, refusals, reader-only GETs and erasure. [UI checks](../apps/ui/test/ui.spec.mjs) cover picker, paste, drop and the four-image limit. The local desk takes no images. Private retries require the same ordered images, including an empty set. A hosted message can be images alone. Images count toward the 2 MB model request. |
 | F11 | Chat messages and replies render GitHub-flavoured Markdown safely. | [The chat client](../apps/ui/app.js) builds DOM nodes from the text, as described in [Preview the chat UI](LOCAL-DESK.md#preview-the-chat-ui). | Checked | [UI checks](../apps/ui/test/ui.spec.mjs) cover a person's message and a reply with a quoted table, lists, links and code on desktop and an emulated iPhone, raw HTML shown as text and a plain message. Composer buttons write and remove Markdown marks. No reference links or footnotes. |
 | F12 | A private or space reply that offers a next step can suggest one to three replies, which the app shows as buttons. | [Reply guidance](../crates/core/harness/src/conversation.rs) asks the agent to end such a reply with a `[replies]` block. The conversation log strips it into `suggestions` on a completed or waiting turn. The app shows them under the latest reply and sends a pick as the member's message, with `@Agent` in a space's main chat. | Checked | [Conversation contracts](../crates/org-harness/tests/contracts.rs) cover parsing, waiting turns and malformed blocks that stay in the text. The [mock UI suite](../apps/ui/test/ui.spec.mjs) covers private and space picks and hidden buttons for viewers and after a reply. Tasks get no reply guidance. |
+| F13 | Accumulate private research across sessions. | [Keyed rows](DELIVERABLES.md#private-research-rows) merge fields at an exact artifact revision and retain evidence and uncertainty. | Checked | [Member tools](../crates/runtime/harness/src/artifact_tools/rows.rs) preserve omitted fields. Stable row identity comes from the caller. No external sync. |
 
 ## Prompt and loop
 
@@ -276,6 +285,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | T11 | Per-event permits survive state changes without renewing old authority. | Rust checks the latest event, reservation, original start and timeout before provider admission. Cold settlement rejects withdrawn success. [Transport checks](../apps/cloudflare/checks/host-tasks.mjs) withdraw at both dispatch awaits. [Worker HTTP](../apps/cloudflare/checks/host.ts) cancels after a tool read during the next scripted Codex request. | Checked | [Account loss](../checks/attention-contract.rs) revokes and reconnects the reviewed account across cold restart. The old event cannot charge again or settle as success. A sent request can still have effects. |
 | T12 | Run an approved procedure on a recurring local schedule. | [Standing assignments](TASKS.md#standing-assignments) pin source scope, procedure, budget and calendar. | Checked | Private chat lists assignments and proposes revisions or retirement. [Live handoffs](#organizational-handoff-gate) distinguish the schedule revision from the procedure version. Owner controls alone grant or revoke authority. One tool-free response per admitted run. |
 | T13 | Keep recent generated work visible without losing recovery evidence. | [Retention](TASKS.md#generated-run-retention) uses reviewed per-assignment limits, pins and an archive. | Checked | Reversible report visibility only. No automatic deletion. |
+| T14 | Organize tasks without changing authority. | [Task groups](TASKS.md#task-groups) support private assignments, review-only plans and archive with historical links. | Checked | A sweep may assign a new suggestion to a current group. A changed group rejects the staged write. A group grants no task approval. |
 
 ## Continuation and attention
 
@@ -297,6 +307,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | C16 | Resume a private chat on an exact reply or expiry. | [Conversation watches](ACTIONS.md#private-conversation-reply-watches) use scoped SQL, a session alarm and verified delivery. | Checked | Opt-in enrollment follows exact verified owner readback. The host reports degraded enrollment and supplies matching reply receipts. No send authority or retained reply body. |
 | C17 | Let a tool wait for a human answer. | [Tool questions](TASKS.md#tool-questions) bind one result to the originating session, turn and tool call. | Checked | Answers survive restart. Interrupted tools stay interrupted. No approval or sign-in authority. The app answers choices with buttons and open questions from the message box. In a space only the contributor who asked the agent answers. |
 | C18 | Verify the current account set before unattended evidence collection. | [Discovery](CLOUDFLARE.md#unattended-account-checks) compares selected records before scheduled feed reads and during attention rechecks. | Checked | Generic reader only. A failure records the cause and stops the attempt. A completed traversal and a successful judgment remain distinct. |
+| C19 | Keep submitted notes available after triage. | [Private captures](LOCAL-DESK.md#private-captures) have independent recent and pending reads. Enabled attention processes the stated intent. | Checked | Exact IDs and receipts survive reopening. Follow-ups become private attention items. No device service, automatic publication or task start. |
 
 ## Tools and product
 
@@ -315,6 +326,9 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | B20 | Keep optional workflows outside the foundation. | Separate `workflows/crm-core` and `workflows/crm` crates; generic `evidence::media` and `evidence::extract`; dependency gate and native/WASM extraction parity | Checked | Additional host adapters must enforce their own source coverage, exact-model capabilities and publication approvals |
 | B21 | The owner picks the model for each role from the models the connected plan serves. | Worker `model_roles` and `Model.roles`: chat, decision and hand, defaulting to the host's model and the plan's cheapest model for decisions. A session keeps the model it started with; a new chat model starts a space's next reply in a new session | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover owner-only changes, refusal of a model the plan does not serve, the new space session and its model. Tasks and attention keep the host's model. The hand role is stored for the development hand. The decision model also decides whether an owner's private chat message wakes the [development machine](CLOUDFLARE.md#development-machine). |
 | B22 | Transfer a single procedure between member catalogs. | [Export, preview, approval and readback](CATALOG.md#transfer-one-procedure) use scoped catalog pins, local dependencies and collision-safe IDs. | Checked | Imports start unselected. Members review free text and destination tool meaning. No transcript, grant or automatic assignment transfers. |
+| B24 | Resume a deferred lookup without repeating the start. | [Read receipts](CATALOG.md#deferred-reads) bind scope, session, catalog, capability, arguments and ticket. | Checked | Rust adapter API only. An uncertain start needs reconciliation. The host supplies the authenticated reader and polling. |
+| B25 | Inspect the actual shape of JSON results. | [Observed paths](CATALOG.md#inspect-observed-json) distinguish array elements, scalar types and truncation. | Checked | One sample or exact saved revision. No discovery call to an external tool, inferred grant or persistent schema. |
+| B26 | Resolve a thread from exact participants. | [Roster matching](CATALOG.md#resolve-conversation-members) requires complete, account-bound evidence and reports ambiguity. | Checked | Adapters supply canonical member IDs and full rosters. No contact merging, destination approval or send. |
 
 ### Model classification
 
@@ -398,6 +412,11 @@ workerd and `scripts/check-eval` for scripted model behavior.
 
 | Contracts | Maintained checks |
 | --- | --- |
+| F13 | [Native brain](../crates/org-harness/tests/brain.rs) and [Worker inference](../apps/cloudflare/checks/inference.ts) cover merge, field preservation, revision conflicts, restart, paging and member isolation. |
+| T14 | [Task catalog](../checks/task-proposal-contract.rs) and [scheduled sweeps](../checks/attention-sweep-contract.rs) cover name conflicts, links, review-only plans, archival and stale assignment rollback. |
+| C19 | [Portable desk](../checks/captures-contract.rs), [foreground tools](../checks/catalog-contract.rs) and [Worker](../apps/cloudflare/checks/host.ts) verify lookback, pause, restart, explicit handling, scheduled disposition and separation across members. |
+| B24 | [Deferred read contract](../checks/deferred-contract.rs) checks competing claims, replay, waiting, evidence coverage, reconfiguration and session retirement. |
+| B25–B26 | [Portable observations](../checks/observations-contract.rs) cover mixed fields, exact saved samples, path bounds, incomplete pages, ambiguous threads and account drift. |
 | Decision across five members | [Worker scenario](../apps/cloudflare/checks/decision.ts) and [scripted provider](../apps/cloudflare/checks/decision-provider.ts) combine history, fresh evidence, review, handoff, drafts, membership and recovery. See [what each assertion covers](#first-acceptance-case). |
 | F10 | [Worker images](../apps/cloudflare/checks/host.ts) check Claude image blocks, image-only messages without an empty text block, type sniffing, exact private retries, rejected attachment rollback, space overflow by position, limits, reader-only GETs and erasure. The [mock UI suite](../apps/ui/test/ui.spec.mjs) covers attaching and display. Model answers about real images need a live plan. |
 | F11 | [UI check](../scripts/check-ui) renders a person's message and a rich reply in a space on desktop Chromium and an emulated iPhone, copies a code block, keeps a plain message plain and drives each composer format button. |
@@ -760,11 +779,11 @@ we chose to leave outside the harness. Both decisions are final for this scope.
 | P12 | Excluded | Transient uploads through the Worker’s durable log | Attachments, server instructions and task reminders are effective context. | [Selected imports](PROMPTS.md#selected-documents), [reviewed account guidance](CATALOG.md#server-guidance) and task references survive compaction. [Disposable inspection](PROMPTS.md#disposable-attachment-inspection) uses portable Rust admission and one tool-free local nanocode turn. The Worker would retain a disposable input. |
 | P13 | Excluded | A mandatory second model on every turn | Optional advisor calls are explicit, not a mandatory critic. | A universal critic would expose every turn and add cost. B18 allows an explicitly selected helper for bounded work. |
 | P15 | Excluded | Guessing paths, permissions or accounts | Give actionable typed errors for installed tools. | [Repair checks](#current-evidence) reject malformed calls before transport. The installed adapter can describe a safe argument repair. |
-| M17 | Excluded | Contact synchronization and name-based merging | Contact lookup is separate from relationship/context learning. | Keep account-qualified identities separate from relationship notes. A directory must resolve ambiguous people using stable identifiers. |
+| M17 | Excluded | Contact synchronization and name-based merging | Contact lookup is separate from relationship/context learning. | Keep account-qualified identities separate from relationship notes. B26 resolves exact account-bound rosters. The directory owns identity resolution and namesake disambiguation. |
 | S07 | Excluded | Erasure beyond the stores the hosts own | Archive and delete chats and spaces, archive tasks; say exactly what deletion removes. | [Archive and delete a chat](LOCAL-DESK.md#archive-and-delete-a-chat), [spaces](LOCAL-DESK.md#archive-and-reopen) and [archive a task](LOCAL-DESK.md#activity) on the Team API. Core [purge](../crates/core/harness/src/spaces.rs) and `SessionRegistry::delete` retire session IDs atomically; the hosted Worker erases the returned session objects. [Desk](../checks/desk-contract.rs) and [local](../apps/local/src/desk/checks.rs) checks cover refusal, repeat and denied reuse, and viewer refusal for task archive. Tasks have no delete. Cloudflare backups, provider retention and local native gate files are outside it. |
-| C12 | Excluded | Mobile capture service | Mobile capture is an optional scoped input with idempotent sweep. | Use [explicit intake](LOCAL-DESK.md) and [coverage receipts](LOCAL-DESK.md#import-coverage). An opted-in mobile client owns pending, read and swept state. Reading an item cannot consume it. |
-| B06 | Excluded | Person enrichment and deliverability checks | Person, candidate contact, deliverability and ownership are different. | Keep scoped evidence and typed destinations. A provider must distinguish unknown, negative and failed lookups. A positive verdict cannot prove mailbox ownership. |
-| B09 | Excluded | Research CSV synchronization | Local research CSV is not a CRM synchronization or identity graph. | A file row establishes neither CRM identity nor a write receipt. The [optional workflow](CRM.md) requires both. |
+| C12 | Excluded | Mobile capture service | Mobile capture is an optional scoped input with idempotent sweep. | Use [explicit intake](LOCAL-DESK.md) and [coverage receipts](LOCAL-DESK.md#import-coverage). The client owns device transport. C19 owns pending entries, non-consuming reads and exact handling receipts. |
+| B06 | Excluded | Person enrichment and deliverability checks | Person, candidate contact, deliverability and ownership are different. | Keep scoped evidence and typed destinations. A provider must distinguish unknown, negative and failed lookups. A positive verdict cannot prove mailbox ownership. B24 preserves asynchronous job identity and uncertainty. |
+| B09 | Excluded | Research CSV synchronization | Local research CSV is not a CRM synchronization or identity graph. | F13 keeps private research rows. A row establishes neither CRM identity nor a write receipt. The [optional workflow](CRM.md) requires both. |
 | B11 | Excluded | Browser profile management | Shared browser cookies are not account isolation. | Session-owned tabs can share cookies. A browser host must demonstrate account isolation and disclose sharing before use. |
 | B14 | Excluded | Autonomous connector installation and configuration repair | Safe config changes compare reviewed versions and verify health. | Hosts own executable changes. The harness supports reviewed catalog replacement and [health checks](CATALOG.md#host-diagnostics). [Recovery guidance](CATALOG.md#account-recovery) grants no write authority. |
 | B15 | Excluded | Presentation in the backend | Keep review state and approval decisions independent of presentation. | Clients present review controls. The Rust APIs retain canonical revisions, decisions and approval receipts. Hosts serve JSON. |

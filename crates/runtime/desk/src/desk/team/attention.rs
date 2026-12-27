@@ -193,6 +193,8 @@ enum Stage {
 
 #[derive(Serialize, Deserialize)]
 struct Pending {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    task_groups: BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     observed_ms: Option<i64>,
     #[serde(default)]
@@ -438,6 +440,7 @@ struct Authority<'a> {
     source: Option<&'a Source>,
     origins: Option<String>,
     record: CatalogRecord,
+    captures_pending: bool,
     endorsed: std::collections::BTreeSet<String>,
     timeout_ms: NonZeroU32,
     epoch: u64,
@@ -503,6 +506,7 @@ impl Team {
             route,
             timeout_ms: host.timeout_ms,
             epoch: desk.attention_epoch,
+            captures_pending: desk.pending_captures() != 0,
             endorsed: desk.endorsements.into_keys().collect(),
         })
     }
@@ -714,6 +718,16 @@ impl Team {
                         self.attention_authority(&scope, &host, &grant.policy).await
                         && authority.check(&grant).is_ok()
                     {
+                        if authority.captures_pending {
+                            let store = desk::DeskStore::open(
+                                self.sql.clone(),
+                                scope.clone(),
+                                authority.record.account.clone(),
+                                self.policy.workspace_bytes,
+                            )
+                            .await?;
+                            Box::pin(store.sweep_captures(now)).await?;
+                        }
                         if let Cadence::Local(calendar) = &authority.cadence {
                             let latest = calendar.latest(now)?;
                             grant.timing = Some(Timing {

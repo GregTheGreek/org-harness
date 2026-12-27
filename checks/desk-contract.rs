@@ -1,3 +1,5 @@
+#[path = "deferred-contract.rs"]
+mod deferred;
 #[path = "transfer-contract.rs"]
 mod transfer;
 #[path = "branch-contract.rs"]
@@ -1103,6 +1105,7 @@ async fn health_contract(team: &mut Team, owner: &PrincipalId, peer: &PrincipalI
 }
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
+    deferred::verify(sql.clone()).await?;
     Box::pin(transfer::verify(sql.clone())).await?;
     Box::pin(organization_work::verify(sql.clone())).await?;
     let guidance = Box::pin(guidance_contract::verify(sql.clone())).await?;
