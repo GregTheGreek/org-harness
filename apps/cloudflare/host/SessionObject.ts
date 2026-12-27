@@ -75,7 +75,8 @@ export class SessionObject extends DurableObject<Env> {
     if (!grant) throw new Error('Hand grant was not issued')
     return JSON.stringify(grant)
   }
-  async handReady(): Promise<boolean> { return this.#handReady() }
+  /** Whether the attached hand is ready. Only a turn decides whether it uses the hand. */
+  async handReady(): Promise<boolean> { return !!this.#hand && await this.#hand.ready().then(() => true, () => false) }
   async handRevoke(): Promise<void> {
     this.#handLive = false
     await this.#handControl({ op: 'revoke' })
@@ -188,8 +189,15 @@ export class SessionObject extends DurableObject<Env> {
     if (command.op === 'enable' || command.op === 'retry' || command.op === 'pause') await this.ctx.storage.put('reviewDefault', command.op === 'pause' ? 'paused' : 'explicit')
     return result
   }
-  async converse(identity: Chat.Identity, command: Chat.Command) {
-    if (command.op === 'send') await this.#handReady()
+  /**
+   * Runs one chat command. A space's turn gets the hand only when `options.hand` says the space's owner sent it, so a
+   * member's message never reaches the machine, even while it is attached to the space's session.
+   */
+  async converse(identity: Chat.Identity, command: Chat.Command, options: { hand?: boolean } = {}) {
+    if (command.op === 'send') {
+      if (identity.scope.principal.startsWith('space:') && !options.hand) this.#handLive = false
+      else await this.#handReady()
+    }
     const result = await (await this.#open()).control(identity, command)
     if (command.op === 'send') this.ctx.waitUntil(this.#reviewByDefault(identity).catch(error =>
       console.error('default chat review not armed:', error instanceof Error ? error.message.slice(0, 300) : 'error')))

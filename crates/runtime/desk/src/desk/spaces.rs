@@ -1106,6 +1106,7 @@ async fn hosted_start(
         return Err(Error::InvalidInput("no such mention from you in this space".into()).into());
     };
     // A message without a mention starts a reply only when its first pass chose to act.
+    let text = message.text.clone();
     let act = if message.mention {
         None
     } else {
@@ -1214,7 +1215,8 @@ async fn hosted_start(
         now,
     )
     .await?;
-    Ok(json!({"binding":binding,"prompt":prompt}))
+    // The host lets the space's owner give the reply a development machine, so it needs the owner and the message itself.
+    Ok(json!({"binding":binding,"prompt":prompt,"owner":record.owner,"text":text}))
 }
 
 /// The space's open agent turn, for a member of the space, so the host can

@@ -375,6 +375,53 @@ try {
   Assert.equal(stub.status, 'hibernated')
   await handExited()
   console.log('PASS a YES from the decision model attaches the machine before the turn, an idle automatic attachment moves to the session that needs it, and it hibernates after the idle period')
+
+  // Spaces: only the organization owner's own message in a space they own can wake the machine or use it.
+  async function said(room: string, request: string, steps: unknown[], identity = owner) {
+    await fetch(base + '/__fixture/script', { method: 'POST', body: JSON.stringify(steps) })
+    Assert.equal((await api({ op: 'space_send', space: room, request, text: '@agent run the command on the dev machine' }, 200, identity)).mention, true)
+    const deadline = Date.now() + 30_000
+    for (;;) {
+      const reply = ((await api({ op: 'space_messages', space: room })).messages as { request: string; reply?: { status: string } }[]).find(m => m.request === request)?.reply
+      if (reply && reply.status !== 'running') {
+        const metrics = await (await fetch(base + '/__fixture/requests')).json() as { requests: string[]; unused: number }
+        return { reply, ...metrics }
+      }
+      Assert.ok(Date.now() < deadline, 'space reply timeout')
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
+  const room = (await api({ op: 'space_create', name: 'Dev room', goal: 'Ship the fix' })).id as string
+  await api({ op: 'space_member', space: room, principal: 'member', role: 'contributor' })
+  const mine = await said(room, 'm1', ['YES', shell, null])
+  Assert.equal(mine.reply.status, 'completed', JSON.stringify(mine.reply) + Buffer.concat(stub.logs))
+  Assert.match(mine.requests[0]!, /YES or NO/)
+  Assert.match(mine.requests[2]!, /auto-16/)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  const roomSession = (await api(hand_('inspect'))).machine.session as string
+  Assert.ok(roomSession !== session && roomSession !== other)
+  // A member's mention in the same space, while the machine is attached to its session: no decision pass and no hand.
+  const theirs = await said(room, 'm2', [null], member)
+  Assert.equal(theirs.reply.status, 'completed', JSON.stringify(theirs.reply))
+  Assert.equal(theirs.requests.length, 1)
+  Assert.ok(!tools(theirs.requests[0]!).includes('exec'))
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
+  // The owner's next message reuses the attachment without a decision pass.
+  const again2 = await said(room, 'm3', [shell, null])
+  Assert.equal(again2.reply.status, 'completed', JSON.stringify(again2.reply))
+  Assert.match(again2.requests[1]!, /auto-16/)
+  Assert.equal((await api(hand_('inspect'))).machine.session, roomSession)
+  // In a space a member owns, the organization owner's message gets no machine either.
+  const theirRoom = (await api({ op: 'space_create', name: 'Member room', goal: 'Plan' }, 200, member)).id as string
+  await api({ op: 'space_member', space: theirRoom, principal: 'owner', role: 'contributor' }, 200, member)
+  const guest = await said(theirRoom, 'g1', [null])
+  Assert.equal(guest.reply.status, 'completed', JSON.stringify(guest.reply))
+  Assert.equal(guest.requests.length, 1)
+  Assert.ok(!tools(guest.requests[0]!).includes('exec'))
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  await handExited()
+  console.log('PASS in a space the owner owns, only the owner\'s messages wake and use the machine; members\' turns and other spaces get no hand')
 } catch (error) {
   console.error(Buffer.concat(logs).toString().slice(-4000))
   console.error(Buffer.concat(stub.logs).toString().slice(-2000))

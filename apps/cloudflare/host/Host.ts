@@ -169,3 +169,31 @@ export function attention(env: Env) {
 export function session(env: Env, id: string) {
   return env.SESSIONS.get(env.SESSIONS.idFromName(`${env.ORGANIZATION}/${id}`)) as unknown as SessionObject
 }
+
+export function handUrl(session: string, url: URL) {
+  const hand = new URL('/hand/' + session, url)
+  hand.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:'
+  return hand.toString()
+}
+
+const handDecision = `You route one chat message. A remote Linux development machine with a shell, git and the organization's code repository can be attached for the reply.
+Answer YES when the reply needs it: running commands, reading or changing code in a repository, building, testing, installing packages or using git.
+Answer NO for anything else, including questions answered from knowledge, memory or the conversation. Answer with one word: YES or NO.`
+
+/**
+ * Before an owner's turn, in a private chat or a space they own, wakes the development machine when the turn needs it. The decision
+ * model reads the owner's message, unless the machine already holds this session. A failure leaves the turn to run without the hand.
+ */
+export async function autoHand(env: Env, session: string, url: URL, prompt: string) {
+  try {
+    const stub = machine(env)
+    const current = await stub.machineView()
+    if (current.state !== 'Attached' || current.session !== session) {
+      const answer = await decisions(env).decide({ prompt: prompt.slice(0, 8000), instructions: handDecision, model: (await roles(env)).decision })
+      if (!/^\W*yes\b/i.test(answer)) return
+    }
+    await stub.machineAuto(session, handUrl(session, url))
+  } catch (error) {
+    console.error('development machine not attached:', error instanceof Error ? error.message.slice(0, 300) : 'error')
+  }
+}

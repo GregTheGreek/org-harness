@@ -236,7 +236,9 @@ pub async fn execute(
         | Command::Session { scope, .. } => scope,
     };
     // A space scope admits only its agent's own turn: the session commands that
-    // run one, without member connectors, task execution, hands or memory review.
+    // run one, without member connectors, task execution or memory review. The
+    // two hand commands pass here for the owner's development machine; the
+    // session check below admits them only in a space the organization owner owns.
     if (requested_scope.principal().as_str().starts_with("space:")
         || requested_scope.project().as_str().starts_with("space:"))
         && !matches!(&command, Command::Session {
@@ -254,7 +256,9 @@ pub async fn execute(
                 | SessionCommand::HistoryValidate { .. }
                 | SessionCommand::Lifecycle { .. }
                 | SessionCommand::Tool { .. }
-                | SessionCommand::BeforeTool { .. }))
+                | SessionCommand::BeforeTool { .. }
+                | SessionCommand::HandManage { .. }
+                | SessionCommand::HandAuthorize { .. }))
     {
         return Err(Error::InvalidInput(
             "a space scope admits only its agent's turn; no other execution or data access permitted"
@@ -416,18 +420,38 @@ pub async fn execute(
                 .await?
                 .load(&scope, &session)
                 .await?;
+            let organization_owner = owner.principal().clone();
             let mut brain = Brain::open(sql.clone(), owner, binding.clone(), limits.into()).await?;
-            let space = current.space_of(&scope).is_some();
-            if space {
+            let space = current.space_of(&scope);
+            // Hand management in the owner's space between turns, which no turn's policy covers.
+            let mut between_turns = false;
+            if let Some((_, record)) = space {
                 // A space session acts only inside a contributor's admitted turn,
                 // and every check rechecks that sender's role in the space.
                 let turn = SpaceTurns::open(sql.clone())
                     .await?
                     .open_turn(&session)
-                    .await?
-                    .ok_or(Error::AccessDenied)?;
-                brain = brain.for_space_turn(turn.request);
+                    .await?;
+                // The development machine reaches only a space the organization
+                // owner owns. The host manages its grant between turns too, but
+                // never while the space's agent answers someone else.
+                let hand = matches!(
+                    &*command,
+                    SessionCommand::HandManage { .. } | SessionCommand::HandAuthorize { .. }
+                );
+                match turn {
+                    Some(turn)
+                        if !hand
+                            || (record.owner == organization_owner
+                                && turn.sender == organization_owner) =>
+                    {
+                        brain = brain.for_space_turn(turn.request);
+                    }
+                    None if hand && record.owner == organization_owner => between_turns = true,
+                    _ => return Err(Error::AccessDenied),
+                }
             }
+            let space = space.is_some();
             let foreground_request = turn.as_ref().filter(|_| !space).map(|t| t.request.clone());
             if let Some(turn) = turn {
                 // A task turn's input is its task event, never a member's message.
@@ -654,6 +678,9 @@ pub async fn execute(
                 SessionCommand::HandAuthorize { binding: attached } => {
                     if *attached != binding {
                         return Err(Error::BindingConflict);
+                    }
+                    if between_turns {
+                        return Ok(json!({"authorized":true}));
                     }
                     match policy
                         .before(session.as_str(), session.as_str())

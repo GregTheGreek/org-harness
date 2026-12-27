@@ -15,7 +15,7 @@ const startGraceMs = 30_000
  * Runs the space's agent on the mention `message`, which `who` just posted. The post stands either way:
  * when the agent cannot answer, the organization records why on the message and this returns normally.
  */
-export async function start(env: Env, who: Member, space: string, message: { request: string; seq: number }): Promise<void> {
+export async function start(env: Env, who: Member, space: string, message: { request: string; seq: number }, url: URL): Promise<void> {
   const agent = command(env, who, space)
   const refuse = async (reason: Refusal) => {
     const reply = await agent({ op: 'refuse', request: message.request, reason })
@@ -31,13 +31,16 @@ export async function start(env: Env, who: Member, space: string, message: { req
     const { chat } = await Host.roles(env)
     const current = ok(await agent({ op: 'session' })) as Setup['binding'] | null
     const fresh = current !== null && (await Host.session(env, current.session).provision({ binding: current, provider: env.MODEL_PROVIDER, model: chat })).model !== chat
-    const opened = ok(await agent({ op: 'start', request: message.request, seq: message.seq, ...(fresh ? { fresh } : {}) })) as { binding?: Setup['binding']; prompt?: string }
+    const opened = ok(await agent({ op: 'start', request: message.request, seq: message.seq, ...(fresh ? { fresh } : {}) })) as { binding?: Setup['binding']; prompt?: string; owner?: string; text?: string }
     if (!opened.binding || opened.prompt === undefined) return
     const { stub, identity } = await session(env, opened.binding, chat)
+    // The development machine joins a space's reply only for the organization owner's own message in a space they own.
+    const hand = who.principal === 'owner' && opened.owner === 'owner' && !!Host.devMachine(env)
+    if (hand) await Host.autoHand(env, opened.binding.session, url, opened.text ?? opened.prompt)
     const turns = await read(stub, identity)
     const last = turns.at(-1)
     await stub.converse(identity, { op: 'send', request: message.request, prompt: opened.prompt,
-      after: last?.request ?? null, acknowledge: last?.state.status === 'interrupted' ? last.request : null })
+      after: last?.request ?? null, acknowledge: last?.state.status === 'interrupted' ? last.request : null }, { hand })
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)
     console.error('space agent did not start:', text.slice(0, 300))
@@ -51,7 +54,7 @@ export async function start(env: Env, who: Member, space: string, message: { req
  * runs and records its decision; the decision model reads only the space's recent messages, with no tools. When the
  * pass chooses to act, the agent replies on the chat model as if mentioned. Every failure leaves the agent quiet.
  */
-export async function consider(env: Env, who: Member, space: string, message: { request: string; seq: number }): Promise<void> {
+export async function consider(env: Env, who: Member, space: string, message: { request: string; seq: number }, url: URL): Promise<void> {
   const agent = command(env, who, space)
   try {
     if (await model(env)) return
@@ -60,7 +63,7 @@ export async function consider(env: Env, who: Member, space: string, message: { 
     const { decision } = await Host.roles(env)
     const answer = await Host.decisions(env).decide({ prompt: work.prompt, instructions: work.instructions, model: decision })
     const { act } = ok(await agent({ op: 'decide', request: message.request, answer })) as { act: string }
-    if (act !== 'quiet') await start(env, who, space, message)
+    if (act !== 'quiet') await start(env, who, space, message, url)
   } catch (error) {
     console.error('space first pass did not finish:', error instanceof Error ? error.message.slice(0, 300) : 'error')
   }
