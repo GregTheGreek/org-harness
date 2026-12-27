@@ -30,14 +30,14 @@
     <h2 id="view-title">All chats</h2>
     <button class="icon" type="button" id="search-toggle" aria-label="Search chats" title="Search chats" data-icon="search"></button>
     <button class="icon" type="button" id="new-chat" aria-label="New chat" title="New chat" data-icon="compose"></button>
-    <button class="icon" type="button" id="hide-side" aria-label="Hide sidebar" title="Hide sidebar" data-icon="panel"></button>
+    <button class="icon" type="button" id="hide-side" aria-label="Hide sidebar" title="Hide sidebar (Ctrl+B)" aria-expanded="true" data-icon="panel"></button>
   </header>
   <input id="search" type="search" placeholder="Search chats" aria-label="Search chats" hidden>
   <nav id="chats" aria-label="Chats"></nav>
 </aside>
 <main class="chat">
   <header class="chat-head">
-    <button class="icon" type="button" id="show-side" aria-label="Show sidebar" title="Show sidebar" data-icon="panel" hidden></button>
+    <button class="icon" type="button" id="show-side" aria-label="Show sidebar" title="Show sidebar (Ctrl+B)" aria-expanded="true" data-icon="panel" hidden></button>
     <a class="crumb" id="crumb" href="?view=chats">Private</a><span class="slash">/</span><h1 id="title">New chat</h1>
     <button type="button" id="model" disabled></button>
     <button type="button" id="share" title="Share this space" hidden>Share</button>

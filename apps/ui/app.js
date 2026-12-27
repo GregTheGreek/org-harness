@@ -65,7 +65,7 @@ let listing = listed();   // the list page shown in place of a chat, if any
 // Pins and read markers are display state for this browser. They hold IDs only, never message text.
 const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; } };
 const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* display state only */ } };
-let folded = stored('chat-folded', []), unfolded = stored('chat-unfolded', []);
+let folded = stored('chat-folded', []), unfolded = stored('chat-unfolded', []), closedSections = stored('sections-closed', []);
 let pins = stored('chat-pins', []), seen = stored('chat-seen', null);
 // Which side the signed-in member's own messages sit on, per member in this browser: left like everyone else's (default) or right.
 let sides = stored('chat-own-side', {});
@@ -427,23 +427,37 @@ function appLink(a, href) {
   a.addEventListener('click', e => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); navigate(a.getAttribute('href')); });
   return a;
 }
+// A section's title opens and closes it, as in Amp. Closed, it keeps its title with a dot for work running in it,
+// a dot for unread chats and how many chats it holds.
+function sideSection(title, items, action) {
+  const open = !closedSections.includes(title), head = node('div', `section${open ? '' : ' closed'}`);
+  const toggle = button('', () => { closedSections = toggled(closedSections, title); store('sections-closed', closedSections); renderSidebar(); });
+  toggle.className = 'section-toggle'; toggle.setAttribute('aria-expanded', String(open)); toggle.append(node('span', undefined, title));
+  if (!open && items.some(c => isRunning(c) || threadsOf(c).some(isRunning))) { const d = node('span', 'sum-dot running'); d.title = 'Agent is working'; toggle.append(d); }
+  if (!open && items.some(isUnread)) { const d = node('span', 'sum-dot unread'); d.title = 'Unread'; toggle.append(d); }
+  head.append(toggle, node('span', 'line'));
+  if (!open && items.length) head.append(node('span', 'count', String(items.length)));
+  if (action) head.append(action);
+  return {head, open};
+}
 function section(title, action) { const head = node('div', 'section'); head.append(node('span', undefined, title), node('span', 'line')); if (action) head.append(action); return head; }
+function addSection(list, title, items, action, empty) {
+  const {head, open} = sideSection(title, items, action); list.append(head);
+  if (!open) return;
+  list.append(...items.flatMap(c => row(c)));
+  if (empty && !items.length) list.append(node('div', 'none', empty));
+}
 
 function renderAll(list) {
   const roots = chats.filter(c => !c.parent && !isArchived(c)), pinned = roots.filter(c => pins.includes(c.session)), rest = roots.filter(c => !pins.includes(c.session));
   const alone = rest.filter(c => !spaceOf(c.space)), open = spaces.filter(s => s.state !== 'archived');
-  if (pinned.length) list.append(section('Pinned'), ...pinned.flatMap(c => row(c)));
+  if (pinned.length) addSection(list, 'Pinned', pinned);
   if (spacesEnabled) {
-    list.append(section('Spaces', iconButton('plus', 'New space', newSpace)));
-    for (const space of open) {
-      const main = roots.find(c => c.space === space.id);
-      if (main && !pinned.includes(main)) list.append(...row(main));
-    }
-    if (!open.length) list.append(node('div', 'none', 'No spaces yet'));
+    const mains = open.map(space => roots.find(c => c.space === space.id)).filter(main => main && !pinned.includes(main));
+    addSection(list, 'Spaces', mains, iconButton('plus', 'New space', newSpace), open.length ? '' : 'No spaces yet');
   }
   const start = iconButton('plus', 'New chat', () => openChat(null)); start.disabled = !token || !!pending;
-  list.append(section(spacesEnabled ? 'Independent chats' : 'Chats', start), ...alone.flatMap(c => row(c)));
-  if (ready && !alone.length) list.append(node('div', 'none', 'No chats yet'));
+  addSection(list, spacesEnabled ? 'Independent chats' : 'Chats', alone, start, ready ? 'No chats yet' : '');
 }
 function renderSidebar() {
   const list = $('#chats'), needle = query.trim().toLowerCase(); list.replaceChildren();
@@ -932,7 +946,20 @@ $('#pin').addEventListener('click', () => { pins = pins.includes(current) ? pins
 const search = $('#search');
 search.addEventListener('input', () => { query = search.value; renderSidebar(); });
 $('#search-toggle').addEventListener('click', () => { search.hidden = !search.hidden; search.value = query = ''; renderSidebar(); if (!search.hidden) search.focus(); });
-const showSidebar = show => { $('#sidebar').hidden = !show; $('#show-side').hidden = show; };
+const showSidebar = show => {
+  $('#sidebar').hidden = !show; $('#show-side').hidden = show;
+  $('#hide-side').setAttribute('aria-expanded', String(show)); $('#show-side').setAttribute('aria-expanded', String(show));
+};
+// Amp's shortcuts: Ctrl+B (⌘B on a Mac) shows or hides the sidebar, Ctrl+Shift+K searches chats and Alt+Enter starts a new chat.
+addEventListener('keydown', e => {
+  if (e.isComposing || e.repeat || $('#dialog').open) return;
+  const mod = (e.ctrlKey || e.metaKey) && !e.altKey, key = e.key.toLowerCase();
+  if (mod && !e.shiftKey && key === 'b') { e.preventDefault(); showSidebar($('#sidebar').hidden); }
+  else if (mod && e.shiftKey && key === 'k') {
+    e.preventDefault(); showSidebar(true);
+    if (search.hidden) $('#search-toggle').click(); else search.focus();
+  } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'Enter' && !$('#new-chat').disabled) { e.preventDefault(); $('#new-chat').click(); }
+});
 // A click or tap on the backdrop closes the dialog as Escape does. The page under a modal is inert, so only the
 // topmost dialog sees it and nothing beneath activates. The press must start there too, so a drag out of the dialog stays.
 {
