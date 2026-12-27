@@ -86,6 +86,7 @@ main.chat[hidden] ~ .details { display: none; }
 .act-bar { flex: 1; background: #99C0A7; border-radius: 1px 1px 0 0; }
 .act-legend { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #2F8052; white-space: nowrap; } .act-legend .swatch { width: 8px; height: 8px; background: #99C0A7; }
 @media (max-width: 1099px) { .act-stats { display: none; } }
-.details-row { position: relative; } .details-row .details-item { padding-right: 32px; }
-.details-row .act-archive { position: absolute; top: 2px; right: 2px; width: 26px; height: 26px; opacity: 0; } .details-row:hover .act-archive, .details-row .act-archive:focus-visible { opacity: 1; }
-.act-archive svg { width: 15px; height: 15px; }
+.details-row { position: relative; } .details-row .details-item { padding-right: 32px; } .details-row:has(.act-start) .details-item { padding-right: 58px; }
+.details-actions { position: absolute; top: 2px; right: 2px; display: flex; }
+.details-actions .icon { width: 26px; height: 26px; opacity: 0; } .details-row:hover .details-actions .icon, .details-actions .icon:focus-visible { opacity: 1; }
+.act-archive svg, .act-start svg { width: 15px; height: 15px; }

@@ -2696,6 +2696,11 @@ sequenceDiagram
   `origin/master` (nothing to push), 15 when rewriting authors fails and 16
   when GitHub rejects the push.
 - **Status:** each turn's instructions say whether the sender connected GitHub and as which login, so the agent answers without pushing. A sender who is not connected is told to click Connect in Settings. The instructions also say the machine holds no credential, so the agent never tries `gh auth` or a token.
+- **Tasks:** a task turn's sender is the member who started the task
+  (`started_by`), and a private task's later turns run as its member. Like the
+  owner's chat, the turn may wake the owner's machine for the task and reaches
+  it through the host address of the owner's last task request; a machine
+  attached during the turn is used through `dev_machine_exec`.
 - **Spaces:** the sender is the member who wrote the message, so a push in a
   space uses that member's account. A sender who has not connected GitHub gets
   no push, and no other member's token is used instead.

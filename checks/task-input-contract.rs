@@ -65,7 +65,7 @@ pub async fn verify(
     let request: RequestId = serde_json::from_value(admitted["request"].clone())?;
     providers(&policy.scope, &event)?;
     let mut different = event.clone();
-    different.cause = ResumeCause::Start {};
+    different.cause = ResumeCause::Start { started_by: None };
     let wrong = task_event_turn(&policy.scope, &different)?.0;
     assert!(
         tasks

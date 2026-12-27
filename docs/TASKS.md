@@ -701,7 +701,8 @@ start execution, submit a worker outcome, grant an account or authorize a send.
 Tasks and their answers remain private to the bound member/project scope, except
 a shared space's tasks, which belong to the space. Any contributor of the space
 can start, answer, follow up, accept or cancel them through
-`SpaceMember`, which records `answered_by` and `accepted_by`. The automatic executor requires a member scope and cannot run space tasks. Task
+`SpaceMember`, which records `answered_by` and `accepted_by`. Every start records
+the member who started it as `started_by` in the `start` cause. The automatic executor requires a member scope and cannot run space tasks. Task
 execution reads shared organizational memory through existing membership permissions.
 No task answer automatically becomes an organizational memory or user approval.
 The local executor also installs scoped native history recall. It can retrieve

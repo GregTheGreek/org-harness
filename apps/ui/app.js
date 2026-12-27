@@ -1415,7 +1415,7 @@ for (const e of document.querySelectorAll('[data-icon]')) setIcon(e, e.dataset.i
 $('#view-team').addEventListener('click', showTeam);
 $('#me').addEventListener('click', showSettings);
 // The activity view (activity.js) is separate; it reads through this API and opens chats here.
-window.chatApp = {api, markdown, titleOf, chats: () => chats, signedIn: () => !!token, open: openChat,
+window.chatApp = {api, markdown, titleOf, chats: () => chats, signedIn: () => !!token, owner: () => owner, open: openChat,
   where: () => ({session: current, space: chatOf(current)?.space || null})};
 if (!token) problem = 'Open a private desk URL to sign in.';
 if (phone.matches && (linked() || listed())) showSidebar(false);

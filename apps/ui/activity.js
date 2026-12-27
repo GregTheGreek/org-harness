@@ -17,6 +17,7 @@
     close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
     arrow: '<path d="M9 6l6 6-6 6"/>',
     panel: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/>',
+    start: '<path d="M8 5.8v12.4a.8.8 0 0 0 1.2.7l9.9-6.2a.8.8 0 0 0 0-1.4L9.2 5.1a.8.8 0 0 0-1.2.7z"/>',
     archive: '<rect x="3.5" y="5" width="17" height="4" rx="1"/><path d="M5 9v9a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18V9M10 13h4"/>',
   };
   const icon = (name, className = 'act-icon') => { const e = node('span', className); e.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`); return e; };
@@ -91,6 +92,18 @@
   function archiveButton(place, task) {
     const b = button(`icon act-archive${task.archived ? ' on' : ''}`, e => { e.stopPropagation(); setArchived(place, task, !task.archived); }, icon('archive', ''));
     b.title = task.archived ? 'Unarchive' : 'Archive'; b.setAttribute('aria-label', `${b.title} “${task.details.title}”`);
+    return b;
+  }
+  // As the desk's task start: an unstarted private task. Only the organization owner's private tasks run on the host,
+  // so only the owner starts them; space tasks have no executor.
+  const canStart = (place, task) => place.kind === 'private' && app.owner() && task.state.status === 'recorded' && !task.archived;
+  async function start(task) {
+    try { await app.api({op: 'tasks', command: {command: 'change', id: task.id, revision: task.revision, change: {command: 'start'}}}); } catch (error) { problem = error.message; render(); return; }
+    task.state = {status: 'running', cause: {kind: 'start'}}; task.revision++; problem = null; render(); load();
+  }
+  function startButton(task) {
+    const b = button('icon act-start', e => { e.stopPropagation(); start(task); }, icon('start', ''));
+    b.title = 'Start'; b.setAttribute('aria-label', `Start “${task.details.title}”`);
     return b;
   }
   const chatTitle = session => { const chat = app.chats().find(c => c.session === session); return chat ? app.titleOf(chat) : null; };
@@ -170,8 +183,10 @@
         text.append(node('span', 'name', task.details.title), node('span', `detail ${tone}`, failed(task) ? 'Run failed' : label));
         const item = button('details-item', () => show({filter: placeKey(work.place), focus: work.place.kind === 'private' ? where.session : null, selected: task.id}));
         item.append(tone === 'run' ? node('span', 'spin') : node('span', `details-dot ${tone}`), text);
-        const row = node('div', 'details-row'); row.append(item);
-        if (canArchive(work.place)) row.append(archiveButton(work.place, task));
+        const row = node('div', 'details-row'), actions = node('span', 'details-actions'); row.append(item);
+        if (canStart(work.place, task)) actions.append(startButton(task));
+        if (canArchive(work.place)) actions.append(archiveButton(work.place, task));
+        if (actions.childElementCount) row.append(actions);
         section.append(row);
       }
       body.append(section);
@@ -313,6 +328,7 @@
     else if (task.origin) { const target = originOf(place, task.origin); add(target.title, target.open); }
     const close = button('icon', () => { selected = null; render(); }, icon('close', '')); close.title = 'Close'; close.setAttribute('aria-label', 'Close details');
     head.append(crumbs);
+    if (canStart(place, task)) head.append(startButton(task));
     if (canArchive(place)) head.append(archiveButton(place, task));
     head.append(close);
     pane.append(head, node('h2', 'act-title', task.details.title));

@@ -10,7 +10,7 @@ const test = base.extend({
   desk: [async ({}, use) => { const server = await serve(0); await use(`http://127.0.0.1:${server.address().port}`); server.close() }, { scope: 'worker' }],
   open: async ({ page, desk }, use) => {
     control.reset()
-    await use(async (path, member = 'owner') => { await page.goto(`${desk}${path}#token=${member}`); await expect(page.locator('#me')).not.toBeEmpty() })
+    await use(async (path, member = 'owner', before) => { before?.(); await page.goto(`${desk}${path}#token=${member}`); await expect(page.locator('#me')).not.toBeEmpty() })
     // A request the real desk would refuse fails the test, even if the page coped with the 400.
     expect(control.refusals(), 'requests the desk would refuse').toEqual([])
   },
@@ -570,6 +570,40 @@ test('a space task archives from the panel row and unarchives from its Archived 
   await panel.locator('.details-group-head', { hasText: 'Archived' }).click()
   await panel.getByRole('button', { name: 'Unarchive “Book the launch venue”' }).click()
   await expect(panel.locator('.details-group-head')).toHaveText([/^Waiting\s*2$/, /^Done\s*1$/])
+})
+
+test('the owner starts a recorded task from the panel row and from Activity', async ({ page, open }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open('/?chat=01900000-0000-7000-8000-000000000001', 'owner', () => control.edit(state => { state.tasks.owner.find(t => t.id === 'faq').origin = '01900000-0000-7000-8000-000000000001' }))
+  const panel = page.locator('#details'), faq = panel.locator('.details-row', { hasText: 'Write the launch FAQ' })
+  await expect(panel.locator('.act-start')).toHaveCount(1)
+  await faq.hover()
+  await shot(page, 'details-start')
+  await faq.getByRole('button', { name: 'Start “Write the launch FAQ”' }).click()
+  await expect(panel.locator('.details-group', { hasText: 'Running' }).locator('.name')).toHaveText(['Write the launch FAQ'])
+  await expect(panel.locator('.act-start')).toHaveCount(0)
+})
+
+test('Activity starts a recorded task from its details', async ({ page, open }) => {
+  await open('/')
+  await page.click('#view-activity')
+  const view = page.locator('#activity')
+  await view.getByText('Write the launch FAQ').click()
+  await shot(page, 'activity-start')
+  await view.locator('.act-detail').getByRole('button', { name: 'Start “Write the launch FAQ”' }).click()
+  await expect(view.locator('.act-detail .act-pill')).toHaveText('Queued')
+  await expect(view.locator('.act-detail .act-start')).toHaveCount(0)
+})
+
+test('only the organization owner gets Start; space tasks have none', async ({ page, open }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open('/?space=launch-7f3a21')
+  await expect(page.locator('#details .details-item').first()).toBeVisible()
+  await expect(page.locator('#details .act-start')).toHaveCount(0)
+  await open('/', 'maya')
+  await page.click('#view-activity')
+  await expect(page.locator('#activity .act-place').first()).toBeVisible()
+  await expect(page.locator('#activity .act-start')).toHaveCount(0)
 })
 
 test('a space viewer gets no archive control', async ({ page, open }) => {

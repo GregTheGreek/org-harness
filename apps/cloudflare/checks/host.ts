@@ -1162,7 +1162,7 @@ async function verify() {
     const proposed = receipt.handoff.task
     const activate = { command: 'change', id: proposed, revision: suggested.revision, change: { command: 'start' } }
     await api({ op: 'tasks', command: activate }, member, 409)
-    await task(activate)
+    Assert.equal((await task(activate)).state.cause.started_by, 'owner')
     const executionDeadline = Date.now() + 30000
     for (;;) {
       const snapshot = await api({ op: 'snapshot' })

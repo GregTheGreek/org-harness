@@ -279,7 +279,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   try {
     if (op === 'tasks' && operation.command?.command !== 'event_receipt' && who.principal === Host.taskMember) {
       const directory = Host.directory(env)
-      await directory.wake()
+      await directory.wake(url.origin)
       try { reply = await desk(control) }
       finally { await directory.wake() }
     } else reply = await desk(control)

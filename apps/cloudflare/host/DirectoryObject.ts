@@ -65,8 +65,10 @@ export class DirectoryObject extends DurableObject<Env> {
       days[row.email] = { first: row.first_day, last: row.last_day }
     return { since: sql.exec<{ day: string }>('SELECT day FROM sign_ins_since').one().day, days }
   }
-  async wake(): Promise<void> {
+  /** `origin` is the host's address as the owner's request reached it; task turns reach the development machine through it. */
+  async wake(origin?: string): Promise<void> {
     await this.ctx.storage.transaction(async transaction => {
+      if (origin) await transaction.put('hostOrigin', origin)
       const current = await transaction.getAlarm(), soon = Date.now() + 1_000
       if (current === null || current > soon) await transaction.setAlarm(soon)
     })
@@ -108,7 +110,7 @@ export class DirectoryObject extends DurableObject<Env> {
       await organization.execute({ op: 'initialize', owner })
       await organization.execute({ op: 'attach_task', scope: owner, task: task.binding.context.task })
       await stub.provision({ binding: task.binding, provider: this.env.MODEL_PROVIDER, model: this.env.MODEL })
-      await stub.startTask(task)
+      await stub.startTask(task, await this.ctx.storage.get<string>('hostOrigin'))
       return pass.next_due_ms
     } catch {
       await stub.settleTask(task, Host.taskUnconfirmed)

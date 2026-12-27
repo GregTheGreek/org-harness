@@ -225,7 +225,7 @@ impl ScopedTasks {
         self.change_by(binding, expected, change, None, now_ms)
             .await
     }
-    /// Changes a task on behalf of `by`, which answers and acceptances record.
+    /// Changes a task on behalf of `by`, which starts, answers and acceptances record.
     pub async fn change_by(
         &self,
         binding: &SessionBinding,

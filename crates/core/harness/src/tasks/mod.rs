@@ -133,7 +133,10 @@ pub enum ResumeCause {
         source: RequestId,
         event: RequestId,
     },
-    Start {},
+    Start {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_by: Option<PrincipalId>,
+    },
     InputAnswered {
         #[serde(default, skip_serializing_if = "TaskInputKind::is_question")]
         input_kind: TaskInputKind,
@@ -205,9 +208,12 @@ impl TaskState {
         )
     }
 
-    /// Records the member behind an answer or an acceptance, for space tasks.
+    /// Records the member behind a start, an answer or an acceptance.
     fn attribute(&mut self, member: PrincipalId) {
         match self {
+            Self::Running {
+                cause: ResumeCause::Start { started_by },
+            } => *started_by = Some(member),
             Self::Running {
                 cause: ResumeCause::InputAnswered { answered_by, .. },
             } => *answered_by = Some(member),
@@ -353,7 +359,7 @@ impl Task {
     pub fn preview(&self, expected: u64, change: TaskChange, now_ms: i64) -> Result<Self, Error> {
         self.preview_by(expected, change, None, now_ms)
     }
-    /// Previews a change made by `by`, which answers and acceptances record.
+    /// Previews a change made by `by`, which starts, answers and acceptances record.
     pub fn preview_by(
         &self,
         expected: u64,
@@ -413,7 +419,10 @@ impl Task {
                 )?;
             }
             change => {
-                let answers = matches!(change, TaskChange::Answer { .. } | TaskChange::Accept {});
+                let answers = matches!(
+                    change,
+                    TaskChange::Start {} | TaskChange::Answer { .. } | TaskChange::Accept {}
+                );
                 next.state = transition(&self.state, change, now_ms)?;
                 if answers && let Some(member) = by {
                     next.state.attribute(member);
@@ -646,7 +655,7 @@ fn transition(state: &TaskState, change: TaskChange, now_ms: i64) -> Result<Task
             cause: ResumeCause::ExternalEvent { source, event },
         },
         (TaskState::Recorded {}, TaskChange::Start {}) => TaskState::Running {
-            cause: ResumeCause::Start {},
+            cause: ResumeCause::Start { started_by: None },
         },
         (_, TaskChange::RequestInput { request, message }) => {
             pending_input(state, TaskInputKind::Question, request, message)?

@@ -224,9 +224,11 @@ pub async fn apply(
             change,
         } => {
             let current = tasks.read(&id).await?;
+            // A start records the member who pressed it; its turns run as them.
+            let by = matches!(change, TaskChange::Start {}).then(|| member.clone());
             serde_json::to_value(
                 tasks
-                    .change(current.binding(), revision, change, now)
+                    .change_by(current.binding(), revision, change, by, now)
                     .await?,
             )?
         }

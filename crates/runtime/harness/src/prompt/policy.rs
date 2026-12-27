@@ -33,7 +33,7 @@ pub(crate) fn task_start(task: &Task, max_bytes: NonZeroUsize) -> Result<String,
         " Read queued_followups with current_task_read before deciding. To keep them, use wait_for_current_task_follow_ups. A final outcome retires them."
     };
     let guidance = match cause {
-        ResumeCause::Start {} | ResumeCause::UserFollowup { .. } => {
+        ResumeCause::Start { .. } | ResumeCause::UserFollowup { .. } => {
             " Identify what would actually resolve the task. Investigate and do the authorized work before drafting a reply. Give the user a brief result with evidence and the next decision."
         }
         ResumeCause::FollowupDue { .. } => {

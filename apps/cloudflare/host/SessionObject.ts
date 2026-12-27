@@ -62,15 +62,15 @@ export class SessionObject extends DurableObject<Env> {
     return this.#hand ??= Hand.create({ module: organizationModule, storage: this.ctx.storage, limits: Host.limits, sqlValueBytes: Host.sqlValueBytes,
       organization: Host.organization(this.env), timeoutMs: Host.handPolicy.timeout_ms })
   }
-  /** Chat options that carry the hand while one is attached and ready. Session.connect reads `hand` at the start of each turn. */
-  #handOptions(connection: NonNullable<Chat.create.Options['connection']>, space: boolean): Pick<Chat.create.Options, 'connection' | 'cells'> {
+  /** Chat options that carry the hand while one is attached and ready. Session.connect reads `hand` at the start of each turn.
+   * `inline` marks a turn the host cannot continue, a space reply or a task turn: a machine it attaches is reached through dev_machine_exec. */
+  #handOptions(connection: NonNullable<Chat.create.Options['connection']>, inline: boolean): Pick<Chat.create.Options, 'connection' | 'cells'> {
     if (!this.env.LOADER || !Host.devMachine(this.env)) return { connection }
     // The machine's attachment outlives a turn: the runtime disposes its remote when a turn ends, but only revoke, expiry or a failed call close it.
     const remote: Hand.create.ReturnType['remote'] = async provider => ({ ...await this.#hand!.remote(provider), dispose: async () => {} })
     const live = () => this.#handLive && this.#hand ? { bind: this.#hand.bind, remote } : undefined
     const machine = () => !this.#handLive && this.#machineUrl ? { attach: (fresh: boolean, signal: AbortSignal) => this.#attachMachine(this.#machineUrl!, fresh, signal) } : undefined
-    // A space reply cannot be continued by the host, so a machine it attaches is reached through this tool in the same reply.
-    const exec = () => space && !this.#handLive && this.#machineUrl ? { run: (cmd: string, workdir: string | undefined, signal: AbortSignal) => this.#exec(cmd, workdir, signal) } : undefined
+    const exec = () => inline && !this.#handLive && this.#machineUrl ? { run: (cmd: string, workdir: string | undefined, signal: AbortSignal) => this.#exec(cmd, workdir, signal) } : undefined
     const push = () => {
       const app = GitHubPush.app(this.env)
       if (!app || !this.#sender) return undefined
@@ -89,8 +89,9 @@ export class SessionObject extends DurableObject<Env> {
     if (record.state !== 'Attached' || record.session !== binding.session)
       return `No development machine could be attached now${name ? ` (${name} is ${record.state})` : ''}${record.reason ? `: ${record.reason}` : ''}. Say so plainly, and do not ask the person to run anything.`
     const which = `The development machine ${name} is attached as the \`workbench\` hand; name it when you report work on it.`
-    if (binding.context.scope.principal.startsWith('space:'))
-      return `${which} Its shell tools reach you at the next message in this space; until then run commands on it in this reply with dev_machine_exec, which starts in ~/work/remorse.`
+    const space = binding.context.scope.principal.startsWith('space:')
+    if (space || this.#active)
+      return `${which} Its shell tools reach you at the next ${space ? 'message in this space' : 'turn of this task'}; until then run commands on it in this reply with dev_machine_exec, which starts in ~/work/remorse.`
     if (this.#lastSend) this.#continuation = { identity: this.#lastSend.identity, after: this.#lastSend.request, url, sender: this.#sender }
     return `${which} End this reply now in one short sentence: the host continues the request at once in a new turn that has its shell.`
   }
@@ -410,8 +411,8 @@ export class SessionObject extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
   }
-  /** Accepts one admitted task turn. A task keeps its session, so each new task event arrives here. */
-  async startTask(run: Admitted): Promise<void> {
+  /** Accepts one admitted task turn. A task keeps its session, so each new task event arrives here. `origin` is the host's address for the machine. */
+  async startTask(run: Admitted, origin?: string): Promise<void> {
     const setup = await this.#setup()
     if (JSON.stringify(setup.binding) !== JSON.stringify(run.binding)) throw new Error('Task binding does not match this session')
     await this.ctx.storage.transaction(async transaction => {
@@ -423,6 +424,7 @@ export class SessionObject extends DurableObject<Env> {
       if (await transaction.get('taskRun')) throw new Error('Previous task execution or settlement is still pending')
       await transaction.put(`taskIdentity:${run.request}`, run)
       await transaction.put<TaskRun>('taskRun', { ...run, state: 'due' })
+      if (origin) await transaction.put('taskOrigin', origin)
       await this.#schedule(transaction, { op: 'task_ready' })
     })
   }
@@ -503,10 +505,19 @@ export class SessionObject extends DurableObject<Env> {
             await checkTaskDispatch()
           })
         const work: Promise<unknown>[] = []
+        // A task runs as the member who started it, with that member's chat tools; a private task's later turns run as its member.
+        const cause = (task.event as { cause?: { kind?: string; started_by?: string } } | null)?.cause
+        const sender = cause?.kind === 'start' && cause.started_by ? cause.started_by
+          : identity.scope.principal.startsWith('space:') ? undefined : identity.scope.principal
+        const origin = await this.ctx.storage.get<string>('taskOrigin')
+        this.#sender = sender
+        this.#senderGithub = sender && GitHubPush.app(this.env) ? (await Host.github(this.env).githubAccount(sender).catch(() => null))?.login ?? null : null
+        this.#machineUrl = sender === Host.taskMember && origin && Host.devMachine(this.env) ? Host.handUrl(setup.binding.session, new URL(origin)) : undefined
+        if (this.#machineUrl) await Host.autoHand(this.env, setup.binding.session, this.#machineUrl, task.prompt)
         await this.#handReady()
         const chat = await Chat.create({ ...this.#options(setup), routing: Model.routing(this.env, setup), dispatch: taskDispatch, event: task.event,
           ...this.#handOptions({ ...GitHub.connection(this.env, this.ctx.storage),
-            readback: this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : undefined }, false),
+            readback: this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : undefined }, true),
           finished: (_request, report) => { outcome.report = report as { status?: string } | null },
           waitUntil: pending => { work.push(pending); this.ctx.waitUntil(pending) } })
         active.chat = chat
@@ -515,6 +526,9 @@ export class SessionObject extends DurableObject<Env> {
         await Promise.all(work)
       } catch (error) { console.error('task turn failed:', error instanceof Error ? error.message.slice(0, 300) : 'error') }
       finally {
+        // The idle period of an automatic attachment starts when the task turn ends.
+        if (this.#handLive) await Host.machine(this.env).machineTouch(task.binding.session).catch(() => {})
+        this.#sender = undefined; this.#senderGithub = null; this.#machineUrl = undefined
         try { await active.chat?.dispose() }
         finally { if (this.#active === active) this.#active = undefined }
       }

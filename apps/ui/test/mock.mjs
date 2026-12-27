@@ -219,6 +219,15 @@ const handlers = {
     task.archived = archived
     return { id, archived }
   },
+  // As the desk's task change `start`: one of the caller's private tasks, unstarted, at its current revision.
+  tasks: (p, { command }) => {
+    const task = (state.tasks[p] || []).find(t => t.id === command.id) || refuse('not found')
+    if (command.command !== 'change' || command.change?.command !== 'start') refuse('Only start is mocked.', 400)
+    if (task.revision !== command.revision) refuse('revision conflict')
+    if (task.state.status !== 'recorded') refuse('invalid input: only recorded tasks start')
+    task.state = { status: 'running', cause: { kind: 'start', started_by: p } }
+    return { ...task, revision: ++task.revision }
+  },
   activity: (p) => ({ places: [{ kind: 'private', tasks: state.tasks[p] || [] },
     ...state.spaces.filter(s => s.members.some(m => m.principal === p)).map(s => ({ kind: 'space', name: s.name, role: roleIn(s, p), space: s.id, state: s.state, tasks: state.spaceTasks[s.id] || [] }))] }),
   memory_search: (p, { audience = 'personal' }) => ({ entries: memoryList(p, audience).map(({ document, ...e }) => e), next: null, space: memorySpace(p, audience) }),
@@ -346,7 +355,7 @@ export async function answer(principal, request) {
   if (!handler) return [409, { error: `The mock does not implement ${request.op}.` }]
   try { return [200, handler(principal, request)] } catch (error) { if (error instanceof Refused) return [error.status, { error: error.message }]; throw error }
 }
-export const control = { reset, refusals: () => refusals, fail: f => faults.push({ times: 1, ...f }), deploy: () => { deploys++ } }
+export const control = { reset, refusals: () => refusals, edit: f => f(state), fail: f => faults.push({ times: 1, ...f }), deploy: () => { deploys++ } }
 
 const json = (response, status, body) => response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(body))
 const body = request => new Promise(resolve => { let data = ''; request.on('data', c => { data += c }); request.on('end', () => resolve(data)) })
