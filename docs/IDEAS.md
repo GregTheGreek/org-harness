@@ -35,6 +35,9 @@ identical. Keep routing opt-in.
 The [procedure revision trial](#learning-from-repeated-procedure-use)
 passed three synthetic cases. A new chat used a recurring correction.
 One-off exceptions and conflicting requests left the existing method in place.
+[Eight later cases](#learning-priorities-and-continuation) exercised learning
+with empty proposal queues, interruption priorities, a scheduled report,
+a historical branch and an expired reply watch. All eight passed.
 
 **Every listed capability has a decision.** The main tables list the contracts
 covered by automated checks. Gaps in the numbering point to
@@ -159,7 +162,7 @@ account, source-day or business-destination requirement.
 | M19 | Offer upgrades to adopted organizational guidance while preserving human edits and deletions. | [Starter procedures](ORGANIZATION-MEMORY.md#starter-procedures) use owner review and scoped SQL fingerprints for the accepted procedure and evidence. The owner's Memories page shows each offer. | Checked | One bundled procedure. The [UI check](../apps/ui/test/ui.spec.mjs) saves an offer with the owner's review. No automatic publication or private defaults. |
 | M20 | Teach a procedure from a completed private conversation and a fresh example. | [Hosted review](CATALOG.md#learn-from-a-private-conversation), SQL draft, tool-free rehearsal, approval and versioned catalog. | Checked | Uses confirmed corrections and matched catalog call types. A person checks data quality, the method and redaction. |
 | M21 | Refine an existing procedure from corrections across uses. | [Reviewed revision](CATALOG.md#revise-a-procedure-after-repeated-use) uses scoped SQL receipts, the current method and two fresh rehearsals. | Checked | Member-selected private chats. Recheck evidence before approval. No automatic installation, new permissions or background transcript search. |
-| M22 | Discover repeated human corrections even with empty proposal queues. | [Opt-in group scan](CLOUDFLARE.md#repeated-corrections-across-private-chats) reads bounded verified messages and checks independent citations. | Checked | Private suggestion only. Edit and approval recheck the evidence before publication. |
+| M22 | Discover repeated human corrections even with empty proposal queues. | [Opt-in group scan](CLOUDFLARE.md#repeated-corrections-across-private-chats) reads bounded verified messages and checks independent citations. | Checked | Private suggestion only. Approval rechecks the local source and enrolled peers after the member reviews the copy. |
 
 ## Backend portability
 
@@ -829,6 +832,35 @@ The exercise used scripted histories and approval, with no vanilla comparison
 or human rating. It tests transfer across sessions in one reporting task.
 It cannot establish learning quality over weeks of real work.
 
+### Learning, priorities and continuation
+
+Two frozen synthetic exercises ran on [the same build](https://github.com/odyslam/remorse/commit/3afd1b0ef8423cbb8d3c35f15c021aad38f9f854)
+in local workerd with a ChatGPT subscription and `gpt-6.3-astra`. Each
+case used its own workspace and one live judgment. Setup, earlier turns
+and provider events were scripted. All first attempts counted.
+
+| Exercise | Passed | Input | Cached within input | Output | List equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| M22 and C15 | 5/5 | 26,732 | 0 | 241 | $0.223496 |
+| H09, T12 and C16 | 3/3 | 16,801 | 9,984 | 143 | $0.0642496 |
+
+- With no proposals from either chat, the model suggested one private rule
+  for repeated corrections and stayed quiet on exceptions and a reversal.
+  Unlinking a source blocked approval. No suggestion was published.
+- The same reader evidence stayed quiet under the organization rule and
+  prompted an owner decision under a project override.
+- A branch preserved who chose the location and who suggested a reference.
+  The later reversal was absent from the request. One scheduled report
+  computed the correct shortfall. On expiry, the model distinguished a
+  verified outbound action from an actual reply and left follow-up for review.
+
+The audits regraded all eight cases, reconciled usage against SQLite and
+rejected 30 and 18 negative controls respectively. The execution exercise
+removed tool declarations before inference. Neither exercise allowed tool
+execution, retries, connected accounts or sends. Listed API prices estimate
+usage under a subscription. These checks did not compare vanilla, measure a
+real calendar week or assess usefulness with a human reviewer.
+
 ## Hosted workspace checks and limits
 
 The [portable contract](../checks/hosted-desk-contract.rs) checks reviewed session
@@ -860,12 +892,12 @@ private services. Coverage of that bundle does not establish implementation here
 | E3 discovery/account context | B01/B02: canonical verbs and versioned account/self/capability catalog exposed directly | Live connector routing, truthful host health and account admission |
 | E4 business request/result adaptation | B03/B04/B06/B07; W01–W13 cover one bounded CRM path | B04 checks current GitHub issue detail. The optional CRM path covers reviewed notes. Enrichment and broader CRM operations remain adapter work. |
 | E5 concrete action lifecycle | A01–A09: durable drafts, exact edits/review, uncertain-outcome contracts | The typed message preview survives review, claim and readback. Real routing, transport and provider readback remain adapter gates. |
-| E6 continuity/waits/repair | H01/C02/C05/P15: native resume and durable task questions | Private handoffs end execution. Active turns keep total deadlines. Check that a long job survives compaction and reconciles conflicting evidence from any authorized SDK child runs. |
+| E6 continuity/waits/repair | H01/H09/C02/C05/C16/P15 cover native resume, reviewed text branches, private watches and durable task questions | Private handoffs end execution. Active turns keep total deadlines. Check that a long job survives compaction and reconciles conflicting evidence from any authorized SDK child runs. |
 | E7 effective refresh | P04/P10/P14: immutable catalog/profile, exact schemas/model, guarded replacement, live memory and hand-policy review | Newly exposed effort/tool-mode settings need their own effective-change checks; no generic hot swap |
 | E8 usable workbench/product | F04/F06/B08/B10–B14/B19: bounded file computation and deliverables | Exact private revisions cross hand restarts. Binary hand calls require a byte-capable catalog. B12/B19 expose transport and catalog recovery before inference. Python/office/browser capabilities remain optional host adapters; isolation is required when enabled |
-| E9 distinct memory and learning | M01–M16, M18–M22 and S03 cover scoped stores, portable review controls, correction, exact-session conversational recall and incremental review | M14 checks private input. H07 commits per-session progress and M13 checks the revision a reviewer read before proposing a correction. M11 groups by exact target and compares same-title peers privately. M09 and M18 cover one-off sampling. M07 also accepts checked issue evidence for a private proposal. An observed change cannot grant authority. |
+| E9 distinct memory and learning | M01–M16, M18–M22 and S03 cover scoped stores, portable review controls, correction, exact-session conversational recall and incremental review | M14 checks private input. H07 commits per-session progress and M13 checks the revision a reviewer read before proposing a correction. M11 groups by exact target and compares same-title peers privately. M22 can suggest a pattern before any individual proposal exists. M09 and M18 cover one-off sampling. M07 also accepts checked issue evidence for a private proposal. An observed change cannot grant authority. |
 | E10 external event levels | C01/C03/C04/C13–C16/T05–T12 cover private continuation, corrections, the task inbox, durable answers and attempt records | The host distinguishes a start signal, a [verified readback](TASKS.md#verified-action-waits), a [direct reply](TASKS.md#direct-reply-watches), an expired watch, a timer and a human answer. The [task event receipt](TASKS.md#task-event-receipts) distinguishes queue handling, complete user input with HTTP success, a model response and worker settlement. None confirms an external effect. |
-| E11 recurring attention | C06–C11 cover reminders, independent pauses, reviewed feeds, optional private chats and separate task continuation | Direct replies and exact links suppress stale work. A batch can combine pending replies, private decisions, timed follow-ups and quiet outcomes. Opt-in session review excludes task proposals. Task mode is a separate grant with no messaging writes. The reader and evidence quality remain host responsibilities. |
+| E11 recurring attention | C06–C11, C15 and T12 cover reminders, independent pauses, reviewed priorities and feeds, optional private chats, recurring assignments and separate task continuation | Direct replies and exact links suppress stale work. A batch can combine pending replies, private decisions, timed follow-ups and quiet outcomes. Opt-in session review excludes task proposals. Task mode is a separate grant with no messaging writes. The reader and evidence quality remain host responsibilities. |
 | E12 effective restored context | P11/P12/H06–H09: native recall, four-backend scripted automatic compaction, selected document and server context, next-turn task references | H06 covers private recall. H07 and H08 check bounded review and retention gaps. M14 checks same-window changes. P12 excludes hosted transient files. The checks omit compaction crashes, cross-window changes and unsupported formats. |
 | E13 enrichment to a draft | F01/A09/B06 | Person discovery and deliverability stay with domain adapters. A candidate address cannot prove identity. A prepared draft still requires human review. |
 | E14 source-to-CRM correction loop | F01/F02/F04/F08/M05/M07 and W01–W13 | Imported sources, visible-message metadata and validated ephemeral semantic summaries feed exact reviewed notes and intended-field readback against fixtures. Raw messages never enter the foreground conversation or shared memory; model helper storage is memory-only. Offline checks cover complete-day evidence for confirmed available history and a summary-only handoff to an existing plan. They exclude reader deployment, full reconciliation, hosted attachments and real-model usefulness. |
@@ -873,6 +905,19 @@ private services. Coverage of that bundle does not establish implementation here
 | E16 existing user procedure | F02/B17 | The host admits selected procedures with provenance. Account settings, scratch data and private transcripts stay outside bulk migration. |
 | E17 conditional modes/private services | T01–T12/B16 | Conditional task mechanics exist; opaque service behavior and ambient capture are not ported |
 | E18 comparative effectiveness | N06/N08/F01/F08 | [Matched synthetic tasks](#live-codex-comparison) cover context delivery and execution. The [launch trial](#the-first-independent-trial) measures independent choices on two synthetic cases. The trial cannot establish broader organizational effectiveness. |
+
+### Where the contracts stop
+
+- Private recall requires an authorized source. Finding a likely session
+  from an imprecise description remains a separate search problem.
+- A durable task question does not cover an arbitrary tool waiting for
+  an answer that must settle exactly once.
+- A standing assignment records each occurrence. There is no automatic
+  archival policy for older generated runs that rechecks protected work.
+- Reply watches consume trusted receipts. Parsing quoted history and
+  resolving the exact participants for a new reply remain adapter work.
+- The priority revision explains which rule applied to triage. It cannot
+  explain every policy input or refresh every connected capability.
 
 ### What the evidence supports
 
@@ -894,7 +939,7 @@ identical model decisions.
 | Effective instructions and repair (E1–E3, E6–E7, E12) | A native turn combines a pinned policy, installed workflow and current indices. Invalid calls can return a specific repair. | A model can still miss an unselected procedure, repeat a lookup or stop on a recoverable error. Inspect the first wrong call and the result it saw. |
 | Working memory (E9, E14, E16) | [Related lookup](ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes) ranks titles and summaries and optionally matches opening words. A reviewer can compare different IDs, skip identical text and propose a scoped change for approval. | Joint review keeps exact targets separate and flags matching titles. The [reviewer](#semantic-memory-review) can interpret paraphrases and distinguish similar labels after retrieval. A shared word is still necessary for ranked lookup. The [handoff exercise](#memory-across-handoffs) uses a large synthetic index. Recall across varied real collections remains unmeasured. |
 | Business execution (E4–E5, E8, E13–E14) | Reviewed issue reads, bounded CRM notes, editable drafts and a sandboxed file hand exercise the contracts. | The [workbench](WORKBENCH.md#execution-model) lacks host programs and network access. A real connector must supply identity resolution, full population coverage, drafts and verified delivery for its domain. |
-| Ongoing attention (E10–E11, E17) | [Account checks](CLOUDFLARE.md#connected-account-reader) track changes, consult selected private chats and prepare replies for review. Verified action and reply events can resume an explicit task. | A quiet decision can still miss off-platform changes or trust an outdated claim. External collection requires a reader. The host has no general mail sender. Useful interruptions and missed commitments need human assessment. |
+| Ongoing attention (E10–E11, E17) | [Account checks](CLOUDFLARE.md#connected-account-reader) track changes, consult selected private chats and prepare replies for review. Verified action and reply events can resume a task or a private chat. A standing assignment can prepare a private report. | A quiet decision can still miss off-platform changes or trust an outdated claim. External collection requires a reader. The host has no general mail sender. Useful interruptions and missed commitments need human assessment. |
 | Judgment (E15, E18) | Rust checks evidence, revisions, authority and durable handoff state. | A valid receipt can describe the wrong work. The host cannot establish intent or usefulness from a successful tool exit. |
 
 **Further transfer limits.** Local deadlines need a confirmed zone. A

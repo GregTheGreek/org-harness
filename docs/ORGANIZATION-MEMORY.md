@@ -386,7 +386,14 @@ including same-title conflicts and matching bodies under different titles.
 Only that member receives the comparison. Pausing removes the session’s link.
 Editing captures the settled source chat revision. If the chat advances
 before publication intent is recorded, recheck the evidence and edit again.
-Other sessions are outside that freshness check.
+That freshness check covers the source of an individual proposal.
+
+For [patterns across private chats](CLOUDFLARE.md#repeated-corrections-across-private-chats),
+each source and the coordinator must also enable `patterns`. The group
+can produce a private suggestion when individual reviews found nothing.
+Approval rechecks the enrolled sources and the group. Withdrawing a link,
+replacing a peer or advancing past the reviewed evidence invalidates the
+old suggestion. Editing a copy never authorizes publication on its own.
 
 [Learning evidence](IDEAS.md#human-evidence) requires a private admission
 receipt for conversation text. A foreground CLI receipt stores the session
