@@ -94,6 +94,14 @@ pub enum Input {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurnHandoff {
+    request: RequestId,
+    process: String,
+    deadline_ms: u64,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     ResearchResult {
@@ -219,6 +227,7 @@ pub enum Command {
     Adopt {
         identity: Identity,
         process: String,
+        handoff: Option<TurnHandoff>,
     },
     /// Starts the running turn `request` again under a new native request after its resume failed.
     Restart {
@@ -1039,7 +1048,11 @@ pub async fn execute(
             }
             Ok(json!({"conversation":conversation,"host":host,"dispatch":dispatch,"stop":stop}))
         }
-        Command::Adopt { identity, process } => {
+        Command::Adopt {
+            identity,
+            process,
+            handoff,
+        } => {
             identity_check(&state, &identity)?;
             if process.is_empty() {
                 return Err(Error::InvalidInput("process is required".into()));
@@ -1055,6 +1068,9 @@ pub async fn execute(
             // turn would need its route again. A turn waiting on a member's question cannot resume
             // either: the SDK answers the waiting call as an unknown outcome, which loses the question.
             // These keep the restart interruption, and a question stays answerable for the next turn.
+            if *owner == process {
+                return Ok(json!({"dispatch":null}));
+            }
             if turn.pending_correction().is_some() || log.awaits_member(&turn.request).await? {
                 log.recover(&process).await?;
                 return Ok(json!({"dispatch":null}));
@@ -1062,7 +1078,12 @@ pub async fn execute(
             let Some(run) = state.execution.as_mut().filter(|run| {
                 run.request == turn.request
                     && run.process == *owner
-                    && *owner != process
+                    && handoff.is_some_and(|saved| {
+                        saved.process == *owner
+                            && saved.request == turn.request
+                            && saved.deadline_ms == run.deadline_ms
+                    })
+                    && run.refusal.is_none()
                     && !run.stopping
                     && run.event.is_none()
                     && matches!(run.route, routing::Phase::Disabled)
@@ -1070,6 +1091,7 @@ pub async fn execute(
                     && !turn.request.as_str().starts_with(research::PREFIX)
                     && nanocode_platform::unix_millis() < run.deadline_ms
             }) else {
+                log.recover(&process).await?;
                 return Ok(json!({"dispatch":null}));
             };
             run.process.clone_from(&process);
@@ -1085,6 +1107,8 @@ pub async fn execute(
             let conversation = log.load().await?;
             let turn = conversation.turns.last().ok_or(Error::InvalidRecord)?;
             if run.native.is_some()
+                || run.native_started
+                || run.requests != 0
                 || run.event.is_some()
                 || run.refusal.is_some()
                 || turn.dispatched_corrections().next().is_some()

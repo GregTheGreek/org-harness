@@ -10,7 +10,7 @@ import commands from './worker.ts'
 export { OrganizationObject, SmallObject } from './worker.ts'
 
 type Env = { COMPARISON?: string; ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; CHATS: DurableObjectNamespace }
-type Setup = { binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; routing?: Chat.create.Options['routing']; policy?: Partial<Chat.Policy> }
+type Setup = { managed?: boolean; binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; routing?: Chat.create.Options['routing']; policy?: Partial<Chat.Policy> }
 type Script = { refuse?: boolean; failConnect?: boolean; answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
 function compared(organization: Session.Organization): Session.Organization {
   return { async execute(input) {
@@ -70,7 +70,11 @@ export class ChatObject extends DurableObject<Env> {
           subscription: !!live, endpoint: live ? 'https://chatgpt.com/backend-api/codex/' : 'https://fixture.invalid',
           ...(live ? { codex_options: { subscription_https: true } } : {}), google: { auth: 'api_key' }, max_tokens: 4096 },
         policy: { max_turns: 20, requests_per_turn: 5, timeout_ms: 30000, request_bytes: 200000, ...input.policy },
-        waitUntil: work => this.ctx.waitUntil(work),
+        handoff: await this.ctx.storage.get<Chat.TurnHandoff>('turnHost'),
+        waitUntil: (work, turn) => {
+          if (input.managed && turn) this.ctx.waitUntil(this.ctx.storage.put('turnHost', turn))
+          this.ctx.waitUntil(work)
+        },
         dispatch: async (request, signal, _timing, beforePhysicalDispatch) => {
           await beforePhysicalDispatch()
           const plan = await this.ctx.storage.get<Script>('fixtureScript')

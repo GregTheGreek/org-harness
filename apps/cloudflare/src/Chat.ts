@@ -6,6 +6,7 @@ import * as FirstPass from './FirstPass.ts'
 import * as Session from './Session.ts'
 import * as ToolQuestions from './ToolQuestions.ts'
 
+export type TurnHandoff = { request: string; process: string; deadline_ms: number }
 export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
@@ -55,13 +56,13 @@ export async function create(options: create.Options) {
     generation++
     active = job
     job.done = run({ ...dispatch, ...(images?.length ? { images } : {}) }, job).finally(() => { if (active === job) active = undefined })
-    options.waitUntil(job.done)
+    options.waitUntil(job.done, { request: dispatch.request, process, deadline_ms: dispatch.deadline_ms })
   }
   /** Resumes the turn a lost instance of this object was running. Every command checks for one before it reads the turn.
    * A task's own chat never adopts: task turns settle through the task path. */
   const adopt = () => {
     if (active || options.event) return
-    const { dispatch } = execute({ op: 'adopt', identity, process }) as { dispatch: Dispatch | null }
+    const { dispatch } = execute({ op: 'adopt', identity, process, handoff: options.handoff }) as { dispatch: Dispatch | null }
     if (dispatch) start(dispatch)
   }
   const run = async (input: Dispatch, job: Active) => {
@@ -251,9 +252,7 @@ export async function create(options: create.Options) {
         report = await drive({ request: input.native ?? input.request, recover: input.recover, recoverSteers: input.recover_steers, resume: !!input.resume })
       } catch (error) {
         if (!input.resume || job.abort.signal.aborted) throw error
-        // A turn that cannot resume where it stopped starts again in its own reply. The SDK cancels the
-        // stopped native request first, so a tool call that already ran is never run again.
-        console.warn('chat turn did not resume, restarting it:', input.request, error instanceof Error ? error.message.slice(0, 300) : 'error')
+        console.warn('chat turn did not resume:', input.request, error instanceof Error ? error.message.slice(0, 300) : 'error')
         const restart = command('restart') as { native: string; recover: string }
         report = await drive({ request: restart.native, recover: restart.recover, recoverSteers: [], resume: false })
       }
@@ -359,7 +358,8 @@ export declare namespace create {
     dispatch: Turn.ProviderDispatch
     cells?: Contracts.RuntimeOptions['cells']
     connection?: Pick<Session.connect.Options, 'hand' | 'machine' | 'exec' | 'push' | 'history' | 'github' | 'readback'>
-    waitUntil(promise: Promise<unknown>): void
+    handoff?: TurnHandoff | undefined
+    waitUntil(promise: Promise<unknown>, turn?: TurnHandoff): void
     /** Prepares the turn `request` after its send returned, or after a new instance of the object resumed it. A failure here interrupts the turn. */
     beforeTurn?(request: string, resumed: boolean): Promise<void>
     /** The admitted task event, for a session that is attached to a task. */

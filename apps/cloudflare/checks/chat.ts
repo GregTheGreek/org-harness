@@ -10,7 +10,7 @@ const provider = process.env.CHECK_PROVIDER ?? 'claude'
 const running = await open(provider)
 const { admin, api, binding, dir, engineer, fixture, id, owner, peer, send, until } = running
 try {
- await running.initialize()
+ await running.initialize({ managed: true })
  await admin({op:'memory_correction',scope:owner,mutation:{space:{visibility:'organization',organization:'org'},id:'shared-rule',expected:null,request:'memory-one',at_ms:1,replacement:{state:'active',note:{title:'Shared current memory',summary:'Use current evidence',document:'CLOUD_SHARED_MEMORY',kind:'reference',provenance:{kind:'inference',sources:[{account:'business',reference:'fixture:note',observed_at_ms:1}],uncertainty:'Synthetic evidence'}}}}})
  for(const asset of ['', 'app.js', 'style.css']) Assert.equal((await fetch(running.base+'/desk/'+id+'/'+asset)).status,405)
  await api({op:'read'},id,'bad',401)

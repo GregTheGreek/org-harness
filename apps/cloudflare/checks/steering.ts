@@ -5,7 +5,7 @@ async function interruptedCorrection(provider: string) {
   const chat = await open(provider)
   const { api, id, fixture, send, until } = chat
   try {
-    await chat.initialize()
+    await chat.initialize({ managed: true })
     await fixture(id, 'script', { steps: [null], slow: true })
     await api(send('brief', 'Prepare a brief for the current quarter.'))
     await until(v => v.conversation.turns.at(-1)?.state.partial === 'ok')

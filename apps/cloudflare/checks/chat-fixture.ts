@@ -116,10 +116,10 @@ export async function open(provider: string, signal?: AbortSignal, comparison?: 
      await new Promise(r => setTimeout(r, 20))
    }
   }
-  async function initialize() {
+  async function initialize(options?: { managed: boolean }) {
    await admin({op:'initialize',owner})
    await admin({op:'member',scope:owner,revision:0,principal:'engineer',membership:{status:'active',project:'engineering',project_access:'read',organization_access:'read'}})
-   for(const [session,scope] of [[id,owner],[peer,engineer]] as const){ await admin({op:'register',scope,binding:binding(session,scope)}); await fixture(session,'setup',{binding:binding(session,scope),provider}) }
+   for(const [session,scope] of [[id,owner],[peer,engineer]] as const){ await admin({op:'register',scope,binding:binding(session,scope)}); await fixture(session,'setup',{binding:binding(session,scope),provider,...options}) }
   }
 
   async function restart() {

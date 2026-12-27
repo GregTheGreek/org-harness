@@ -23,7 +23,7 @@ import * as Model from './Model.ts'
 type Active = { request: string; abort: AbortController; chat?: Awaited<ReturnType<typeof Chat.create>> }
 type TaskRun = Admitted & ({ state: 'due' | 'sent' } | { state: 'settling'; error: string | null })
 /** What a running chat turn holds only in memory, stored so a new instance of the object can resume the turn after a restart. */
-type TurnHost = { until_ms: number; machine?: string; sender?: string; wake?: { request: string; text: string; url: string } }
+type TurnHost = { turn?: Chat.TurnHandoff; until_ms: number; machine?: string; sender?: string; wake?: { request: string; text: string; url: string } }
 /** The tail of a machine command's output the agent sees; the omitted head is counted. */
 const execOutputChars = 50_000
 /** The host's HTTP origin from a hand URL. */
@@ -266,9 +266,9 @@ export class SessionObject extends DurableObject<Env> {
   #open() {
     return this.#chat ??= (async () => {
       const setup = await this.#setup()
-      await this.#recallTurn()
+      const prior = await this.ctx.storage.get<TurnHost>('chatTurn')
       const local = this.#history()
-      return Chat.create({ ...this.#options(setup), routing: 'configured', toolQuestions: true,
+      return Chat.create({ ...this.#options(setup), routing: 'configured', toolQuestions: true, handoff: prior?.turn,
         armResearch: () => this.#armConversation(),
         standingPlan: plan => Standing.plan(this.env, setup.binding, plan),
         takeImages: (request, ids) => this.#takeImages(request, ids),
@@ -287,17 +287,27 @@ export class SessionObject extends DurableObject<Env> {
         dispatch: Model.dispatch(this.env),
         // The decision model and a waking machine can take from seconds to minutes, so the turn waits for them, not the send.
         beforeTurn: async (request, resumed) => {
-          if (resumed) await this.#restoreTurn(request)
+          if (resumed) {
+            if (prior?.turn?.request !== request) throw new Error('Lost turn context')
+            this.#machineUrl = Host.devMachine(this.env) ? prior.machine : undefined
+            this.#sender = prior.sender
+            this.#wake = prior.wake
+            await this.#restoreTurn(request)
+          }
           const wake = this.#wake
           if (wake?.request !== request) return
           this.#wake = undefined
           await Host.autoHand(this.env, setup.binding.session, wake.url, wake.text)
           await this.#handReady()
         },
-        waitUntil: work => {
+        waitUntil: (work, turn) => {
           this.#busy++
-          const host: TurnHost = { until_ms: Date.now() + Host.chatPolicy.timeout_ms, ...(this.#machineUrl ? { machine: this.#machineUrl } : {}), ...(this.#sender ? { sender: this.#sender } : {}), ...(this.#wake ? { wake: this.#wake } : {}) }
-          const marked = this.#markTurn(host).catch(error => console.error('chat turn marker not stored:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
+          const context = prior?.turn && turn?.request === prior.turn.request ? prior : {
+            ...(this.#machineUrl ? { machine: this.#machineUrl } : {}),
+            ...(this.#sender ? { sender: this.#sender } : {}),
+            ...(this.#wake ? { wake: this.#wake } : {}),
+          }
+          const marked = turn && this.#markTurn({ ...context, turn, until_ms: turn.deadline_ms }).catch(error => console.error('chat turn marker not stored:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
           this.ctx.waitUntil(work.finally(async () => {
             await marked
             if (this.#busy === 1) await this.#markTurn(null).catch(error => console.error('chat turn marker not cleared:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
@@ -329,14 +339,6 @@ export class SessionObject extends DurableObject<Env> {
         if (!await this.#taskPending(transaction)) await this.#schedule(transaction, { op: 'task_drained' })
       }
     })
-  }
-  /** Takes back the sender, machine and wake of the turn a lost instance was running, before the chat can resume it. */
-  async #recallTurn() {
-    const host = await this.ctx.storage.get<TurnHost>('chatTurn')
-    if (!host || this.#lastSend) return
-    this.#machineUrl = Host.devMachine(this.env) ? host.machine : undefined
-    this.#sender = host.sender
-    this.#wake = host.wake
   }
   /** Prepares a resumed turn: the sender's GitHub login, and the development machine it was using, attached again. */
   async #restoreTurn(request: string) {
