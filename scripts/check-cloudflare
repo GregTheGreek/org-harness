@@ -9,13 +9,18 @@ cargo build --locked --offline -p org-harness-local
 cd apps/cloudflare
 node checks/boundaries.mjs
 npm run check:types
-npm run check:host
-npm run check:runtime
-npm run check:hand-policy
-npm run check:chat-policy
-for provider in claude codex antigravity pi; do
-  CHECK_PROVIDER="$provider" npm run check:review
-  CHECK_PROVIDER="$provider" npm run check:chat
-  CHECK_PROVIDER="$provider" npm run check:inference
-  CHECK_PROVIDER="$provider" npm run check:hand
-done
+# Each check starts its own workerd on port 0 in its own output/ directory, so they run in parallel.
+# The commands come from package.json; each line runs one check and logs to its own file.
+logs=$(mktemp -d "$root/output/cloudflare-checks-XXXXXX")
+node -e '
+const scripts = require("./package.json").scripts
+const split = (name) => scripts[name].split(" && ")
+const lines = ["check:host", "check:runtime", "check:hand-policy", "check:chat-policy"].flatMap(split)
+for (const provider of ["claude", "codex", "antigravity", "pi"])
+  for (const name of ["check:review", "check:chat", "check:inference", "check:hand"])
+    lines.push(...split(name).map((command) => `CHECK_PROVIDER=${provider} ${command}`))
+console.log(lines.join("\n"))
+' | xargs -d '\n' -P "${CHECK_JOBS:-$(nproc)}" -I{} sh -c '
+log="$1/$(printf %s "$2" | tr -c "A-Za-z0-9" -).log"
+if sh -c "$2" > "$log" 2>&1; then tail -n 1 "$log"; else echo "FAIL $2" >&2; cat "$log" >&2; exit 1; fi
+' _ "$logs" {}
