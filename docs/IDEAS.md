@@ -351,8 +351,10 @@ memory or grant recurring authority. See `docs/CRM.md` for setup and recovery.
 `ConversationLog` stores member-private submitted inputs and run receipts in Rust.
 Native nanocode sessions remain the conversation/tool-history authority.
 The host persists admission before dispatch, deduplicates request IDs, and rejects overlap.
-Stop uses native cancellation and flush before shutdown. Restarted work remains uncertain.
-A subsequent message requires explicit interruption acknowledgment, not automatic replay.
+Stop uses native cancellation and flush before shutdown. A hosted reply that a release or
+restart cut off [resumes from its native session](CLOUDFLARE.md#api-admission-and-recovery),
+and a tool call that already ran never runs again. A subsequent message after an
+interruption requires explicit acknowledgment, not automatic replay.
 
 The desk polls public assistant text and phase metadata. Reasoning and raw tool payloads
 never enter this projection. Existing memory, approval and current-membership hooks stay

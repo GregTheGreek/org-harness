@@ -1317,16 +1317,31 @@ organization when an admitted turn must stop. Neither can retract already-disclo
 Admission is persisted before native submission. A retry of the same request ID and
 prompt returns its receipt, not another provider call. Changed payloads, stale predecessors
 and overlapping turns fail. Stop marks the Rust permit before native cancellation.
-The next message after cancellation, failure or restart needs explicit acknowledgment
-of the interrupted turn. Cancellation cannot undo dispatched work. Missing native state
+The next message after cancellation, failure or an unresumable restart needs explicit
+acknowledgment of the interrupted turn. Cancellation cannot undo dispatched work. Missing native state
 is an error, never a silent fresh session. Existing unmanaged native logs require an
 explicit migration rather than automatic adoption.
 
-Object/process loss leaves the input and available partial output as **uncertain**.
-A new object instance marks the orphaned turn interrupted; it does not resume it or
-schedule an alarm to replay it. Only a separately admitted, acknowledged new message
-opens the native session again and may cancel the single acknowledged entry.
-Unrelated or multiple pending entries stop execution for review.
+A release or any other restart of the session object does not end a running private
+chat or space reply. The new instance resumes it at its first command, or at the
+object's alarm, which stays due every minute while a turn runs. Rust hands the turn
+to the new process, and the [chat host](../apps/cloudflare/src/Chat.ts) drives the
+same native request from the saved gates. Only the model call that the restart cut
+off runs again. A tool call that already ran keeps its saved result. A result that
+was not saved yet reaches the model as an unknown outcome, never as a second run.
+The turn keeps its deadline and request budget. The resumed turn takes back its
+sender, development machine and pending wake. A machine still held for the session
+attaches again with a new grant. If the native request cannot resume, the turn starts
+once more in the same reply under a new native request, after the SDK cancels the old
+one. The [workerd check](../apps/cloudflare/checks/chat.ts) kills the host during a
+streamed answer and after a tool call.
+
+Task turns, automatic status updates, background research and routed turns still end
+as `host_restarted`. So does a reply that waits on a member's [tool question](TASKS.md#tool-questions):
+the SDK would answer the waiting call as an unknown outcome and lose the question, so
+the question stays answerable for the next turn instead. Only a separately admitted, acknowledged new message opens the
+native session again and may cancel the single acknowledged entry. Unrelated or
+multiple pending entries stop execution for review.
 
 On the private read path, `host.turn_evidence` reports the latest observed
 phase for a request, including input acceptance, model activity, tool starts

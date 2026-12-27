@@ -282,6 +282,15 @@ impl ConversationLog {
         Ok(serde_json::to_value(receipt)?)
     }
 
+    /// Whether the turn `request` waits on a tool question nobody answered yet.
+    pub async fn awaits_member(&self, request: &RequestId) -> Result<bool, Error> {
+        let rows = self.sql.run(SqlAccess::Read, "questions.awaits", &[SqlStatement {
+            sql: "SELECT 1 FROM org_tool_questions WHERE session=$1 AND request=$2 AND result IS NULL LIMIT 1",
+            params: vec![self.binding.session().as_str(), request.as_str()],
+        }]).await?;
+        Ok(rows.first().is_some_and(|rows| !rows.is_empty()))
+    }
+
     pub async fn cancel_tool_questions(&self, request: &RequestId) -> Result<(), Error> {
         self.sql.transaction("questions.stop",&[SqlStatement{
             sql:"UPDATE org_tool_questions SET result=$1 WHERE session=$2 AND request=$3 AND result IS NULL",

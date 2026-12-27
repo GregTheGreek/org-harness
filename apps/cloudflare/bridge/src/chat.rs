@@ -215,6 +215,16 @@ pub enum Command {
         process: String,
         request: RequestId,
     },
+    /// Hands the running turn of a lost process to `process`, which resumes it.
+    Adopt {
+        identity: Identity,
+        process: String,
+    },
+    /// Starts the running turn `request` again under a new native request after its resume failed.
+    Restart {
+        process: String,
+        request: RequestId,
+    },
     ResolutionInput {
         process: String,
         request: RequestId,
@@ -276,6 +286,15 @@ struct Execution {
     refusal: Option<Refusal>,
     #[serde(default)]
     event: Option<Box<TaskEvent>>,
+    /// The native request that runs the turn, when a restart replaced the turn's own ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    native: Option<RequestId>,
+}
+
+impl Execution {
+    fn native(&self) -> &RequestId {
+        self.native.as_ref().unwrap_or(&self.request)
+    }
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -972,6 +991,7 @@ pub async fn execute(
                             recovering: recover.is_some(),
                             refusal: None,
                             event: event.clone(),
+                            native: None,
                         });
                         save(&*sql, limits, &state).await?;
                         if event.is_none() && !research_turn {
@@ -1021,6 +1041,60 @@ pub async fn execute(
                 );
             }
             Ok(json!({"conversation":conversation,"host":host,"dispatch":dispatch,"stop":stop}))
+        }
+        Command::Adopt { identity, process } => {
+            identity_check(&state, &identity)?;
+            if process.is_empty() {
+                return Err(Error::InvalidInput("process is required".into()));
+            }
+            let conversation = log.load().await?;
+            let Some(turn) = conversation.turns.last() else {
+                return Ok(json!({"dispatch":null}));
+            };
+            let TurnState::Running { process: owner, .. } = &turn.state else {
+                return Ok(json!({"dispatch":null}));
+            };
+            // Task turns, automatic updates and research settle through their own paths, and a routed
+            // turn would need its route again. A turn waiting on a member's question cannot resume
+            // either: the SDK answers the waiting call as an unknown outcome, which loses the question.
+            // These keep the restart interruption, and a question stays answerable for the next turn.
+            if log.awaits_member(&turn.request).await? {
+                log.recover(&process).await?;
+                return Ok(json!({"dispatch":null}));
+            }
+            let Some(run) = state.execution.as_mut().filter(|run| {
+                run.request == turn.request
+                    && run.process == *owner
+                    && *owner != process
+                    && !run.stopping
+                    && run.event.is_none()
+                    && matches!(run.route, routing::Phase::Disabled)
+                    && !turn.request.as_str().starts_with("org-action-")
+                    && !turn.request.as_str().starts_with(research::PREFIX)
+                    && nanocode_platform::unix_millis() < run.deadline_ms
+            }) else {
+                return Ok(json!({"dispatch":null}));
+            };
+            run.process.clone_from(&process);
+            let job = json!({"request":turn.request,"prompt":turn.prompt,"procedure":false,"research":false,"deadline_ms":run.deadline_ms,"event":null,"automatic":null,"recover":null,"recover_steers":[],"hedge":{"cap_percent":0},"route":false,"resume":true,"native":run.native});
+            let request = turn.request.clone();
+            save(&*sql, limits, &state).await?;
+            log.adopt(&request, &process).await?;
+            Ok(json!({"dispatch":job}))
+        }
+        Command::Restart { process, request } => {
+            active(&state, &log, &process, &request, true).await?;
+            let run = state.execution.as_mut().ok_or(Error::InvalidRecord)?;
+            // One restart per turn: a second failure ends the turn.
+            if run.native.is_some() || run.event.is_some() || run.refusal.is_some() {
+                return Err(Error::AccessDenied);
+            }
+            let native = RequestId::new(format!("{}.restart", request.as_str()))?;
+            run.native = Some(native.clone());
+            run.native_started = false;
+            run.recovering = true;
+            save(&*sql, limits, &state).await?;
+            Ok(json!({"native":native,"recover":request}))
         }
         Command::Check { process, request } => {
             let run = active(&state, &log, &process, &request, true).await?;
@@ -1138,6 +1212,7 @@ pub async fn execute(
             if !run.route.resolved() {
                 return Err(Error::AccessDenied);
             }
+            let native = run.native().as_str().to_owned();
             for row in events {
                 if row["event"]["source"] != "agent" {
                     continue;
@@ -1147,14 +1222,13 @@ pub async fn execute(
                     continue;
                 }
                 if event["type"] == "input.accepted"
-                    && event["payload"]["request_id"].as_str() == Some(request.as_str())
-                    && row["request_id"].as_str() == Some(request.as_str())
+                    && event["payload"]["request_id"].as_str() == Some(&native)
+                    && row["request_id"].as_str() == Some(&native)
                 {
                     run.native_started = true;
                 }
                 if !run.native_started
-                    || (!row["request_id"].is_null()
-                        && row["request_id"].as_str() != Some(request.as_str()))
+                    || (!row["request_id"].is_null() && row["request_id"].as_str() != Some(&native))
                 {
                     continue;
                 }
@@ -1218,7 +1292,7 @@ pub async fn execute(
                 Err(StopReason::Failed)
             } else if let Some(report) = report.filter(|r| {
                 run.route.resolved()
-                    && r["request_id"].as_str() == Some(request.as_str())
+                    && r["request_id"].as_str() == Some(run.native().as_str())
                     && r["status"] == "completed"
             }) {
                 Ok(report["ok"]["message"]

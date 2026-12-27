@@ -13,7 +13,7 @@ export type Command = { op: 'question'; command: unknown } | { op: 'steer'; requ
 export type Routing = { alternate: string; per_turn?: boolean; context_window: number; timeout_ms: number; max_tokens: number; effort?: { base: Contracts.Thinking; light: Contracts.Thinking } }
 type Routed = { action: 'run'; resume_model?: Contracts.AgentConfiguration['resume_model']; route: { model: string; thinking?: Contracts.Thinking } }
 type Selector = { action: 'classify'; instructions: string; prompt: string; model: string; timeout_ms: number; max_tokens: number }
-type Dispatch = { queued_images?: string[]; automatic?: unknown; research?: boolean; procedure?: boolean; route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; recover_steers: readonly string[]; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
+type Dispatch = { queued_images?: string[]; automatic?: unknown; research?: boolean; procedure?: boolean; route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; recover_steers: readonly string[]; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown; resume?: boolean; native?: string | null }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
 type Active = {
   request: string
@@ -50,6 +50,20 @@ export async function create(options: create.Options) {
   await Session.connect({ organization: options.organization, ...identity, provider: options.configuration.provider, model: options.configuration.model, ...options.connection, sourceEvent: options.event })
   let active: Active | undefined
   let generation = 0
+  const start = (dispatch: Dispatch, images?: readonly string[]) => {
+    const job: Active = { request: dispatch.request, automatic: !!dispatch.automatic || !!dispatch.research, abort: new AbortController(), done: Promise.resolve() }
+    generation++
+    active = job
+    job.done = run({ ...dispatch, ...(images?.length ? { images } : {}) }, job).finally(() => { if (active === job) active = undefined })
+    options.waitUntil(job.done)
+  }
+  /** Resumes the turn a lost instance of this object was running. Every command checks for one before it reads the turn.
+   * A task's own chat never adopts: task turns settle through the task path. */
+  const adopt = () => {
+    if (active || options.event) return
+    const { dispatch } = execute({ op: 'adopt', identity, process }) as { dispatch: Dispatch | null }
+    if (dispatch) start(dispatch)
+  }
   const run = async (input: Dispatch, job: Active) => {
     const command = (op: string, fields = {}) => execute({ op, process, request: input.request, ...fields })
     const budget = async () => {
@@ -114,7 +128,7 @@ export async function create(options: create.Options) {
     try {
       await check()
       // Runs after the send returned and before the turn reads its connection, so a hand it attaches serves this turn.
-      if (!job.automatic) await options.beforeTurn?.(input.request)
+      if (!job.automatic) await options.beforeTurn?.(input.request, !!input.resume)
       await check()
       const host = { ...options.connection }
       if (job.automatic) {
@@ -187,12 +201,13 @@ export async function create(options: create.Options) {
             if (inputs) inputs.context = context
           } }) })
       const tools = job.automatic ? [] : connection.configuration.tools ?? []
-      if (!input.event && !job.automatic && !identity.scope.principal.startsWith('space:'))
+      // A resumed turn already recorded its inputs before the restart.
+      if (!input.resume && !input.event && !job.automatic && !identity.scope.principal.startsWith('space:'))
         inputs = { tools: tools.map(tool => tool.name), context: [] }
-      report = await Native.run({
+      const drive = (native: { request: string; recover: string | null; recoverSteers: readonly string[]; resume: boolean }) => Native.run({
         steering(steer) { if (!input.event && !job.automatic) job.steer = steer },
         module: options.agentModule, sql,
-        session: identity.session, request: input.request, metadata: input.event ?? input.automatic ?? {}, recover: input.recover, recoverSteers: input.recover_steers,
+        session: identity.session, metadata: input.event ?? input.automatic ?? {}, ...native,
         prompt: input.prompt, images: input.images, check, signal: job.abort.signal,
         ...(settings ? { settings } : {}),
         published(events) {
@@ -232,6 +247,16 @@ export async function create(options: create.Options) {
             } }),
         },
       })
+      try {
+        report = await drive({ request: input.native ?? input.request, recover: input.recover, recoverSteers: input.recover_steers, resume: !!input.resume })
+      } catch (error) {
+        if (!input.resume || job.abort.signal.aborted) throw error
+        // A turn that cannot resume where it stopped starts again in its own reply. The SDK cancels the
+        // stopped native request first, so a tool call that already ran is never run again.
+        console.warn('chat turn did not resume, restarting it:', input.request, error instanceof Error ? error.message.slice(0, 300) : 'error')
+        const restart = command('restart') as { native: string; recover: string }
+        report = await drive({ request: restart.native, recover: restart.recover, recoverSteers: [], resume: false })
+      }
       if (job.automatic && !inputRecorded) throw new Error('The verified update did not reach the model')
       if ((input.event || job.automatic) && report?.status === 'completed') await check()
     } catch (error) {
@@ -255,6 +280,7 @@ export async function create(options: create.Options) {
     async control(who: Identity, command: Command | { op: 'drain' }, started?: number, attachments?: (fresh: boolean) => void) {
       const event = command.op === 'read' || command.op === 'send' ? command.event : undefined
       const started_at_ms = await authorize(who, event, command.op === 'send' ? command.request : undefined)
+      adopt()
       if (command.op === 'question') {
         if (!options.toolQuestions) throw new Error('Private questions unavailable')
         const conversation = execute({ op: 'question_control', identity: who, command: command.command })
@@ -296,17 +322,19 @@ export async function create(options: create.Options) {
       }) as Reply
       if (result.dispatch) {
         if (active) throw new Error('Previous native execution is still settling')
-        const job: Active = { request: result.dispatch.request, automatic: !!result.dispatch.automatic || !!result.dispatch.research, abort: new AbortController(), done: Promise.resolve() }
-        generation++
-        active = job
-        job.done = run({ ...result.dispatch, ...(images?.length ? { images } : {}) }, job).finally(() => { if (active === job) active = undefined })
-        options.waitUntil(job.done)
+        start(result.dispatch, images)
       }
       if (result.stop && active?.request === result.stop) {
         active.abort.abort()
       }
       await authorize(who, event)
       return { conversation: result.conversation, host: result.host }
+    },
+    /** Resumes a turn that a lost instance of this object left running. Returns whether a turn runs here now.
+     * The resumed run checks authority before any other work, so a turn whose authority lapsed settles there. */
+    async resume(): Promise<boolean> {
+      adopt()
+      return !!active
     },
     async dispose() {
       if (!active) return
@@ -332,8 +360,8 @@ export declare namespace create {
     cells?: Contracts.RuntimeOptions['cells']
     connection?: Pick<Session.connect.Options, 'hand' | 'machine' | 'exec' | 'push' | 'history' | 'github' | 'readback'>
     waitUntil(promise: Promise<unknown>): void
-    /** Prepares the turn `request` after its send returned. A failure here interrupts the turn. */
-    beforeTurn?(request: string): Promise<void>
+    /** Prepares the turn `request` after its send returned, or after a new instance of the object resumed it. A failure here interrupts the turn. */
+    beforeTurn?(request: string, resumed: boolean): Promise<void>
     /** The admitted task event, for a session that is attached to a task. */
     event?: unknown
     /** Called one time when a turn ends. `report` is null when the turn did not confirm cleanly. */

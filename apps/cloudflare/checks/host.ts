@@ -761,6 +761,7 @@ async function verify() {
       const saved = (await api({ op: 'conversation', session })).conversation.turns
       Assert.deepEqual(saved.map((t: { images?: string[] }) => t.images), [undefined, undefined])
     }
+    let restartedSpace: (() => Promise<void>) | undefined
     if (!decision) {
       // The space's agent answers mentions in the space's own session, with only the space's conversation.
       const room = (await api({ op: 'space_create', name: 'Agent room', goal: 'Plan the launch together' })).id as string
@@ -777,8 +778,8 @@ async function verify() {
           await new Promise(resolve => setTimeout(resolve, 20))
         }
       }
-      const held = base + '/__fixture/in-flight'
       const holding = async () => {
+        const held = base + '/__fixture/in-flight'
         const deadline = Date.now() + 30000
         while (!(await (await fetch(held)).json() as { waiting: boolean }).waiting)
           if (Date.now() > deadline) throw new Error('Space reply did not reach the provider')
@@ -796,7 +797,7 @@ async function verify() {
       await api({ op: 'space_send', space: room, request: 's4', text: '@agent and the budget?' }, member)
       Assert.deepEqual((await said('s4')).reply, { status: 'queued' })
       await api({ op: 'space_stop', space: room, request: 's3' }, member)
-      await fetch(held, { method: 'POST' })
+      await fetch(base + '/__fixture/in-flight', { method: 'POST' })
       Assert.equal((await settled('s3', 'interrupted')).reason, 'cancelled')
       for (const deadline = Date.now() + 30000; ;) {
         const reply = (await said('s4')).reply
@@ -811,6 +812,21 @@ async function verify() {
       Assert.equal((await settled('s6', 'completed')).answer, 'Space answer')
       await api({ op: 'space_send', space: room, request: 's6', text: '@agent one more time' })
       Assert.equal((await said('s6')).reply?.answer, 'Space answer')
+      // Runs after the fixture's in-memory counters are read, since it restarts workerd.
+      restartedSpace = async () => {
+        // A release or other restart during a reply does not end it: the next read of the space resumes the reply
+        // in the new instance, which sends the model call the restart cut off once more and finishes.
+        await api({ op: 'space_send', space: room, request: 's7', text: '@agent SPACE_HOLD finish after a restart' })
+        await holding()
+        await stop()
+        proc = spawn()
+        base = await listen()
+        Assert.equal((await said('s7')).reply?.status, 'running')
+        await holding()
+        await fetch(base + '/__fixture/in-flight', { method: 'POST' })
+        Assert.equal((await settled('s7', 'completed')).answer, 'Space answer')
+        console.log('PASS restarted space reply: resumed by the next read without a new message')
+      }
       // Without a mention, a cheap first pass decides. A message naming a person never reaches the model.
       const fixture = async () => await (await fetch(base + '/__fixture/passes')).json() as { passes: string[]; spaceModels: string[] }
       const waitFor = async (request: string, done: (reply: Said['reply'], passes: string[]) => boolean) => {
@@ -959,6 +975,7 @@ async function verify() {
     Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Keep drafts private for review|without sending anything/)
     console.log('PASS private review alongside task alarms: opt-in, source isolation, pending-only proposal, premature approval rejected and pause')
     Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, taskRequests: 15, reviewRequests: 5, blockedFetches: 0 })
+    await restartedSpace?.()
     const initialDraft = await api({ op: 'draft', id: 'copy-check', recipient: 'review@example.test', body: 'First copy', attention: null })
     const see = { op: 'copy_preview', id: initialDraft.id, revision: initialDraft.revision }
     const original = await api(see)

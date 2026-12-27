@@ -72,7 +72,10 @@ try {
  await api(queued({op:'promote',revision:1,request:'after-crash',after:'crash'}),id,'fixture-owner',409)
  Assert.doesNotMatch(JSON.stringify(await api({op:'read'})),/New explicit continuation/)
  await new Promise(r=>setTimeout(r,100))
+ const cut=await fixture(id,'requests'), count=cut.length
+ const noted=(request:unknown)=>JSON.stringify(request).split('previous turn was interrupted').length
  await running.restart()
+ await fixture(id,'script',{steps:[null]})
  const page={op:'page',window:{limit:1}}
  const exact={op:'receipt',request:'peer-first'}
  const handoff=(await api(exact,peer,'fixture-engineer')).conversation
@@ -89,39 +92,66 @@ try {
  await api(send('wrong','Continue','other'),peer,'fixture-engineer',409)
  await api(send('peer-first','PEER_PRIVATE_PROMPT'),peer,'fixture-engineer')
  Assert.equal((await fixture(peer,'requests')).length,1)
+ // The restarted object resumes the running turn from its native session without a new message:
+ // only the model call the restart cut off runs again.
+ const recovered=await until(v=>v.conversation.turns.at(-1)?.request==='crash' && v.conversation.turns.at(-1).state.status!=='running')
+ Assert.equal(recovered.conversation.turns.at(-1).state.status,'completed',JSON.stringify(recovered.conversation.turns.at(-1)))
+ Assert.equal(recovered.conversation.turns.at(-1).state.answer,'ok')
+ const resumed=await fixture(id,'requests')
+ Assert.equal(resumed.length,count+1)
+ Assert.match(JSON.stringify(resumed.at(-1)),/Do not replay after crash/)
+ Assert.equal(noted(resumed.at(-1)),noted(cut.at(-1)))
+ Assert.doesNotMatch(JSON.stringify(resumed.at(-1)),/PEER_PRIVATE_PROMPT/)
  const receipt=(await api(page)).conversation
  Assert.equal(receipt.turns[0].request,'first')
  Assert.equal(receipt.total,4)
  const more={op:'page',window:{limit:1,cursor:receipt.next}}
  Assert.equal((await api(more)).conversation.turns[0].request,'slow')
  await api(more,peer,'fixture-engineer',409)
- const recovered=await api({op:'read'})
- Assert.equal(recovered.conversation.turns.at(-1).state.reason,'host_restarted')
- Assert.ok(['assistant_output','final_text_unconfirmed'].includes(recovered.host.turn_evidence.phase))
- const count=(await fixture(id,'requests')).length
  Assert.deepEqual((await api(queuedList)).conversation,{revision:1,items:[pendingInput]})
  await api(queuedList,id,'fixture-engineer',409)
- await api(send('after-crash','Hijack queued ID','crash','crash'),id,'fixture-owner',409)
- await api(queued({op:'promote',revision:1,request:'after-crash',after:'crash'}),id,'fixture-owner',409)
+ await api(send('after-crash','Hijack queued ID','crash'),id,'fixture-owner',409)
  await api(send('crash','Do not replay after crash','continue'))
- Assert.equal((await fixture(id,'requests')).length,count)
- await fixture(id,'script',{steps:[null]})
- const promote=queued({op:'promote',revision:1,request:'after-crash',after:'crash',acknowledge:'crash'})
- await api(promote)
- await until(v=>v.conversation.turns.at(-1)?.state.status==='completed')
  Assert.equal((await fixture(id,'requests')).length,count+1)
+ await fixture(id,'script',{steps:[null]})
+ const promote=queued({op:'promote',revision:1,request:'after-crash',after:'crash'})
+ await api(promote)
+ await until(v=>v.conversation.turns.at(-1)?.request==='after-crash' && v.conversation.turns.at(-1).state.status==='completed')
+ Assert.equal((await fixture(id,'requests')).length,count+2)
  Assert.deepEqual((await api(queuedList)).conversation,{revision:2,items:[]})
  await api(promote,id,'fixture-owner',409)
- await api(send('after-crash','New explicit continuation','crash','crash'))
- Assert.equal((await fixture(id,'requests')).length,count+1)
- const resumed=JSON.stringify((await fixture(id,'requests')).at(-1))
- Assert.match(resumed,/prior_user_request/)
- Assert.match(resumed,/Do not replay after crash/)
- Assert.doesNotMatch(resumed,/PEER_PRIVATE_PROMPT/)
- await api(more,id,'fixture-owner',409)
+ await api(send('after-crash','New explicit continuation','crash'))
+ Assert.equal((await fixture(id,'requests')).length,count+2)
+ Assert.doesNotMatch(JSON.stringify((await fixture(id,'requests')).at(-1)),/PEER_PRIVATE_PROMPT/)
  const tool = (name:string,input:unknown,session=id) => ({op:'session',scope:owner,session,command:{op:'tool',root_session_id:session,context:{session_id:session,call_id:'fixture',model:'scripted',turn_id:'fixture',instruction_revision:null,origin:null,subagent:null},name,input}})
+ // A restart after a tool ran resumes with the tool's recorded result: the tool never runs again.
+ // The Antigravity fixture streams no tool call when it holds a response, so it skips this case.
+ const toolTurn=provider==='antigravity' ? 'after-crash' : 'tool-crash'
+ if (provider!=='antigravity') {
+  const dispatched=async (n:number)=>{ const deadline=Date.now()+30000; while((await fixture(id,'requests')).length<n){ if(Date.now()>deadline) throw new Error('dispatch wait timed out'); await new Promise(r=>setTimeout(r,20)) } }
+  await fixture(id,'script',{steps:[{name:'actions_prepare',input:{id:'crash-draft',destination:{kind:'new_message',recipient:'crash@example.test'},body:'Prepared before the restart'}},null],slow:true})
+  const base=(await fixture(id,'requests')).length
+  await api(send('tool-crash','Prepare once, then keep going','after-crash'))
+  await dispatched(base+1)
+  await new Promise(r=>setTimeout(r,100))
+  await fixture(id,'release')
+  await dispatched(base+2)
+  await new Promise(r=>setTimeout(r,100))
+  await running.restart()
+  await fixture(id,'script',{steps:[null]})
+  const toolResumed=await until(v=>v.conversation.turns.at(-1)?.request==='tool-crash' && v.conversation.turns.at(-1).state.status!=='running')
+  Assert.equal(toolResumed.conversation.turns.at(-1).state.status,'completed',JSON.stringify(toolResumed.conversation.turns.at(-1)))
+  const toolRequests=await fixture(id,'requests')
+  Assert.equal(toolRequests.length,base+3)
+  // The resumed request carries the one call, answered with its saved result or, when the result was not saved yet, as an unknown outcome.
+  const toolWire=JSON.stringify(toolRequests.at(-1))
+  Assert.equal(toolWire.split('crash@example.test').length,2+(toolWire.includes('outcome unknown') ? 0 : 1),toolWire.slice(-2000))
+  const crashDraft=JSON.parse((await admin(tool('actions_read',{id:'crash-draft'}))).output)
+  Assert.equal(crashDraft.state.status,'pending_review')
+  Assert.equal(crashDraft.revision,1)
+ }
  await fixture(id,'script',{steps:[{name:'actions_prepare',input:{id:'review-draft',destination:{kind:'new_message',recipient:'review@example.test'},body:'Review before sending'}},null]})
- await api(send('draft','Prepare only, never approve','after-crash'))
+ await api(send('draft','Prepare only, never approve',toolTurn))
  await until(v=>v.conversation.turns.at(-1)?.state.status==='completed')
  const draft=await admin(tool('actions_read',{id:'review-draft'}))
  Assert.equal(JSON.parse(draft.output).state.status,'pending_review')

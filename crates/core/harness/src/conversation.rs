@@ -577,6 +577,28 @@ impl ConversationLog {
         Ok(value)
     }
 
+    /// Moves the running turn `request` to `process` after the process that ran it was lost.
+    /// The resumed run streams its text again, so the partial text starts over.
+    pub async fn adopt(&self, request: &RequestId, process: &str) -> Result<(), Error> {
+        if process.is_empty() {
+            return Err(Error::InvalidInput("process must be nonempty".into()));
+        }
+        let old = self.load().await?;
+        let mut next = old.clone();
+        match &mut Self::active(&mut next, request)?.state {
+            TurnState::Running {
+                process: owner,
+                partial,
+                ..
+            } if owner != process => {
+                *owner = process.into();
+                partial.clear();
+            }
+            _ => return Err(Error::RevisionConflict),
+        }
+        self.save(&old, &mut next).await
+    }
+
     fn active<'a>(value: &'a mut Conversation, request: &RequestId) -> Result<&'a mut Turn, Error> {
         value
             .turns

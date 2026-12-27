@@ -10,8 +10,8 @@ type Host = {
   hold(release: boolean): Promise<boolean>
 }
 
-async function wait(check: () => Promise<boolean>) {
-  const end = Date.now() + 30000
+async function wait(check: () => Promise<boolean>, timeoutMs = 30000) {
+  const end = Date.now() + timeoutMs
   while (!await check()) {
     if (Date.now() >= end) throw new Error('Private conversation did not settle')
     await new Promise(resolve => setTimeout(resolve, 50))
@@ -210,4 +210,16 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
   Assert.equal((await api(promote)).status, 'model_input')
   Assert.equal((await turns()).length, 9)
   console.log('PASS active promotion: exact selected draft, correction receipt across restart and no extra turn')
+
+  // A release or other restart during a reply does not end it. Nothing reads the conversation after this restart,
+  // so the session's alarm, due every minute while a turn runs, resumes the reply and sends the cut-off model call again.
+  await api({ op: 'conversation_send', session, request: 'cut', after, prompt: 'WAKE_HOLD Finish after a restart.' })
+  await wait(() => hold(false))
+  await restart()
+  await wait(() => hold(false), 90000)
+  await hold(true)
+  const cut = await settled(10)
+  Assert.equal(cut.request, 'cut')
+  Assert.equal(cut.state.answer, 'Finished.')
+  console.log('PASS restarted private reply: the session alarm resumed it without a read or a new message')
 }
