@@ -478,7 +478,9 @@ try {
   const asked = await turn(session, 'asked', ['NO', { name: 'dev_machine_attach', input: {} }, 'Attaching the machine.', shell, null], 'reuse')
   Assert.equal(asked.state.status, 'completed', JSON.stringify(asked.state) + Buffer.concat(stub.logs))
   Assert.ok(tools(asked.requests[1]!).includes('dev_machine_attach'))
+  // This chat already had many turns: tools and instructions are composed again at every message.
   Assert.match(asked.requests[1]!, /remote development machine \(boxd\)/)
+  Assert.match(asked.requests[1]!, /never tell anyone to start a new chat/)
   Assert.match(asked.requests[2]!, /The development machine org-harness-dev is attached/)
   const continued = await continuation(session, 'asked')
   Assert.equal(continued.state.status, 'completed', JSON.stringify(continued.state))
