@@ -13,7 +13,10 @@ installed pin, license and an actual consumer before adding a primitive.
   headless. `apps/ui` is a separate client of authenticated commands and receipts.
 - Everything runs on Cloudflare. The host Worker is the only deployment and the
   only host for `apps/ui`. The local desk runs the same Rust handler for
-  development and credential-free checks, not as a second product.
+  development and credential-free checks, not as a second product. The one
+  exception is the [remote development machine](docs/IDEAS.md#remote-development-machine)
+  on boxd: it dials out to the host Worker and holds no Cloudflare credential,
+  model credential or organization memory.
 - Preserve APIs, native prompts, tool shapes, existing work and pinned sessions.
   Use explicit lifecycle states, caller bounds and SDK ownership primitives.
   Never silently change accounts or models, widen scope, truncate evidence
