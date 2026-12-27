@@ -18,7 +18,6 @@ const ICONS = {
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>',
   close: '<path d="M7 7l10 10M17 7 7 17"/>',
-  gear: '<path d="M12.22 2.75h-.44a1.75 1.75 0 0 0-1.75 1.75v.16a1.75 1.75 0 0 1-.88 1.51l-.38.22a1.75 1.75 0 0 1-1.75 0l-.13-.07a1.75 1.75 0 0 0-2.39.64l-.22.38a1.75 1.75 0 0 0 .64 2.39l.13.08a1.75 1.75 0 0 1 .88 1.51v.45a1.75 1.75 0 0 1-.88 1.52l-.13.08a1.75 1.75 0 0 0-.64 2.39l.22.38a1.75 1.75 0 0 0 2.39.64l.13-.07a1.75 1.75 0 0 1 1.75 0l.38.22a1.75 1.75 0 0 1 .88 1.51v.16a1.75 1.75 0 0 0 1.75 1.75h.44a1.75 1.75 0 0 0 1.75-1.75v-.16a1.75 1.75 0 0 1 .88-1.51l.38-.22a1.75 1.75 0 0 1 1.75 0l.13.07a1.75 1.75 0 0 0 2.39-.64l.22-.38a1.75 1.75 0 0 0-.64-2.39l-.13-.08a1.75 1.75 0 0 1-.88-1.52v-.45a1.75 1.75 0 0 1 .88-1.51l.13-.08a1.75 1.75 0 0 0 .64-2.39l-.22-.38a1.75 1.75 0 0 0-2.39-.64l-.13.07a1.75 1.75 0 0 1-1.75 0l-.38-.22a1.75 1.75 0 0 1-.88-1.51V4.5a1.75 1.75 0 0 0-1.75-1.75z"/><circle cx="12" cy="12" r="2.75"/>',
   robot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5M9.5 13v1M14.5 13v1M9.5 16.5h5"/><circle cx="12" cy="4" r="1"/>',
   more: '<circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/>',
   people: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M16 14.2a4.5 4.5 0 0 1 4.5 4.8"/>',
@@ -580,9 +579,11 @@ function showMenu(open) {
   if (chatMenu.hidden === !open) return;
   chatMenu.hidden = !open; $('#more').setAttribute('aria-expanded', String(open));
   if (!open) { chatMenu.replaceChildren(); return; }
-  const chat = chatOf(current), archived = isArchived(chat);
+  const chat = chatOf(current), archived = isArchived(chat), space = currentSpace();
   const item = (label, action, className) => { const b = button(label, () => { showMenu(false); action(); }); b.setAttribute('role', 'menuitem'); if (className) b.className = className; return b; };
-  chatMenu.append(item(archived ? 'Unarchive' : 'Archive', () => setArchived(chat, !archived)), item('Delete', () => confirmDelete(chat), 'danger-text'));
+  // One menu, as in Amp: a space's settings (members and goal) first, then archive and delete for those who manage it.
+  if (space) chatMenu.append(item('Space settings', () => showSpace(space)));
+  if (manageable(chat)) chatMenu.append(item(archived ? 'Unarchive' : 'Archive', () => setArchived(chat, !archived)), item('Delete', () => confirmDelete(chat), 'danger-text'));
   chatMenu.firstChild.focus();
 }
 async function setArchived(chat, archived) {
@@ -742,7 +743,6 @@ function render(jump = false) {
   crumb.textContent = parent ? titleOf(parent) : inSpaces ? 'Spaces' : 'Private'; crumb.href = parent ? linkOf(parent.session) : listLink(inSpaces ? 'spaces' : 'chats');
   crumb.title = parent ? 'Back to the main chat' : inSpaces ? 'All spaces' : 'All private chats'; crumb.setAttribute('aria-disabled', String(!!pending));
   crumb.hidden = $('.chat-head .slash').hidden = !!listing;
-  $('#members').hidden = !space;
   $('#share').hidden = !(space?.can_manage && space.state === 'open');
   // The owner's model button opens the plan; others see only the model name.
   const model = $('#model'), [tone, label] = planState(plan);
@@ -752,7 +752,7 @@ function render(jump = false) {
   $('#new-chat').disabled = !token || !!pending;
   const pin = $('#pin'), isPinned = pins.includes(current);
   pin.hidden = !chat || !!parent || isArchived(chat); pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
-  $('#more').hidden = !manageable(chat); if ($('#more').hidden) showMenu(false);
+  $('#more').hidden = !space && !manageable(chat); if ($('#more').hidden) showMenu(false);
 
   const thread = $('#thread'); thread.replaceChildren();
   // Compact rows: one header per run of messages from the same sender within five minutes; later rows show their time on hover.
@@ -963,7 +963,6 @@ addEventListener('popstate', () => { if (pending) showLink(); else route(); }); 
 appLink($('#crumb'), listLink('chats'));
 $('#view-all').addEventListener('click', () => { query = $('#search').value = ''; $('#search').hidden = true; if (!phone.matches) showSidebar(true); renderSidebar(); });
 $('#model').addEventListener('click', showPlan);
-$('#members').addEventListener('click', () => { const space = currentSpace(); if (space) showSpace(space); });
 $('#share').addEventListener('click', () => { const space = currentSpace(); if (space) showSpace(space); });
 $('#more').addEventListener('click', () => showMenu(chatMenu.hidden));
 // The menu closes on a press elsewhere, on Escape, and when focus leaves it; arrow keys move between its items.

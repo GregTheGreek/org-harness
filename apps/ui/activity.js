@@ -107,7 +107,7 @@
   $('main.chat').after(view);
   const tab = button('rail-tab', () => { if (!open) show(); }); tab.id = 'view-activity'; tab.title = 'Activity'; tab.setAttribute('aria-label', 'Activity'); tab.append(icon('tree', ''));
   $('.rail nav').append(tab);
-  const here = button('act-here', () => { const where = app.where(); show(where.space ? {filter: where.space} : where.session ? {filter: 'private', focus: where.session} : {}); });
+  const here = button('act-here', () => show({filter: 'private', focus: app.where().session}));
   here.id = 'activity-here'; here.append(icon('tree', ''), node('span', 'act-count'));
   $('#pin').before(here);
   for (const selector of ['#chats', '#new-chat']) $(selector).addEventListener('click', e => { if (open && e.target.closest('.row-link, #new-chat')) hide(); }, true);
@@ -136,12 +136,10 @@
     toggle.title = detailsOpen ? 'Hide details' : 'Show details'; toggle.setAttribute('aria-label', toggle.title); toggle.setAttribute('aria-expanded', String(detailsOpen && shown));
     if (details.hidden) return;
     const work = workHere(where), tasks = work?.tasks || [], head = node('div', 'details-head');
-    // The chevron only collapses the panel, as Amp's rail does. Activity has its own labelled button.
-    const go = button('details-link', () => show(where.space ? {filter: where.space} : {filter: 'private', focus: where.session}), icon('tree', ''), document.createTextNode('Activity'));
-    go.title = 'Open in Activity';
+    // The chevron only collapses the panel, as Amp's rail does. A task row opens that task in Activity.
     const collapse = button('icon details-collapse', () => { detailsOpen = false; store('details-open', detailsOpen); renderHere(); toggle.focus(); }, icon('arrow', ''));
     collapse.title = 'Hide details'; collapse.setAttribute('aria-label', collapse.title); collapse.setAttribute('aria-expanded', 'true');
-    head.append(node('h2', undefined, where.space ? work?.place.name || app.titleOf(chat) : app.titleOf(chat)), go, collapse);
+    head.append(node('h2', undefined, where.space ? work?.place.name || app.titleOf(chat) : app.titleOf(chat)), collapse);
     const body = node('div', 'details-body');
     for (const [title, tones] of GROUPS) {
       const items = tasks.filter(t => tones.includes(statusOf(t)[0])).sort((a, b) => rank(a) - rank(b));
@@ -324,13 +322,13 @@
     if (!app.signedIn() && (data || open)) { data = null; selected = null; problem = null; if (open) { hide(); return; } } // signed out: drop what was read
     const where = app.where(), count = here.querySelector('.act-count');
     let n = 0, label = 'Activity';
-    if (where.space) { n = data?.places.find(p => p.space === where.space)?.tasks.length || 0; label = 'Work in this space'; }
-    else if (where.session) {
+    if (where.session && !where.space) {
       const place = data?.places.find(p => p.kind === 'private');
       if (place) { const tree = treeOf(place); n = (tree.groups.find(g => g.session === where.session)?.tasks || []).reduce((sum, t) => sum + 1 + descendants(place, t, tree).length, 0); }
       label = 'Work this chat started';
     }
-    here.hidden = !app.signedIn() || open || !(where.space || where.session);
+    // A space's top bar has no Activity button; its work shows in the panel beside the chat.
+    here.hidden = !app.signedIn() || open || !where.session || !!where.space;
     count.textContent = n ? String(n) : ''; here.title = label; here.setAttribute('aria-label', `${label}${n ? `: ${n}` : ''}`);
     here.classList.toggle('live', !!n);
     renderDetails(where);
