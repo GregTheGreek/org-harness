@@ -9,6 +9,9 @@ use std::{num::NonZeroU32, sync::Arc};
 pub enum Command {
     TaskReady,
     TaskDrained,
+    Watch {
+        due_ms: Option<u64>,
+    },
     Review {
         due_ms: Option<u64>,
         task_pending: Option<bool>,
@@ -24,6 +27,7 @@ pub enum Command {
 pub enum Source {
     Task,
     Review,
+    Watch,
 }
 
 impl Source {
@@ -31,6 +35,7 @@ impl Source {
         match self {
             Self::Task => "private/task",
             Self::Review => "private/review",
+            Self::Watch => "private/watch",
         }
     }
 }
@@ -63,11 +68,11 @@ pub async fn execute(
             .await?;
         Ok(())
     };
-    let sources = [Source::Task, Source::Review];
+    let sources = [Source::Task, Source::Review, Source::Watch];
     let pending = match &command {
         Command::Poll { task_pending, .. } => Some(*task_pending),
         Command::Review { task_pending, .. } => *task_pending,
-        Command::TaskReady | Command::TaskDrained => None,
+        Command::TaskReady | Command::TaskDrained | Command::Watch { .. } => None,
     };
     if let Some(pending) = pending {
         let indexed = index.due(i64::MAX as u64, sources.len()).await?;
@@ -81,6 +86,7 @@ pub async fn execute(
         Command::TaskReady => write(Source::Task, Some(now)).await?,
         Command::TaskDrained => write(Source::Task, None).await?,
         Command::Review { due_ms, .. } => write(Source::Review, due_ms).await?,
+        Command::Watch { due_ms } => write(Source::Watch, due_ms).await?,
         Command::Poll { retry_ms, .. } => {
             if let Some((key, _)) = index.due(now, 1).await?.first() {
                 let source = sources

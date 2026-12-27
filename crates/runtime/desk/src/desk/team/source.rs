@@ -12,11 +12,7 @@ const COMMIT_REVIEW: &str = "INSERT INTO org_attention(scope,revision,record) VA
 const READ: &str = "SELECT record FROM org_attention WHERE scope=$1";
 const WRITE: &str = "INSERT INTO org_attention(scope,revision,record) SELECT $1,$2,$3 WHERE $4='0' OR EXISTS (SELECT 1 FROM org_attention WHERE scope=$1 AND revision=$4) ON CONFLICT(scope) DO UPDATE SET revision=excluded.revision,record=excluded.record WHERE org_attention.revision=$4 RETURNING revision";
 
-pub(super) async fn load<T: serde::de::DeserializeOwned + Default>(
-    team: &Team,
-    scope: &impl Serialize,
-) -> Result<T> {
-    let scope = serde_json::to_string(scope)?;
+pub(super) async fn schema(team: &Team) -> Result<()> {
     team.sql
         .run(
             SqlAccess::Schema,
@@ -27,6 +23,15 @@ pub(super) async fn load<T: serde::de::DeserializeOwned + Default>(
             }],
         )
         .await?;
+    Ok(())
+}
+
+pub(super) async fn load<T: serde::de::DeserializeOwned + Default>(
+    team: &Team,
+    scope: &impl Serialize,
+) -> Result<T> {
+    let scope = serde_json::to_string(scope)?;
+    schema(team).await?;
     let rows = team
         .sql
         .run(
@@ -63,9 +68,42 @@ pub(super) async fn save(
     save_review(team, scope, version, state, &Writes::default(), None).await
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Pin {
+    pub(super) id: MemoryId,
+    pub(super) revision: NoteRevision,
+}
+
+impl Pin {
+    pub(super) async fn read(
+        &self,
+        memory: &ScopedMemory,
+        space: &MemorySpace,
+    ) -> Result<MemoryRecord> {
+        let record = memory.read(space, &self.id).await?;
+        if record.revision != self.revision {
+            return Err(Error::RevisionConflict.into());
+        }
+        if !matches!(record.note()?.provenance, Provenance::MemberReview { .. }) {
+            return Err(Error::AccessDenied.into());
+        }
+        Ok(record)
+    }
+
+    pub(super) fn guard(&self, space: &MemorySpace, writes: &mut Writes) -> Result<()> {
+        writes.notes.insert(
+            (serde_json::to_string(space)?, self.id.clone()),
+            self.revision.get().to_string(),
+        );
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Writes {
-    pub notes: BTreeMap<MemoryId, String>,
+    pub append: Option<(String, String)>,
+    pub notes: BTreeMap<(String, MemoryId), String>,
     pub drafts: Vec<actions::PendingInsert>,
     pub tasks: Vec<tasks::StagedProposal>,
 }
@@ -94,18 +132,35 @@ pub(super) async fn save_review(
         .into());
     }
     let mut statements = vec![SqlStatement {
-        sql: if writes.drafts.is_empty() && writes.tasks.is_empty() && result.is_none() {
+        sql: if writes.append.is_none()
+            && writes.notes.is_empty()
+            && writes.drafts.is_empty()
+            && writes.tasks.is_empty()
+            && result.is_none()
+        {
             WRITE
         } else {
             COMMIT_REVIEW
         },
         params: vec![&key, &revision, &record, &prior],
     }];
-    let space = serde_json::to_string(&MemorySpace::organization(&team.policy.scope))?;
-    for (id, expected) in &writes.notes {
+    if let Some((name, body)) = &writes.append {
+        if body.len() > allowed {
+            return Err(Error::BudgetExceeded {
+                required: body.len(),
+                allowed,
+            }
+            .into());
+        }
+        statements.push(SqlStatement {
+            sql: "INSERT INTO org_attention(scope,revision,record) VALUES ($1,$2,$3)",
+            params: vec![name, &revision, body],
+        });
+    }
+    for ((space, id), expected) in &writes.notes {
         statements.push(SqlStatement {
             sql: "UPDATE org_attention SET revision=(SELECT $1 FROM org_memory WHERE space=$2 AND id=$3 AND revision=$4 AND state='active') WHERE scope=$5",
-            params: vec![&revision, &space, id.as_str(), expected, &key],
+            params: vec![&revision, space, id.as_str(), expected, &key],
         });
     }
     let receipt = result.map(|r| serde_json::to_string(&r)).transpose()?;

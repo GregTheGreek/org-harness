@@ -13,6 +13,13 @@ use nanocode_log_query_runtime::{
 use nanocode_tool_host::FunctionTool;
 use std::{num::NonZeroUsize, sync::Arc};
 
+fn authorize_recall(binding: &SessionBinding) -> Result<(), Error> {
+    if binding.branch().is_some() {
+        return Err(Error::AccessDenied);
+    }
+    Ok(())
+}
+
 pub async fn history_tool(
     binding: SessionBinding,
     registry: &SessionRegistry,
@@ -20,6 +27,7 @@ pub async fn history_tool(
     bounds: QueryBounds,
     catalog_bytes: NonZeroUsize,
 ) -> Result<FunctionTool, Error> {
+    authorize_recall(&binding)?;
     bounds
         .validate()
         .map_err(|error| Error::InvalidInput(error.to_string()))?;
@@ -46,8 +54,8 @@ pub async fn history_tool(
 struct BoundHistory(SessionBinding);
 impl ReadPolicy for BoundHistory {
     fn session(&self, context: &QueryContext<'_>) -> Result<SessionSetup, LogQueryError> {
-        self.0
-            .check_call(context.session_id)
+        authorize_recall(&self.0)
+            .and_then(|()| self.0.check_call(context.session_id))
             .map_err(|error| LogQueryError::Policy(error.to_string()))?;
         self.0
             .check_call(context.root_session_id.ok_or_else(|| {

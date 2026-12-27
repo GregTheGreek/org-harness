@@ -3,6 +3,7 @@ use nanocode::loop_guard::{GuardDecision, GuardEvent, GuardInvocation, LoopGuard
 use org_harness::{actions::*, prompt::confirms_resolutions};
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    Box::pin(watch_contract(sql.clone())).await?;
     let scope = Scope::new(
         OrganizationId::new("action-input")?,
         PrincipalId::new("member")?,
@@ -214,6 +215,245 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(value["more"], false);
     reopened.observe_resolutions(&next).await?;
     assert!(reopened.resolutions(request).await?.is_none());
+    assert_eq!(pending, store.pending_events(bytes).await?);
+    Ok(())
+}
+
+async fn watch_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    let scope = Scope::new(
+        OrganizationId::new("private-watch")?,
+        PrincipalId::new("member")?,
+        ProjectId::new("project")?,
+    );
+    let bind = |session: &str| -> Result<SessionBinding> {
+        Ok(SessionBinding::new(
+            SessionId::new(session)?,
+            ContextSnapshot::new(
+                scope.clone(),
+                TaskId::new(session)?,
+                AccountId::new("current")?,
+                Revision::new("one")?,
+                vec![],
+                "Private conversation".into(),
+            )?,
+        ))
+    };
+    let binding = bind("private-chat")?;
+    let store = ActionStore::open(sql).await?.scoped(scope.clone());
+    let auth = AccountAuthority {
+        scope: scope.clone(),
+        account: AccountId::new("current")?,
+        connection_revision: Revision::new("live")?,
+        expires_at_ms: 100,
+        send_enabled: true,
+    };
+    let route = tasks::ReadbackRoute {
+        scope: scope.clone(),
+        account: auth.account.clone(),
+        connection_revision: auth.connection_revision.clone(),
+    };
+    let retired = tasks::ReadbackRoute {
+        connection_revision: Revision::new("retired")?,
+        ..route.clone()
+    };
+    let member = |command| json!({"op":"member","command":command});
+    let arm = |id: &str, revision, at| {
+        member(
+            json!({"op":"arm","action":id,"revision":revision,"verified_revision":5,"expires_at_ms":at}),
+        )
+    };
+    let command = |value| serde_json::from_value::<WatchStep>(value).unwrap();
+    let run = |value, now| store.conversation_watch(&binding, Some(&route), command(value), now);
+    let poll = || json!({"op":"poll"});
+    let read = |id: &str| member(json!({"op":"read","action":id}));
+    for (id, deadline) in [("first", 22), ("expired", 20), ("stale", 18)] {
+        let id = ActionId::new(id)?;
+        let message = MessageDraft {
+            account: auth.account.clone(),
+            destination: Destination::NewMessage {
+                recipient: "private@example.test".into(),
+            },
+            body: "private outbound".into(),
+        };
+        store
+            .prepare(
+                id.clone(),
+                binding.session().clone(),
+                binding.context().task().clone(),
+                message.clone(),
+            )
+            .await?;
+        let step = arm(id.as_str(), 0, deadline);
+        assert!(run(step.clone(), 6).await.is_err());
+        let approved = store.approve(&id, 1, &auth, 2, 40).await?;
+        let attempt = RequestId::new(id.as_str())?;
+        let ticket = store
+            .claim(&id, approved.revision, &auth, 3, attempt.clone())
+            .await?;
+        let provider_id = format!("private-parent-{}", id.as_str());
+        let accepted = store
+            .finish(
+                ticket,
+                ProviderOutcome::Accepted(ProviderReceipt {
+                    attempt,
+                    provider_id: provider_id.clone(),
+                    account: auth.account.clone(),
+                    payload_digest: message.digest()?,
+                    accepted_at_ms: 4,
+                }),
+            )
+            .await?;
+        store
+            .verify(
+                &id,
+                accepted.revision,
+                Readback {
+                    provider_id,
+                    message,
+                    observed_at_ms: 5,
+                },
+            )
+            .await?;
+        assert_eq!(run(read(id.as_str()), 6).await?["status"], "absent");
+        assert!(
+            store
+                .conversation_watch(&bind("another")?, Some(&route), command(step.clone()), 6)
+                .await
+                .is_err()
+        );
+        assert!(
+            store
+                .conversation_watch(&binding, Some(&retired), command(step.clone()), 6)
+                .await
+                .is_err()
+        );
+        let mut stale = step.clone();
+        stale["command"]["verified_revision"] = json!(4);
+        assert!(run(stale, 6).await.is_err());
+        assert!(run(arm(id.as_str(), 0, 6), 6).await.is_err());
+        assert_eq!(run(step.clone(), 6).await?["revision"], 1);
+        assert!(run(step, 6).await.is_err());
+    }
+    assert_eq!(run(poll(), 7).await?, json!({"due_ms":18,"pending":false}));
+    let cancel = member(json!({"op":"cancel","action":"first","revision":1}));
+    assert_eq!(
+        store
+            .conversation_watch(&binding, None, command(cancel.clone()), 7)
+            .await?["status"],
+        "cancelled"
+    );
+    assert_eq!(run(arm("first", 2, 22), 8).await?["revision"], 3);
+    assert!(run(cancel, 9).await.is_err());
+    let observation = json!({"task":"private-chat","session":"private-chat","revision":3,
+        "action":"first","verified_revision":5,"connection_revision":"live","account":"current",
+        "in_reply_to":"private-parent-first","provider_id":"private-reply","received_at_ms":9});
+    let observe = |observation| json!({"op":"observe","observation":observation});
+    for (field, bad) in [
+        ("revision", json!(1)),
+        ("verified_revision", json!(4)),
+        ("session", json!("other")),
+        ("task", json!("other")),
+        ("account", json!("other")),
+        ("connection_revision", json!("old")),
+        ("provider_id", json!("private-parent-first")),
+        ("in_reply_to", json!("wrong")),
+        ("received_at_ms", json!(7)),
+        ("received_at_ms", json!(11)),
+    ] {
+        let mut rejected = observation.clone();
+        rejected[field] = bad;
+        assert!(run(observe(rejected), 10).await.is_err(), "{field}");
+    }
+    assert_eq!(
+        run(observe(observation.clone()), 10).await?["duplicate"],
+        false
+    );
+    let mut other = observation.clone();
+    other["provider_id"] = json!("different");
+    assert!(run(observe(other), 11).await.is_err());
+    assert_eq!(
+        store
+            .conversation_watch(&binding, Some(&retired), command(poll()), 18)
+            .await?,
+        json!({"due_ms":20,"pending":true})
+    );
+    assert_eq!(run(read("stale"), 19).await?["status"], "withdrawn");
+    assert_eq!(run(read("expired"), 19).await?["status"], "waiting");
+    assert_eq!(
+        run(poll(), 20).await?,
+        json!({"due_ms":null,"pending":true})
+    );
+    assert_eq!(run(read("expired"), 21).await?["status"], "reply_expired");
+    assert_eq!(run(observe(observation), 23).await?["duplicate"], true);
+    let request = RequestId::new("new-turn")?;
+    let count = NonZeroU32::new(10).unwrap();
+    let bytes = NonZeroUsize::new(16000).unwrap();
+    let pending = store.pending_events(bytes).await?;
+    let page = store
+        .resolutions(&binding, request.clone(), count, bytes)
+        .await?
+        .unwrap();
+    let block = page.context()?;
+    assert!(
+        !block.contains("private-reply")
+            && !block.contains("private-parent")
+            && !block.contains("private outbound")
+    );
+    let statuses = page
+        .wake_events()
+        .map(|e| e.status.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        statuses,
+        [
+            "verified",
+            "reply_expired",
+            "verified",
+            "reply_received",
+            "verified"
+        ]
+    );
+    let requests = page
+        .wake_events()
+        .map(|event| org_harness::continuation::action_request(&scope, event).unwrap())
+        .collect::<Vec<_>>();
+    assert_ne!(requests[0], requests[1]);
+    assert_ne!(requests[2], requests[3]);
+    assert!(
+        store
+            .observe_resolutions(&bind("other")?, &page)
+            .await
+            .is_err()
+    );
+    let mut tampered = serde_json::to_value(&page)?;
+    tampered["events"][1]["status"] = json!("reply_received");
+    assert!(
+        store
+            .observe_resolutions(&binding, &serde_json::from_value(tampered)?)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .resolutions(&binding, request.clone(), count, bytes)
+            .await?
+            .unwrap()
+            .wake_events()
+            .count(),
+        5
+    );
+    store.observe_resolutions(&binding, &page).await?;
+    store.observe_resolutions(&binding, &page).await?;
+    assert!(
+        store
+            .resolutions(&binding, request, count, bytes)
+            .await?
+            .is_none()
+    );
+    assert_eq!(
+        run(poll(), 24).await?,
+        json!({"due_ms":null,"pending":false})
+    );
     assert_eq!(pending, store.pending_events(bytes).await?);
     Ok(())
 }

@@ -133,6 +133,17 @@ export async function actionReadback(env: Env, result: {
   return receipt
 }
 
+export async function deskReply(pending: Promise<DeskReply>) {
+  const result = await pending
+  try { return structuredClone(result) }
+  finally { (result as Partial<Disposable>)[Symbol.dispose]?.() }
+}
+
+export function conversationReply(env: Env, observation: Omit<Parameters<typeof replyObserved>[1], 'task'>) {
+  if (!env.TASK_WRITER_READBACK) throw new Error('Missing private writer route')
+  return deskReply(session(env, observation.session).conversationWatch({ op: 'observe', observation: { ...observation, task: observation.session } }))
+}
+
 export async function replyObserved(env: Env, observation: {
   task: string
   session: string
@@ -180,6 +191,11 @@ export async function roles(env: Env): Promise<Model.Roles> {
 /** Where first passes over space messages run, apart from the task and attention schedules. */
 export function decisions(env: Env) {
   return env.DIRECTORY.get(env.DIRECTORY.idFromName('decision/' + env.ORGANIZATION)) as unknown as DirectoryObject
+}
+
+export function standing(env: Env, who: Member, assignment: string) {
+  const name = ['standing', env.ORGANIZATION, who.principal, who.project, assignment].join('/')
+  return env.DIRECTORY.get(env.DIRECTORY.idFromName(name)) as unknown as DirectoryObject
 }
 
 export function attention(env: Env) {

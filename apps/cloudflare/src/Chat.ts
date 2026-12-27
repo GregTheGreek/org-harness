@@ -40,7 +40,7 @@ export async function create(options: create.Options) {
   const process = crypto.randomUUID()
   const identity: Identity = { scope: options.binding.context.scope, session: options.binding.session }
   const authorize = (who = identity, event?: unknown) => authorizeTurn(options.organization, execute, who, event)
-  execute({ op: 'bind', binding: options.binding, routing: options.routing, selection: { provider: options.configuration.provider, model: options.configuration.model } })
+  const bound = execute({ op: 'bind', binding: options.binding, routing: options.routing, selection: { provider: options.configuration.provider, model: options.configuration.model } }) as { transcript?: Contracts.AgentConfiguration['inherited_transcript'] }
   await authorize(identity, options.event)
   await Session.connect({ organization: options.organization, ...identity, provider: options.configuration.provider, model: options.configuration.model, ...options.connection, sourceEvent: options.event })
   let active: Active | undefined
@@ -145,6 +145,7 @@ export async function create(options: create.Options) {
         },
         configuration: {
           ...Turn.configuration({ ...base, model: route.model }, identity.session), ...connection.configuration, scope: identity.session, hedge: input.hedge,
+          ...(bound.transcript ? { inherited_transcript: bound.transcript } : {}),
           ...(job.automatic ? { tools: [] } : {}),
           ...(resume_model ? { resume_model } : {}),
         },

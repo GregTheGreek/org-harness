@@ -14,6 +14,28 @@ type FixtureEnv = Env & { FIXTURE_JWKS: string }
 type PlanFixture = { status: unknown; unavailable?: boolean; delay_ms?: number }
 
 export class OrganizationObject extends HostedOrganization {
+  #missWatch = false
+  override desk(command: Parameters<InstanceType<typeof HostedOrganization>['desk']>[0]) {
+    if (decisionCheck && command.request.kind === 'conversation_watch') {
+      const step = command.request.step as { op: string; observation?: { provider_id?: string } }
+      if (step.op === 'poll' && this.#missWatch) {
+        this.#missWatch = false
+        throw new Error('Simulated lost watch poll')
+      }
+      if (step.op === 'observe' && step.observation?.provider_id === 'private-reply-test-wake-d') {
+        const result = super.desk(command) as Host.DeskReply
+        if ('ok' in result && !(result.ok as { duplicate: boolean }).duplicate) {
+          this.#missWatch = true
+          throw new Error('Simulated lost reply notification after commit')
+        }
+        return result
+      }
+    }
+    return super.desk(command)
+  }
+  privateWatches() {
+    return this.ctx.storage.sql.exec("SELECT id,request FROM org_private_reply WHERE id LIKE 'wake-%' ORDER BY id").toArray()
+  }
   privateInputs() {
     return this.ctx.storage.sql.exec("SELECT id,revision,request FROM org_action_input WHERE id LIKE 'wake-%' ORDER BY id").toArray()
   }
@@ -33,7 +55,7 @@ export class OrganizationObject extends HostedOrganization {
     }
     const review = { actor: draft.scope.principal, reviewed_revision: draft.revision, payload_digest: digest, connection_revision: 'fixture', expires_at_ms: 100 }
     const dispatch = { attempt: 'one', started_at_ms: 3, review }
-    const receipt = { attempt: dispatch.attempt, provider_id: 'accepted', account: draft.message.account, payload_digest: review.payload_digest, accepted_at_ms: 4 }
+    const receipt = { attempt: dispatch.attempt, provider_id: copy ? 'accepted-' + copy.id : 'accepted', account: draft.message.account, payload_digest: review.payload_digest, accepted_at_ms: 4 }
     sql.exec("UPDATE org_actions SET revision='4', record=? WHERE scope=? AND id=? AND revision='1'",
       JSON.stringify({ ...draft, revision: 4, state: { status: 'accepted', dispatch, receipt } }), scope, id)
   }
@@ -268,6 +290,19 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = await input.text()
     const payload = JSON.parse(body)
     if (body.includes(passMarker)) return firstPass(body, payload, 'codex')
+    if (decisionCheck && /BRANCH_(POINT|LATER|CHILD|AGAIN)/.test(body)) {
+      if (/BRANCH_(CHILD|AGAIN)/.test(body)) {
+        const roles = (word: string) => payload.input.filter((m: any) => JSON.stringify(m.content ?? null).includes(word)).map((m: any) => m.role).join()
+        const ok = roles('BRANCH_POINT') === 'user' && roles('BRANCH_ANSWER') === 'assistant' && !body.includes('BRANCH_LATER')
+        return Provider.response(null, 'codex', ok ? 'EXACT_CUT' : 'missing prefix ' + roles('BRANCH_POINT') + '/' + roles('BRANCH_ANSWER'))
+      }
+      return Provider.response(null, 'codex', body.includes('BRANCH_LATER') ? 'BRANCH_LATER_ANSWER' : 'BRANCH_ANSWER')
+    }
+    if (decisionCheck && body.includes('SCHEDULED_REPORT')) {
+      if (payload.tools?.length || !body.includes('Compare the approved reporting periods.') || body.includes('OLD_CLIENT'))
+        throw new Error('Standing assignment scope')
+      return Provider.response(null, 'codex', 'Scheduled brief ready')
+    }
     if (decisionCheck && body.includes('PROCEDURE_SOURCE')) {
       const corrected = body.includes('previous completed quarter')
       if (body.includes('Generalize a completed private conversation')) {
@@ -423,7 +458,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const latest = JSON.stringify(messages[start])
       if (latest.includes('WAKE_DRAFTS')) {
         const index = messages.slice(start).filter(m => m.type === 'function_call_output').length
-        const id = ['wake-a', 'wake-b', 'wake-c', 'wake-dismissed'][index]
+        const id = ['wake-a', 'wake-b', 'wake-c', 'wake-d', 'wake-dismissed'][index]
         if (id) return Provider.response({ name: 'actions_prepare', input: { id,
           destination: { kind: 'new_message', recipient: 'example@example.test' }, body: 'Review ' + id } }, 'codex')
         return Provider.response(null, 'codex', 'Drafts pending.')
@@ -438,7 +473,9 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (!correction && payload.tools?.length) throw new Error('Automatic wake advertised tools')
       const block = messages.findLast(m => m.role === 'developer' && m.content?.[0]?.text?.startsWith('<resolved_events>'))
       const page = JSON.parse(block!.content![0]!.text!.split('\n')[1]!)
-      return Provider.response(null, 'codex', JSON.stringify({ correction, events: page.events.map((e: { action: string }) => e.action) }))
+      if (JSON.stringify(page).includes('private-reply-test')) throw new Error('Leaked reply ID')
+      const replies = page.events.map((e: { status: string }) => e.status).filter((s: string) => s.startsWith('reply_'))
+      return Provider.response(null, 'codex', JSON.stringify({ correction, events: page.events.map((e: { action: string }) => e.action), ...(replies.length ? { replies } : {}) }))
     }
     if (decisionCheck) return Decision.step(body, payload.input, history)
     if (body.includes('org_review_source')) {
@@ -578,13 +615,17 @@ export default {
     jwks = env.FIXTURE_JWKS
     const url = new URL(request.url)
     const plans = env.PLANS.get(env.PLANS.idFromName(env.ORGANIZATION)) as unknown as MockPlans
+    if (decisionCheck && url.pathname === '/__fixture/conversation-reply' && request.method === 'POST') {
+      return Response.json(await Host.conversationReply(env, await request.json() as Parameters<typeof Host.conversationReply>[1]))
+    }
     if (decisionCheck && url.pathname === '/__fixture/reply' && request.method === 'POST') {
       return Response.json(await Host.replyObserved(env, await request.json() as Parameters<typeof Host.replyObserved>[1]))
     }
     if (decisionCheck && url.pathname === '/__fixture/readback' && request.method === 'POST') {
-      const data = await request.json() as Parameters<typeof Host.actionReadback>[1] | { fixture: 'seed'; id: string; digest: string } | { fixture: 'inputs' } | null
+      const data = await request.json() as Parameters<typeof Host.actionReadback>[1] | { fixture: 'seed'; id: string; digest: string } | { fixture: 'inputs' } | { fixture: 'watches' } | null
       if (data && !('fixture' in data)) return Response.json(await Host.actionReadback(env, data))
       const org = env.ORGANIZATIONS.get(env.ORGANIZATIONS.idFromName(env.ORGANIZATION)) as unknown as OrganizationObject
+      if (data?.fixture === 'watches') return Response.json(await org.privateWatches())
       if (data?.fixture === 'inputs') return Response.json(await org.privateInputs())
       await org.seedAccepted(data ?? undefined)
       return Response.json({ seeded: true })

@@ -40,13 +40,6 @@ struct Correspondent {
     author: String,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
-#[serde(deny_unknown_fields)]
-struct Pin {
-    id: MemoryId,
-    revision: NoteRevision,
-}
-
 #[derive(Serialize, Deserialize)]
 struct Message {
     #[serde(flatten)]
@@ -120,7 +113,7 @@ impl Settings {
             .memory
             .scoped(team.directory.load().await?.authorize_scope(scope)?);
         for pin in self.commitments.iter().flat_map(|c| &c.memory) {
-            pin.read(&memory).await?;
+            pin.read(&memory, &MemorySpace::organization(scope)).await?;
         }
         Ok(())
     }
@@ -222,24 +215,6 @@ impl Settings {
     }
 }
 
-impl Pin {
-    async fn read(&self, memory: &ScopedMemory) -> Result<MemoryRecord> {
-        let record = memory
-            .read(
-                &MemorySpace::organization(memory.access().scope()),
-                &self.id,
-            )
-            .await?;
-        if record.revision != self.revision {
-            return Err(Error::RevisionConflict.into());
-        }
-        if !matches!(record.note()?.provenance, Provenance::MemberReview { .. }) {
-            return Err(Error::AccessDenied.into());
-        }
-        Ok(record)
-    }
-}
-
 impl Proof {
     pub(super) async fn notes(&self, team: &Team, scope: &Scope, now: i64) -> Result<Vec<Value>> {
         if !(self.prepare_at_ms..self.starts_at_ms).contains(&now) {
@@ -250,7 +225,7 @@ impl Proof {
             .scoped(team.directory.load().await?.authorize_scope(scope)?);
         let mut notes = vec![];
         for pin in &self.memory {
-            let current = pin.read(&memory).await?;
+            let current = pin.read(&memory, &MemorySpace::organization(scope)).await?;
             let note = current.note()?;
             let Provenance::MemberReview { uncertainty, .. } = &note.provenance else {
                 return Err(Error::AccessDenied.into());
@@ -263,12 +238,11 @@ impl Proof {
         Ok(notes)
     }
 
-    pub(super) fn guard(&self, writes: &mut source::Writes) {
+    pub(super) fn guard(&self, scope: &Scope, writes: &mut source::Writes) -> Result<()> {
         for pin in &self.memory {
-            writes
-                .notes
-                .insert(pin.id.clone(), pin.revision.get().to_string());
+            pin.guard(&MemorySpace::organization(scope), writes)?;
         }
+        Ok(())
     }
 }
 

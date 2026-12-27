@@ -5,6 +5,7 @@ use history::Occupied;
 mod inbox;
 mod judgment;
 mod preparation;
+mod priority;
 pub mod recent;
 mod sources;
 mod sweep;
@@ -23,7 +24,7 @@ use sources::{Cursor, Progress};
 use std::num::NonZeroU32;
 
 pub use super::source::Host;
-use super::source::{self, digest};
+use super::source::{self, Pin, digest};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +41,8 @@ pub struct Policy {
     feeds: Option<sources::Selection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review_sessions: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    priorities: Option<Box<priority::Priorities>>,
 }
 
 #[derive(Deserialize)]
@@ -217,6 +220,8 @@ struct State {
     attempts: u64,
     requests: u64,
     route: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    priority: Option<Box<Value>>,
     coverage: Option<Checkpoint>,
     reviewed: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -344,6 +349,7 @@ impl State {
 }
 
 struct Authority<'a> {
+    priority: Option<priority::Selected>,
     source: Option<&'a Source>,
     origins: Option<String>,
     record: CatalogRecord,
@@ -392,6 +398,7 @@ impl Team {
             return Err(Error::AccessDenied.into());
         }
         Ok(Authority {
+            priority: policy.priority(self, scope).await?,
             origins,
             source,
             record,
@@ -570,14 +577,19 @@ impl Team {
                     settings.authorize(self, &scope).await?;
                 }
                 let reset = state.route.as_ref() != Some(&authority.route);
-                state.inbox.select(&policy, reset);
+                let priority = authority.priority.map(|rule| Box::new(rule.receipt));
+                let reconsider = reset || state.priority != priority;
+                state.inbox.select(&policy, reconsider);
+                if reconsider {
+                    state.priority = priority;
+                    state.reviewed.clear();
+                }
                 if reset {
                     state.last_completed_ms = None;
                     state.completed_digest = None;
                     state.coverage = None;
                     state.findings.clear();
                     state.preparation.clear();
-                    state.reviewed.clear();
                     state.covered.clear();
                     state.revisit.clear();
                     state.deferred.clear();
@@ -850,6 +862,11 @@ impl Team {
                             writes = self
                                 .finish_attention(&mut state, &pass, grant, pending, report)
                                 .await?;
+                            if let Some(priority) = &authority.priority {
+                                priority.guard(&mut writes)?;
+                                state.last.as_mut().ok_or(Error::InvalidRecord)?["priority"] =
+                                    priority.receipt.clone();
+                            }
                             if let Some(recent) = recent {
                                 state.last.as_mut().ok_or(Error::InvalidRecord)?["recent_sessions"] =
                                     recent;

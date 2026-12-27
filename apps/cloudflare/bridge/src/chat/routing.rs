@@ -261,7 +261,8 @@ impl Router {
             });
         }
         if run.recovering
-            || previous.is_empty() && history.binding.recovery().is_some()
+            || previous.is_empty()
+                && (history.binding.recovery().is_some() || history.binding.branch().is_some())
             || self.tool_failed
             || previous
                 .last()

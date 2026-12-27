@@ -124,14 +124,34 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       if (!('ok' in source)) return json(source.denied ? 401 : 409, { error: source.error })
       return json(200, await Host.session(env, operation.session).learnProcedure(source.ok as Setup['binding'], operation.command))
     }
-    if (op === 'conversation_recovery') {
+    if (op === 'conversation_watch') {
+      if (who.principal !== Host.taskMember) return json(403, { error: 'Owner required' })
       if (!('session' in operation) || typeof operation.session !== 'string' || !operation.command || Object.keys(operation).length !== 3)
-        return json(400, { error: 'Session and recovery selection required' })
+        return json(400, { error: 'Session and watch control required' })
+      const source = await Host.deskReply(desk({ kind: 'binding', session: operation.session }))
+      if (!('ok' in source)) return json(source.denied ? 401 : 409, { error: source.error })
+      const result = await Host.deskReply(Host.session(env, operation.session).conversationWatch({ op: 'member', command: operation.command }))
+      return 'ok' in result ? json(200, result.ok) : json(result.denied ? 401 : 409, { error: result.error })
+    }
+    if (op === 'conversation_recovery' || op === 'conversation_branch') {
+      if (!('session' in operation) || typeof operation.session !== 'string' || !operation.command || Object.keys(operation).length !== 3)
+        return json(400, { error: 'Session and continuation selection required' })
       const session = operation.session
       const source = await desk({ kind: 'binding', session })
       if (!('ok' in source)) return json(source.denied ? 401 : 409, { error: source.error })
-      const evidence = await Host.session(env, session).recoveryEvidence(source.ok as Setup['binding'])
-      const result = await desk({ kind: 'recovery', session, command: operation.command, evidence })
+      const stub = Host.session(env, session)
+      const branch = op === 'conversation_branch'
+      const evidence = branch ? await stub.branchEvidence(source.ok as Setup['binding'], operation.command)
+        : await stub.recoveryEvidence(source.ok as Setup['binding'])
+      const result = await desk({ kind: branch ? 'branch' : 'recovery', session, command: operation.command, evidence })
+      if (branch && 'ok' in result) {
+        const { created, session: child } = result.ok as { created?: boolean; session: string }
+        if (created) {
+          const found = await desk({ kind: 'binding', session: child })
+          if (!('ok' in found)) return json(found.denied ? 401 : 409, { error: found.error })
+          await Host.session(env, child).installBranch(found.ok as Setup['binding'], evidence)
+        }
+      }
       return 'ok' in result ? json(200, result.ok) : json(result.denied ? 401 : 409, { error: result.error })
     }
     if (op === 'source_correction') {
@@ -141,6 +161,19 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     if (op === 'connection_learning') {
       if (!('control' in operation) || Object.keys(operation).length !== 2) return json(400, { error: 'Learning control required' })
       return json(200, await Host.learning(env, who).learn(who.principal, operation.control))
+    }
+    if (op === 'standing_list') {
+      if (!('page' in operation) || Object.keys(operation).length !== 2) return json(400, { error: 'Assignment page required' })
+      const result = await desk({ kind: 'standing_list', project: who.project, page: operation.page })
+      return 'ok' in result ? json(200, result.ok) : json(result.denied ? 401 : 409, { error: result.error })
+    }
+    if (op === 'standing') {
+      if (!('assignment' in operation) || typeof operation.assignment !== 'string' || !identifier.test(operation.assignment)
+          || !('control' in operation) || Object.keys(operation).length !== 3)
+        return json(400, { error: 'Assignment name and control required' })
+      const { principal, project } = who
+      const { assignment } = operation
+      return json(200, await Host.standing(env, who, assignment).standing({ principal, project, assignment }, operation.control))
     }
     if (op === 'attention') {
       if (who.principal !== Host.taskMember) return json(403, { error: 'Owner required' })
@@ -205,9 +238,11 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       return json(200, { stop_requested: true, request })
     }
   } catch (error) {
+    if (op === 'conversation_watch') return json(409, { error: 'Watch unavailable. Read its current revision before retrying.' })
     if (op === 'procedure_learning') return json(409, { error: 'Procedure review unavailable or refused. Recheck the session, revision, example and catalog before retrying.' })
     if (op === 'source_correction') return json(409, { error: 'Correction refused. Read the current review and recheck its evidence before deciding again.' })
     if (op === 'connection_learning') return json(409, { error: 'Connection learning refused. Check the reviewed account, source learning switch, policy and revision.' })
+    if (op === 'standing') return json(409, { error: 'Assignment refused. Check the approved procedure, clock, scope, budget and revision.' })
     if (op === 'attention') return json(409, { error: 'Attention unavailable or refused. Check the reviewed source, limits and current revision.' })
     if (op === 'memory_review') return json(409, { error: 'Memory review unavailable or refused. Read the current state before retrying.' })
     if (op === 'space_stop') return json(409, { error: error instanceof Error ? error.message.slice(0, 300) : 'This reply is no longer running.' })

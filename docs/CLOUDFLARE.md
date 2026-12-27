@@ -465,6 +465,41 @@ memory policy, task admission and approval. A foreground turn's tool list and
 tool calls carry its admitted message, so the agent can file a
 [remember request](ORGANIZATION-MEMORY.md#remember-requests) for approval.
 
+### Branch at an earlier answer
+
+To try another approach from a previous answer, finish the active turn and
+read the latest conversation revision. Choose the request ID that produced
+the answer and a fresh canonical UUIDv7 for the destination.
+
+```json
+{"op":"conversation_branch","session":"<parent>","command":{"destination":"<fresh-uuidv7>","request":"first","revision":8}}
+```
+
+Check the returned `branch.transcript`, role, current catalog and preferences.
+Repeat the command with `digest` inside `command` to create the branch.
+Send its first new request with no predecessor. A changed conversation,
+context or destination invalidates the reviewed digest. Repeat the exact
+creation request to recover a lost acknowledgement while the inputs are
+current. If installation in the private object fails, the child cannot start
+empty. A changed source needs fresh review and a fresh destination.
+
+The host obtains the cut from the idle source session. Rust preserves
+completed text turns in order, including corrections confirmed in model
+input. The last selected entry must have a substantive assistant answer.
+The cut excludes later messages, tools, pending work, credentials, approval
+state and files. It refuses images in the prefix, interrupted or waiting
+turns, generated turns, uncertain corrections, clean-recovery sources and
+oversized evidence. Pi lacks the inherited transcript path. The provider
+receives the historical roles through nanocode. There is no resubmission
+of the original prompts or cloning of hidden provider state.
+
+The organization registry holds the cut's source, revision, request and
+digests. The destination session holds the private transcript. Its own
+conversation log starts empty. Branches also block cross-session history
+lookup so the parent’s later text cannot return through that tool.
+Ordinary current memory and separately authorized tools still apply.
+For an oversized request, use [clean continuation](LOCAL-DESK.md#clean-continuation-after-an-oversized-request).
+
 ### Correct a running conversation
 
 Choose one of three intents on the authenticated hosted desk. Each private
@@ -510,6 +545,9 @@ Other pending work still requires review. For a successful example, use
 the corrected method.
 
 ### Automatic status updates
+
+An ordinary private conversation can also [wait for a reply or its deadline](ACTIONS.md#private-conversation-reply-watches)
+through the same delivery path. A trusted host adapter must attest a match.
 
 A trusted [verified action readback](ACTIONS.md#private-action-updates) can
 resume the originating private session. The existing session alarm coordinates
@@ -1082,7 +1120,7 @@ from each session’s `read`.
    `{"op":"consolidate","revision":12,"sources":["<source-session>"]}`.
    Provide the entire desired peer list, without duplicates or the coordinator.
    This compares now and enables refresh after successful scheduled reviews,
-   including verified empty windows. No extra model call is made.
+   including verified empty windows. The default comparison makes no extra model call.
 3. Inspect `comparison.coverage` and `comparison.groups` in that response.
    Each group shows the current full note, candidate proposals, original
    timestamps when known, conflict explanations and uncertainty. Different
@@ -1130,6 +1168,37 @@ off public routes. The Worker bounds peer count by `page_items` and the
 combined evidence and note payloads by `result_bytes`. Each source
 rechecks the link, binding, authority and cursor before release and again
 before settlement. Only the authenticated member receives the comparison.
+
+### Repeated corrections across private chats
+
+To discover a pattern even when individual queues are empty, include
+`"patterns":true` in **each** source’s `link` and the coordinator’s
+`consolidate` in [joint correction review](#joint-correction-review).
+The same enrollment covers subsequent scheduled reviews. The coordinator
+automatically reads the most recent bounded window at each reviewed cursor.
+A member does not have to select messages or nominate a correction.
+
+This option adds one tool-free judgment when the verified windows change,
+the coordinator and a peer have genuine human evidence, there is no pending
+pattern and the review budget allows it. It charges an attempt and a request
+before dispatch. The model receives eligible human text from completed
+turns, including confirmed corrections, and the scoped memory index. It
+should stay quiet for exceptions, contradictions, uncertain repairs and
+existing guidance. It can suggest one private rule with a reason, application
+and uncertainty. Rust checks literal evidence from the coordinator and a
+distinct peer. The coordinator keeps the local excerpt and private verification
+references. It does not copy the peer transcripts into shared memory.
+
+Read `last_pattern` for the most recent reservation or outcome
+(`reserved`, `quiet`, `duplicate` or `suggested`). A reservation without a
+confirmed answer does not automatically replay the same window. Check
+`group.last` for incomplete coverage. Review and edit the exact proposed
+copy, then approve it separately. Source changes, unlinking, changing the
+enrolled group or pausing invalidate old evidence. An existing note needs
+its current target revision. Installing a procedure follows the separate
+[review and rehearsal process](CATALOG.md#revise-a-procedure-after-repeated-use).
+This is bounded pattern discovery. It cannot establish that older or
+unselected conversations agree.
 
 ### API admission and recovery
 
@@ -1461,6 +1530,10 @@ uses the actual writer review, claim and reconciliation methods.
 
 ## Direct reply observations
 
+For a private conversation without an attached task, use the
+[conversation watch](ACTIONS.md#private-conversation-reply-watches) and
+its session-specific host callback.
+
 A trusted adapter can report a reply to the [owner's watch](TASKS.md#direct-reply-watches)
 through [`Host.replyObserved(env, observation)`](../apps/cloudflare/host/Host.ts)
 or `Team::observe_reply` in Rust. The Worker uses the configured
@@ -1635,6 +1708,10 @@ Sampling cannot schedule checks, start tasks or authorize external actions.
 
 ## Scheduled attention
 
+The [standing assignment](TASKS.md#standing-assignments) control schedules
+one reviewed procedure. Attention instead evaluates changes in selected
+sources and private sessions under its own budget.
+
 The owner can authorize a finite series of private checks. Choose a
 [connected account reader](#connected-account-reader) or the existing
 [issue listing](#github-issues). Once either is configured, attention runs
@@ -1707,6 +1784,27 @@ not distinguish title collisions from quiet decisions.
 `execution.actions` lists separate action states. A finished turn, a
 reviewable task, an accepted action and verified readback are different
 observations. No check can approve its own proposal.
+
+### Reviewed interruption priorities
+
+Add optional `priorities` to the owner's attention `enable` policy.
+
+```json
+{"priorities":{"organization":{"id":"interruptions","revision":2},"project":{"id":"release-week","revision":1}}}
+```
+
+Each selected rule refers to a member-reviewed note. The project rule wins.
+Omit it to use the organization rule, or omit both by leaving out
+`priorities` for built-in judgment. A missing, changed or withdrawn selected
+rule blocks the run. It never silently selects a less specific rule.
+A rule guides relevance and urgency only. The model gets its document and
+uncertainty. The private decision receipt includes `last.priority` with the
+audience, ID and revision. The transaction checks that revision again.
+
+Re-enable with a different pin to reconsider the same open evidence. Mutes,
+closed tasks and existing drafts still apply. Dedicated task sweeps and
+commitment preparation keep their own instructions. A priority rule never
+grants access, starts a proposed task or approves a message.
 
 ### Connected account reader
 

@@ -2,10 +2,10 @@ import * as Engine from './Engine.ts'
 
 type Command =
   | { op: 'task_ready' | 'task_drained' }
-  | { op: 'review'; due_ms: number | null }
+  | { op: 'review' | 'watch'; due_ms: number | null }
   | { op: 'poll'; task_pending: boolean; retry_ms: number }
 
-type Result = { dispatch: 'task' | 'review' | null; next_due_ms: number | null }
+type Result = { dispatch: 'task' | 'review' | 'watch' | null; next_due_ms: number | null }
 
 export function create(options: create.Options) {
   const { execute } = Engine.bind(options, 'alarm')

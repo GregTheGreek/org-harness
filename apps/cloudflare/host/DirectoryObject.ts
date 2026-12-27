@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import * as SourceTurn from './SourceTurn.ts'
 import * as Attention from './Attention.ts'
+import * as Standing from './Standing.ts'
 import * as Machine from './Machine.ts'
 import * as MachineBoxd from './MachineBoxd.ts'
 import * as Host from './Host.ts'
@@ -149,6 +150,9 @@ export class DirectoryObject extends DurableObject<Env> {
         account: account.id, configuration: account.configuration, policy: Host.learningPolicy } })
       return await SourceTurn.run(this.ctx.storage, this.env, command, reply)
     } catch { return null }
+  }
+  async standing(identity: Standing.Identity, control: unknown) {
+    return Standing.control(this.ctx.storage, this.env, identity, control)
   }
   async attention(control: unknown) {
     await Attention.remember(this.ctx.storage, control)
@@ -365,6 +369,8 @@ export class DirectoryObject extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     // Only the `machine/<organization>` object stores machineIdle, and it runs no attention or tasks.
     if (await this.ctx.storage.get('machineIdle')) return this.#idleAlarm(await this.#idleMap())
+    const assignment = await this.ctx.storage.get<Standing.Identity>('standing')
+    if (assignment) return Standing.alarm(this.ctx.storage, this.env, assignment)
     if (await this.ctx.storage.get('attention')) return Attention.alarm(this.ctx.storage, this.env)
     const retry = Date.now() + Host.taskRetryMs
     await this.ctx.storage.setAlarm(retry)

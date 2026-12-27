@@ -1,5 +1,5 @@
 use super::*;
-use crate::{ActionId, actions::ActionState, catalog::CatalogStore};
+use crate::{ActionId, catalog::CatalogStore};
 
 impl ScopedTasks {
     async fn reply_catalog(&self, binding: &SessionBinding) -> Result<(), Error> {
@@ -54,25 +54,8 @@ impl ScopedTasks {
             .verified_action(binding, &wait)
             .await?
             .ok_or(Error::RequestConflict)?;
-        let ActionState::Verified {
-            dispatch, readback, ..
-        } = sent.state
-        else {
-            return Err(Error::InvalidRecord);
-        };
-        if sent.revision != verified || readback.observed_at_ms > now {
-            return Err(Error::RequestConflict);
-        }
-
         task.state = TaskState::WaitingForReply {
-            wait: ReplyWait {
-                action,
-                verified_revision,
-                connection_revision: dispatch.review.connection_revision,
-                parent_digest: reply::digest(&readback.provider_id)?,
-                armed_at_ms: now,
-                expires_at_ms,
-            },
+            wait: ReplyWait::arm(&sent, verified_revision, now, expires_at_ms)?,
             summary: summary.clone(),
         };
         self.commit_transition(revision, task.advance()?, false)
@@ -87,14 +70,7 @@ impl ScopedTasks {
     ) -> Result<(TaskEvent, bool), Error> {
         let mut task = self.read(&observed.task).await?;
         let binding = task.binding();
-        if !route.matches(binding)
-            || &observed.session != binding.session()
-            || observed.account != route.account
-            || observed.connection_revision != route.connection_revision
-            || observed.received_at_ms > now
-        {
-            return Err(Error::AccessDenied);
-        }
+        observed.check_route(binding, route, now)?;
         self.reply_catalog(binding).await?;
         let revision = observed
             .revision
@@ -115,16 +91,9 @@ impl ScopedTasks {
             };
             wait
         };
-        if observed.action != wait.action
-            || observed.verified_revision != wait.verified_revision
-            || route.connection_revision != wait.connection_revision
-            || reply::digest(&observed.in_reply_to)? != wait.parent_digest
-        {
-            return Err(Error::RequestConflict);
-        }
         let cause = ResumeCause::ReplyReceived {
+            reply_digest: wait.matching_reply(observed)?,
             wait,
-            reply_digest: reply::digest(&observed.provider_id)?,
             received_at_ms: observed.received_at_ms,
         };
         let mut duplicate = true;

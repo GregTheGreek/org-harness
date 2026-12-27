@@ -37,14 +37,24 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     log.admit(id.clone(),"PRIVATE_CHOICE I need to choose a time for the review. I will follow up with the team personally. Please hold off on sending anything.".into(),None,None,"host",4).await?;
     log.finish(&id, Ok("Understood.".into())).await?;
     let p = json!({"attempts":1,"pages":2,"interval_ms":2000,"timeout_ms":5000,"page_items":5,"request_bytes":4200,"review_sessions":true,"recent_sessions":[session],"feeds":{"accounts":[{"account":"mail"},{"account":"tasks"}]}});
+    call(
+        &mut f.team,
+        &f.owner,
+        json!({"op":"memory_write","audience":"organization","id":"choices","request":"choices","at_ms":6,
+            "kind":"reference","title":"Priorities","summary":"Choices","document":"Only interrupt for open decisions.",
+            "review":{"evidence":"Reviewed","uncertainty":"Internal decisions only."}}),
+    )
+    .await?;
+    let mut ranked = p.clone();
+    ranked["priorities"] = json!({"organization":{"id":"choices","revision":1}});
     let enable = async |policy: Value| {
         f.run(10,json!({"op":"control","control":{"op":"enable","revision":f.read().await?["revision"],"pin":f.pin,"policy":policy}})).await
     };
     let mut bad = p.clone();
     bad["recent_sessions"] = json!([]);
     assert!(enable(bad).await.is_err());
-    let prepare = async || -> Result<(Value, Value)> {
-        enable(p.clone()).await?;
+    let prepare_with = async |policy: Value| -> Result<(Value, Value)> {
+        enable(policy).await?;
         let read = f.run(11, json!({"op":"poll"})).await?;
         let ready = collect(&f, &read["work"], vec![], vec![]).await?;
         let work = &ready["work"];
@@ -57,6 +67,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         )?;
         Ok((work.clone(), input))
     };
+    let prepare = async || prepare_with(p.clone()).await;
     let (work, input) = prepare().await?;
     let prompt: Value = serde_json::from_str(input["prompt"].as_str().unwrap())?;
     assert_eq!(prompt["session_changes"], json!([session]));
@@ -155,7 +166,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     .await?;
     log.finish(&newer, Ok(format!("{} Done.", "y".repeat(2600))))
         .await?;
-    let (work, input) = prepare().await?;
+    let (work, input) = prepare_with(ranked.clone()).await?;
     assert_eq!(input["idle"], true);
     assert!(!input["prompt"].as_str().unwrap().contains("Decision made"));
     let failed = f
@@ -193,6 +204,16 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let final_state=f.run(24,finish(&work,json!({"decision":"review","items":[],"sessions":[{"session":session,"kind":"quiet"}]}))).await?;
     assert_eq!(final_state["inbox"], json!({}));
     assert_eq!(final_state["requests"], 2);
+    let (work, input) = prepare_with(ranked).await?;
+    let reconsidered: Value = serde_json::from_str(input["prompt"].as_str().unwrap())?;
+    assert_eq!(reconsidered["session_changes"], json!([session]));
+    assert_eq!(input["idle"], false);
+    assert_eq!(
+        reconsidered["interruption_priority"]["rule"],
+        "Only interrupt for open decisions."
+    );
+    f.run(25, json!({"op":"fail","attempt":work["attempt"]}))
+        .await?;
     let mut msg = message("open", "peer", None);
     let pass = collect(
         &f,

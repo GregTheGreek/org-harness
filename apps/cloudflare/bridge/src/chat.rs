@@ -114,6 +114,16 @@ pub enum Command {
         record: Option<Box<org_harness::catalog::CatalogRecord>>,
         step: Box<org_harness::conversation::procedure::Step>,
     },
+    InstallBranch {
+        binding: Box<SessionBinding>,
+        evidence: Box<org_harness::conversation::BranchCut>,
+    },
+    BranchEvidence {
+        images: Vec<RequestId>,
+        binding: Box<SessionBinding>,
+        selection: Selection,
+        command: Box<org_harness::conversation::BranchCommand>,
+    },
     RecoveryEvidence {
         binding: Box<SessionBinding>,
         selection: Selection,
@@ -286,6 +296,10 @@ pub async fn execute(
         sql: "CREATE TABLE IF NOT EXISTS org_chat_host (id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL)", params: vec![],
     }]).await?;
     let registry = SessionRegistry::open(sql.clone()).await?;
+    if let Command::InstallBranch { binding, evidence } = command {
+        evidence.install(&*sql, &binding).await?;
+        return Ok(json!({"installed":true}));
+    }
     if let Command::Bind {
         binding,
         selection,
@@ -293,6 +307,16 @@ pub async fn execute(
     } = command
     {
         binding.authorize(binding.context().scope())?;
+        let inherited = if let Some(branch) = binding.branch() {
+            if selection.provider == Provider::Pi {
+                return Err(Error::InvalidInput(
+                    "This backend cannot inherit a private transcript".into(),
+                ));
+            }
+            Some(branch.read(&*sql, &binding).await?)
+        } else {
+            None
+        };
         if selection.model.trim().is_empty() {
             return Err(Error::InvalidInput("model is required".into()));
         }
@@ -334,12 +358,17 @@ pub async fn execute(
             )
             .await?;
         }
-        return Ok(json!({"bound":true}));
+        return Ok(match inherited {
+            Some(transcript) => json!({"bound":true,"transcript":transcript}),
+            None => json!({"bound":true}),
+        });
     }
     let mut state = load(&*sql).await?.ok_or(Error::NotFound)?;
     let log = ConversationLog::open(sql.clone(), state.binding.clone(), limits.state_bytes).await?;
     match command {
-        Command::Bind { .. } | Command::AttentionPrompt { .. } => unreachable!(),
+        Command::InstallBranch { .. } | Command::Bind { .. } | Command::AttentionPrompt { .. } => {
+            unreachable!()
+        }
         Command::Steer {
             identity,
             process,
@@ -422,6 +451,25 @@ pub async fn execute(
                 limits.result_bytes,
             ))
             .await
+        }
+        Command::BranchEvidence {
+            images,
+            binding,
+            selection,
+            command,
+        } => {
+            if *binding != state.binding
+                || selection != state.selection
+                || state.execution.is_some()
+            {
+                return Err(Error::BindingConflict);
+            }
+            if selection.provider == Provider::Pi {
+                return Err(Error::InvalidInput(
+                    "This backend cannot inherit a private transcript".into(),
+                ));
+            }
+            Ok(serde_json::to_value(log.branch(&command, &images).await?)?)
         }
         Command::RecoveryEvidence { binding, selection } => {
             if *binding != state.binding
@@ -540,7 +588,7 @@ pub async fn execute(
                 {
                     if event.session != identity.session
                         || &event.task != state.binding.context().task()
-                        || event.status != "verified"
+                        || !event.wakes_conversation()
                         || event.revision == 0
                     {
                         return Err(Error::AccessDenied);
@@ -558,7 +606,7 @@ pub async fn execute(
                     Input::Send {
                         request, after: Some(last.request.clone()), acknowledge: None, event: None,
                         started_at_ms: None, attached: 0,
-                        prompt: "Automatic status update. Reconcile the verified readback in resolved_events with the outstanding request. Briefly report what changed and what remains uncertain. Do not infer a reply or business outcome. No tools, approvals or external actions are authorized.".into(),
+                        prompt: "Automatic status update. Reconcile resolved_events with the outstanding request. Briefly report what changed and what remains uncertain. Distinguish verified readback, a direct reply and an expired watch. Do not infer reply contents or a business outcome. No tools, approvals or external actions are authorized.".into(),
                     }
                 } else {
                     return Ok(idle());

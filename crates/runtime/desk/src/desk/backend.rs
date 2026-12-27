@@ -146,6 +146,10 @@ pub enum Operation {
         session: SessionId,
         request: RequestId,
     },
+    ConversationBranch {
+        session: SessionId,
+        command: Box<conversation::BranchCommand>,
+    },
     ConversationRecovery {
         session: SessionId,
         command: Box<conversation::RecoveryCommand>,
@@ -559,6 +563,7 @@ impl Backend {
             | Operation::SettingsSignOut {}
             | Operation::Conversation { .. }
             | Operation::ConversationReceipt { .. }
+            | Operation::ConversationBranch { .. }
             | Operation::ConversationRecovery { .. }
             | Operation::ConversationPage { .. }
             | Operation::ConversationQueue { .. }

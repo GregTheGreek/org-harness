@@ -726,7 +726,102 @@ three simultaneous deadlines and reopens the hosted desk twice. A task cancelled
 before admission stays cancelled. Cancellation after reservation allows only
 settlement of that handoff. The surviving task runs once, and the wake index
 returns to idle. This covers one-shot schedules in native and WASM fixtures.
-Deployment recovery and recurring schedules remain open.
+The separate standing assignment below starts a fresh session for each run.
+Recovery on a deployed host remains unverified.
+
+### Standing assignments
+
+A member can schedule a private, read-only report from an approved catalog
+procedure. Use authenticated `POST /api` with the same `assignment` name
+throughout. The name belongs to the signed-in member and project. The host
+supplies the identity, execution profile and source reader. Each run starts a
+fresh nanocode session. It inherits no conversation, tools or permission to
+propose, send, approve or change anything. Procedures requiring tools and
+reserved organization procedures are refused.
+
+1. Confirm the [member clock](PROMPTS.md#confirmed-member-time) with `member_clock`. Read the
+   procedure with `catalog_read` and the current `catalog.pin` with
+   `host_health`. Inspect the model, version and instructions.
+2. Read the assignment with `{"op":"standing","assignment":"weekly","control":{"op":"read"}}`.
+   A new assignment starts at revision zero. Submit a preview with the
+   returned revision. The following JavaScript object uses `pin` from step 1
+   and the confirmed zone and clock revision.
+
+```js
+{
+  op: 'standing', assignment: 'weekly',
+  control: {
+    op: 'preview', revision: 0,
+    assignment: {
+      procedure: 'brief', expected: 'v1', pin,
+      instruction: 'Summarize open commitments and flag missing evidence.',
+      schedule: { revision: 1, zone: 'America/New_York', cron: '0 8 * * 1',
+                  gap: 'skip', fold: 'earlier' },
+      accounts: ['work'], memory: [{ id: 'reporting-rule', revision: 2 }],
+      budget: { runs: 4, timeout_ms: 60000, request_bytes: 120000,
+                max_tokens: 1024, pages: 2, page_items: 10 }
+    }
+  }
+}
+```
+
+3. Review `review.local` and `review.dates` for the first three slots in
+   local time and UTC milliseconds. The first interval triggers a
+   `high_frequency` warning under four hours and `frequent` under one day.
+   Preview spends no model requests. Approve only that preview using
+   `control: { op: 'approve', revision: preview.revision, proof: preview.review.proof }`.
+   A stale preview, including one whose first slot has passed, needs a new
+   review.
+4. Read `status`, `runs`, `alarm_ms` and the remaining grant with `read`.
+   Use `control: { op: 'run', number: 1 }` for the first occurrence. A
+   terminal receipt records the scheduled slot, admission and end times,
+   isolated session, approval proof, input references, dispatch stage and
+   result. Completed results include private text and any reported usage.
+5. Use `control: { op: 'pause', revision }` to stop a scheduled or running
+   grant. Recheck and approve a new preview to resume, change inputs or
+   replenish an exhausted grant. `revoke` at the current revision retires
+   that name permanently. Both stop further admission and reject late
+   results. A request already in flight may still incur usage.
+
+To discover assignments, call
+`{"op":"standing_list","page":{"limit":5}}` and pass `next` as `page.after`
+until it is null. Results contain only your assignment names, revisions,
+statuses, run counts, next slots and last terminal state with its timestamp.
+Inspect individual assignments or receipts separately to read instructions
+or results.
+
+The [calendar](../crates/core/harness/src/desk/store/clock/recurrence.rs)
+takes five numeric cron fields, from minutes through weekdays. Use stars,
+lists, ranges and steps on stars or ranges. Sunday is 0 or 7. Leave either
+day of month or weekday unrestricted. Missing local times are skipped. For
+a repeated minute choose `earlier` or `later` once. The current minute can
+qualify on first approval. After downtime the alarm admits only the latest
+due occurrence. Runs never overlap. A completed run advances past its end
+time. If slots fell during execution, the completed receipt's `overlap`
+holds their first and last times. A duplicate wake cannot readmit an occurrence.
+
+Sort account IDs and memory pins by ID and omit duplicates. Accounts require
+the [generic reader](CLOUDFLARE.md#scheduled-attention). Each run reads fresh
+pages across those accounts within the total page allowance. Set `pages` to
+zero with `accounts: []`. Only the selected, reviewed organization notes at
+the specified revisions enter the prompt. Use `memory: []` to omit them.
+The request byte limit covers each model request, including its envelope.
+Each admitted run consumes one run from this assignment's budget and permits
+one model request with the configured output limit. This budget is separate
+from the owner's task quota.
+
+The [Rust scheduler](../crates/runtime/desk/src/desk/team/standing.rs)
+rechecks the catalog, selected inputs, member clock and authority at admission,
+dispatch and result acceptance. A changed membership directory requires
+renewed approval for a non-owner. A failed check, expired deadline or
+uncertain dispatch blocks automatic continuation. Inspect the receipt before
+issuing a new grant. No uncertain request is replayed. A failed check before
+admission has no occurrence receipt. The
+[portable contract](../checks/standing-contract.rs) covers calendar changes,
+missed slots, duplicate wakes, source and memory drift and interrupted
+dispatch. The [host check](../apps/cloudflare/checks/standing.ts) exercises
+the authenticated alarm, native inference with a scripted provider, restart
+and private receipt lookup.
 
 ### Hosted task quota
 

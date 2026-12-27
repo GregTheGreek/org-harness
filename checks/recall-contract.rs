@@ -1,9 +1,19 @@
 use super::{BYTES, Result, seed};
-use nanocode::gates::{self, log::*};
+use nanocode::{
+    backend::{Tool, ToolContext, ToolInput},
+    gates::{self, log::*},
+};
 use nanocode_durability_core::{Sql, SqlStatement};
 use org_harness::{
-    SessionBinding, SessionRegistry, brain::BrainLimits, history::remote::RemoteHistory,
-    memory::MemoryLimits, organization::OrganizationStore,
+    Error, RequestId, SessionBinding, SessionRegistry,
+    brain::BrainLimits,
+    conversation::{BranchCommand, ConversationLog},
+    history::{
+        history_tool, member_history_tool,
+        remote::{HistoryRead, RemoteHistory},
+    },
+    memory::MemoryLimits,
+    organization::OrganizationStore,
 };
 use serde_json::{Value, json};
 use std::{
@@ -177,6 +187,93 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             .await
             .is_err()
     );
+    let mut parent = source;
+    let gates = Arc::new(SqlGates::sole(sql.clone()).await?);
+    for id in ["child", "nested"] {
+        let log = ConversationLog::open(sql.clone(), parent.clone(), bytes).await?;
+        let request = RequestId::new("cut")?;
+        log.admit(request.clone(), "question".into(), None, None, "host", 1)
+            .await?;
+        log.finish_foreground(&request, Ok("answer".into())).await?;
+        let child = binding(id, "owner", "project", "business")?;
+        let command = BranchCommand {
+            request,
+            destination: child.session().clone(),
+            revision: log.load().await?.revision,
+            digest: None,
+        };
+        let cut = log.branch(&command, &[]).await?;
+        let child = child.with_branch(&parent, &command, cut.point.clone())?;
+        cut.install(&*sql, &child).await?;
+        assert_eq!(cut.point.read(&*sql, &child).await?, cut.transcript);
+        registry.prepare(&child).await?;
+        let isolated = open(child.clone(), bytes);
+        assert!(matches!(
+            isolated.sessions().await,
+            Err(Error::AccessDenied)
+        ));
+        assert!(matches!(
+            isolated.page(json!({}), one, bytes).await,
+            Err(Error::AccessDenied)
+        ));
+        for input in [
+            json!({"session":"earlier","page":{"after":0,"gates":1}}),
+            json!({"session":"earlier","query":read.query()}),
+        ] {
+            assert!(matches!(
+                isolated.prepare(input).await,
+                Err(Error::AccessDenied)
+            ));
+        }
+        let mut value = serde_json::to_value(&over)?;
+        value["caller"] = json!(child);
+        let stale: HistoryRead = serde_json::from_value(value)?;
+        assert!(matches!(
+            isolated.validate(&stale).await,
+            Err(Error::AccessDenied)
+        ));
+        assert!(matches!(
+            stale
+                .project(sql.clone(), wider, bytes, Some(&*projection))
+                .await,
+            Err(Error::AccessDenied)
+        ));
+        assert!(matches!(
+            history_tool(
+                child.clone(),
+                &registry,
+                gates.clone(),
+                Default::default(),
+                bytes
+            )
+            .await,
+            Err(Error::AccessDenied)
+        ));
+        let tool = member_history_tool(
+            child.clone(),
+            sql.clone(),
+            directory.clone(),
+            gates.clone(),
+            Default::default(),
+            bytes,
+        )?;
+        let result = tool
+            .execute(
+                ToolInput::Function(serde_json::value::to_raw_value(read.query())?),
+                ToolContext::new("history", id, "history", &[], bytes.get())
+                    .with_root_session_id(Some(id)),
+            )
+            .await?;
+        assert!(!result.success);
+        assert!(
+            !result
+                .output
+                .structured_result()
+                .to_string()
+                .contains("ONLY_IN_PRIVATE_LOG")
+        );
+        parent = child;
+    }
     let mut writer = gates::GateSession::open(
         Arc::new(SqlGates::sole(sql.clone()).await?),
         Session::new("earlier"),

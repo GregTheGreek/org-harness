@@ -12,9 +12,27 @@ export type Target = { session: string; binding: string }
 type Receipt = { target: Target; revision: number }
 type Work = { attempt: string; deadline_ms: number } & (
   | { kind: 'read'; provider?: 'feed'; query: unknown; sweep?: unknown }
-  | { kind: 'infer'; recheck?: boolean; prompt: string; instructions: string; titles?: string[]; targets?: Target[] }
+  | { kind: 'infer'; max_tokens?: number; recheck?: boolean; prompt: string; instructions: string; titles?: string[]; targets?: Target[] }
 )
 export type Reply = { revision: number; status: string; alarm_ms?: number | null; work?: Work | null }
+
+export async function arm(storage: DurableObjectStorage, key: 'attention' | 'standingAlarm') {
+  const ticket = crypto.randomUUID()
+  await storage.transaction(async tx => {
+    await tx.put(key, ticket)
+    const current = await tx.getAlarm(), due = Date.now() + Host.taskRetryMs
+    if (current === null || current > due) await tx.setAlarm(due)
+  })
+  return async (reply: Reply) => {
+    await storage.transaction(async tx => {
+      if (await tx.get(key) !== ticket) return
+      if (reply.alarm_ms === undefined) throw new Error('Missing source turn deadline')
+      if (reply.alarm_ms === null) await tx.deleteAlarm()
+      else await tx.setAlarm(reply.alarm_ms)
+    })
+    return reply
+  }
+}
 
 export function bind(env: Host.Env, kind: 'attention' | 'connection_learning', principal: string) {
   return async function command<T = Reply>(command: { op: string; control?: unknown; [key: string]: unknown }): Promise<T> {
@@ -82,7 +100,7 @@ async function step(storage: DurableObjectStorage, env: Host.Env, command: Comma
   const report = await Native.run({
     module: agentModule, sql: Native.Sql.create(storage, { valueLimit: Host.sqlValueBytes }),
     session: attempt, request: attempt, metadata: {}, recover: null, prompt, signal, check,
-    configuration: { ...Turn.configuration({ scope: attempt, session_id: attempt, ...Model.configuration(env) }, attempt), tools: [] },
+    configuration: { ...Turn.configuration({ scope: attempt, session_id: attempt, ...Model.configuration(env, undefined, work.max_tokens) }, attempt), tools: [] },
     runtime: {
       instructions: work.instructions,
       tools: { call: async () => { throw new Error('No source turn tools') } },

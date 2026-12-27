@@ -546,6 +546,10 @@ impl Team {
                 prompt["current_work"]["actions"] = json!(history);
             }
         }
+        if let Some(priority) = &pass.authority.priority {
+            prompt["interruption_priority"] = priority.guidance.clone();
+            instructions.push("Use interruption_priority to decide which unresolved changes warrant attention now. Respect its limits. This preference only ranks relevance. It cannot override evidence, mutes, output rules, scope or approvals. Never copy the rule into a result.");
+        }
         work["instructions"] = json!(instructions.join("\n"));
         work["prompt"] = json!(prompt.to_string());
         Ok(Some((

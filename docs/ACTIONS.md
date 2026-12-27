@@ -91,8 +91,9 @@ originating session and task. It survives a change of session within that scope.
 
 ## Private action updates
 
-A private desk chat receives a bounded `resolved_events` block for verified
-or dismissed actions. Verified results have priority when paging. A dismissal
+A private desk chat receives a bounded `resolved_events` block. Paging
+selects verified results first, followed by [reply or expiry](#private-conversation-reply-watches)
+and then dismissals. A dismissal
 stays quiet until the next turn. In the hosted desk, the trusted readback
 adapter also signals the [originating session](CLOUDFLARE.md#automatic-status-updates)
 after verification. An idle completed conversation can resume on that signal.
@@ -107,7 +108,9 @@ host's memory page size and result byte limit. `more` indicates outstanding
 events. A first item too large for the limit fails explicitly. Each batch
 has a fresh ID. The [provider check](../crates/runtime/harness/src/prompt/resolutions.rs)
 requires the full block in the expected input role and wrapper plus HTTP
-2xx. Only then does `org_action_input` record the request for each revision.
+2xx. Only then does SQL record the request for each action revision in
+`org_action_input` and each terminal watch in `org_private_reply`. A verified
+action and its reply can share one batch and have independent receipts.
 A failed, clipped or unconfirmed batch remains eligible. After a crash a
 status may appear again. Prior context may also remain in native history.
 A receipt cannot prove that the model understood or answered the update.
@@ -115,6 +118,62 @@ A receipt cannot prove that the model understood or answered the update.
 Recording input leaves the separate delivery outbox untouched.
 [Task waits](TASKS.md#verified-action-waits) require separate enrollment.
 A readback proves no reply, business outcome or permission for another write.
+
+## Private conversation reply watches
+
+The hosted owner's private chat can wait for a direct reply without an
+attached task. A verified action does not enroll itself. Configure the
+[trusted writer route](CLOUDFLARE.md#direct-reply-observations) first.
+Use authenticated `POST /api` on the originating session. Each request
+contains one command.
+
+```json
+{"op":"conversation_watch","session":"brief","command":{"op":"read","action":"copy"}}
+```
+
+```json
+{"op":"conversation_watch","session":"brief","command":{"op":"arm","action":"copy","revision":0,"verified_revision":5,"expires_at_ms":1893456000000}}
+```
+
+```json
+{"op":"conversation_watch","session":"brief","command":{"op":"cancel","action":"copy","revision":1}}
+```
+
+Use the current watch `revision` (zero when absent) and the action's exact
+`verified_revision`. Set a future deadline in Unix milliseconds. Cancellation
+before the deadline is silent. Re-arm a cancelled or withdrawn watch with
+its new revision. The earlier watch cannot settle it. A received reply or
+expiry closes the watch permanently for that action.
+
+A trusted adapter calls [`Host.conversationReply(env, observation)`](../apps/cloudflare/host/Host.ts)
+after verifying the provider event, inbound direction, account, connection
+and direct parent. Supply the active watch revision and canonical provider
+IDs. Observations have no public endpoint. The adapter supplies the
+session ID. The host derives its private task key.
+
+```json
+{"session":"brief","action":"copy","revision":1,"verified_revision":5,"account":"local-imports","connection_revision":"connection-v1","in_reply_to":"sent-id","provider_id":"incoming-id","received_at_ms":1893455000000}
+```
+
+[Portable Rust](../crates/core/harness/src/actions/reply_watch.rs) rechecks
+membership through the desk, the session binding, catalog, writer route,
+approved action and the [same reply evidence](../crates/core/harness/src/tasks/reply.rs)
+used for tasks. The provider timestamp must fall inside the armed window and
+the first observation must arrive before expiry. Retry an uncertain callback
+with identical fields. An accepted duplicate returns `duplicate: true`.
+The watch stores provider ID digests and times. The model receives the
+usual private action references, revision and status. `reply_received`
+carries no message content. `reply_expired` means no match was recorded
+in time. An absent or changed writer route at expiry withdraws the watch silently.
+
+The session schedules a recovery check **before** writing across objects.
+Its existing nanocode alarm recovers a lost notification and tracks the
+nearest deadline. If Rust refuses a scheduled check, the session stops
+retrying and flags the continuation for review. An idle completed chat can
+resume once with tools disabled.
+A queued human message takes priority when a busy turn settles. Stopping
+a turn leaves pending evidence for human recovery. None of these signals
+authorizes sending, accepting a result or changing memory.
 
 ## Recovery and continuation
 
@@ -141,7 +200,8 @@ not wire provider reply watchers, production action-event wake coalescing or an
 external sender. The local worker and [hosted task executor](TASKS.md#hosted-execution)
 support durable questions and one-shot timers. Set [`TASK_QUOTA`](TASKS.md#hosted-task-quota)
 to bound automatic turns and provider requests across the owner's private task sessions.
-Each private hosted session uses one alarm for chat continuation, task recovery and [opt-in memory review](CLOUDFLARE.md#private-scheduled-memory-review).
+Each private hosted session uses one alarm for chat continuation, reply
+deadlines, task recovery and [memory review](CLOUDFLARE.md#private-scheduled-memory-review).
 Recurring external actions still require separate scheduling and approval.
 
 ## Verify
@@ -149,6 +209,10 @@ Recurring external actions still require separate scheduling and approval.
 Use [action contracts](../crates/org-harness/tests/actions.rs) for the writer,
 [Team checks](../checks/desk-contract.rs) for copy endorsement and
 [wait checks](../checks/action-wait-contract.rs) for verified task resumption.
+[Private watch checks](../checks/action-resolution-contract.rs) exercise
+native and WASM SQLite. The [hosted fixture](../apps/cloudflare/checks/resumption.ts)
+drives authenticated controls, duplicate receipts, interrupted turns, lost
+notifications and real alarm expiry across a worker restart.
 The [operator demo](SDK.md#native-demonstrations) loses a synthetic provider
 response, reconciles it and restarts at the outbox boundary. The
 [release exercise](CLOUDFLARE.md#release-decision-check) keeps both message drafts pending in a scripted scenario.

@@ -184,6 +184,15 @@ export class SessionObject extends DurableObject<Env> {
     if (JSON.stringify(setup.binding) !== JSON.stringify(binding)) throw new Error('Session binding changed')
     return Procedure.evidence(this.env, setup, this.#storedChat().execute, read)
   }
+  async installBranch(binding: Setup['binding'], evidence: unknown) {
+    const { execute } = this.#storedChat()
+    return execute({ op: 'install_branch', binding, evidence })
+  }
+  async branchEvidence(binding: Setup['binding'], command: unknown) {
+    const setup = await this.#setup()
+    const { execute } = this.#storedChat()
+    return execute({ op: 'branch_evidence', images: [...(await this.attachedImages()).keys()], binding, selection: { provider: setup.provider, model: setup.model }, command })
+  }
   async recoveryEvidence(binding: Setup['binding']) {
     const setup = await this.#setup()
     const { execute } = this.#storedChat()
@@ -481,6 +490,40 @@ export class SessionObject extends DurableObject<Env> {
     })
     if (settling) await this.#finishTask(settling)
   }
+  async conversationWatch(step: { op: 'member'; command: unknown } | { op: 'observe'; observation: unknown } | { op: 'poll' }): Promise<Host.DeskReply> {
+    const { binding } = await this.#setup()
+    if (binding.context.scope.principal !== Host.taskMember) throw new Error('Private owner watch required')
+    const organization = Host.organization(this.env)
+    const route = this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : null
+    const run = (step: unknown) => Host.deskReply(organization.desk({ policy: Host.deskPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
+      request: { kind: 'conversation_watch', session: binding.session, route, step } }))
+      .catch(() => null)
+    const unavailable = { error: 'Watch unavailable. Read its current revision before retrying.', denied: false }
+    if (step.op === 'member' && (step.command as { op?: unknown })?.op === 'read') return await run(step) ?? unavailable
+    const { result, drain } = await this.ctx.blockConcurrencyWhile(async () => {
+      if (step.op !== 'poll') await this.ctx.storage.transaction(async transaction => {
+        await this.#schedule(transaction, { op: 'watch', due_ms: Date.now() })
+      })
+      const result = await run(step)
+      const poll = step.op === 'poll' ? result : await run({ op: 'poll' })
+      const next = poll && 'ok' in poll ? poll.ok as { pending: boolean; due_ms: number | null } : null
+      await this.ctx.storage.transaction(async transaction => {
+        if (next?.pending) {
+          await transaction.put('chatPending', crypto.randomUUID())
+          await transaction.delete('chatBlocked')
+          await this.#schedule(transaction, { op: 'task_ready' })
+        }
+        if (next) await this.#schedule(transaction, { op: 'watch', due_ms: next.due_ms })
+        else if (poll) {
+          await transaction.put('chatBlocked', true)
+          await this.#schedule(transaction, { op: 'watch', due_ms: null })
+        }
+      })
+      return { result: result ?? unavailable, drain: next?.pending }
+    })
+    if (drain) await this.#drainConversation()
+    return result
+  }
   /** Internal signal only. Rust loads the eligible records again before admitting any work. */
   async resumeConversation(): Promise<void> {
     await this.#armConversation()
@@ -518,6 +561,10 @@ export class SessionObject extends DurableObject<Env> {
       op: 'poll', task_pending: await this.#taskPending(transaction), retry_ms: Host.taskRetryMs,
     }))
     if (source === null) return
+    if (source === 'watch') {
+      await this.conversationWatch({ op: 'poll' })
+      return
+    }
     if (source === 'review') {
       await (await this.#reviewer()).alarm()
       return

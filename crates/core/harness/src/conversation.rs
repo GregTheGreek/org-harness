@@ -1,6 +1,8 @@
 use crate::{Error, RequestId, SessionBinding, SessionRegistry};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use serde::{Deserialize, Serialize};
+mod branch;
+pub use branch::{Branch, BranchCommand, BranchCut};
 mod corrections;
 pub use corrections::{Correction, CorrectionStatus};
 mod grounding;

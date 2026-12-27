@@ -64,6 +64,14 @@ compilation. Rebuild agent WASM after editing either subtree, even when import
 pins remain unchanged. Receipts establish local provenance, not a signed release.
 The local demo's `sdk_revision` field reports the imported Rust baseline only.
 
+The local wrapper also accepts `AgentConfiguration.inherited_transcript`
+and passes the validated user and assistant messages into nanocode’s
+`SessionRecord::with_inherited_transcript`. Native execution uses the same
+agent transcript seed. Rust in the harness chooses the exact cut, verifies
+the reviewed digest and owns the [private branch](CLOUDFLARE.md#branch-at-an-earlier-answer).
+Keep this small wrapper field when updating the subtree until the upstream
+binding exposes equivalent behavior.
+
 ## Updating upstream
 
 [`sdk-upstreams.json`](../sdk-upstreams.json) records the official repositories and

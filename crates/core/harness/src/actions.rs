@@ -8,6 +8,8 @@ use std::sync::Arc;
 mod search;
 pub(crate) use search::Status;
 pub use search::{ActionSearch, SearchPage};
+mod reply_watch;
+pub use reply_watch::{WatchControl, WatchStep};
 mod resolutions;
 pub use resolutions::Resolutions;
 mod page;
@@ -242,6 +244,10 @@ impl ActionStore {
                 },
                 SqlStatement {
                     sql: search::CREATED,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: reply_watch::SCHEMA,
                     params: vec![],
                 },
                 SqlStatement {

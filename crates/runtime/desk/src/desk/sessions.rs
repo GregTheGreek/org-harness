@@ -68,7 +68,7 @@ pub async fn review(
     attachments: &[String],
     expected: Option<String>,
 ) -> Result<Value> {
-    selection(
+    Box::pin(selection(
         sql,
         policy,
         principal,
@@ -78,7 +78,7 @@ pub async fn review(
         attachments,
         expected,
         None,
-    )
+    ))
     .await
 }
 
@@ -92,7 +92,7 @@ pub async fn recover(
 ) -> Result<Value> {
     let store = roles::open(sql.clone(), policy).await?;
     let role = roles::for_binding(&store, &source).await?.id;
-    selection(
+    Box::pin(selection(
         sql,
         policy,
         principal,
@@ -101,13 +101,58 @@ pub async fn recover(
         Some(source.session().clone()),
         &command.attachments,
         command.digest.clone(),
-        Some((&command, evidence)),
-    )
+        Some(Continuation::Recovery(&command, evidence)),
+    ))
     .await
 }
 
+pub(super) async fn branch(
+    sql: Arc<dyn Sql + Send + Sync>,
+    policy: &Policy,
+    principal: &PrincipalId,
+    source: SessionBinding,
+    command: conversation::BranchCommand,
+    evidence: conversation::BranchCut,
+    local: bool,
+) -> Result<Value> {
+    let store = roles::open(sql.clone(), policy).await?;
+    let role = roles::for_binding(&store, &source).await?.id;
+    let mut result = Box::pin(selection(
+        sql.clone(),
+        policy,
+        principal,
+        command.destination.clone(),
+        role,
+        Some(source.session().clone()),
+        &[],
+        command.digest.clone(),
+        Some(Continuation::Branch(&command, evidence.point.clone())),
+    ))
+    .await?;
+    if command.digest.is_none() {
+        result["branch"]["transcript"] = json!(evidence.transcript);
+        return bounded(result, policy);
+    }
+    if local {
+        let binding = SessionRegistry::open(sql.clone())
+            .await?
+            .load(source.context().scope(), &command.destination)
+            .await?;
+        evidence.install(&*sql, &binding).await?;
+    }
+    Ok(result)
+}
+
+enum Continuation<'a> {
+    Recovery(
+        &'a conversation::RecoveryCommand,
+        conversation::RecoveryEvidence,
+    ),
+    Branch(&'a conversation::BranchCommand, conversation::Branch),
+}
+
 #[allow(clippy::too_many_arguments)]
-pub async fn selection(
+async fn selection(
     sql: Arc<dyn Sql + Send + Sync>,
     policy: &Policy,
     principal: &PrincipalId,
@@ -116,10 +161,7 @@ pub async fn selection(
     previous: Option<SessionId>,
     attachments: &[String],
     expected: Option<String>,
-    recovery: Option<(
-        &conversation::RecoveryCommand,
-        conversation::RecoveryEvidence,
-    )>,
+    recovery: Option<Continuation<'_>>,
 ) -> Result<Value> {
     let parsed = nanocode_platform::Uuid::parse_str(session.as_str())
         .map_err(|_| "New sessions require a canonical UUID")?;
@@ -142,7 +184,7 @@ pub async fn selection(
         None
     };
     if recovery.is_some() && parsed.get_version_num() != 7 {
-        return Err(Error::InvalidInput("clean continuation requires a new UUIDv7".into()).into());
+        return Err(Error::InvalidInput("continuation requires a new UUIDv7".into()).into());
     }
     if let Some(expected) = &expected
         && recovery.is_none()
@@ -150,6 +192,7 @@ pub async fn selection(
         match registry.load(&scope, &session).await {
             Ok(existing) => {
                 if existing.recovery().is_some()
+                    || existing.branch().is_some()
                     || existing.context_digest()? != *expected
                     || !existing
                         .context()
@@ -198,18 +241,25 @@ pub async fn selection(
         session.clone(),
         catalog.prepare(context, policy.request_bytes).await?,
     );
-    let binding = if let Some((command, evidence)) = recovery {
+    let binding = if let Some(continuation) = recovery {
         let source = predecessor.ok_or(Error::InvalidRecord)?;
-        let files = artifacts::ScopedArtifacts::open(
-            sql.clone(),
-            scope.clone(),
-            binding.context().read_account().clone(),
-            policy.request_bytes,
-        )
-        .await?;
-        let candidate = binding
-            .with_recovery(&source, evidence, command, &files)
-            .await?;
+        let candidate = match continuation {
+            Continuation::Branch(command, evidence) => {
+                binding.with_branch(&source, command, evidence)?
+            }
+            Continuation::Recovery(command, evidence) => {
+                let files = artifacts::ScopedArtifacts::open(
+                    sql.clone(),
+                    scope.clone(),
+                    binding.context().read_account().clone(),
+                    policy.request_bytes,
+                )
+                .await?;
+                binding
+                    .with_recovery(&source, evidence, command, &files)
+                    .await?
+            }
+        };
         match registry.load(&scope, &session).await {
             Ok(existing) if existing == candidate && expected.is_some() => (),
             Ok(_) => return Err(Error::BindingConflict.into()),
@@ -220,6 +270,9 @@ pub async fn selection(
     } else {
         binding
     };
+    if let Some(branch) = binding.branch() {
+        bounded(json!(branch), policy)?;
+    }
     let digest = binding.context_digest()?;
     if let Some(expected) = expected {
         if expected != digest {
@@ -238,6 +291,9 @@ pub async fn selection(
         Ok(json!({"created":true,"session":session,"digest":digest}))
     } else {
         let mut value = json!({"session":session,"previous":previous,"role":role,"digest":digest,"preferences":records,"attachments":binding.context().attachments(),"catalog":catalog.read().await?,"scope":scope,"account":"local-imports","prompt_revision":pinned.revision});
+        if let Some(branch) = binding.branch() {
+            value["branch"] = json!(branch);
+        }
         if let Some(handoff) = binding.recovery() {
             value["recovery"] = json!(handoff);
         }

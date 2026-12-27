@@ -577,6 +577,9 @@ pub(crate) fn execute_open(
             history_gates,
             Arc::new(gates::ClaudeExtract::new(Vec::new())),
         );
+        if binding.branch().is_some() && model.family().as_str() == "pi" {
+            return Err("This backend cannot inherit a private transcript".into());
+        }
         let prepared = !task_mode
             && !fresh
             && registry
@@ -647,6 +650,11 @@ pub(crate) fn execute_open(
                 runtime.spawn().session_id(session.as_str()).build().await?
             } else {
                 runtime.open_session(session.as_str()).await?
+            };
+            let agent = if fresh && let Some(branch) = binding.branch() {
+                agent.with_transcript(branch.read(&*sql, &binding).await?)?
+            } else {
+                agent
             };
             active_agent.set(Some(agent.clone()));
             if fresh {

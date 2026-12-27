@@ -223,7 +223,7 @@ impl Pending {
                 }
                 let proof = state.preparation.get(key).ok_or(Error::InvalidRecord)?;
                 receipt["preparation"] = json!(proof);
-                proof.guard(&mut writes);
+                proof.guard(pass.scope, &mut writes)?;
             }
             if !matches!(item, Item::Later { .. }) {
                 state

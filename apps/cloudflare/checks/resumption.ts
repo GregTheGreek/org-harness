@@ -6,6 +6,7 @@ type Host = {
   editor: string
   restart(): Promise<void>
   readback(data: object): Promise<any>
+  conversationReply(data: object): Promise<any>
   hold(release: boolean): Promise<boolean>
 }
 
@@ -17,7 +18,7 @@ async function wait(check: () => Promise<boolean>) {
   }
 }
 
-export async function verifyResumption({ api, owner, editor, restart, readback, hold }: Host) {
+export async function verifyResumption({ api, owner, editor, restart, readback, conversationReply, hold }: Host) {
   const role = 'executive'
   const { session, digest } = await api({ op: 'session_new', role })
   await api({ op: 'session_create', role, session, digest })
@@ -40,9 +41,9 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
     Assert.equal(copy.send_authorized, false)
     Assert.deepEqual(await readback({ fixture: 'seed', id, digest: copy.preview.payload_digest }), { seeded: true })
     return { action: id, revision: 4, connection_revision: 'fixture',
-      readback: { provider_id: 'accepted', observed_at_ms: 5, message: copy.preview.message } }
+      readback: { provider_id: 'accepted-' + id, observed_at_ms: 5, message: copy.preview.message } }
   }
-  await send('prepare', 'WAKE_DRAFTS Prepare the four messages for review. Do not send.')
+  await send('prepare', 'WAKE_DRAFTS Prepare the five messages for review. Do not send.')
   Assert.equal((await settled(1)).state.answer, 'Drafts pending.')
   await api({ op: 'dismiss_action', id: 'wake-dismissed', revision: 1, reason: 'Already resolved.' })
   const first = await accepted('wake-a')
@@ -62,6 +63,21 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
   Assert.equal((await turns()).length, 2)
   console.log('PASS private action wake: silent dismissal, stale readback denied, one tool-free turn across duplicate readback and restart')
 
+  const watch = (command: object, identity = owner, status = 200) => api({ op: 'conversation_watch', session, command }, identity, status)
+  const arm = (action: string, revision: number, delay = 120_000) => ({ op: 'arm', action, revision, verified_revision: 5, expires_at_ms: Date.now() + delay })
+  const reply = (action: string, revision: number) => ({ action, session, revision, account: 'local-imports', verified_revision: 5,
+    connection_revision: 'fixture', in_reply_to: 'accepted-' + action, provider_id: 'private-reply-test-' + action, received_at_ms: Date.now() })
+  await watch(arm('wake-a', 0), editor, 403)
+  await watch({ op: 'observe', observation: reply('wake-a', 0) }, owner, 409)
+  await watch(arm('wake-b', 0), owner, 409)
+  Assert.equal((await watch(arm('wake-a', 0))).revision, 1)
+  Assert.equal((await watch({ op: 'cancel', action: 'wake-a', revision: 1 })).status, 'cancelled')
+  Assert.equal((await watch(arm('wake-a', 2))).revision, 3)
+  Assert.equal((await watch({ op: 'read', action: 'wake-a' })).status, 'waiting')
+  Assert.ok((await conversationReply(reply('wake-a', 1))).error)
+  Assert.ok((await conversationReply({ ...reply('wake-a', 3), in_reply_to: 'wrong-parent' })).error)
+  Assert.ok((await conversationReply({ ...reply('wake-a', 3), connection_revision: 'retired' })).error)
+
   await send('busy', 'WAKE_HOLD Check the remaining confirmations.', wake.request)
   await wait(() => hold(false))
   const next = { op: 'send_next', request: 'next', after: 'busy', revision: 1, prompt: 'WAKE_CORRECTION Use the revised period.' }
@@ -72,7 +88,10 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
   await queue(next)
   await queue(next, owner, 409)
   await queue({ ...next, request: 'second', revision: 2, prompt: 'WAKE_SECOND Keep it internal.' })
-  for (const id of ['wake-b', 'wake-c']) Assert.equal((await readback(await accepted(id))).ok.duplicate, false)
+  for (const id of ['wake-b', 'wake-c', 'wake-d']) Assert.equal((await readback(await accepted(id))).ok.duplicate, false)
+  const observed = reply('wake-a', 3)
+  const results = await Promise.all([conversationReply(observed), conversationReply(observed)])
+  Assert.deepEqual(results.map(r => r.ok.duplicate).sort(), [false, true])
   Assert.equal((await turns()).length, 3)
   await hold(true)
   const following = await settled(5)
@@ -81,25 +100,54 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
   const resumed = (await turns())[3]
   Assert.equal(resumed.request, 'next')
   Assert.equal(resumed.prompt, next.prompt)
-  Assert.deepEqual(JSON.parse(resumed.state.answer), { correction: true, events: ['wake-b', 'wake-c'] })
+  Assert.deepEqual(JSON.parse(resumed.state.answer), { correction: true, events: ['wake-a', 'wake-b', 'wake-c', 'wake-d'], replies: ['reply_received'] })
   const pending = await queue({ op: 'list' })
   Assert.deepEqual(pending.items.map((x: { request: string }) => x.request), ['saved'])
   Assert.deepEqual(await readback({ fixture: 'inputs' }), [
     { id: 'wake-a', revision: '5', request: wake.request },
     { id: 'wake-b', revision: '5', request: 'next' },
     { id: 'wake-c', revision: '5', request: 'next' },
+    { id: 'wake-d', revision: '5', request: 'next' },
     { id: 'wake-dismissed', revision: '2', request: wake.request },
   ])
-  console.log('PASS busy private chat: first of two ordered human corrections carries both verified results, saved text stays queued, exact input receipts')
+  console.log('PASS busy private chat: first of two ordered human corrections carries a direct reply and three verified results, saved text stays queued, exact input receipts')
 
-  await send('stop-here', 'WAKE_HOLD Wait for the next result.', 'second')
+  Assert.equal((await watch(arm('wake-b', 0, 2000))).status, 'waiting')
+  await restart()
+  const expired = await settled(6)
+  Assert.match(expired.request, /^org-action-[a-f0-9]{64}$/)
+  Assert.deepEqual(JSON.parse(expired.state.answer), { correction: false, events: ['wake-b'], replies: ['reply_expired'] })
+  Assert.ok((await conversationReply(reply('wake-b', 1))).error)
+  Assert.equal((await conversationReply(observed)).ok.duplicate, true)
+  Assert.equal((await watch({ op: 'read', action: 'wake-b' })).status, 'reply_expired')
+  Assert.equal((await turns()).length, 6)
+  console.log('PASS private reply watch: owner-only arm/cancel, stale and wrong-parent refusal, one expiry after restart, no late or duplicate wake')
+
+  Assert.equal((await watch(arm('wake-d', 0))).status, 'waiting')
+  const lost = reply('wake-d', 1)
+  Assert.ok((await conversationReply(lost)).error)
+  const recovered = await settled(7)
+  Assert.match(recovered.request, /^org-action-[a-f0-9]{64}$/)
+  Assert.deepEqual(JSON.parse(recovered.state.answer), { correction: false, events: ['wake-d'], replies: ['reply_received'] })
+  Assert.equal((await conversationReply(lost)).ok.duplicate, true)
+  console.log('PASS private watch recovery: prearmed session alarm found a committed result after both notification and poll were lost')
+
+  Assert.equal((await watch(arm('wake-c', 0))).status, 'waiting')
+  await send('stop-here', 'WAKE_HOLD Wait for the next result.', recovered.request)
   await wait(() => hold(false))
   const retained = await queue({ ...next, revision: pending.revision, after: 'stop-here', request: 'unsent' })
   await api({ op: 'conversation_stop', session, request: 'stop-here' })
   await hold(true)
-  await settled(6, 'interrupted')
+  await settled(8, 'interrupted')
+  Assert.equal((await conversationReply(reply('wake-c', 1))).ok.status, 'reply_received')
   await restart()
-  Assert.equal((await turns()).length, 6)
+  Assert.equal((await turns()).length, 8)
+  Assert.deepEqual(await readback({ fixture: 'watches' }), [
+    { id: 'wake-a', request: 'next' },
+    { id: 'wake-b', request: expired.request },
+    { id: 'wake-c', request: null },
+    { id: 'wake-d', request: recovered.request },
+  ])
   Assert.deepEqual(await queue({ op: 'list' }), retained)
   console.log('PASS interrupted private chat: no automatic continuation after stop and restart')
 }

@@ -1,3 +1,4 @@
+pub mod recurrence;
 use super::*;
 use jiff::{
     Timestamp,

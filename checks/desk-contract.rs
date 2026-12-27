@@ -1,3 +1,5 @@
+#[path = "branch-contract.rs"]
+mod branch;
 #[path = "recovery-contract.rs"]
 mod recovery;
 #[path = "organization-work-contract.rs"]
@@ -12,6 +14,8 @@ mod space_learning_contract;
 mod action_wait_contract;
 #[path = "attention-contract.rs"]
 mod attention_contract;
+#[path = "standing-contract.rs"]
+mod standing_contract;
 #[path = "correction-contract.rs"]
 mod correction_contract;
 #[path = "learning-contract.rs"]
@@ -688,6 +692,29 @@ async fn session_alarm_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value
     assert_eq!(run(228, poll(true)).await?, task(328));
     assert_eq!(run(229, pause()).await?, idle(Some(328)));
     assert_eq!(run(230, Command::TaskDrained).await?, idle(None));
+    let watch = |due_ms| Command::Watch { due_ms };
+    assert_eq!(run(231, review(Some(252))).await?, idle(Some(252)));
+    assert_eq!(run(232, watch(Some(241))).await?, idle(Some(241)));
+    assert_eq!(run(233, Command::TaskReady).await?, idle(Some(233)));
+    assert_eq!(run(234, poll(true)).await?, task(241));
+    assert_eq!(run(235, Command::TaskDrained).await?, idle(Some(241)));
+    assert_eq!(
+        run(241, poll(false)).await?,
+        Alarm {
+            dispatch: Some(Source::Watch),
+            next_due_ms: Some(252)
+        }
+    );
+    assert_eq!(run(252, poll(false)).await?, memory(341));
+    assert_eq!(run(253, review(None)).await?, idle(Some(341)));
+    assert_eq!(
+        run(341, poll(false)).await?,
+        Alarm {
+            dispatch: Some(Source::Watch),
+            next_due_ms: Some(441)
+        }
+    );
+    assert_eq!(run(342, watch(None)).await?, idle(None));
     Ok(
         json!({"alarm_coalescing":true,"pause_preserves_task":true,"drain_preserves_review":true,"legacy_task_recovered":true}),
     )
@@ -1006,8 +1033,10 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     Box::pin(learning_contract::verify(sql.clone())).await?;
     Box::pin(correction_contract::verify(sql.clone())).await?;
     Box::pin(action_wait_contract::verify(sql.clone())).await?;
+    Box::pin(branch::verify(sql.clone())).await?;
     Box::pin(recovery::verify(sql.clone())).await?;
     Box::pin(attention_contract::verify(sql.clone())).await?;
+    Box::pin(standing_contract::verify(sql.clone())).await?;
     let multi = Box::pin(attention_contract::multi::verify(sql.clone())).await?;
     let recent = Box::pin(attention_contract::recent::verify(sql.clone())).await?;
     Box::pin(import_coverage(sql.clone())).await?;

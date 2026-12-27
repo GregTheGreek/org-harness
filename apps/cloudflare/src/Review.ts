@@ -1,5 +1,6 @@
 import * as Native from 'nanocode-ts/cloudflare/session'
 import type { Contracts } from 'nanocode-ts'
+import * as FirstPass from './FirstPass.ts'
 import * as Alarm from './Alarm.ts'
 import * as Engine from './Engine.ts'
 import * as Turn from './Turn.ts'
@@ -10,11 +11,11 @@ export type Audience = 'personal' | 'project' | 'organization'
 export type Copy = { audience: Audience; target: { id: string; revision: number } | null; kind: 'preference' | 'feedback' | 'procedure' | 'reference' | 'observation' | 'unspecified'; title: string; summary: string; document: string; evidence: string; uncertainty: string }
 export type EvidenceRequest = { session: string }
 type Collection = { attempt: string; requests: EvidenceRequest[] }
-export type Command = { op: 'link'; revision: number; coordinator: string | null } | { op: 'consolidate'; revision: number; sources: string[] } | { op: 'inspect'; audience: Audience; id: string } | { op: 'search'; audience: Audience; query: string; after: string | null } | { op: 'edit'; revision: number; id: string; copy: Copy } | { op: 'approve' | 'reconcile' | 'retry_publication'; revision: number; id: string } | { op: 'read' } | { op: 'enable'; revision: number; policy: Policy } | { op: 'pause'; revision: number } | { op: 'retry'; revision: number; acknowledge: string; policy: Policy } | { op: 'dismiss'; revision: number; id: string }
+export type Command = { op: 'link'; revision: number; coordinator: string | null; patterns?: boolean } | { op: 'consolidate'; revision: number; sources: string[]; patterns?: boolean } | { op: 'inspect'; audience: Audience; id: string } | { op: 'search'; audience: Audience; query: string; after: string | null } | { op: 'edit'; revision: number; id: string; copy: Copy } | { op: 'approve' | 'reconcile' | 'retry_publication'; revision: number; id: string } | { op: 'read' } | { op: 'enable'; revision: number; policy: Policy } | { op: 'pause'; revision: number } | { op: 'retry'; revision: number; acknowledge: string; policy: Policy } | { op: 'dismiss'; revision: number; id: string }
 type State = { revision: number; cursor: number; attempts: number; requests: number; phase: { status: string; attempt?: string }; pending: unknown[]; last_review: { skipped: string | null; question: string | null } | null; group: unknown; comparison?: unknown; alarm_ms: number | null }
 type ControlResult<C extends Command> = C extends { op: 'inspect' | 'search' } ? unknown : State
 type Dispatch = { attempt: string; session: string; deadline_ms: number; instructions: string; prompt: string; tools: Contracts.HostTool[] }
-type Reply = { state: State; collection?: Collection; comparison?: unknown; dispatch: Dispatch | null; memory_request?: unknown; publication_done?: { id: string; request: string } | null }
+type Reply = { confirm_patterns?: EvidenceRequest[]; state: State; collection?: Collection; comparison?: unknown; dispatch: Dispatch | null; memory_request?: unknown; publication_done?: { id: string; request: string } | null }
 type Active = { abort: AbortController; done: Promise<void> }
 
 export function create(options: create.Options) {
@@ -38,6 +39,7 @@ export function create(options: create.Options) {
   const read = (): Reply => execute({ op: 'control', identity, command: { op: 'read' } }) as Reply
   const commit = async (command?: unknown): Promise<Reply> => options.storage.transaction(async transaction => {
     const reply = command ? execute(command) as Reply : read()
+    if (reply.confirm_patterns) return reply
     await schedule(transaction, { op: 'review', due_ms: reply.state.alarm_ms })
     return reply
   })
@@ -59,16 +61,37 @@ export function create(options: create.Options) {
         if (remaining < 0) throw new Error('Joint review exceeds result policy')
         return value
       }
-      const snapshots = []
+      const snapshots: unknown[] = []
       for (const request of requests) snapshots.push(bounded(await read(request)))
-      const plan = execute({ op: 'compare_plan', attempt, snapshots }) as { reads: unknown[]; confirm: EvidenceRequest[] }
+      const plan = execute({ op: 'compare_plan', attempt, snapshots }) as { reads: unknown[]; confirm: EvidenceRequest[]; index?: unknown }
       const notes = []
       for (const command of plan.reads) notes.push(bounded(await organization(command)))
-      for (const request of plan.confirm) {
-        const result = await read(request) as { current?: boolean }
-        if (result.current !== true) throw new Error('Review source changed')
+      const confirm = async () => {
+        for (const request of plan.confirm) {
+          const result = await read(request) as { current?: boolean }
+          if (result.current !== true) throw new Error('Review source changed')
+        }
+        await authorize()
       }
-      await authorize()
+      await confirm()
+      if (plan.index) {
+        const pattern = async (op: string, answer?: string) => {
+          const index = await organization(plan.index)
+          await confirm()
+          return execute({ op: 'pattern', attempt, snapshots, step: { op, index, answer } }) as
+            { work?: { prompt: string; instructions: string; request_bytes: number; timeout_ms: number } }
+        }
+        const { work } = await pattern('start')
+        if (work) {
+          const answer = await FirstPass.run({
+            module: options.agentModule, sql, configuration: options.configuration, instructions: { project: work.instructions },
+            prompt: work.prompt, signal: AbortSignal.timeout(work.timeout_ms), send: options.dispatch,
+            check: async () => { await pattern('check') },
+            charge(bytes) { if (bytes > work.request_bytes) throw new Error('Joint review request too large') },
+          })
+          await pattern('finish', answer)
+        }
+      }
       return await commit({ op: 'compared', attempt, result: { snapshots, notes } })
     } catch {
       return commit({ op: 'compared', attempt, result: null, unavailable })
@@ -150,6 +173,15 @@ export function create(options: create.Options) {
       await authorize(who)
       if (active && (command.op === 'enable' || command.op === 'retry')) throw new Error('Previous review is still settling')
       let reply = await settle({ op: 'control', identity: who, command })
+      if (reply.confirm_patterns) {
+        if (!options.evidence) throw new Error('Private review routing unavailable')
+        for (const request of reply.confirm_patterns) {
+          const result = await options.evidence(request) as { current?: boolean }
+          if (result.current !== true) throw new Error('Review source changed')
+        }
+        await authorize(who)
+        reply = await settle({ op: 'confirmed', identity: who, command, reads: reply.confirm_patterns })
+      }
       if (active && reply.state.phase.status !== 'running') {
         active.abort.abort()
       }

@@ -1,5 +1,6 @@
 mod adjacent;
 mod consolidation;
+mod patterns;
 pub mod publication;
 use crate::{
     Error, Scope, SessionBinding, SessionId,
@@ -49,10 +50,14 @@ pub enum Control {
     Link {
         revision: u64,
         coordinator: Option<SessionId>,
+        #[serde(default)]
+        patterns: bool,
     },
     Consolidate {
         revision: u64,
         sources: Vec<SessionId>,
+        #[serde(default)]
+        patterns: bool,
     },
     Inspect {
         audience: Audience,
@@ -101,6 +106,16 @@ pub enum Control {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Pattern {
+        attempt: String,
+        snapshots: Vec<consolidation::Snapshot>,
+        step: patterns::Step,
+    },
+    Confirmed {
+        identity: Identity,
+        command: Control,
+        reads: Vec<consolidation::Request>,
+    },
     Evidence {
         read: consolidation::Request,
     },
@@ -194,6 +209,10 @@ struct State {
     last_review: Option<ReviewNote>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     group: Option<consolidation::Group>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    enrollment: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scan: Option<patterns::Reservation>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -272,6 +291,8 @@ struct Proposal {
     change: Option<Change>,
     at_ms: Option<u64>,
     draft: Draft,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pattern: Option<patterns::Proof>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copy_conversation_revision: Option<u64>,
     #[serde(default)]
@@ -404,6 +425,7 @@ impl Run {
             at_ms: source.at_ms,
             draft,
             copy_conversation_revision: None,
+            pattern: None,
             publication: Publication::default(),
         };
         let id = proposal.id.clone();
@@ -479,7 +501,7 @@ fn status(state: &State) -> Value {
             None,
         ),
     };
-    json!({"scope":state.binding.context().scope(),"session":state.binding.session(),"revision":state.revision,"cursor":state.cursor,"attempts":state.attempts,"requests":state.requests,"phase":phase,"pending":state.pending,"last_review":state.last_review,"alarm_ms":alarm,"group":state.group})
+    json!({"scope":state.binding.context().scope(),"session":state.binding.session(),"revision":state.revision,"cursor":state.cursor,"attempts":state.attempts,"requests":state.requests,"phase":phase,"pending":state.pending,"last_review":state.last_review,"alarm_ms":alarm,"group":state.group,"patterns":state.enrollment.is_some(),"last_pattern":state.scan.as_ref().map(|scan|&scan.outcome)})
 }
 
 async fn reviewed_page(
@@ -604,6 +626,8 @@ pub async fn execute(
                 pending: vec![],
                 last_review: None,
                 group: None,
+                enrollment: None,
+                scan: None,
             };
             save(&*sql, state_bytes, &value, None, None).await?;
         }
@@ -615,6 +639,14 @@ pub async fn execute(
     }
     state.format = current_format;
     let now = nanocode_platform::unix_millis();
+    let (command, confirmed) = match command {
+        Command::Confirmed {
+            identity,
+            command,
+            reads,
+        } => (Command::Control { identity, command }, Some(reads)),
+        other => (other, None),
+    };
     let read_only = matches!(
         &command,
         Command::Control {
@@ -622,6 +654,10 @@ pub async fn execute(
             ..
         } | Command::Evidence { .. }
             | Command::ComparePlan { .. }
+            | Command::Pattern {
+                step: patterns::Step::Check { .. },
+                ..
+            }
     );
     let compare = matches!(
         &command,
@@ -638,9 +674,25 @@ pub async fn execute(
     let mut publication_done = None;
     let mut conversation_revision = None;
     let value = match command {
-        Command::Bind { .. } => unreachable!(),
+        Command::Bind { .. } | Command::Confirmed { .. } => unreachable!(),
+        Command::Pattern {
+            attempt,
+            snapshots,
+            step,
+        } => Some(
+            Box::pin(consolidation::patterns(
+                state,
+                sql.clone(),
+                state_bytes,
+                projection,
+                &attempt,
+                &snapshots,
+                step,
+            ))
+            .await?,
+        ),
         Command::Evidence { read } => {
-            Some(consolidation::evidence(state, sql.clone(), read).await?)
+            Some(consolidation::evidence(state, sql.clone(), read, state_bytes, projection).await?)
         }
         Command::ComparePlan { attempt, snapshots } => {
             Some(consolidation::plan(state, sql.clone(), &attempt, snapshots).await?)
@@ -710,12 +762,25 @@ pub async fn execute(
             {
                 return Err(Error::RevisionConflict);
             }
+            if let Some(next) = Box::pin(patterns::verify(
+                state,
+                sql.clone(),
+                state_bytes,
+                projection,
+                &command,
+                confirmed.as_deref(),
+            ))
+            .await?
+            {
+                return Ok(next);
+            }
             let retry_publication = matches!(&command, Control::RetryPublication { .. });
             match command {
                 Control::Read => return Ok(json!({"state":status(state),"dispatch":null})),
                 Control::Link {
                     revision,
                     coordinator,
+                    patterns,
                 } => {
                     if revision != state.revision || !matches!(state.phase, Phase::Scheduled { .. })
                     {
@@ -724,10 +789,23 @@ pub async fn execute(
                     if coordinator.as_ref() == Some(state.binding.session()) {
                         return Err(invalid("link to a different session"));
                     }
+                    state.enrollment = (patterns && coordinator.is_some())
+                        .then(|| nanocode_platform::uuid_v7().to_string());
                     state.group =
                         coordinator.map(|coordinator| consolidation::Group::Source { coordinator });
                 }
-                Control::Consolidate { revision, sources } => {
+                Control::Consolidate {
+                    revision,
+                    sources,
+                    patterns,
+                } => {
+                    if !patterns {
+                        state.enrollment = None;
+                    } else if state.enrollment.is_none()
+                        || !matches!(&state.group, Some(consolidation::Group::Coordinator {sources:old,..}) if old==&sources)
+                    {
+                        state.enrollment = Some(nanocode_platform::uuid_v7().to_string());
+                    }
                     consolidation::configure(state, revision, sources)?;
                 }
                 Control::Inspect { audience, id } => {
@@ -867,6 +945,7 @@ pub async fn execute(
                     if revision != state.revision {
                         return Err(Error::RevisionConflict);
                     }
+                    state.enrollment = None;
                     let linked = state.group.take().is_some();
                     state.phase = match &state.phase {
                         Phase::Comparing { attempt, .. } => Phase::Incomplete {

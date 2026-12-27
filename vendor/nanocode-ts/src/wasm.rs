@@ -465,6 +465,8 @@ struct Configuration {
     #[serde(default)]
     child_lineage: Option<Box<RawValue>>,
     #[serde(default)]
+    inherited_transcript: Option<Box<RawValue>>,
+    #[serde(default)]
     hedge: Option<Box<RawValue>>,
     #[serde(default)]
     providers: Option<Box<RawValue>>,
@@ -2502,6 +2504,9 @@ async fn open(mut config: Configuration) -> Result<Session, Opening> {
     let child_lineage: Option<nanocode::Lineage> =
         parse_raw_opt(config.child_lineage.take()).map_err(configuration)?;
     let mut record = SessionRecord::root(&config.session_id, model.clone(), None);
+    if let Some(transcript) = parse_raw_opt(config.inherited_transcript.take()).map_err(configuration)? {
+        record = record.with_inherited_transcript(transcript);
+    }
     CHILD.set(child_lineage.is_some());
     if let Some(lineage) = child_lineage {
         record.lineage = lineage;

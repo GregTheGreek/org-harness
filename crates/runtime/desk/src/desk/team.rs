@@ -1,6 +1,7 @@
 pub mod attention;
 pub mod learning;
 mod source;
+pub mod standing;
 use super::{
     Policy,
     backend::{Backend, Operation},
@@ -216,6 +217,26 @@ impl Team {
         Ok(binding)
     }
 
+    pub async fn branch_session(
+        &self,
+        principal: &PrincipalId,
+        session: SessionId,
+        command: conversation::BranchCommand,
+        evidence: conversation::BranchCut,
+    ) -> Result<Value> {
+        let source = self.foreground_binding(principal, &session).await?;
+        super::sessions::branch(
+            self.sql.clone(),
+            &self.policy,
+            principal,
+            source,
+            command,
+            evidence,
+            !matches!(self.admission, Admission::Hosted),
+        )
+        .await
+    }
+
     pub async fn recover_session(
         &self,
         principal: &PrincipalId,
@@ -298,6 +319,39 @@ impl Team {
             }
         }
         Ok(result)
+    }
+
+    pub async fn conversation_watch(
+        &self,
+        principal: &PrincipalId,
+        session: &SessionId,
+        route: Option<&tasks::ReadbackRoute>,
+        step: actions::WatchStep,
+    ) -> Result<Value> {
+        let binding = self.foreground_binding(principal, session).await?;
+        let scope = binding.context().scope().clone();
+        if !matches!(
+            &step,
+            actions::WatchStep::Member {
+                command: actions::WatchControl::Cancel { .. } | actions::WatchControl::Read { .. }
+            }
+        ) {
+            catalog::CatalogStore::open(
+                self.sql.clone(),
+                scope.clone(),
+                binding.context().read_account().clone(),
+                self.policy.workspace_bytes,
+            )
+            .await?
+            .check(&binding)
+            .await?;
+        }
+        let watches = actions::ActionStore::open(self.sql.clone())
+            .await?
+            .scoped(scope);
+        Ok(watches
+            .conversation_watch(&binding, route, step, super::now()?)
+            .await?)
     }
 
     pub async fn observe_reply(
@@ -600,21 +654,43 @@ impl Team {
                 }
                 result
             }
+            Operation::ConversationBranch { session, command } => {
+                Box::pin(async {
+                    if matches!(self.admission, Admission::Hosted) {
+                        return Err(Error::AccessDenied.into());
+                    }
+                    let source = self.foreground_binding(principal, &session).await?;
+                    let evidence = conversation::ConversationLog::open(
+                        self.sql.clone(),
+                        source,
+                        self.policy.workspace_bytes,
+                    )
+                    .await?
+                    .branch(&command, &[])
+                    .await?;
+                    self.branch_session(principal, session, *command, evidence)
+                        .await
+                })
+                .await
+            }
             Operation::ConversationRecovery { session, command } => {
-                if matches!(self.admission, Admission::Hosted) {
-                    return Err(Error::AccessDenied.into());
-                }
-                let source = self.foreground_binding(principal, &session).await?;
-                let evidence = conversation::ConversationLog::open(
-                    self.sql.clone(),
-                    source,
-                    self.policy.workspace_bytes,
-                )
-                .await?
-                .recovery_evidence()
-                .await?;
-                self.recover_session(principal, session, *command, evidence)
-                    .await
+                Box::pin(async {
+                    if matches!(self.admission, Admission::Hosted) {
+                        return Err(Error::AccessDenied.into());
+                    }
+                    let source = self.foreground_binding(principal, &session).await?;
+                    let evidence = conversation::ConversationLog::open(
+                        self.sql.clone(),
+                        source,
+                        self.policy.workspace_bytes,
+                    )
+                    .await?
+                    .recovery_evidence()
+                    .await?;
+                    self.recover_session(principal, session, *command, evidence)
+                        .await
+                })
+                .await
             }
             Operation::Conversation { .. }
             | Operation::ConversationReceipt { .. }

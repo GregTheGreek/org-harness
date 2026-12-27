@@ -393,6 +393,8 @@ pub struct SessionBinding {
     session: SessionId,
     context: ContextSnapshot,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) branch: Option<Box<crate::conversation::Branch>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) recovery: Option<Box<crate::conversation::CleanHandoff>>,
 }
 
@@ -401,8 +403,12 @@ impl SessionBinding {
         Self {
             session,
             context,
+            branch: None,
             recovery: None,
         }
+    }
+    pub fn branch(&self) -> Option<&crate::conversation::Branch> {
+        self.branch.as_deref()
     }
     pub fn recovery(&self) -> Option<&crate::conversation::CleanHandoff> {
         self.recovery.as_deref()
@@ -415,7 +421,7 @@ impl SessionBinding {
     }
 
     pub fn context_digest(&self) -> Result<String, Error> {
-        let data = if self.recovery.is_some() {
+        let data = if self.recovery.is_some() || self.branch.is_some() {
             serde_json::to_vec(self)?
         } else {
             serde_json::to_vec(&self.context)?
@@ -429,6 +435,9 @@ impl SessionBinding {
         }
         if let Some(recovery) = self.recovery() {
             recovery.validate(self)?;
+        }
+        if let Some(branch) = self.branch() {
+            branch.validate(self)?;
         }
         self.context.validate()
     }

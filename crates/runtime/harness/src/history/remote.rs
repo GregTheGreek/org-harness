@@ -1,6 +1,6 @@
 mod scan;
 
-use super::BoundHistory;
+use super::{BoundHistory, authorize_recall};
 use crate::{
     Error, RecallPage, SessionBinding, SessionId, SessionRegistry, organization::OrganizationStore,
 };
@@ -28,6 +28,7 @@ pub struct HistoryRead {
 
 impl HistoryRead {
     fn check_scope(&self) -> Result<(), Error> {
+        authorize_recall(&self.caller)?;
         if self.caller.context().scope() != self.target.context().scope()
             || self.caller.context().read_account() != self.target.context().read_account()
         {
@@ -118,6 +119,7 @@ impl RemoteHistory {
     }
 
     async fn revision(&self) -> Result<u64, Error> {
+        authorize_recall(&self.caller)?;
         let directory = self.directory.load().await?;
         if directory.space_of(self.caller.context().scope()).is_some() {
             return Err(Error::AccessDenied);

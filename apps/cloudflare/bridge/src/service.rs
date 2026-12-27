@@ -720,7 +720,8 @@ pub async fn execute(
                         page = brain.resolutions(request.clone()).await?;
                         if request.as_str().starts_with("org-action-") {
                             let mut found = false;
-                            for event in page.as_ref().ok_or(Error::RevisionConflict)?.verified() {
+                            for event in page.as_ref().ok_or(Error::RevisionConflict)?.wake_events()
+                            {
                                 if org_harness::continuation::action_request(&scope, event)?
                                     == request
                                 {

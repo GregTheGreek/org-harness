@@ -199,6 +199,7 @@ export type AgentConfiguration = {
   remote_children?: boolean
   subagent_facts?: 'resume' | 'list'
   child_lineage?: unknown
+  inherited_transcript?: readonly { role: 'user' | 'assistant'; content: string }[]
   hedge?: { cap_percent?: number; floor_ms?: number; window?: number }
   providers?: Partial<Record<ToolProvider, ProviderEndpoint>>
   remote?: boolean

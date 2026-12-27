@@ -9,7 +9,7 @@ import chat, { ChatObject } from './chat-worker.ts'
 export { OrganizationObject, SmallObject } from './worker.ts'
 
 type Env = { ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; CHATS: DurableObjectNamespace }
-type Script = { steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
+type Script = { answer?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
 export class ReviewObject extends ChatObject {
   private review: ReturnType<typeof Review.create> | undefined
   private failAlarm = false
@@ -61,7 +61,7 @@ export class ReviewObject extends ChatObject {
           if (signal.aborted) reject(new Error('Cancelled'))
           signal.addEventListener('abort', () => reject(new Error('Cancelled')), { once: true })
         })
-        return Provider.response(step, input.provider)
+        return Provider.response(step, input.provider, plan.answer)
       },
     })
   }

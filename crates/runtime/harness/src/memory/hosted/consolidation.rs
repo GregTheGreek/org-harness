@@ -33,7 +33,7 @@ pub(super) enum Summary {
     },
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     coordinator: SessionId,
@@ -41,6 +41,10 @@ pub struct Request {
     scope: Scope,
     account: AccountId,
     expected: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    patterns: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    proof: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -50,6 +54,8 @@ pub struct Snapshot {
     cursor: u64,
     revision: u64,
     candidates: Vec<Candidate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    signals: Option<patterns::Signals>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -108,6 +114,8 @@ fn request(state: &State, session: &SessionId, expected: Option<u64>) -> Request
         scope: state.binding.context().scope().clone(),
         account: state.binding.context().read_account().clone(),
         expected,
+        patterns: state.enrollment.as_ref().map(|_| true),
+        proof: None,
     }
 }
 
@@ -177,6 +185,7 @@ async fn snapshot(state: &State, sql: Arc<dyn Sql + Send + Sync>) -> Result<Snap
         cursor: state.cursor,
         revision: state.revision,
         candidates,
+        signals: None,
     })
 }
 
@@ -184,6 +193,8 @@ pub(super) async fn evidence(
     state: &State,
     sql: Arc<dyn Sql + Send + Sync>,
     read: Request,
+    bytes: NonZeroUsize,
+    projection: &dyn export::TextProjection,
 ) -> Result<Value, Error> {
     if state.binding.session() != &read.session
         || state.binding.context().scope() != &read.scope
@@ -193,7 +204,17 @@ pub(super) async fn evidence(
     {
         return Err(Error::AccessDenied);
     }
-    let snapshot = snapshot(state, sql).await?;
+    let mut snapshot = snapshot(state, sql.clone()).await?;
+    if read.patterns == Some(true) {
+        let source = patterns::signals(state, sql, bytes, projection).await?;
+        if let Some(expected) = read.proof {
+            if source.key()? != expected {
+                return Err(Error::RevisionConflict);
+            }
+            return Ok(json!({"current":true}));
+        }
+        snapshot.signals = Some(source);
+    }
     if let Some(revision) = read.expected {
         if revision != snapshot.revision {
             return Err(Error::RevisionConflict);
@@ -295,7 +316,9 @@ pub(super) async fn plan(
             )
         })
         .collect();
-    Ok(json!({"reads":reads,"confirm":batch.confirm}))
+    let binding = &state.binding;
+    let index=state.enrollment.as_ref().map(|_|json!({"op":"session","scope":binding.context().scope(),"session":binding.session(),"command":{"op":"review_index","binding":binding}}));
+    Ok(json!({"reads":reads,"confirm":batch.confirm,"index":index}))
 }
 
 pub(super) async fn finish(
@@ -395,4 +418,44 @@ pub(super) async fn finish(
         waiting: None,
     };
     Ok(detail)
+}
+
+pub(super) async fn patterns(
+    state: &mut State,
+    sql: Arc<dyn Sql + Send + Sync>,
+    bytes: NonZeroUsize,
+    projection: &dyn export::TextProjection,
+    attempt: &str,
+    snapshots: &[Snapshot],
+    step: patterns::Step,
+) -> Result<Value, Error> {
+    let now = nanocode_platform::unix_millis();
+    let peers = owner(state, attempt, now)?;
+    if peers.len() != snapshots.len() {
+        return Err(Error::RevisionConflict);
+    }
+    let own = patterns::signals(state, sql, bytes, projection).await?;
+    let mut windows = vec![&own];
+    let mut reads = vec![];
+    for (id, snapshot) in peers.iter().zip(snapshots) {
+        let signal = snapshot.signals.as_ref().ok_or(Error::AccessDenied)?;
+        if id != &signal.session || id != &snapshot.session {
+            return Err(Error::BindingConflict);
+        }
+        let mut check = request(state, id, None);
+        check.proof = Some(signal.key()?);
+        reads.push(check);
+        windows.push(signal);
+    }
+    match step {
+        patterns::Step::Start { index } => patterns::start(state, attempt, &windows, &index, now),
+        patterns::Step::Check { index } => {
+            patterns::validate(state, attempt, &windows, &index)?;
+            Ok(json!({"current":true}))
+        }
+        patterns::Step::Finish { index, answer } => {
+            patterns::finish(state, attempt, &windows, reads, &answer, &index)?;
+            Ok(json!({}))
+        }
+    }
 }

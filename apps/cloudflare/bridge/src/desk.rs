@@ -32,6 +32,11 @@ pub enum Request {
     Binding {
         session: SessionId,
     },
+    Branch {
+        session: SessionId,
+        command: Box<org_harness::conversation::BranchCommand>,
+        evidence: Box<org_harness::conversation::BranchCut>,
+    },
     Recovery {
         session: SessionId,
         command: Box<org_harness::conversation::RecoveryCommand>,
@@ -45,6 +50,11 @@ pub enum Request {
     /// Admits at most one runnable task for a host-run turn.
     TaskAdmit {},
     TaskActive {},
+    ConversationWatch {
+        session: SessionId,
+        route: Option<Box<org_harness::tasks::ReadbackRoute>>,
+        step: Box<org_harness::actions::WatchStep>,
+    },
     ReplyObserved {
         route: Box<org_harness::tasks::ReadbackRoute>,
         observation: Box<org_harness::tasks::ReplyObservation>,
@@ -62,6 +72,15 @@ pub enum Request {
     ConnectionLearning {
         host: Box<org_harness_desk::desk::attention::Host>,
         command: Box<org_harness_desk::desk::learning::Command>,
+    },
+    StandingList {
+        project: org_harness::ProjectId,
+        page: org_harness_desk::desk::standing::Page,
+    },
+    Standing {
+        assignment: org_harness::TaskId,
+        host: Box<org_harness_desk::desk::standing::Host>,
+        command: Box<org_harness_desk::desk::standing::Command>,
     },
     Attention {
         host: Box<org_harness_desk::desk::attention::Host>,
@@ -119,6 +138,13 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             team.handle_with_space_writers(&command.principal, *operation, space_writers.as_deref())
                 .await
         }
+        Request::Branch {
+            session,
+            command: selection,
+            evidence,
+        } => {
+            Box::pin(team.branch_session(&command.principal, session, *selection, *evidence)).await
+        }
         Request::Recovery {
             session,
             command: selection,
@@ -153,6 +179,23 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
         ))
         .await
         .map_err(|_| Error::AccessDenied)?),
+        Request::StandingList { project, page } => {
+            Box::pin(team.standing_list(&command.principal, &project, page)).await
+        }
+        Request::Standing {
+            assignment,
+            host,
+            command: standing,
+        } => {
+            Box::pin(team.standing(
+                &command.principal,
+                assignment,
+                org_harness_desk::desk::now().map_err(|_| Error::InvalidRecord)?,
+                *host,
+                *standing,
+            ))
+            .await
+        }
         Request::Attention {
             host,
             command: attention,
@@ -165,6 +208,14 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             )
             .await
             .map_err(|_| Error::AccessDenied)?),
+        Request::ConversationWatch {
+            session,
+            route,
+            step,
+        } => {
+            Box::pin(team.conversation_watch(&command.principal, &session, route.as_deref(), *step))
+                .await
+        }
         Request::ReplyObserved { route, observation } => {
             team.observe_reply(&command.principal, &route, &observation)
                 .await

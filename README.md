@@ -76,6 +76,13 @@ recurs across chats, [review a revision](docs/CATALOG.md#revise-a-procedure-afte
 against the existing method. Two fresh rehearsals and explicit approval
 are required before a new session can use the revised instructions.
 
+A private chat can [watch for a reply](docs/ACTIONS.md#private-conversation-reply-watches)
+or [branch from an earlier answer](docs/CLOUDFLARE.md#branch-at-an-earlier-answer).
+For recurring work, [review a schedule](docs/TASKS.md#standing-assignments)
+and [choose when to interrupt](docs/CLOUDFLARE.md#reviewed-interruption-priorities).
+A reviewer can also [look for repeated corrections](docs/CLOUDFLARE.md#repeated-corrections-across-private-chats)
+that each chat missed in isolation. These are headless controls.
+
 ## Try it without credentials
 
 Use Git, the [pinned Rust toolchain](rust-toolchain.toml) with rustfmt, Clippy

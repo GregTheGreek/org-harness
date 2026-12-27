@@ -52,7 +52,7 @@ pub struct CleanHandoff {
     artifacts: Vec<RecoveryFile>,
 }
 
-fn check_private(binding: &SessionBinding) -> Result<(), Error> {
+pub(super) fn check_private(binding: &SessionBinding) -> Result<(), Error> {
     let context = binding.context();
     if context.scope().principal().as_str().starts_with("space:")
         || binding.session().as_str() != context.task().as_str()

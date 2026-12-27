@@ -342,7 +342,7 @@ impl SessionRegistry {
 
     pub async fn register(&self, binding: &SessionBinding) -> Result<(), Error> {
         binding.authorize(binding.context().scope())?;
-        if binding.recovery().is_some() {
+        if binding.recovery().is_some() || binding.branch().is_some() {
             if self
                 .load(binding.context().scope(), binding.session())
                 .await?

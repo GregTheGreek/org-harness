@@ -1,3 +1,4 @@
+import { verifyBranch } from './branch.ts'
 import * as Assert from 'node:assert/strict'
 import * as ChildProcess from 'node:child_process'
 import * as Crypto from 'node:crypto'
@@ -8,6 +9,7 @@ import * as Esbuild from 'esbuild'
 import * as Ui from '../host/ui.mjs'
 import { verifyDecision } from './decision.ts'
 import { verifyProcedure } from './procedure.ts'
+import { verifyStanding } from './standing.ts'
 import { verifyResumption } from './resumption.ts'
 import workerdModule from 'workerd'
 
@@ -194,6 +196,7 @@ async function verify() {
       api, owner, member, dir,
       editor: token('editor@example.test'), legal: token('legal@example.test'), accounts: token('accounts@example.test'),
       reply: async (data: object) => (await fetch(base + '/__fixture/reply', { method: 'POST', body: JSON.stringify(data) })).json(),
+      conversationReply: async (data: object) => (await fetch(base + '/__fixture/conversation-reply', { method: 'POST', body: JSON.stringify(data) })).json(),
       readback: async (data: object | null) => (await fetch(base + '/__fixture/readback', { method: 'POST', body: JSON.stringify(data) })).json(),
       inspect: async (forbidden: string[]) => (await fetch(base + '/__fixture/decision', { method: 'POST', body: JSON.stringify(forbidden) })).json(),
       async restart() {
@@ -208,6 +211,8 @@ async function verify() {
       return ((await response.json()) as { waiting: boolean }).waiting
     } })
     await verifyProcedure(harness)
+    await verifyStanding(harness)
+    await verifyBranch(harness)
     return
   }
   const binary = { id: 'private-bytes', expected: null, document: { kind: 'binary', body: 'AP+AQQ==', title: 'Private file', summary: 'Opaque upload', evidence: 'https://example.invalid/file', uncertainty: 'Untrusted' } }
