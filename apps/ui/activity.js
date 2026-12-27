@@ -136,9 +136,12 @@
     toggle.title = detailsOpen ? 'Hide details' : 'Show details'; toggle.setAttribute('aria-label', toggle.title); toggle.setAttribute('aria-expanded', String(detailsOpen && shown));
     if (details.hidden) return;
     const work = workHere(where), tasks = work?.tasks || [], head = node('div', 'details-head');
-    const go = button('icon', () => show(where.space ? {filter: where.space} : {filter: 'private', focus: where.session}), icon('arrow', ''));
-    go.title = 'Open in Activity'; go.setAttribute('aria-label', go.title);
-    head.append(node('h2', undefined, where.space ? work?.place.name || app.titleOf(chat) : app.titleOf(chat)), go);
+    // The chevron only collapses the panel, as Amp's rail does. Activity has its own labelled button.
+    const go = button('details-link', () => show(where.space ? {filter: where.space} : {filter: 'private', focus: where.session}), icon('tree', ''), document.createTextNode('Activity'));
+    go.title = 'Open in Activity';
+    const collapse = button('icon details-collapse', () => { detailsOpen = false; store('details-open', detailsOpen); renderHere(); toggle.focus(); }, icon('arrow', ''));
+    collapse.title = 'Hide details'; collapse.setAttribute('aria-label', collapse.title); collapse.setAttribute('aria-expanded', 'true');
+    head.append(node('h2', undefined, where.space ? work?.place.name || app.titleOf(chat) : app.titleOf(chat)), go, collapse);
     const body = node('div', 'details-body');
     for (const [title, tones] of GROUPS) {
       const items = tasks.filter(t => tones.includes(statusOf(t)[0])).sort((a, b) => rank(a) - rank(b));

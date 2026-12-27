@@ -86,3 +86,5 @@ main.chat[hidden] ~ .details { display: none; }
 .act-bar { flex: 1; background: #99C0A7; border-radius: 1px 1px 0 0; }
 .act-legend { display: flex; align-items: center; gap: 5px; font-size: 11px; color: #2F8052; white-space: nowrap; } .act-legend .swatch { width: 8px; height: 8px; background: #99C0A7; }
 @media (max-width: 1099px) { .act-stats { display: none; } }
+.details-link { display: flex; align-items: center; gap: 4px; height: 24px; border: 0; border-radius: 6px; background: none; padding: 0 6px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.details-link:hover { background: var(--selected); color: var(--text); } .details-link svg { width: 13px; height: 13px; }
