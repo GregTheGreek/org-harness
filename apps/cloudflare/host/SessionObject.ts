@@ -14,6 +14,7 @@ import * as SourceTurn from './SourceTurn.ts'
 import * as Host from './Host.ts'
 import type { Admitted, Env, Setup } from './Host.ts'
 import * as GitHub from './GitHub.ts'
+import type * as Images from './Images.ts'
 import * as Model from './Model.ts'
 
 type Active = { request: string; abort: AbortController; chat?: Awaited<ReturnType<typeof Chat.create>> }
@@ -246,7 +247,51 @@ export class SessionObject extends DurableObject<Env> {
       && state.requests < policy.requests && state.pending.length < policy.proposals)
       await reviewer.control(identity, { op: 'retry', revision: state.revision, acknowledge: state.phase.attempt, policy })
   }
-  /** Erases everything this object stores: transcript, memory review, hand grant and lease, and alarm. The Worker calls it only after the organization deleted the session. */
+  // Images members attached to the chat's messages (see Images.store). `seq` is a space message's place in the space,
+  // and `delivered` marks the images a space reply has received.
+  #images() {
+    const sql = this.ctx.storage.sql
+    sql.exec('CREATE TABLE IF NOT EXISTS chat_images (id TEXT PRIMARY KEY, type TEXT NOT NULL, bytes BLOB NOT NULL)')
+    sql.exec('CREATE TABLE IF NOT EXISTS chat_attached (request TEXT NOT NULL, ord INTEGER NOT NULL, id TEXT NOT NULL, seq INTEGER, delivered INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (request, ord))')
+    return sql
+  }
+  /** Attaches `images` to message `request` once. A message sent again must carry the same images. */
+  async attachImages(request: string, images: Images.Image[], seq?: number): Promise<void> {
+    this.ctx.storage.transactionSync(() => {
+      const sql = this.#images()
+      const known = sql.exec<{ id: string }>('SELECT id FROM chat_attached WHERE request = ? ORDER BY ord', request).toArray().map(row => row.id)
+      if (known.length) {
+        if (known.join() !== images.map(image => image.id).join()) throw new Error('A sent message keeps its images.')
+        return
+      }
+      images.forEach((image, ord) => {
+        sql.exec('INSERT OR IGNORE INTO chat_images (id, type, bytes) VALUES (?, ?, ?)', image.id, image.type, image.bytes)
+        sql.exec('INSERT INTO chat_attached (request, ord, id, seq) VALUES (?, ?, ?, ?)', request, ord, image.id, seq ?? null)
+      })
+    })
+  }
+  /** Image IDs by message, for the messages that have images. */
+  async attachedImages(): Promise<Map<string, string[]>> {
+    const attached = new Map<string, string[]>()
+    for (const { request, id } of this.#images().exec<{ request: string; id: string }>('SELECT request, id FROM chat_attached ORDER BY request, ord'))
+      attached.set(request, [...attached.get(request) ?? [], id])
+    return attached
+  }
+  async image(id: string): Promise<Images.Image | null> {
+    const row = this.#images().exec<{ type: string; bytes: ArrayBuffer }>('SELECT type, bytes FROM chat_images WHERE id = ?', id).toArray()[0]
+    return row ? { id, type: row.type, bytes: new Uint8Array(row.bytes) } : null
+  }
+  /** The newest `limit` images on space messages up to `seq` that no reply has received, oldest first. */
+  async undeliveredImages(seq: number, limit: number): Promise<Images.Image[]> {
+    return this.#images().exec<{ id: string; type: string; bytes: ArrayBuffer }>(`SELECT id, type, bytes FROM (SELECT a.seq, a.ord, i.id, i.type, i.bytes
+      FROM chat_attached a JOIN chat_images i ON i.id = a.id WHERE a.delivered = 0 AND a.seq <= ? ORDER BY a.seq DESC, a.ord DESC LIMIT ?) ORDER BY seq, ord`, seq, limit)
+      .toArray().map(row => ({ id: row.id, type: row.type, bytes: new Uint8Array(row.bytes) }))
+  }
+  /** Marks the images on space messages up to `seq` as received by a reply. */
+  async imagesDelivered(seq: number): Promise<void> {
+    this.#images().exec('UPDATE chat_attached SET delivered = 1 WHERE delivered = 0 AND seq <= ?', seq)
+  }
+  /** Erases everything this object stores: transcript, images, memory review, hand grant and lease, and alarm. The Worker calls it only after the organization deleted the session. */
   async erase(): Promise<void> {
     this.#active?.abort.abort()
     const chat = this.#chat

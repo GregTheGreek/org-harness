@@ -8,11 +8,11 @@ import * as Session from './Session.ts'
 export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
-export type Command = { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown } | { op: 'stop'; request: string }
+export type Command = { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown; images?: readonly string[] } | { op: 'stop'; request: string }
 export type Routing = { alternate: string; per_turn?: boolean; context_window: number; timeout_ms: number; max_tokens: number; effort?: { base: Contracts.Thinking; light: Contracts.Thinking } }
 type Routed = { action: 'run'; resume_model?: Contracts.AgentConfiguration['resume_model']; route: { model: string; thinking?: Contracts.Thinking } }
 type Selector = { action: 'classify'; instructions: string; prompt: string; model: string; timeout_ms: number; max_tokens: number }
-type Dispatch = { route: boolean; request: string; prompt: string; deadline_ms: number; recover: string | null; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
+type Dispatch = { route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
 type Active = { request: string; abort: AbortController; done: Promise<void> }
 
@@ -111,7 +111,7 @@ export async function create(options: create.Options) {
       report = await Native.run({
         module: options.agentModule, sql,
         session: identity.session, request: input.request, metadata: input.event ?? {}, recover: input.recover,
-        prompt: input.prompt, check, signal: job.abort.signal,
+        prompt: input.prompt, images: input.images, check, signal: job.abort.signal,
         ...(route.thinking ? { settings: { thinking: route.thinking } } : {}),
         published(events) {
           if (job.abort.signal.aborted) return
@@ -163,13 +163,16 @@ export async function create(options: create.Options) {
       const started_at_ms = await authorize(who, event)
       if (command.op === 'read') command = { op: 'read' }
       if (command.op === 'send' && active && command.request !== active.request) throw new Error('Previous execution is still settling')
+      // Images go to the model with the turn they arrive with; the turn record keeps only the text.
+      let images: readonly string[] | undefined
+      if (command.op === 'send') ({ images, ...command } = command)
       const result = execute({ op: 'control', identity: who, process, policy: options.policy, routing: options.routing, hand: !!options.connection?.hand, active: active?.request ?? null,
         command: command.op === 'send' ? { ...command, started_at_ms } : command }) as Reply
       if (result.dispatch) {
         if (active) throw new Error('Previous native execution is still settling')
         const job: Active = { request: result.dispatch.request, abort: new AbortController(), done: Promise.resolve() }
         active = job
-        job.done = run(result.dispatch, job).finally(() => { if (active === job) active = undefined })
+        job.done = run({ ...result.dispatch, ...(images?.length ? { images } : {}) }, job).finally(() => { if (active === job) active = undefined })
         options.waitUntil(job.done)
       }
       if (result.stop && active?.request === result.stop) {

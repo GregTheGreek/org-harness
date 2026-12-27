@@ -172,7 +172,9 @@ The agent can [find an existing draft](docs/PROMPTS.md#draft-awareness)
 by destination and leave a [private handoff](docs/TASKS.md#lifecycle)
 for a scheduled follow-up. Hosted spaces support people,
 shared documents, proposal review and task decisions. The hosted agent
-answers mentions and screens other messages with a cheap first pass. The owner can attach one [development machine](docs/CLOUDFLARE.md#development-machine)
+answers mentions and screens other messages with a cheap first pass. In
+hosted chats and spaces, members can [attach images](docs/CLOUDFLARE.md#host-worker)
+to a message, and the model receives them as images. The owner can attach one [development machine](docs/CLOUDFLARE.md#development-machine)
 on boxd to a private session. Its shell runs as an unprivileged user and
 pushes to master like any thread. Without its settings the hand stays off.
 

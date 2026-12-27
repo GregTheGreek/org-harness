@@ -18,6 +18,7 @@ const ICONS = {
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>',
   close: '<path d="M7 7l10 10M17 7 7 17"/>',
+  clip: '<path d="m19.5 11.5-7.4 7.4a4.6 4.6 0 0 1-6.5-6.5l7.8-7.8a3.1 3.1 0 0 1 4.4 4.4l-7.8 7.8a1.5 1.5 0 0 1-2.2-2.2l7.1-7.1"/>',
   robot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5M9.5 13v1M14.5 13v1M9.5 16.5h5"/><circle cx="12" cy="4" r="1"/>',
   more: '<circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/>',
   people: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M16 14.2a4.5 4.5 0 0 1 4.5 4.8"/>',
@@ -72,7 +73,7 @@ let sides = stored('chat-own-side', {});
 
 function lock() {
   authGeneration++; token = null; sessionStorage.removeItem('desk-token');
-  chats = []; spaces = []; names = {}; email = ''; current = null; missing = null; listing = null; pending = null; $('#dialog').close?.(); $('#dialog').replaceChildren(); sending = false; ready = false; spacesEnabled = false; reviewed = null; host = {enabled: false}; member = ''; query = '';
+  release(attached); attached = []; attachError = null; chats = []; spaces = []; names = {}; email = ''; current = null; missing = null; listing = null; pending = null; $('#dialog').close?.(); $('#dialog').replaceChildren(); sending = false; ready = false; spacesEnabled = false; reviewed = null; host = {enabled: false}; member = ''; query = '';
   owner = false; plan = null; planLink = null; planProblem = null; planBusy = false; planConfirm = null; planCode = ''; clearTimeout(planTimer);
   $('#message').value = ''; $('#search').value = ''; problem = 'Access expired. Open a fresh private desk URL.';
   render();
@@ -114,7 +115,7 @@ async function spaceTurns(id, known = []) {
   const live = known.findIndex(t => isLive(t) || isConsidered(t)), turns = live < 0 ? [...known] : known.slice(0, live);
   for (let after = turns.at(-1)?.seq || 0; ;) {
     const page = await api({op: 'space_messages', space: id, after});
-    turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, prompt: m.text, at_ms: m.at_ms, seq: m.seq, mention: !!m.mention, state: m.reply || {status: 'completed'}})));
+    turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, prompt: m.text, images: m.images, at_ms: m.at_ms, seq: m.seq, mention: !!m.mention, state: m.reply || {status: 'completed'}})));
     if (page.next == null) return turns;
     after = page.next;
   }
@@ -176,8 +177,8 @@ async function submit() {
     if (job.space) {
       // A picked suggestion names the message it answers, so a newer question to the agent makes it stale.
       const answered = job.choice ? chatOf(job.session)?.turns.find(t => t.request === job.answering)?.seq : undefined;
-      await api({op: 'space_send', space: job.space, request: job.request, text: job.prompt, ...(answered ? {after: answered} : {})});
-      pending = null;
+      await api({op: 'space_send', space: job.space, request: job.request, text: job.prompt, ...(answered ? {after: answered} : {}), ...sentImages(job)});
+      pending = null; release(job.images);
       await loadChat(job.session);
       return;
     }
@@ -188,8 +189,8 @@ async function submit() {
       job.session = current = session;
       showLink(true); // the new chat takes the place of the blank one in history
     }
-    await api({op: 'conversation_send', session: job.session, request: job.request, prompt: job.prompt, after: job.after, acknowledge: job.acknowledge});
-    pending = null; reviewed = null;
+    await api({op: 'conversation_send', session: job.session, request: job.request, prompt: job.prompt, after: job.after, acknowledge: job.acknowledge, ...sentImages(job)});
+    pending = null; reviewed = null; release(job.images);
     await loadChat(job.session, job.space);
   } catch (error) { if (generation === authGeneration) problem = error.message; }
   finally { if (generation === authGeneration) { sending = false; render(true); } }
@@ -202,7 +203,8 @@ async function discard() {
     if (job.session) await loadChat(job.session, job.space);
     pending = null; problem = null;
     // A picked choice is not put back: its card returns, and the box may hold a draft.
-    if (!job.choice && !chatOf(job.session)?.turns.some(t => t.request === job.request)) $('#message').value = job.prompt;
+    if (!job.choice && !chatOf(job.session)?.turns.some(t => t.request === job.request)) { $('#message').value = job.prompt; attached = job.images || []; }
+    else release(job.images);
   } catch (error) { problem = error.message; }
   render(true);
 }
@@ -378,6 +380,81 @@ function inked(e, text, show = part => part) {
 }
 // A person's message, with mentions coloured and a mention of the reader in bold.
 const messageText = text => inked(node('div', 'msg-text'), text, named);
+// A message's images, by URL. Each opens full size.
+function pictures(urls) {
+  if (!urls?.length) return [];
+  const strip = node('div', 'msg-images');
+  for (const url of urls) {
+    const open = button('', () => viewImage(url)), img = node('img'); open.className = 'msg-image'; open.setAttribute('aria-label', 'Open image');
+    img.src = url; img.alt = ''; open.append(img); strip.append(open);
+  }
+  return [strip];
+}
+const imageUrls = (chat, ids) => ids?.map(id => isSpaceChat(chat) ? `/images/space/${encodeURIComponent(chat.space)}/${id}` : `/images/chat/${encodeURIComponent(chat.session)}/${id}`);
+function viewImage(url) {
+  const dialog = $('#dialog'), img = node('img'); img.src = url; img.alt = '';
+  dialog.dataset.kind = 'image'; dialog.replaceChildren(img); if (!dialog.open) dialog.showModal();
+}
+$('#dialog').addEventListener('click', e => { if (e.currentTarget.dataset.kind === 'image') e.currentTarget.close(); });
+
+// Images for the next message. The host takes up to four of at most 256 KB each (Host.imagePolicy), so a larger one is
+// redrawn as JPEG at no more than 1568 px on its long edge, the most detail either model reads, then smaller until it fits.
+// `url` is the data URL sent; `preview` is a blob URL that shows it until the message is sent.
+const IMAGE_LIMIT = 4, IMAGE_BYTES = 256 * 1024, IMAGE_EDGE = 1568, IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+let attached = [], attachError = null;
+const sentImages = job => job.images?.length ? {images: job.images.map(i => i.url)} : {};
+const release = images => images?.forEach(i => URL.revokeObjectURL(i.preview));
+const dataUrlOf = blob => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
+async function shrink(file) {
+  const bitmap = await createImageBitmap(file);
+  try {
+    let scale = Math.min(1, IMAGE_EDGE / Math.max(bitmap.width, bitmap.height));
+    if (file.size <= IMAGE_BYTES && scale === 1) return file;
+    const canvas = node('canvas'), g = canvas.getContext('2d');
+    for (let step = 0; step < 6; step++, scale *= 0.75) {
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      g.fillStyle = '#FFFFFF'; g.fillRect(0, 0, canvas.width, canvas.height); g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      for (const quality of [0.85, 0.7]) {
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+        if (blob && blob.size <= IMAGE_BYTES) return blob;
+      }
+    }
+    throw new Error('Image too large');
+  } finally { bitmap.close(); }
+}
+// Adds the image files among `files`; false when there are none, so a paste or drop of anything else goes on as usual.
+function attachFiles(files) {
+  const images = [...files].filter(f => f.type.startsWith('image/'));
+  if (!images.length) return false;
+  attachError = null;
+  const room = IMAGE_LIMIT - attached.length;
+  if (images.length > room) attachError = `Attach up to ${IMAGE_LIMIT} images.`;
+  (async () => {
+    for (const file of images.slice(0, Math.max(0, room))) {
+      try {
+        if (!IMAGE_TYPES.includes(file.type)) throw new Error('Unsupported type');
+        const blob = await shrink(file), url = await dataUrlOf(blob);
+        if (attached.length < IMAGE_LIMIT) attached = [...attached, {url, preview: URL.createObjectURL(blob)}];
+      } catch (_) { attachError = 'Images must be PNG, JPEG, GIF or WebP.'; }
+      render();
+    }
+  })();
+  render();
+  return true;
+}
+function renderAttached(enabled) {
+  const strip = $('#attached'), key = attached.map(i => i.preview).join(' ');
+  $('#attach').disabled = !enabled;
+  strip.hidden = !attached.length;
+  if (strip.dataset.key === key) return;
+  strip.dataset.key = key;
+  strip.replaceChildren(...attached.map(image => {
+    const thumb = node('div', 'thumb'), img = node('img'); img.src = image.preview; img.alt = '';
+    const remove = iconButton('close', 'Remove image', () => { attached = attached.filter(i => i !== image); release([image]); attachError = null; render(); message.focus(); });
+    thumb.append(img, remove);
+    return thumb;
+  }));
+}
 
 const toggled = (list, id) => list.includes(id) ? list.filter(x => x !== id) : [...list, id];
 const iconButton = (name, label, action) => { const b = setIcon(button('', action), name); b.className = 'icon'; b.title = label; b.setAttribute('aria-label', label); return b; };
@@ -778,7 +855,7 @@ function render(jump = false) {
     const {status, answer, partial, reason} = turn.state;
     const picked = asked?.options.find(o => o.label === turn.prompt.replace(/^@agent\s+/i, '').trim());
     if (answer || status !== 'completed' || mentionsAgent(turn.prompt)) asked = null;
-    row(turn.sender || me, turn.at_ms, [picked ? pickedLine(turn.prompt, picked.label) : messageText(turn.prompt)], picked ? null : turn.prompt);
+    row(turn.sender || me, turn.at_ms, [picked ? pickedLine(turn.prompt, picked.label) : messageText(turn.prompt), ...pictures(imageUrls(chat, turn.images))], picked ? null : turn.prompt);
     const shown = status === 'completed' && answer && !perfunctory(answer), reply = [];
     if (shown) { reply.push(markdown(answer)); asked = choicesOf(answer); }
     if (status === 'waiting') reply.push(markdown(turn.state.question));
@@ -793,7 +870,7 @@ function render(jump = false) {
     if (started.length) { const cards = node('div', 'thread-cards'); cards.append(...started.map(threadCard)); reply.push(cards); }
     if (reply.length) row('agent', null, reply, shown ? answer : null);
   }
-  if (pending && !chat?.turns.some(t => t.request === pending.request)) row(me, Date.now(), [pending.choice ? pickedLine(pending.prompt, pending.prompt.replace(/^@agent\s+/i, '')) : messageText(pending.prompt), sending ? working('Sending…') : node('div', 'status', 'Not confirmed')]);
+  if (pending && !chat?.turns.some(t => t.request === pending.request)) row(me, Date.now(), [pending.choice ? pickedLine(pending.prompt, pending.prompt.replace(/^@agent\s+/i, '')) : messageText(pending.prompt), ...pictures(pending.images?.map(i => i.preview)), sending ? working('Sending…') : node('div', 'status', 'Not confirmed')]);
   if (listing) {
     const spaced = listing === 'spaces', items = spaced ? spaces.map(s => chatOf(spaceKey(s.id))).filter(Boolean) : chats.filter(c => !c.parent && !spaceOf(c.space));
     const top = node('div', 'list-top'), add = button(spaced ? 'New space' : 'New chat', () => spaced ? newSpace() : openChat(null)); add.className = 'secondary';
@@ -834,6 +911,8 @@ function render(jump = false) {
   else if (host.turns_remaining === 0) tell('The message limit is used up. Restart the desk to continue.');
   else if (needsReview) tell('The last reply stopped early, but some work may have been done. Check it before you continue.', ['Continue', () => { reviewed = last.request; render(); }]);
   else blocked = false;
+  if (attachError) notice.append(node('div', 'notice-text error', attachError));
+  renderAttached(!blocked && !listing && !missing);
   const offer = offerOf(blocked); renderChoices(offer);
 
   $('.foot').hidden = !!listing || !!missing; // nothing to send on a list page or an unavailable link
@@ -946,10 +1025,25 @@ $('#composer').addEventListener('submit', e => {
   const live = chatOf(current)?.turns.find(t => t.state.status === 'running');
   if (live && !(currentSpace() && message.value.trim())) { stop(live); return; }
   if (pending) return;
-  pending = {session: current, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: message.value.trim(), after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null};
-  message.value = ''; grow(); submit();
+  pending = {session: current, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: message.value.trim(), images: attached, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null};
+  message.value = ''; attached = []; attachError = null; grow(); submit();
 });
 $('#new-chat').addEventListener('click', () => openChat(null));
+// Images come from the picker, a paste into the box, or a drop anywhere on the chat.
+$('#attach').addEventListener('click', () => $('#picker').click());
+$('#picker').addEventListener('change', e => { attachFiles(e.target.files); e.target.value = ''; message.focus(); });
+message.addEventListener('paste', e => { if (!$('#attach').disabled && attachFiles(e.clipboardData?.files || [])) e.preventDefault(); });
+const dragsFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+for (const type of ['dragenter', 'dragover']) $('.chat').addEventListener(type, e => {
+  if (!dragsFiles(e) || $('#attach').disabled || $('.foot').hidden) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; $('.card').classList.add('dropping');
+});
+$('.chat').addEventListener('dragleave', e => { if (!e.relatedTarget || !$('.chat').contains(e.relatedTarget)) $('.card').classList.remove('dropping'); });
+$('.chat').addEventListener('drop', e => {
+  $('.card').classList.remove('dropping');
+  if (!dragsFiles(e) || $('#attach').disabled || $('.foot').hidden) return;
+  e.preventDefault(); attachFiles(e.dataTransfer.files); message.focus();
+});
 // Opens what the address names, the way a pasted link does: after back and forward, and for links inside the app.
 function route() {
   if (document.body.dataset.page) $('#view-all').click(); // leave Workflows or Memories for the chat

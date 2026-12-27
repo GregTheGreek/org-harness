@@ -1175,6 +1175,16 @@ Object class names are stable.
   model-form routes return 404.
 - **Conversations:** a desk session runs in its own session object, with the binding
   that the desk registered.
+- **Images:** `conversation_send` and `space_send` take up to four PNG, JPEG,
+  GIF or WebP data URLs of at most 256 KB each (`Host.imagePolicy`). The chat
+  client shrinks larger pictures before it sends them. The Worker takes the type
+  from the bytes and stores each image in the chat's session object, or for a
+  space in one object named for the space. Reads add the image IDs to each turn or
+  message as `images`. GET `/images/chat/<session>/<id>` and
+  `/images/space/<space>/<id>` return an image to a member who can read that chat.
+  Every other request returns 404. A private turn passes its images to the model
+  as image input. A space reply receives the images posted since the last reply.
+  Deleting the chat or space erases its images.
 - **Tasks** — the directory routes a single owner alarm to Rust
   [task scheduling](TASKS.md#hosted-execution). The organization stores
   reservations and nanocode wake deadlines. The private session executes the

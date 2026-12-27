@@ -63,6 +63,9 @@ export const deskBytes = sqlValueBytes
 export const limits = { page_items: 50, request_bytes: deskBytes, result_bytes: deskBytes, state_bytes: sqlValueBytes, tool_output_tokens: 4096 }
 // One alarm run can last 15 minutes, so a turn stops at 10.
 export const chatPolicy: Chat.Policy = { max_turns: 500, requests_per_turn: 30, timeout_ms: 600_000, request_bytes: 2_000_000 }
+// Images on one message. Base64 makes four full ones about 1.4 MB: they fit one desk request (deskBytes) and leave
+// room in one model request (chatPolicy.request_bytes) for the conversation. Each also fits one SQLite value.
+export const imagePolicy = { images: 4, bytes: 256 * 1024 }
 // The default review of each private chat: a pass at most every 15 minutes, only after new human messages and once the
 // reply has finished, with at most 6 model requests a pass and 20 passes (120 requests) over the chat's life.
 // Review stops while 10 proposals wait for the member.

@@ -8,6 +8,7 @@ import type { DeskReply, Env, Member, Setup } from './Host.ts'
 import * as Access from './Access.ts'
 import * as Feeds from './Feeds.ts'
 import * as GitHub from './GitHub.ts'
+import * as Images from './Images.ts'
 import * as Model from './Model.ts'
 import * as Settings from './Settings.ts'
 import * as SpaceAgent from './SpaceAgent.ts'
@@ -39,7 +40,7 @@ function page(url: URL): Response | null {
   const body = name === 'index.html' && !/<html[^>]*\bdata-session=/i.test(file) ? file.replace(/<html\b/i, '<html data-session="edge"') : file
   return new Response(body, { headers: { 'content-type': `${uiTypes[name.split('.').pop()!]}; charset=utf-8`, 'cache-control': 'no-store',
     'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
-    'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } })
+    'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" } })
 }
 
 let verifier: { key: string; value: ReturnType<typeof Access.create> } | undefined
@@ -205,6 +206,14 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     if (typeof target !== 'string') return json(409, { error: target.error })
     ;(operation as { principal: string }).principal = target
   }
+  // The desk records a space message's text; its images stay with the space (Images.store).
+  let images: Images.Image[] = []
+  if (op === 'space_send') {
+    const read = await Images.read((operation as { images?: unknown }).images)
+    if ('error' in read) return json(400, { error: read.error })
+    images = read
+    delete (operation as { images?: unknown }).images
+  }
   const control = { kind: 'operation', operation, space_writers: op === 'space_writer' ? env.SPACE_WRITERS : undefined }
   const space = (operation as { space?: unknown }).space
   // The space's running reply lives in its session object: settle a finished one before reading, and show progress.
@@ -237,17 +246,21 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   // The organization deleted the records first; each session object still holds that chat's transcript and review.
   // Repeating the delete returns the same sessions, so a failed erase can finish later.
   if (op === 'delete_session' || op === 'delete_space') {
-    const results = await Promise.allSettled((reply.ok as { sessions: string[] }).sessions.map(id => Host.session(env, id).erase()))
+    const stores = op === 'delete_space' ? [Images.store(env, { space: String((operation as { id?: unknown }).id) })] : []
+    const results = await Promise.allSettled([...(reply.ok as { sessions: string[] }).sessions.map(id => Host.session(env, id)), ...stores].map(stub => stub.erase()))
     const failed = results.filter(result => result.status === 'rejected')
     for (const { reason } of failed) console.error('session erase failed:', reason instanceof Error ? reason.message.slice(0, 300) : 'error')
     if (failed.length) return json(409, { error: 'Deleted, but some messages are not erased yet. Delete again to finish.' })
   }
   if (op === 'space_send' && typeof space === 'string') {
     const posted = reply.ok as { request: string; seq: number; mention?: boolean }
+    if (images.length) await Images.store(env, { space }).attachImages(posted.request, images, posted.seq)
     if (posted.mention) await SpaceAgent.start(env, who, space, posted, url)
     // Other messages get the first pass after the post returns, so posting never waits on a model.
     else background(SpaceAgent.consider(env, who, space, posted, url))
   }
+  if (op === 'space_messages' && typeof space === 'string')
+    Images.label((reply.ok as { messages: { request: string }[] }).messages, await Images.store(env, { space }).attachedImages())
   if (live) for (const message of (reply.ok as { messages: { request: string; reply?: unknown }[] }).messages)
     if (message.request === live.request) message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial }
   // Chat runs on this host for every member, so the snapshot says so. Access verified the member's email.
@@ -334,7 +347,7 @@ async function handRoute(request: Request, env: Env, session: string): Promise<R
   return Host.session(env, session).fetch(request)
 }
 
-type ChatOperation = { op: string; window?: unknown; command?: Review.Command; session?: unknown; request?: unknown; prompt?: unknown; after?: unknown; acknowledge?: unknown }
+type ChatOperation = { op: string; window?: unknown; command?: Review.Command; session?: unknown; request?: unknown; prompt?: unknown; after?: unknown; acknowledge?: unknown; images?: unknown }
 /** A desk conversation. The organization returns the session's registered binding; the session object runs the turn. */
 async function deskChat(operation: ChatOperation, options: deskChat.Options): Promise<Response> {
   const { env, desk } = options
@@ -347,6 +360,8 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   if (operation.op === 'conversation_page' && (typeof operation.session !== 'string' || !operation.window ||
       Object.keys(operation).some(key => !['op', 'session', 'window'].includes(key)))) return json(400, { error: 'Session and receipt window required' })
   const session = String(operation.session ?? ''), request = String(operation.request ?? '')
+  const images = operation.op === 'conversation_send' ? await Images.read(operation.images) : []
+  if ('error' in images) return json(400, { error: images.error })
   // Session objects authorize each turn against the organization's cloud owner record. This call is idempotent.
   await Host.organization(env).execute({ op: 'initialize', owner: Host.owner(env) })
   const found = await desk({ kind: 'binding', session })
@@ -363,19 +378,40 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
     : operation.op === 'conversation_queue' ? { op: 'queue', command: operation.command }
     : operation.op === 'conversation_page' ? { op: 'page', window: operation.window }
     : operation.op === 'conversation_stop' ? { op: 'stop', request }
-    : { op: 'send', request, prompt: String(operation.prompt ?? ''), after: text(operation.after), acknowledge: text(operation.acknowledge) }
+    : { op: 'send', request, prompt: String(operation.prompt ?? ''), after: text(operation.after), acknowledge: text(operation.acknowledge), images: images.map(Images.dataUrl) }
+  // The images are stored before the turn starts, so a reader never sees the message without them.
+  if (images.length) await stub.attachImages(request, images)
   const machine = command.op === 'send' && binding.context.scope.principal === 'owner' && Host.devMachine(env) ? Host.handUrl(session, options.url) : undefined
   if (machine && command.op === 'send') await Host.autoHand(env, session, options.url, command.prompt)
-  const result = await stub.converse(identity, command, { machine }) as { conversation: { turns?: unknown[] }; host: Record<string, unknown> }
+  const result = await stub.converse(identity, command, { machine }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
   if (command.op === 'page' || command.op === 'queue') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })
+  Images.label(result.conversation.turns ?? [], await stub.attachedImages())
   return json(200, { conversation: result.conversation, host: { ...result.host, enabled: true, backend: env.MODEL_PROVIDER, model: (result.host.routing as { model: string } | undefined)?.model ?? setup.model,
     turns_remaining: Math.max(0, Host.chatPolicy.max_turns - (result.conversation.turns?.length ?? 0)) } })
 }
 
 declare namespace deskChat {
   type Options = { env: Env; url: URL; desk(request: unknown): Promise<DeskReply> }
+}
+
+/**
+ * `GET /images/chat/<session>/<id>` or `/images/space/<space>/<id>`: one attached image, for a member who can read that
+ * chat. Every refusal looks the same, so a link reveals nothing about a chat the reader cannot open.
+ */
+async function image(env: Env, who: SignedIn, url: URL): Promise<Response> {
+  const [, , kind, chat, id, ...rest] = url.pathname.split('/')
+  if (url.search || rest.length || (kind !== 'chat' && kind !== 'space') || !identifier.test(chat ?? '') || !/^[0-9a-f]{64}$/.test(id ?? ''))
+    return plain(404, 'Not found')
+  const desk = (request: unknown) => Host.organization(env).desk({ policy: Host.deskPolicy(env), principal: who.principal, automatic: Host.taskMember, request })
+  const readable = kind === 'chat' ? await desk({ kind: 'binding', session: chat })
+    : await desk({ kind: 'operation', operation: { op: 'space_messages', space: chat, after: Number.MAX_SAFE_INTEGER } })
+  const found = 'ok' in readable ? await Images.store(env, kind === 'chat' ? { session: chat! } : { space: chat! }).image(id!) : null
+  if (!found) return plain(404, 'Not found')
+  // An image never changes under its ID, so the reader's browser may keep it for a day.
+  return new Response(found.bytes, { headers: { 'content-type': found.type, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff',
+    'content-security-policy': "default-src 'none'; sandbox", 'referrer-policy': 'no-referrer' } })
 }
 
 export default {
@@ -400,6 +436,7 @@ export default {
       await Promise.all(pending)
       return response
     }
+    if (request.method === 'GET' && url.pathname.startsWith('/images/')) return await image(env, who, url)
     if (request.method === 'GET') { const file = page(url); if (file) return file }
     return plain(404, 'Not found')
   },

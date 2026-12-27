@@ -46,8 +46,16 @@ const WORKER_OPS = {
   model_roles: { required: [], optional: ['roles'] },
 }
 
+// Fields the hosted Worker takes off a desk op before the desk reads it. The contract test checks each line in Worker.ts.
+export const WORKER_FIELDS = {
+  conversation_send: [['images', "images = operation.op === 'conversation_send' ? await Images.read(operation.images)"]],
+  space_send: [['images', "delete (operation as { images?: unknown }).images"]],
+}
+
 export function operations() {
-  return { ...rustOps(read(BACKEND), 'Operation'), ...WORKER_OPS }
+  const ops = { ...rustOps(read(BACKEND), 'Operation'), ...WORKER_OPS }
+  for (const [op, fields] of Object.entries(WORKER_FIELDS)) ops[op] = { ...ops[op], optional: [...ops[op].optional, ...fields.map(([field]) => field)] }
+  return ops
 }
 export const workerSource = () => read(WORKER)
 

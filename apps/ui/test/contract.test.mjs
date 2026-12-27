@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
-import { operations, rustOps, workerSource } from './contract.mjs'
+import { WORKER_FIELDS, operations, rustOps, workerSource } from './contract.mjs'
 import { misfits } from './shapes.mjs'
 import { answer, control } from './mock.mjs'
 
@@ -33,6 +33,8 @@ const HOSTED = {
   'snapshot.models.roles.chat': ['string', 'apps/cloudflare/host/Model.ts', 'export type Roles = { chat: string; decision: string; hand: string }'],
   'snapshot.models.roles.decision': ['string', 'apps/cloudflare/host/Model.ts', 'export type Roles = { chat: string; decision: string; hand: string }'],
   'snapshot.models.roles.hand': ['string', 'apps/cloudflare/host/Model.ts', 'export type Roles = { chat: string; decision: string; hand: string }'],
+  'space_messages.messages[].images': ['array?', 'apps/cloudflare/host/Worker.ts', 'Images.label((reply.ok as { messages: { request: string }[] }).messages'],
+  'space_messages.messages[].images[]': ['string', 'apps/cloudflare/host/Images.ts', 'export function label(messages: { request: string; images?: string[] }[]'],
   'conversation.host.turns_remaining': ['number', 'apps/cloudflare/host/Worker.ts', 'turns_remaining: Math.max'],
   'conversation.host.active': ['null|object', 'apps/local/src/desk/conversation.rs', '"active":self.active'],
   'conversation_send': ['object', 'apps/cloudflare/host/Worker.ts', "json(200, { request, accepted: true, replayed: false })"],
@@ -55,6 +57,7 @@ for (const op of ['conversation_stop', 'space_stop'])
   Object.assign(HOSTED, { [op]: ['object', 'apps/cloudflare/host/Worker.ts', 'json(200, { stop_requested: true, request })'],
     [`${op}.stop_requested`]: ['boolean', 'apps/cloudflare/host/Worker.ts', 'json(200, { stop_requested: true, request })'],
     [`${op}.request`]: ['string', 'apps/cloudflare/host/Worker.ts', 'json(200, { stop_requested: true, request })'] })
+const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAQMAAACnuvRZAAAAA1BMVEUiqmZsij9aAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC'
 const expected = { ...shapes, ...Object.fromEntries(Object.entries(HOSTED).map(([path, [types]]) => [path, types])) }
 
 test('every op and nested command the UI sends exists in the Rust enums', () => {
@@ -66,8 +69,10 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
   for (const op of ['teammate_sign_ins', 'connection_learning', 'memory_review', 'model_roles']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
 })
 
-test('fields only the hosted Worker adds are still in its source', () => {
+test('fields only the hosted Worker adds or takes are still in its source', () => {
   for (const [path, [, file, snippet]] of Object.entries(HOSTED)) assert.ok(read(file).includes(snippet), `${path}: "${snippet}" is no longer in ${file}`)
+  for (const [op, fields] of Object.entries(WORKER_FIELDS))
+    for (const [field, snippet] of fields) assert.ok(workerSource().includes(snippet), `${op}.${field}: "${snippet}" is no longer in Worker.ts`)
 })
 
 // One turn or space reply against the Rust types. Returns problems.
@@ -92,12 +97,12 @@ test('mock replies fit the real desk', async () => {
   const spacesOf = async m => (await call(m, { op: 'snapshot' })).spaces
   for (const member of ['owner', 'maya', 'sam', 'newcomer']) {
     for (const space of await spacesOf(member)) {
-      await call(member, { op: 'space_send', space: space.id, request: `${member}-${space.id}`, text: '@agent check the plan' })
+      await call(member, { op: 'space_send', space: space.id, request: `${member}-${space.id}`, text: '@agent check the plan', images: [PIXEL] })
       await call(member, { op: 'space_messages', space: space.id, after: null })
     }
     const fresh = await call(member, { op: 'session_new', role: 'executive', previous: null })
     await call(member, { op: 'session_create', session: fresh.session, role: 'executive', previous: null, digest: fresh.digest })
-    await call(member, { op: 'conversation_send', session: fresh.session, request: `${member}-r`, prompt: 'hello', after: null, acknowledge: null })
+    await call(member, { op: 'conversation_send', session: fresh.session, request: `${member}-r`, prompt: 'hello', after: null, acknowledge: null, images: [PIXEL] })
     for (const { session } of (await call(member, { op: 'sessions' })).entries) await call(member, { op: 'conversation', session })
     await call(member, { op: 'conversation_stop', session: fresh.session, request: `${member}-r` })
     for (const op of ['workflows', 'activity', 'settings', 'teammate_sign_ins']) await call(member, { op })
@@ -130,7 +135,9 @@ test('mock replies fit the real desk', async () => {
 
   for (const [op, body] of replies) {
     for (const [i, t] of (body.conversation?.turns || []).entries()) {
-      if (Object.keys(t).sort().join() !== [...turnFields].sort().join()) problems.push(`conversation turn ${i}: ${Object.keys(t)}, Rust Turn has ${turnFields}`)
+      // The Worker adds `images` to a turn that has any (Images.label in Worker.ts).
+      if (t.images && !(Array.isArray(t.images) && t.images.every(id => typeof id === 'string'))) problems.push(`conversation turn ${i}: images ${JSON.stringify(t.images)}`)
+      if (Object.keys(t).filter(k => k !== 'images').sort().join() !== [...turnFields].sort().join()) problems.push(`conversation turn ${i}: ${Object.keys(t)}, Rust Turn has ${turnFields}`)
       problems.push(...turnState(t.state, `conversation turn ${i}`))
     }
     if (body.conversation) body.conversation.turns = []

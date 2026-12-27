@@ -5,7 +5,7 @@
 // control.deploy() changes the served app.js, as a new release would.
 import http from 'node:http'
 import { readFile, readdir } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { operations, refusal } from './contract.mjs'
 import { MEMBERS, MODEL, MODELS, scenario } from './fixtures.mjs'
 
@@ -16,8 +16,16 @@ const TYPES = { html: 'text/html', css: 'text/css', js: 'text/javascript' }
 // Replies take this long, so "Working…" shows. Tests may shorten it with REPLY_MS.
 const REPLY_MS = Number(process.env.REPLY_MS || 1500)
 
-let state, refusals, faults, deploys
-function reset() { state = scenario(Date.now()); refusals = []; faults = []; deploys = 0 }
+let state, refusals, faults, deploys, images
+function reset() { state = scenario(Date.now()); refusals = []; faults = []; deploys = 0; images = new Map() }
+// Like the Worker (Images.ts): stores a send's data URLs under `images/<chat|space>/<id>/<sha256>` and returns the IDs.
+const store = (path, urls = []) => urls.map(url => {
+  const [, type, data] = url.match(/^data:(image\/[a-z]+);base64,(.+)$/) || refuse('Images must be PNG, JPEG, GIF or WebP.', 400)
+  const bytes = Buffer.from(data, 'base64'), id = createHash('sha256').update(bytes).digest('hex')
+  images.set(`/images/${path}/${id}`, { type, bytes })
+  return id
+})
+const withImages = ids => ids.length ? { images: ids } : {}
 reset()
 
 class Refused extends Error { constructor(status, message) { super(message); this.status = status } }
@@ -34,7 +42,7 @@ const managed = (principal, id, revision) => {
 }
 const roleIn = (space, principal) => space.members.find(m => m.principal === principal)?.role
 const later = fn => setTimeout(fn, REPLY_MS)
-const answerFor = prompt => /option|choose|which/i.test(prompt)
+const answerFor = (prompt, ids = []) => ids.length ? `I can see ${ids.length === 1 ? 'the image' : `all ${ids.length} images`} you attached.` : /option|choose|which/i.test(prompt)
   ? 'Here is what I found.\n\nWhich one should I do next?\n\n1. **Draft it** (recommended) – I write a first version\n2. **Research more** – I look for more sources'
   : `Done. Here is a short answer to “${prompt.replace(/@agent\s*/i, '').slice(0, 80)}”.`
 
@@ -90,11 +98,12 @@ const handlers = {
   session_new: (p) => ({ session: randomUUID(), role: 'executive', previous: null, digest: 'd'.repeat(64), account: 'local-imports', attachments: [], catalog: null, preferences: [], prompt_revision: 'role2.1.executive',
     scope: { organization: 'personal', principal: p, project: MEMBERS[p].membership.project } }),
   session_create: (p, { session, digest }) => { if (!state.chats[p].some(c => c.session === session)) state.chats[p].unshift({ session, turns: [] }); return { created: true, digest, session } },
-  conversation_send: (p, { session, request, prompt }) => {
+  conversation_send: (p, { session, request, prompt, images }) => {
     const chat = chatOf(p, session)
     if (!chat.turns.some(t => t.request === request)) {
-      const t = { request, prompt, at_ms: Date.now(), state: { status: 'running', process: 'mock', stage: 'thinking', partial: '' } }
-      chat.turns.push(t); later(() => { if (t.state.status === 'running') t.state = { status: 'completed', answer: answerFor(prompt) } })
+      const ids = store(`chat/${session}`, images)
+      const t = { request, prompt, ...withImages(ids), at_ms: Date.now(), state: { status: 'running', process: 'mock', stage: 'thinking', partial: '' } }
+      chat.turns.push(t); later(() => { if (t.state.status === 'running') t.state = { status: 'completed', answer: answerFor(prompt, ids) } })
     }
     return { request, accepted: true, replayed: false }
   },
@@ -109,18 +118,19 @@ const handlers = {
       .map(({ reply, mention, ...m }) => ({ ...m, ...(mention ? { mention } : {}), ...(reply ? { reply } : {}) }))
     return { messages, next: null }
   },
-  space_send: (p, { space, request, text }) => {
+  space_send: (p, { space, request, text, images }) => {
     const s = spaceOf(space, p)
     if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('Only contributors of an open space can write in it.')
     let m = s.messages.find(m => m.request === request)
     if (!m) {
       const mention = /(^|\s)@agent\b/i.test(text)
-      m = { request, sender: p, text, at_ms: Date.now(), ...(mention ? { mention, reply: { status: 'starting' } } : {}) }
+      const ids = store(`space/${space}`, images)
+      m = { request, sender: p, text, ...withImages(ids), at_ms: Date.now(), ...(mention ? { mention, reply: { status: 'starting' } } : {}) }
       s.messages.push(m)
       // Like the hosted desk, a mention shows as starting until its host opens the reply.
       if (mention) later(() => {
         m.reply = { status: 'running', stage: 'thinking', partial: '' }
-        later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: answerFor(text) } })
+        later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: answerFor(text, m.images) } })
       })
       // Like the hosted first pass: a message is considered silently, and the agent answers only a question for it.
       else {
@@ -335,11 +345,13 @@ export function serve(port = 0) {
       const [status, reply] = await answer(token, op)
       return json(response, status, reply)
     }
+    const image = request.method === 'GET' && images.get(pathname)
+    if (image) return response.writeHead(200, { 'content-type': image.type, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff' }).end(image.bytes)
     // The Worker serves every top-level .html, .css and .js file in apps/ui by name (host/ui.mjs).
     const name = pathname === '/' ? 'index.html' : pathname.slice(1)
     if (request.method !== 'GET' || !/^[a-z0-9-]+\.(html|css|js)$/.test(name) || !(await readdir(ui)).includes(name)) return response.writeHead(404).end()
     response.writeHead(200, { 'content-type': `${TYPES[name.split('.').pop()]}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
-      'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" })
+      'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" })
     const text = (await readFile(new URL(name, ui), 'utf8')).replace('<meta name="commit" content="">', `<meta name="commit" content="${COMMIT}">`)
     response.end(text + (name === 'app.js' && deploys ? `\n// deploy ${deploys}\n` : ''))
   })

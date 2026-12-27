@@ -127,6 +127,9 @@ function remember(payload: { input: { type?: string; role?: string; output?: str
   return Provider.response(null, 'codex', answer)
 }
 let reviewReads = 0
+// The image blocks of one Claude message, as the provider receives them.
+const imagesOf = (message: { content?: unknown } | undefined) =>
+  (Array.isArray(message?.content) ? message.content : []).filter((part: { type: string }) => part.type === 'image').map((part: { source: unknown }) => part.source as { type: string; media_type?: string; data?: string })
 globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = input instanceof Request ? input.url : String(input)
   if (input instanceof Request && url.startsWith('https://reader.invalid/')) {
@@ -202,6 +205,11 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (/CLAUDE_PRIVATE_SENTINEL|PRIVATE_/.test(body)) throw new Error('Space agent received private context')
       // Like a live Claude turn, the agent looks something up before it answers.
       const latest = JSON.parse(body).messages.at(-1)
+      // The image on the mention that asks what is next arrives with it as an image block. Later requests carry it only
+      // in the history, and a new space session starts without it.
+      const pictures: ReturnType<typeof imagesOf> = JSON.parse(body).messages.flatMap(imagesOf)
+      const pictured = /what is next\?(\\n)+Answer/.test(body)
+      if (pictures.length > 1 || (pictured && (pictures[0]?.type !== 'base64' || pictures[0].media_type !== 'image/png'))) throw new Error('Space image missing or delivered again')
       const toolResult = Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
       if (!toolResult) return Provider.response({ name: 'memory_search', input: { query: 'launch' } }, 'claude')
       return Provider.response(null, 'claude', 'Space answer')
@@ -213,6 +221,8 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     }
     if (body.includes('CHECK_OVERSIZED_REQUEST')) return new Response('Oversized', { status: 413 })
     if (!body.includes('CLAUDE_PRIVATE_SENTINEL')) throw new Error('Unexpected Claude request')
+    const pictures: ReturnType<typeof imagesOf> = JSON.parse(body).messages.flatMap(imagesOf)
+    if (pictures.length !== 2 || pictures.some(p => p.type !== 'base64' || !p.data) || pictures[1]!.media_type !== 'image/jpeg') throw new Error('Private images missing')
     return Provider.response(null, 'claude', 'Private answer')
   }
   if (input instanceof Request && url === 'https://api.github.com/graphql') return GitHub.request(input)

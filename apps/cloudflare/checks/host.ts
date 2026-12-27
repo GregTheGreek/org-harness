@@ -397,7 +397,16 @@ async function verify() {
     await configure({ claude: { state: 'authenticated' } })
     const own = await api({ op: 'session_new', role: 'executive' })
     await api({ op: 'session_create', session: own.session, role: 'executive', digest: own.digest })
-    await api({ op: 'conversation_send', session: own.session, request: 'private', prompt: 'CLAUDE_PRIVATE_SENTINEL plan the launch privately' })
+    // Images on a message reach the model as image blocks; the fixture refuses the turn without them.
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAQMAAACnuvRZAAAAA1BMVEUiqmZsij9aAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC'
+    // Labelled PNG, but JPEG bytes: the host takes the type from the bytes.
+    const jpeg = 'data:image/png;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAACAAIDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABgf/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwCAAIqi/9k='
+    const sha = (url: string) => Crypto.createHash('sha256').update(Buffer.from(url.split(',')[1]!, 'base64')).digest('hex')
+    const send = { op: 'conversation_send', session: own.session, request: 'private', prompt: 'CLAUDE_PRIVATE_SENTINEL plan the launch privately' }
+    for (const images of [[png, png, png, png, png], ['data:image/png;base64,' + btoa('not an image')], [png.replace('iVBOR', 'iVB*R')]])
+      await api({ ...send, images }, owner, 400)
+    await api({ ...send, images: [png, jpeg] })
+    await api({ ...send, images: [png] }, owner, 409)
     const until = async <T>(read: () => Promise<T | undefined>) => {
       const deadline = Date.now() + 30000
       for (;;) {
@@ -413,9 +422,18 @@ async function verify() {
       return state?.status === 'completed' ? state : undefined
     })
     Assert.equal(privateReply.answer, 'Private answer')
+    Assert.deepEqual((await api({ op: 'conversation', session: own.session })).conversation.turns[0].images, [sha(png), sha(jpeg)])
+    const picture = async (path: string, identity = owner) => {
+      const response = await fetch(base + path, { headers: { 'cf-access-jwt-assertion': identity } })
+      return { status: response.status, type: response.headers.get('content-type'), bytes: Buffer.from(await response.arrayBuffer()) }
+    }
+    const shown = await picture(`/images/chat/${own.session}/${sha(jpeg)}`)
+    Assert.deepEqual([shown.status, shown.type, shown.bytes.toString('base64')], [200, 'image/jpeg', jpeg.split(',')[1]])
+    Assert.equal((await picture(`/images/chat/${own.session}/${sha(jpeg)}`, member)).status, 404)
+    Assert.equal((await picture(`/images/chat/${own.session}/${'0'.repeat(64)}`)).status, 404)
     const room = (await api({ op: 'space_create', name: 'Claude room', goal: 'Plan the launch' })).id as string
     await api({ op: 'space_member', space: room, principal: 'member', role: 'contributor' })
-    await api({ op: 'space_send', space: room, request: 'c1', text: '@agent what is next?' }, member)
+    await api({ op: 'space_send', space: room, request: 'c1', text: '@agent what is next?', images: [png] }, member)
     const spaceReply = await until(async () => {
       const reply = ((await api({ op: 'space_messages', space: room }, member)).messages as { request: string; reply?: { status: string; answer?: string } }[])
         .find(m => m.request === 'c1')?.reply
@@ -423,6 +441,9 @@ async function verify() {
       return reply?.status === 'completed' ? reply : undefined
     })
     Assert.equal(spaceReply.answer, 'Space answer')
+    Assert.deepEqual(((await api({ op: 'space_messages', space: room }, owner)).messages as { request: string; images?: string[] }[]).find(m => m.request === 'c1')?.images, [sha(png)])
+    Assert.equal((await picture(`/images/space/${room}/${sha(png)}`, member)).status, 200)
+    Assert.equal((await picture(`/images/space/${room}/${sha(png)}`, token('ody@example.test'))).status, 404)
     await api({ op: 'conversation', session: own.session }, member, 409)
     Assert.equal((await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests, 3)
     const reply = async (request: string) =>
@@ -516,8 +537,9 @@ async function verify() {
     Assert.equal(deleted.sessions.length, sessions + 1)
     Assert.deepEqual(await api(deleteRoom), deleted)
     Assert.equal(((await api({ op: 'snapshot' }, member)).spaces as { id: string }[]).some(s => s.id === room), false)
+    for (const path of [`/images/chat/${own.session}/${sha(jpeg)}`, `/images/space/${room}/${sha(png)}`]) Assert.equal((await picture(path)).status, 404)
     await configure({ claude: { state: 'signed_out' } })
-    console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, private chat kept out of the space, a reply still starting reads as starting, a new chat model starts a new space session, then both deleted by their owner only')
+    console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, each with its images as image blocks that only its readers can open, private chat kept out of the space, a reply still starting reads as starting, a new chat model starts a new space session, then both deleted by their owner only')
   }
   for (const op of ['settings', 'settings_sign_in', 'settings_sign_out', 'settings_complete']) await api({ op, ...(op === 'settings_complete' ? { code: 'synthetic' } : {}) }, member, 403)
   const malformed = await fetch(base + '/api', { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': owner }, body: '{' })

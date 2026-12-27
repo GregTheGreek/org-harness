@@ -1,5 +1,6 @@
 import * as Host from './Host.ts'
 import type { DeskReply, Env, Member, Setup } from './Host.ts'
+import * as Images from './Images.ts'
 import * as Model from './Model.ts'
 
 /** Why the agent did not take a mention. The organization records it on the message. */
@@ -39,8 +40,12 @@ export async function start(env: Env, who: Member, space: string, message: { req
     if (hand) await Host.autoHand(env, opened.binding.session, url, opened.text ?? opened.prompt)
     const turns = await read(stub, identity)
     const last = turns.at(-1)
-    await stub.converse(identity, { op: 'send', request: message.request, prompt: opened.prompt,
+    // The reply sees the images posted since the last reply received any, with the messages its prompt carries.
+    const store = Images.store(env, { space })
+    const images = await store.undeliveredImages(message.seq, Host.imagePolicy.images)
+    await stub.converse(identity, { op: 'send', request: message.request, prompt: opened.prompt, images: images.map(Images.dataUrl),
       after: last?.request ?? null, acknowledge: last?.state.status === 'interrupted' ? last.request : null }, hand ? { machine: Host.handUrl(opened.binding.session, url) } : {})
+    await store.imagesDelivered(message.seq)
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)
     console.error('space agent did not start:', text.slice(0, 300))
