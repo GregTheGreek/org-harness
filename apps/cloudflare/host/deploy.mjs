@@ -26,6 +26,9 @@ async function settings(file = Path.join(root, 'deploy.local.json')) {
   if ('githubIssuesToken' in value || 'GITHUB_ISSUES_TOKEN' in value) throw new Error('Put GITHUB_ISSUES_TOKEN in host/.secrets.json only')
   if (value.githubIssues?.task_reads !== undefined && typeof value.githubIssues.task_reads !== 'boolean') throw new Error('GitHub task_reads must be a boolean')
   if (value.githubIssues && Object.keys(value.githubIssues).some(key => !['scope','account','configuration','login','viewer_id','repository','repository_id','task_reads'].includes(key))) throw new Error('Unexpected GitHub Issues setting')
+  if ('boxdApiKey' in value || 'BOXD_API_KEY' in value) throw new Error('Put BOXD_API_KEY in host/.secrets.json only')
+  if (value.machine && (typeof value.machine.id !== 'string' || !Number.isSafeInteger(value.machine.lease_minutes) || value.machine.lease_minutes < 1 || value.machine.lease_minutes > 60 ||
+      Object.keys(value.machine).some(key => !['id', 'region', 'lease_minutes'].includes(key)))) throw new Error('machine needs an id and lease_minutes from 1 to 60, and may name a region')
   return value
 }
 
@@ -34,6 +37,7 @@ const variables = value => ({
   ...(value.attentionReader ? { ATTENTION_READER: value.attentionReader } : {}),
   ...(value.githubIssues ? { GITHUB_ISSUES: JSON.stringify(value.githubIssues) } : {}),
   ...(value.modelProvider === 'codex' ? { RELAY_URL: value.relayUrl } : {}),
+  ...(value.machine ? { BOXD_MACHINE: JSON.stringify(value.machine) } : {}),
   ACCESS_ISSUER: value.accessIssuer, ACCESS_AUDIENCE: value.accessAudience, OWNER_EMAIL: value.ownerEmail, MEMBERS: JSON.stringify(value.members ?? {}),
   ORGANIZATION: value.organization, OWNER_PROJECT: value.ownerProject, READ_ACCOUNT: value.readAccount,
   CONTEXT_REVISION: value.contextRevision, OPERATING_POLICY: value.operatingPolicy, MODEL_PROVIDER: value.modelProvider, MODEL: value.model,
@@ -70,6 +74,8 @@ async function pack(value, options = {}) {
   const env = {}
   for (const [name, text] of Object.entries(variables(value))) env[name] = { type: 'text', value: text }
   for (const [name, exportName] of Object.entries(objects)) env[name] = { type: 'durable-object', worker: value.name, exportName }
+  // Code Mode cells for the development hand's tools.
+  if (value.machine) env.LOADER = { type: 'worker-loader' }
   await Fs.writeFile(Path.join(out, 'config.json'), JSON.stringify({ buildContext: { isPreview: false } }, null, 1))
   await Fs.writeFile(Path.join(dir, 'worker.config.json'), JSON.stringify({
     // The Worker is reachable only on the hostname that Access protects: no workers.dev URL, no preview URLs.
@@ -88,7 +94,8 @@ try {
 } catch (error) {
   if (error.code !== 'EEXIST') throw error
 }
-const { PLAN_SECRET, RELAY_SECRET, ATTENTION_READER_TOKEN, GITHUB_ISSUES_TOKEN } = JSON.parse(await Fs.readFile(secrets, 'utf8'))
+const { PLAN_SECRET, RELAY_SECRET, ATTENTION_READER_TOKEN, GITHUB_ISSUES_TOKEN, BOXD_API_KEY } = JSON.parse(await Fs.readFile(secrets, 'utf8'))
+if (value.machine && !BOXD_API_KEY) throw new Error('The development machine needs its own BOXD_API_KEY secret')
 if (value.attentionReader && !ATTENTION_READER_TOKEN) throw new Error('Attention reader needs its own ATTENTION_READER_TOKEN secret')
 if (value.githubIssues && !GITHUB_ISSUES_TOKEN) throw new Error('GitHub Issues needs its own GITHUB_ISSUES_TOKEN secret')
 PlanTransport.route({ ...variables(value), PLAN_SECRET, RELAY_SECRET })

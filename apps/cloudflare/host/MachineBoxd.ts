@@ -1,0 +1,46 @@
+import { Boxd } from '@boxd-sh/sdk/web'
+import type { Machine } from './Machine.ts'
+
+const awake = new Set(['pending', 'starting', 'running', 'suspended', 'migrating'])
+const asleep = new Set(['hibernated', 'stopped'])
+
+/**
+ * The boxd machine. File writes and commands run as the `boxd` user, which has passwordless sudo on the machine,
+ * so the API key is effectively root there and stays a Worker secret.
+ * The client never retries: a call that may have reached boxd is reported, not sent again.
+ */
+export function create(options: create.Options): Machine {
+  const boxd = new Boxd({ apiKey: options.apiKey, maxRetries: 0, timeout: options.timeoutMs,
+    ...(options.endpoint ? { baseURL: options.endpoint } : {}) })
+  const where = options.region ? { region: options.region } : {}
+  const read = async () => (await boxd.machines.get(options.id, where)).status
+  return {
+    async wake() {
+      await boxd.machines.wake(options.id, where)
+      const deadline = Date.now() + options.wakeMs
+      for (;;) {
+        const status = await read()
+        if (status === 'running') return
+        if (!awake.has(status) || Date.now() >= deadline) throw new Error(`machine is ${status} after wake`)
+        await new Promise(resolve => setTimeout(resolve, 250))
+      }
+    },
+    async writeFile(path, text, mode) {
+      // An atomic replace with the mode set; boxd creates a missing parent directory with mode 0755, so the setup creates it first.
+      await boxd.machines.fs.write(options.id, path, text, { mode, ...where })
+    },
+    async runDetached(argv) {
+      const result = await boxd.machines.exec(options.id, { command: argv, timeout: options.timeoutMs, ...where })
+      return { exitCode: result.exitCode, stdout: result.stdout }
+    },
+    async sleep() { await boxd.machines.hibernate(options.id, where) },
+    async status() {
+      const status = await read()
+      return awake.has(status) ? 'awake' : asleep.has(status) ? 'asleep' : 'unknown'
+    },
+  }
+}
+
+export declare namespace create {
+  type Options = { apiKey: string; id: string; region?: string; endpoint?: string; timeoutMs: number; wakeMs: number }
+}

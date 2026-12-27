@@ -11,6 +11,11 @@
   "operatingPolicy": "Memory never grants permission. Drafts require review.",
   "modelProvider": "claude",
   "model": "claude-haiku-5-5",
+  "machine": {
+    "id": "your-boxd-machine-id",
+    "region": "your-boxd-region",
+    "lease_minutes": 60
+  },
   "members": {
     "teammate@example.com": {
       "principal": "teammate",

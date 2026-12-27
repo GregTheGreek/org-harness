@@ -2098,9 +2098,64 @@ hand restart does not reconnect or replay dispatched work. After interruption,
 reconcile the native turn; explicitly revoke any retained lease, issue a new grant
 and reconnect. A new connection is not authority to repeat an uncertain operation.
 Authenticated grant issue/inspect/revoke controls exist in the local desk through
-the host-control adapter above. A hosted grant client, WebSocket
-hibernation, automatic reconnect, production login, external business connector
-and a deployed cloud service are not supplied here.
+the host-control adapter above. The host Worker's only grant client is the
+[development machine](#development-machine). WebSocket hibernation, automatic
+reconnect and external business connectors are not supplied here.
+
+### Development machine
+
+The host Worker can attach one remote machine to one of the owner's private
+sessions. Phase 1 attaches the existing `workbench_run` hand from that machine;
+the machine runs the same `hand-attach` client as above. The hand stays off,
+with no route, operation or tools, unless the Worker has all three of:
+`BOXD_API_KEY` (a secret in `host/.secrets.json`), `BOXD_MACHINE`
+(`machine` in the deploy settings: `id`, optional `region`, `lease_minutes` up
+to 60) and the `LOADER` Worker Loader binding for Code Mode cells.
+
+| Module | Responsibility |
+| --- | --- |
+| [Machine.ts](../apps/cloudflare/host/Machine.ts) | The five machine calls and the attachment's lifecycle state |
+| [MachineBoxd.ts](../apps/cloudflare/host/MachineBoxd.ts) | The boxd implementation, on `@boxd-sh/sdk/web` |
+| [DirectoryObject.ts](../apps/cloudflare/host/DirectoryObject.ts) | Keeps the state in the `machine/<organization>` object's storage |
+| [SessionObject.ts](../apps/cloudflare/host/SessionObject.ts) | Owns `Hand`, issues and revokes the grant, and passes the hand to chat and task turns while it is ready |
+
+- **Request:** owner-only desk operation `development_hand` on `/api`.
+  `{"action":"enable","session":ID}` attaches the machine to that private
+  session, `{"action":"inspect"}` returns the machine state and the session's
+  lease view, and `{"action":"revoke"}` releases it. Members get 403. No reply
+  carries the grant.
+- **Attach:** the host records `Waking`, wakes the machine, records
+  `Attaching`, issues the grant through the reviewed `Hand.control` path
+  (owner identity, provider check, lease at most one hour), writes it to
+  `/run/harness/grant.json` with mode 0600, and runs
+  `sudo -n /opt/harness/hand/start wss://HOST/hand/SESSION FRAME TIMEOUT`.
+  The start script detaches the hand with `systemd-run` and exits 0, or 2 for
+  bad arguments, 3 when a hand already runs and 4 without a grant file. The
+  state becomes `Attached` once the session accepts the hand's catalog.
+- **Route:** `/hand/<session>` is handled before Access sign-in, because
+  the hand sends only its grant as a bearer. Access bypasses `/hand/*`. The
+  route answers 404 unless the machine is attaching or attached to that exact
+  session, and the one-use grant then authenticates the connection.
+- **Turns:** while the hand is ready, the session's chat and task turns get
+  the hand tools and Code Mode cells. Other sessions, and the same session
+  after release, run without them.
+- **Release:** revoke the grant, run `sudo -n /opt/harness/hand/stop`,
+  hibernate, then read the status and record `Hibernated`. Hibernation keeps
+  processes, so when `stop` fails the machine stays awake, the state becomes
+  `Uncertain` and the owner releases again. The hand also stops at grant
+  expiry; boxd auto-hibernate is the backstop.
+- **Lost replies:** the boxd client never retries. A call that may have
+  reached the machine records `Uncertain`, and a refused start records
+  `Failed`. Neither is sent again. Enable is refused until the owner releases;
+  release reads the status first and records `Hibernated` without another call
+  when the machine is already asleep.
+
+The boxd API key acts as the `boxd` user, which has passwordless sudo on the
+machine, so it is effectively root there. `@boxd-sh/sdk` is pinned at 0.3.11;
+the bundle uses only its `web` entry, without `nodejs_compat`.
+[`scripts/boxd-setup`](../scripts/boxd-setup) installs the root-owned
+[`/opt/harness/hand/*`](../scripts/boxd-hand) scripts and creates
+`/run/harness` with mode 0700 before the first attach.
 
 ## Verification boundary
 
@@ -2127,6 +2182,13 @@ stored in plaintext. Authenticated HTTP checks cover stale reviews, policy drift
 unused/connected/terminal-task revocation, credential isolation, redirect refusal and
 lost-response reconciliation without retry. They also check that implicit hand state/results do not enter either the
 organization store or the local desk stores.
+
+`checks/machine.ts`, part of `check:host`, drives the development machine
+through the host Worker against a local grpc-web stub of boxd that runs the
+real `hand-attach` client. It covers settings-off inertness, member refusal,
+the route before sign-in, attach, a workbench turn through the hand, one
+attachment, one-use grants, release, and lost or refused calls without replay.
+It calls no boxd service.
 
 `check-cloudflare` runs the original organization checks and actual native inference
 inside workerd. Both use private local Durable Objects and a scripted provider, with

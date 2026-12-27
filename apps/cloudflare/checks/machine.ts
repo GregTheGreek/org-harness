@@ -1,0 +1,344 @@
+// The development hand through the real host Worker, against a local grpc-web stub of boxd that runs the real hand client.
+// No boxd service, machine or credential is used.
+import * as Assert from 'node:assert/strict'
+import * as ChildProcess from 'node:child_process'
+import * as Crypto from 'node:crypto'
+import { once } from 'node:events'
+import * as Fs from 'node:fs/promises'
+import * as Http from 'node:http'
+import * as Path from 'node:path'
+import * as Url from 'node:url'
+import * as Esbuild from 'esbuild'
+import * as Ui from '../host/ui.mjs'
+import workerdModule from 'workerd'
+
+const workerd = typeof workerdModule === 'string' ? workerdModule : (workerdModule as unknown as { default: string }).default
+const root = Path.resolve('../..')
+const hand = Path.join(root, 'target/debug/org-harness-local')
+const dir = await Fs.mkdtemp(Path.join(root, 'output/machine-check-'))
+
+// boxd's own message definitions, so the stub speaks the wire format the pinned SDK sends.
+type Message = { encode(value: unknown): { finish(): Uint8Array }; decode(bytes: Uint8Array): Record<string, any>; fromPartial(value: unknown): unknown }
+type Method = { name: string; requestType: Message; responseType: Message }
+const definitions = await import(Url.pathToFileURL(Path.resolve('node_modules/@boxd-sh/sdk/dist/_generated/definitions.js')).href) as { BoxdApiDefinition: { fullName: string; methods: Record<string, Method> } }
+const methods = new Map(Object.values(definitions.BoxdApiDefinition.methods).map(method => [`/${definitions.BoxdApiDefinition.fullName}/${method.name}`, method]))
+
+const machineId = 'vm-fixture'
+/** Every file the host wrote to the machine. No reply to a client may carry one. */
+const granted: { path: string; text: string; mode: number }[] = []
+const apiKey = 'bxd_synthetic_fixture_key'
+const stub = {
+  status: 'hibernated', calls: [] as string[], files: new Map<string, { text: string; mode: number }>(),
+  child: undefined as ChildProcess.ChildProcess | undefined, logs: [] as Buffer[],
+  /** One call to answer by dropping the connection after its effect, or before it when `before` is set. */
+  drop: undefined as { call: string; before?: boolean } | undefined,
+  startExit: undefined as number | undefined,
+  stopExit: undefined as number | undefined,
+}
+const frame = (flag: number, payload: Uint8Array) => {
+  const out = Buffer.alloc(5 + payload.length)
+  out[0] = flag
+  out.writeUInt32BE(payload.length, 1)
+  out.set(payload, 5)
+  return out
+}
+function frames(body: Buffer) {
+  const out: Uint8Array[] = []
+  for (let at = 0; at < body.length;) {
+    const length = body.readUInt32BE(at + 1)
+    out.push(body.subarray(at + 5, at + 5 + length))
+    at += 5 + length
+  }
+  return out
+}
+const words = (line: string) => [...line.matchAll(/'([^']*)'|(\S+)/g)].map(match => match[1] ?? match[2]!)
+function run(argv: string[]): { exitCode: number; stdout: string } {
+  const [sudo, flag, script, ...args] = argv
+  Assert.deepEqual([sudo, flag], ['sudo', '-n'])
+  const running = stub.child !== undefined && stub.child.exitCode === null && stub.child.signalCode === null
+  if (script === '/opt/harness/hand/status') return { exitCode: 0, stdout: running ? 'active\n' : 'inactive\n' }
+  if (script === '/opt/harness/hand/stop') {
+    if (stub.stopExit !== undefined) return { exitCode: stub.stopExit, stdout: '' }
+    stub.child?.kill('SIGTERM')
+    return { exitCode: 0, stdout: '' }
+  }
+  Assert.equal(script, '/opt/harness/hand/start')
+  if (stub.startExit !== undefined) return { exitCode: stub.startExit, stdout: '' }
+  if (args.length !== 3) return { exitCode: 2, stdout: '' }
+  if (running) return { exitCode: 3, stdout: '' }
+  const grant = stub.files.get('/run/harness/grant.json')
+  if (!grant) return { exitCode: 4, stdout: '' }
+  stub.files.delete('/run/harness/grant.json')
+  const child = ChildProcess.spawn(hand, ['hand-attach', ...args], { stdio: ['pipe', 'ignore', 'pipe'] })
+  child.stderr!.on('data', chunk => stub.logs.push(chunk))
+  child.stdin!.on('error', () => {})
+  child.stdin!.end(grant.text)
+  stub.child = child
+  return { exitCode: 0, stdout: '' }
+}
+function answer(name: string, request: Record<string, any>[]): unknown[] {
+  if (name === 'Whoami') return [{ userId: 'fixture', displayName: 'fixture' }]
+  Assert.equal(request[0]!.vmId, machineId, name)
+  if (name === 'GetVm') return [{ vmId: machineId, name: 'fixture', status: stub.status, os: 'linux' }]
+  if (name === 'WakeVm') { stub.status = 'running'; return [{}] }
+  if (name === 'HibernateVm') { stub.status = 'hibernated'; return [{}] }
+  Assert.equal(stub.status, 'running', `${name} on a ${stub.status} machine`)
+  if (name === 'FsWrite') {
+    const path = new TextDecoder().decode(request[0]!.path)
+    const text = Buffer.concat(request.map(chunk => chunk.data as Uint8Array)).toString()
+    stub.files.set(path, { text, mode: request[0]!.mode })
+    granted.push({ path, text, mode: request[0]!.mode })
+    return [{ bytesWritten: text.length, entry: { path: request[0]!.path, name: Buffer.from('grant.json'), size: text.length, mode: request[0]!.mode } }]
+  }
+  Assert.equal(name, 'Exec')
+  const { exitCode, stdout } = run(words(request[0]!.command))
+  return [...(stdout ? [{ data: Buffer.from(stdout) }] : []), { exitCode }]
+}
+const server = Http.createServer(async (request, response) => {
+  const chunks: Buffer[] = []
+  for await (const chunk of request) chunks.push(chunk)
+  const body = Buffer.concat(chunks)
+  const method = methods.get(request.url!)
+  Assert.ok(method, `unexpected boxd call ${request.url}`)
+  Assert.equal(request.headers.authorization, `Bearer ${apiKey}`)
+  const name = method.name
+  if (name !== 'Whoami') stub.calls.push(name === 'Exec' ? 'Exec ' + Path.basename(words(method.requestType.decode(frames(body)[0]!).command)[2]!) : name)
+  const dropped = stub.drop?.call === stub.calls.at(-1) ? stub.drop : undefined
+  if (dropped) stub.drop = undefined
+  if (dropped?.before) { request.socket.destroy(); return }
+  const replies = answer(name, frames(body).map(payload => method.requestType.decode(payload)))
+  if (dropped) { request.socket.destroy(); return }
+  response.writeHead(200, { 'content-type': 'application/grpc-web+proto' })
+  for (const reply of replies) response.write(frame(0, method.responseType.encode(method.responseType.fromPartial(reply)).finish()))
+  response.end(frame(0x80, Buffer.from('grpc-status:0\r\n')))
+})
+server.listen(0, '127.0.0.1')
+await once(server, 'listening')
+const boxd = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+
+const { privateKey, publicKey } = Crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+const jwks = { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'ephemeral-local-check', alg: 'RS256', use: 'sig' }] }
+const issuer = 'https://fixture-access.invalid', audience = 'fixture-machine-check'
+const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+function token(email: string) {
+  const payload = encode({ alg: 'RS256', kid: 'ephemeral-local-check' }) + '.' + encode({ iss: issuer, aud: [audience], email, sub: email, exp: Math.floor(Date.now() / 1000) + 600 })
+  return payload + '.' + Crypto.sign('RSA-SHA256', Buffer.from(payload), privateKey).toString('base64url')
+}
+const owner = token('owner@example.test'), member = token('member@example.test')
+
+await Fs.mkdir(Path.join(dir, 'storage'))
+await Esbuild.build({ absWorkingDir: process.cwd(), bundle: true, entryPoints: ['checks/machine-worker.ts'],
+  external: ['cloudflare:workers', './organization.wasm', './agent.wasm'], format: 'esm', outfile: Path.join(dir, 'worker.js'), platform: 'neutral', plugins: [Ui.plugin] })
+await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
+await Fs.copyFile(process.env.NANOCODE_AGENT_WASM ?? Path.join(root, 'output/cloudflare-sdk/agent.wasm'), Path.join(dir, 'agent.wasm'))
+const text = (name: string, value: string) => `(name = ${JSON.stringify(name)}, text = ${JSON.stringify(value)})`
+await Fs.writeFile(Path.join(dir, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";
+const config :Workerd.Config = (
+  services = [(name = "main", worker = .main), (name = "storage", disk = (path = "storage", writable = true)),
+    (name = "loopback", network = (allow = ["local"]))],
+  sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "main")]
+);
+const main :Workerd.Worker = (
+  compatibilityDate = "2026-10-16",
+  globalOutbound = "loopback",
+  modules = [(name = "worker.js", esModule = embed "worker.js"), (name = "organization.wasm", wasm = embed "organization.wasm"), (name = "agent.wasm", wasm = embed "agent.wasm")],
+  bindings = [${[
+    text('PLAN_SECRET', 'synthetic-fixture-not-a-credential'), text('ACCESS_ISSUER', issuer), text('ACCESS_AUDIENCE', audience),
+    text('OWNER_EMAIL', 'owner@example.test'), text('ORGANIZATION', 'org'), text('OWNER_PROJECT', 'executive'), text('READ_ACCOUNT', 'business'),
+    text('CONTEXT_REVISION', 'machine-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
+    text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)), text('FIXTURE_BOXD', boxd),
+    text('MEMBERS', JSON.stringify({ 'member@example.test': { principal: 'member', project: 'engineering' } })),
+    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ id: machineId, endpoint: boxd, lease_minutes: 10 })),
+    '(name = "LOADER", workerLoader = (id = "machine-cells"))',
+    '(name = "ORGANIZATIONS", durableObjectNamespace = (className = "OrganizationObject"))',
+    '(name = "SESSIONS", durableObjectNamespace = (className = "SessionObject"))',
+    '(name = "DIRECTORY", durableObjectNamespace = (className = "DirectoryObject"))',
+    '(name = "PLANS", durableObjectNamespace = (className = "MockPlans"))',
+  ].join(',\n')}],
+  durableObjectNamespaces = [(className = "OrganizationObject", uniqueKey = "machine-org-check", enableSql = true), (className = "SessionObject", uniqueKey = "machine-session-check", enableSql = true), (className = "DirectoryObject", uniqueKey = "machine-directory-check", enableSql = true), (className = "MockPlans", uniqueKey = "machine-plans-check", enableSql = true)],
+  durableObjectStorage = (localDisk = "storage")
+);
+`)
+const proc = ChildProcess.spawn(workerd, ['serve', 'config.capnp', '--experimental', '--control-fd=3'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe', 'pipe'] })
+const logs: Buffer[] = []
+proc.stdout!.on('data', chunk => logs.push(chunk))
+proc.stderr!.on('data', chunk => logs.push(chunk))
+const base = await new Promise<string>((resolve, reject) => {
+  let pending = ''
+  proc.stdio[3]!.on('data', chunk => {
+    pending += chunk.toString()
+    let end: number
+    while ((end = pending.indexOf('\n')) >= 0) {
+      const event = JSON.parse(pending.slice(0, end))
+      pending = pending.slice(end + 1)
+      if (event.event === 'listen' && event.socket === 'http') resolve(`http://127.0.0.1:${event.port}`)
+    }
+  })
+  proc.once('exit', code => reject(new Error(`workerd exited ${code}: ${Buffer.concat(logs)}`)))
+})
+
+async function api(command: unknown, status = 200, identity = owner, path = '/api') {
+  const response = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': identity }, body: JSON.stringify(command) })
+  const body = await response.text()
+  Assert.equal(response.status, status, body)
+  for (const { text } of granted) Assert.ok(!body.includes(JSON.parse(text).token), 'a reply carried the grant')
+  return JSON.parse(body)
+}
+const hand_ = (action: string, fields = {}) => ({ op: 'development_hand', action, ...fields })
+const attach = (session: string, status = 200) => api(hand_('enable', { session }), status)
+/** The status a WebSocket upgrade to `path` gets. Node's fetch refuses upgrade headers. */
+async function upgrade(path: string, bearer: string) {
+  const request = Http.request(base + path, { headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13',
+    'sec-websocket-key': Crypto.randomBytes(16).toString('base64'), authorization: 'Bearer ' + bearer } })
+  request.end()
+  const [response] = await Promise.race([once(request, 'response'), once(request, 'upgrade')]) as [Http.IncomingMessage]
+  response.socket.destroy()
+  return response.statusCode
+}
+const handRoute = (session: string, bearer: string) => upgrade('/hand/' + session, bearer)
+async function turn(session: string, request: string, steps: unknown[], after: string | null = null) {
+  await fetch(base + '/__fixture/script', { method: 'POST', body: JSON.stringify(steps) })
+  await api({ op: 'conversation_send', session, request, prompt: 'Use the attached hand if there is one.', after })
+  const deadline = Date.now() + 30_000
+  for (;;) {
+    const state = (await api({ op: 'conversation', session })).conversation.turns.find((turn: { request: string }) => turn.request === request)?.state
+    if (state?.status === 'completed' || state?.status === 'interrupted') {
+      const metrics = await (await fetch(base + '/__fixture/requests')).json() as { requests: string[]; unused: number; blocked: number }
+      return { state, ...metrics }
+    }
+    Assert.ok(Date.now() < deadline, 'turn timeout')
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+}
+const calls = () => stub.calls.splice(0)
+const handExited = async () => { if (stub.child && stub.child.exitCode === null && stub.child.signalCode === null) await once(stub.child, 'exit') }
+const newSession = async () => {
+  const created = await api({ op: 'session_new', role: 'executive' })
+  await api({ op: 'session_create', session: created.session, role: 'executive', digest: created.digest })
+  return created.session as string
+}
+
+try {
+  // Without the vendor key the operation and the route are off, and nothing reaches the vendor.
+  Assert.match((await api(hand_('inspect'), 409, owner, '/__fixture/inert/api')).error, /not configured/)
+  Assert.equal(await upgrade('/__fixture/inert/hand/s', 'x'), 404)
+  Assert.equal((await api(hand_('inspect'), 403, member)).error, 'Only the owner manages the development hand.')
+  for (const invalid of [hand_('enable'), hand_('inspect', { session: 'x' }), hand_('start', { session: 'x' }), { ...hand_('revoke'), extra: 1 }]) await api(invalid, 400)
+  Assert.deepEqual(calls(), [])
+  console.log('PASS development hand stays off without its settings and refuses members and malformed requests')
+
+  const session = await newSession(), other = await newSession()
+  // The hand route skips Access sign-in, so it answers only for the session that is attaching or attached.
+  Assert.equal(await handRoute(session, 'forged'), 404)
+  const idle = await api(hand_('inspect'))
+  Assert.equal(idle.machine.state, 'Hibernated')
+  Assert.equal(idle.hand, null)
+
+  const attached = await attach(session)
+  Assert.equal(attached.machine.state, 'Attached', JSON.stringify(attached) + Buffer.concat(stub.logs))
+  Assert.equal(attached.machine.session, session)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  const [grant] = granted
+  Assert.equal(granted.length, 1)
+  Assert.equal(grant!.path, '/run/harness/grant.json')
+  Assert.equal(grant!.mode, 0o600)
+  const parsed = JSON.parse(grant!.text)
+  Assert.deepEqual(Object.keys(parsed).sort(), ['binding', 'expires_at_ms', 'token', 'workbench'])
+  Assert.equal(parsed.binding.session, session)
+  Assert.ok(parsed.expires_at_ms > Date.now() && parsed.expires_at_ms <= Date.now() + 10 * 60_000)
+  Assert.ok(!stub.files.has('/run/harness/grant.json'), 'the start consumes the grant file')
+  const view = await api(hand_('inspect'))
+  Assert.equal(view.machine.state, 'Attached')
+  Assert.equal(view.hand.lease.phase, 'ready')
+  Assert.equal(view.hand.binding.session, session)
+  // One attachment at a time, and the one-use grant cannot connect again.
+  Assert.match((await attach(other, 409)).error, /Attached for session/)
+  const replay = ChildProcess.spawn(hand, ['hand-attach', base.replace('http:', 'ws:') + '/hand/' + session, String(2 ** 21), '30000'], { stdio: ['pipe', 'ignore', 'ignore'] })
+  replay.stdin!.end(grant!.text)
+  Assert.notEqual((await once(replay, 'exit'))[0], 0)
+  Assert.deepEqual(calls(), [])
+  console.log('PASS owner attaches the machine: wake, grant file 0600, detached start, catalog accepted, one attachment, grant used once')
+
+  // A turn in the attached session runs the workbench on the machine; another session's turn has no hand.
+  const sum = `text(await tools.workbench_run(${JSON.stringify({ hand: 'workbench', script: "jq '[.[]] | add' input.json > sum.txt", files: [{ path: 'input.json', body: '[2,3,5]' }], outputs: ['sum.txt'] })})); text(await tools.workbench_run({hand:'workbench',script:'cat sum.txt',files:[],outputs:[]}))`
+  const computed = await turn(session, 'compute', [{ name: 'exec', input: { code: sum } }, null])
+  Assert.equal(computed.state.status, 'completed', JSON.stringify(computed.state))
+  Assert.equal(computed.unused, 0)
+  // An attached hand switches the turn to Code Mode: its tools reach the model only through `exec` cells.
+  const tools = (request: string) => (JSON.parse(request).tools as { name: string }[]).map(tool => tool.name)
+  Assert.deepEqual(tools(computed.requests[0]!), ['exec', 'wait'])
+  Assert.match(computed.requests[0]!, /An authenticated offline workbench is attached/)
+  const result = JSON.parse(computed.requests[1]!).messages.flatMap((message: { content: unknown }) => Array.isArray(message.content) ? message.content : [])
+    .filter((part: { type: string }) => part.type === 'tool_result').at(-1)
+  const flat = typeof result.content === 'string' ? result.content : result.content.map((part: { text?: string }) => part.text ?? '').join('\n')
+  const records = flat.split('\n').filter((line: string) => line.startsWith('{')).map((line: string) => JSON.parse(line))
+  Assert.deepEqual(records[0].files.map(({ path, body }: { path: string; body: string }) => ({ path, body })), [{ path: 'sum.txt', body: '10\n' }])
+  const plain = await turn(other, 'plain', [null])
+  Assert.equal(plain.state.status, 'completed', JSON.stringify(plain.state))
+  Assert.ok(!tools(plain.requests[0]!).includes('exec') && tools(plain.requests[0]!).includes('memory_search'))
+  Assert.doesNotMatch(plain.requests[0]!, /offline workbench is attached/)
+  Assert.equal(computed.blocked + plain.blocked, 0)
+  console.log('PASS chat turn in the attached session runs workbench_run on the machine; other sessions get no hand')
+
+  const released = await api(hand_('revoke'))
+  Assert.equal(released.machine.state, 'Hibernated')
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm'])
+  Assert.equal(stub.status, 'hibernated')
+  await handExited()
+  Assert.equal(await handRoute(session, parsed.token), 404)
+  const after = await turn(session, 'after', [null], 'compute')
+  Assert.equal(after.state.status, 'completed', JSON.stringify(after.state))
+  Assert.ok(!tools(after.requests[0]!).includes('exec') && tools(after.requests[0]!).includes('memory_search'))
+  console.log('PASS release revokes, stops the hand, hibernates, reads status; later turns have no hand')
+
+  // A lost reply to the start is never sent again: the state is Uncertain until a status read.
+  stub.drop = { call: 'Exec start' }
+  Assert.match((await attach(session, 409)).error, /outcome is unknown/)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  Assert.equal((await api(hand_('inspect'))).machine.state, 'Uncertain')
+  Assert.match((await attach(session, 409)).error, /Uncertain/)
+  Assert.deepEqual(calls(), [])
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  const recovery = calls()
+  Assert.equal(recovery[0], 'GetVm', 'status is read before any release call')
+  Assert.deepEqual(recovery.filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm'])
+  Assert.ok(!recovery.includes('Exec start'))
+  await handExited()
+
+  // A lost wake that never took effect: the status read finds the machine asleep and nothing else is sent.
+  stub.drop = { call: 'WakeVm', before: true }
+  await attach(session, 409)
+  Assert.deepEqual(calls(), ['WakeVm'])
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  Assert.deepEqual(calls(), ['GetVm'])
+
+  // A start the machine refuses leaves Failed; release reads status, stops and hibernates.
+  stub.startExit = 3
+  Assert.match((await attach(session, 409)).error, /already running/)
+  stub.startExit = undefined
+  Assert.equal((await api(hand_('inspect'))).machine.state, 'Failed')
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start', 'Exec stop', 'HibernateVm'])
+  Assert.equal(stub.status, 'hibernated')
+
+  // A hand that does not stop keeps the machine awake: hibernation would keep the process.
+  await attach(session)
+  calls()
+  stub.stopExit = 1
+  Assert.match((await api(hand_('revoke'), 409)).error, /did not stop/)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop'])
+  Assert.equal(stub.status, 'running')
+  stub.stopExit = undefined
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm'])
+  await handExited()
+  console.log('PASS lost replies are not replayed: Uncertain or Failed until a status read, then release; a hand that will not stop is not hibernated')
+} catch (error) {
+  console.error(Buffer.concat(logs).toString().slice(-4000))
+  console.error(Buffer.concat(stub.logs).toString().slice(-2000))
+  throw error
+} finally {
+  stub.child?.kill('SIGKILL')
+  proc.kill('SIGKILL')
+  server.close()
+}

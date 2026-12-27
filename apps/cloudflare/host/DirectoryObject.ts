@@ -1,6 +1,8 @@
 import { DurableObject } from 'cloudflare:workers'
 import * as SourceTurn from './SourceTurn.ts'
 import * as Attention from './Attention.ts'
+import * as Machine from './Machine.ts'
+import * as MachineBoxd from './MachineBoxd.ts'
 import * as Host from './Host.ts'
 import type { Admitted, Env, Member } from './Host.ts'
 
@@ -102,6 +104,38 @@ export class DirectoryObject extends DurableObject<Env> {
   }
   async attention(control: unknown) {
     return Attention.control(this.ctx.storage, this.env, control)
+  }
+  // The development machine. Only the `machine/<organization>` object holds its state.
+  #machine() {
+    const settings = Host.devMachine(this.env)
+    if (!settings) throw new Error('The development hand is not configured.')
+    const { leaseMs, apiKey, ...where } = settings
+    const timeoutMs = Host.handPolicy.machine_timeout_ms
+    return { leaseMs, lifecycle: Machine.create({ storage: this.ctx.storage, machine: MachineBoxd.create({ ...where, apiKey, timeoutMs, wakeMs: timeoutMs }) }) }
+  }
+  #hand(session: string): Machine.Hand {
+    const stub = Host.session(this.env, session)
+    return { issue: expires => stub.handIssue(expires), ready: () => stub.handReady(), revoke: () => stub.handRevoke() }
+  }
+  async machineAttach(session: string, url: string) {
+    const { leaseMs, lifecycle } = this.#machine()
+    return lifecycle.attach({ session, url, hand: this.#hand(session), expiresAtMs: Date.now() + leaseMs,
+      maxFrameBytes: Host.limits.state_bytes, timeoutMs: Host.handPolicy.timeout_ms, waitMs: Host.handPolicy.attach_wait_ms })
+  }
+  async machineView() {
+    const { lifecycle } = this.#machine()
+    const current = await lifecycle.read()
+    return lifecycle.view(current.session ? this.#hand(current.session) : undefined)
+  }
+  async machineRelease() {
+    const { lifecycle } = this.#machine()
+    const current = await lifecycle.read()
+    return lifecycle.release(current.session ? this.#hand(current.session) : null)
+  }
+  /** Whether a hand connection for this session may reach its session object. */
+  async machineExpects(session: string): Promise<boolean> {
+    const current = await this.ctx.storage.get<Machine.Record>('machine')
+    return current?.session === session && (current.state === 'Attaching' || current.state === 'Attached')
   }
   override async alarm(): Promise<void> {
     if (await this.ctx.storage.get('attention')) return Attention.alarm(this.ctx.storage, this.env)

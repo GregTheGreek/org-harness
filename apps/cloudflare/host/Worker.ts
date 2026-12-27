@@ -160,6 +160,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       return json(200, await Settings.control(Model.account(env), { input: operation, provider: Model.configuration(env).provider }))
     }
     if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_queue' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk })
+    if (op === 'development_hand') return await developmentHand(operation as { op: string }, { env, who, url })
     if (op === 'space_stop') {
       const { space, request } = operation as { space?: unknown; request?: unknown }
       if (typeof space !== 'string' || typeof request !== 'string' || Object.keys(operation).length !== 3) return json(400, { error: 'Space and request required' })
@@ -172,6 +173,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     if (op === 'attention') return json(409, { error: 'Attention unavailable or refused. Check the reviewed source, limits and current revision.' })
     if (op === 'memory_review') return json(409, { error: 'Memory review unavailable or refused. Read the current state before retrying.' })
     if (op === 'space_stop') return json(409, { error: error instanceof Error ? error.message.slice(0, 300) : 'This reply is no longer running.' })
+    if (op === 'development_hand') return json(409, { error: error instanceof Error ? error.message.slice(0, 300) : 'The development hand refused this request.' })
     console.error('desk host operation failed:', op, error instanceof Error ? error.message.slice(0, 300) : 'error')
     return json(409, { error: error instanceof Error ? error.message.slice(0, 300) : 'The desk refused this operation.' })
   }
@@ -260,6 +262,43 @@ async function waitingTeammates(snapshot: { spaces?: SpaceView[] }, options: adm
   }
 }
 
+/**
+ * The owner attaches the development machine to one of their own private sessions, reads its state, or releases it.
+ * The grant goes from the session object to the machine; no reply carries it.
+ */
+async function developmentHand(operation: { op: string; action?: unknown; session?: unknown }, options: deskApi.Options): Promise<Response> {
+  const { env, who, url } = options
+  if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages the development hand.' })
+  if (!Host.devMachine(env)) return json(409, { error: 'The development hand is not configured on this host.' })
+  const { action, session } = operation
+  const fields = action === 'enable' ? ['op', 'action', 'session'] : ['op', 'action']
+  if (!['enable', 'inspect', 'revoke'].includes(action as string) || Object.keys(operation).length !== fields.length || !fields.every(key => key in operation))
+    return json(400, { error: 'Development hand action required: enable with a session, inspect or revoke' })
+  const machine = Host.machine(env)
+  if (action === 'inspect') {
+    const state = await machine.machineView()
+    return json(200, { machine: state, hand: state.session ? await Host.session(env, state.session).handView() : null })
+  }
+  if (action === 'revoke') return json(200, { machine: await machine.machineRelease() })
+  if (typeof session !== 'string' || !identifier.test(session)) return json(400, { error: 'Session required' })
+  await Host.organization(env).execute({ op: 'initialize', owner: Host.owner(env) })
+  const found = await Host.organization(env).desk({ policy: Host.deskPolicy(env), principal: who.principal, request: { kind: 'binding', session } })
+  if (!('ok' in found)) return json(found.denied ? 401 : 409, { error: found.error })
+  const binding = found.ok as Setup['binding']
+  if (binding.context.scope.principal !== 'owner') return json(403, { error: 'The development hand attaches only to the owner\'s private sessions.' })
+  await Host.session(env, session).provision({ binding, provider: env.MODEL_PROVIDER, model: env.MODEL })
+  const hand = new URL('/hand/' + session, url)
+  hand.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:'
+  return json(200, { machine: await machine.machineAttach(session, hand.toString()) })
+}
+
+/** The hand's own connection. Access lets `/hand/*` through; the one-use grant is the credential, and only the attaching session is reachable. */
+async function handRoute(request: Request, env: Env, session: string): Promise<Response> {
+  if (!Host.devMachine(env) || !identifier.test(session) || request.method !== 'GET' || request.headers.get('upgrade')?.toLowerCase() !== 'websocket' ||
+      !request.headers.get('authorization')?.startsWith('Bearer ') || !await Host.machine(env).machineExpects(session)) return plain(404, 'Not found')
+  return Host.session(env, session).fetch(request)
+}
+
 type ChatOperation = { op: string; window?: unknown; command?: Review.Command; session?: unknown; request?: unknown; prompt?: unknown; after?: unknown; acknowledge?: unknown }
 /** A desk conversation. The organization returns the session's registered binding; the session object runs the turn. */
 async function deskChat(operation: ChatOperation, options: deskChat.Options): Promise<Response> {
@@ -301,6 +340,7 @@ declare namespace deskChat {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
+    if (url.pathname.startsWith('/hand/')) return handRoute(request, env, url.pathname.slice('/hand/'.length))
     let who: SignedIn | null
     try {
       // Only the token that the Access edge adds is accepted from outside. A client-sent bearer is never trusted.

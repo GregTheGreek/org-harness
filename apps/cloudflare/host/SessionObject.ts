@@ -6,6 +6,10 @@ import * as Review from '../src/Review.ts'
 import * as History from '../src/History.ts'
 import * as Chat from '../src/Chat.ts'
 import * as Engine from '../src/Engine.ts'
+import * as Hand from '../src/Hand.ts'
+import type * as HandControl from '../src/HandControl.ts'
+import { HostCells } from 'nanocode-ts'
+import * as LoaderCells from 'nanocode-ts/cloudflare/loader-cells'
 import * as SourceTurn from './SourceTurn.ts'
 import * as Host from './Host.ts'
 import type { Admitted, Env, Setup } from './Host.ts'
@@ -22,6 +26,8 @@ export class SessionObject extends DurableObject<Env> {
   #review: Promise<ReturnType<typeof Review.create>> | undefined
   #chat: ReturnType<typeof Chat.create> | undefined
   #active: Active | undefined
+  #hand: Hand.create.ReturnType | undefined
+  #handLive = false
 
   async #setup(): Promise<Setup> {
     const setup = await this.ctx.storage.get<Setup>('hostSetup')
@@ -32,6 +38,49 @@ export class SessionObject extends DurableObject<Env> {
     return { module: organizationModule, agentModule, storage: this.ctx.storage, organization: Host.organization(this.env), binding: setup.binding,
       limits: Host.limits, sqlValueBytes: Host.sqlValueBytes, policy: Host.chatPolicy,
       configuration: { scope: setup.binding.session, session_id: setup.binding.session, ...Model.configuration(this.env, setup) } }
+  }
+  /** The session's hand attachment. Only a development machine attaches one; the grant and lease live in this object's storage. */
+  #attachment() {
+    return this.#hand ??= Hand.create({ module: organizationModule, storage: this.ctx.storage, limits: Host.limits, sqlValueBytes: Host.sqlValueBytes,
+      organization: Host.organization(this.env), timeoutMs: Host.handPolicy.timeout_ms })
+  }
+  /** Chat options that carry the hand while one is attached and ready. Session.connect reads `hand` at the start of each turn. */
+  #handOptions(connection: NonNullable<Chat.create.Options['connection']>): Pick<Chat.create.Options, 'connection' | 'cells'> {
+    if (!this.env.LOADER || !Host.devMachine(this.env)) return { connection }
+    const live = () => this.#handLive && this.#hand ? { bind: this.#hand.bind, remote: this.#hand.remote } : undefined
+    return { connection: Object.defineProperty(connection, 'hand', { get: live, enumerable: true }),
+      cells: HostCells.create({ evaluate: LoaderCells.create({ loader: this.env.LOADER }) }) }
+  }
+  async #handReady() {
+    this.#handLive = !!this.#hand && await this.#hand.ready().then(() => true, () => false)
+    return this.#handLive
+  }
+  async #handControl(command: { op: 'inspect' } | { op: 'issue'; expires_at_ms: number } | { op: 'revoke' }) {
+    const setup = await this.#setup()
+    const hand = this.#attachment()
+    const identity: HandControl.Identity = { scope: setup.binding.context.scope, session: setup.binding.session }
+    const policy: HandControl.Policy = { provider: setup.provider, workbench: Host.handWorkbench, max_lease_ms: Host.handPolicy.max_lease_ms }
+    await hand.bind(setup.binding)
+    const current = await hand.control(identity, policy, { op: 'inspect' }) as { view: { review: string }; grant: null }
+    if (command.op === 'inspect') return current
+    return await hand.control(identity, policy, { ...command, review: current.view.review }) as { view: unknown; grant: unknown }
+  }
+  /** Issues the one-use grant for the development machine. Only the machine lifecycle calls this; the grant goes to the machine, never to a client. */
+  async handIssue(expiresAtMs: number): Promise<string> {
+    const { grant } = await this.#handControl({ op: 'issue', expires_at_ms: expiresAtMs })
+    if (!grant) throw new Error('Hand grant was not issued')
+    return JSON.stringify(grant)
+  }
+  async handReady(): Promise<boolean> { return this.#handReady() }
+  async handRevoke(): Promise<void> {
+    this.#handLive = false
+    await this.#handControl({ op: 'revoke' })
+  }
+  async handView(): Promise<unknown> { return (await this.#handControl({ op: 'inspect' })).view }
+  /** The hand's connection. The Worker routes `/hand/<session>` here only for the session the machine is attaching or attached to. */
+  override async fetch(request: Request): Promise<Response> {
+    if (!Host.devMachine(this.env)) return new Response('Not found', { status: 404 })
+    return this.#attachment().fetch(request)
   }
   /** Stores the registered binding one time. A session never changes its binding or model selection. */
   async provision(setup: Setup): Promise<void> {
@@ -72,7 +121,7 @@ export class SessionObject extends DurableObject<Env> {
       const local = this.#history()
       return Chat.create({ ...this.#options(setup),
         // A space's agent never uses a member's connectors.
-        connection: { ...(setup.binding.context.scope.principal.startsWith('space:') ? {} : GitHub.connection(this.env, this.ctx.storage)), history: {
+        ...this.#handOptions({ ...(setup.binding.context.scope.principal.startsWith('space:') ? {} : GitHub.connection(this.env, this.ctx.storage)), history: {
           bind: local.bind,
           read: async ({ target_session, read }, signal) => {
             signal.throwIfAborted()
@@ -82,7 +131,7 @@ export class SessionObject extends DurableObject<Env> {
             signal.throwIfAborted()
             return result
           },
-        } },
+        } }),
         dispatch: Model.dispatch(this.env),
         waitUntil: work => this.ctx.waitUntil(work) })
     })().catch(error => { this.#chat = undefined; throw error })
@@ -99,7 +148,10 @@ export class SessionObject extends DurableObject<Env> {
   async review(identity: Chat.Identity, command: Review.Command) {
     return (await this.#reviewer()).control(identity, command)
   }
-  async converse(identity: Chat.Identity, command: Chat.Command) { return (await this.#open()).control(identity, command) }
+  async converse(identity: Chat.Identity, command: Chat.Command) {
+    if (command.op === 'send') await this.#handReady()
+    return (await this.#open()).control(identity, command)
+  }
   /** Accepts one admitted task turn. A task keeps its session, so each new task event arrives here. */
   async startTask(run: Admitted): Promise<void> {
     const setup = await this.#setup()
@@ -193,9 +245,10 @@ export class SessionObject extends DurableObject<Env> {
             await checkTaskDispatch()
           })
         const work: Promise<unknown>[] = []
+        await this.#handReady()
         const chat = await Chat.create({ ...this.#options(setup), dispatch: taskDispatch, event: task.event,
-          connection: { ...GitHub.connection(this.env, this.ctx.storage),
-            readback: this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : undefined },
+          ...this.#handOptions({ ...GitHub.connection(this.env, this.ctx.storage),
+            readback: this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : undefined }),
           finished: (_request, report) => { outcome.report = report as { status?: string } | null },
           waitUntil: pending => { work.push(pending); this.ctx.waitUntil(pending) } })
         active.chat = chat

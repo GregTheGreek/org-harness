@@ -35,6 +35,12 @@ export type Env = {
   MODEL: string
   /** JSON: sign-in email to member, `{ "a@b.c": { "principal": "id", "project": "id" } }`. Access must also allow each email. */
   MEMBERS?: string
+  /** Secret for the development machine's vendor. The development hand stays off without it. */
+  BOXD_API_KEY?: string
+  /** JSON: `{ "id": "machine", "region"?: "eu", "endpoint"?: "https://...", "lease_minutes": 60 }`. The development hand stays off without it. */
+  BOXD_MACHINE?: string
+  /** Runs Code Mode cells, which an attached hand needs. The development hand stays off without it. */
+  LOADER?: WorkerLoader
 }
 
 export type Member = { principal: string; project: string }
@@ -54,6 +60,24 @@ export const deskBytes = sqlValueBytes
 export const limits = { page_items: 50, request_bytes: deskBytes, result_bytes: deskBytes, state_bytes: sqlValueBytes, tool_output_tokens: 4096 }
 // One alarm run can last 15 minutes, so a turn stops at 10.
 export const chatPolicy: Chat.Policy = { max_turns: 500, requests_per_turn: 30, timeout_ms: 600_000, request_bytes: 2_000_000 }
+
+// The development hand: one lease per attachment, at most an hour, and the frame size and call timeout the hand runs with.
+export const handPolicy = { max_lease_ms: 3_600_000, timeout_ms: 30_000, attach_wait_ms: 20_000, machine_timeout_ms: 30_000 }
+export const handWorkbench = { request_bytes: 32768, result_bytes: 32768, file_bytes: 8192, workspace_bytes: 65536, paths: 32, path_bytes: 1024,
+  fuel: 1_000_000, operations: 10_000, depth: 64, memory_bytes: 262144, timeout_ms: 5000, slice: 1024 }
+export type DevMachine = { apiKey: string; id: string; region?: string; endpoint?: string; leaseMs: number }
+
+/** The development machine settings, or null when any is missing: the hand route, operation and tools then stay off. */
+export function devMachine(env: Env): DevMachine | null {
+  if (!env.BOXD_API_KEY || !env.BOXD_MACHINE || !env.LOADER) return null
+  const value = JSON.parse(env.BOXD_MACHINE) as { id?: unknown; region?: unknown; endpoint?: unknown; lease_minutes?: unknown }
+  const minutes = value.lease_minutes
+  if (typeof value.id !== 'string' || !value.id || !Number.isSafeInteger(minutes) || (minutes as number) <= 0 || (minutes as number) * 60_000 > handPolicy.max_lease_ms ||
+      (value.region !== undefined && typeof value.region !== 'string') || (value.endpoint !== undefined && typeof value.endpoint !== 'string'))
+    throw new Error('Invalid BOXD_MACHINE')
+  return { apiKey: env.BOXD_API_KEY, id: value.id, leaseMs: (minutes as number) * 60_000,
+    ...(value.region ? { region: value.region as string } : {}), ...(value.endpoint ? { endpoint: value.endpoint as string } : {}) }
+}
 
 export const owner = (env: Env): Session.Scope => ({ organization: env.ORGANIZATION, principal: 'owner', project: env.OWNER_PROJECT })
 export const deskPolicy = (env: Env) => ({ scope: owner(env), port: 0, request_bytes: deskBytes, workspace_bytes: deskBytes,
@@ -103,6 +127,11 @@ async function taskSignal(env: Env, request: unknown) {
 export function learning(env: Env, who: Member) {
   const name = ['learning', env.ORGANIZATION, who.principal, who.project].join('/')
   return env.DIRECTORY.get(env.DIRECTORY.idFromName(name)) as unknown as DirectoryObject
+}
+
+/** The organization's one development machine and its lifecycle state. */
+export function machine(env: Env) {
+  return env.DIRECTORY.get(env.DIRECTORY.idFromName('machine/' + env.ORGANIZATION)) as unknown as DirectoryObject
 }
 
 export function attention(env: Env) {
