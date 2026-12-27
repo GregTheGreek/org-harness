@@ -1,4 +1,4 @@
-import { Boxd } from '@boxd-sh/sdk/web'
+import { Boxd, NotFoundError } from '@boxd-sh/sdk/web'
 import type { Machine } from './Machine.ts'
 
 const awake = new Set(['pending', 'starting', 'running', 'suspended', 'migrating'])
@@ -10,8 +10,7 @@ const asleep = new Set(['hibernated', 'stopped'])
  * The client never retries: a call that may have reached boxd is reported, not sent again.
  */
 export function create(options: create.Options): Machine {
-  const boxd = new Boxd({ apiKey: options.apiKey, maxRetries: 0, timeout: options.timeoutMs,
-    ...(options.endpoint ? { baseURL: options.endpoint } : {}) })
+  const boxd = client(options)
   const where = options.region ? { region: options.region } : {}
   const read = async () => (await boxd.machines.get(options.id, where)).status
   return {
@@ -53,4 +52,33 @@ export function create(options: create.Options): Machine {
 
 export declare namespace create {
   type Options = { apiKey: string; id: string; region?: string; endpoint?: string; timeoutMs: number; wakeMs: number }
+}
+
+function client(options: { apiKey: string; endpoint?: string; timeoutMs: number }) {
+  return new Boxd({ apiKey: options.apiKey, maxRetries: 0, timeout: options.timeoutMs, ...(options.endpoint ? { baseURL: options.endpoint } : {}) })
+}
+
+/**
+ * Making and keeping the pool's fresh machines. A fresh machine restores the template snapshot, isolated, and boxd deletes it
+ * by itself `keepSeconds` after the last `keep`, asleep or not.
+ */
+export function fleet(options: fleet.Options) {
+  const boxd = client(options)
+  const where = options.region ? { region: options.region } : {}
+  return {
+    async fork(template: string, keepSeconds: number): Promise<{ id: string; name: string }> {
+      const made = await boxd.machines.create({ fromSnapshot: template, isolated: true, deleteAfter: keepSeconds, labels: { harness: 'fork' }, ...where })
+      return { id: made.id, name: made.name }
+    },
+    async keep(id: string, keepSeconds: number) { await boxd.machines.setDeleteAfter(id, keepSeconds, where) },
+    /** False only when boxd says the machine is gone, such as after its delete timer fired. */
+    async exists(id: string) {
+      try { await boxd.machines.get(id, where); return true }
+      catch (error) { return !(error instanceof NotFoundError) }
+    },
+  }
+}
+
+export declare namespace fleet {
+  type Options = { apiKey: string; region?: string; endpoint?: string; timeoutMs: number }
 }

@@ -18,6 +18,9 @@ type DirectoryTask = { task: Admitted; session: string; started_ms: number } & (
 /** An attach still in progress. One older than two minutes was cut off, and release settles it. */
 const attaching = (record: Machine.Record) => (record.state === 'Waking' || record.state === 'Attaching') && Date.now() - record.changed_at_ms < 120_000
 
+type Pooled = { key: string; id: string; name: string; fork: boolean }
+type Assigned = { name: string | null; record: Machine.Record }
+
 export class DirectoryObject extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -142,96 +145,191 @@ export class DirectoryObject extends DurableObject<Env> {
     await Attention.remember(this.ctx.storage, control)
     return Attention.control(this.ctx.storage, this.env, control)
   }
-  // The development machine. Only the `machine/<organization>` object holds its state.
-  #machine() {
+  // The development machines. Only the `machine/<organization>` object holds their state: the warm machine from the settings
+  // under `machine`, and each fresh machine restored from the template under `machine:<id>`, listed in `machineForks`.
+  // `machineIdle` maps the key of each automatic attachment to the time its idle release is due; an explicit enable has none.
+  #settings() {
     const settings = Host.devMachine(this.env)
     if (!settings) throw new Error('The development hand is not configured.')
-    const { leaseMs, idleMs, apiKey, ...where } = settings
-    const timeoutMs = Host.handPolicy.machine_timeout_ms
-    return { leaseMs, idleMs, lifecycle: Machine.create({ storage: this.ctx.storage, machine: MachineBoxd.create({ ...where, apiKey, timeoutMs, wakeMs: timeoutMs }) }) }
+    return settings
+  }
+  async #pool(): Promise<Pooled[]> {
+    const settings = this.#settings()
+    const forks = await this.ctx.storage.get<{ id: string; name: string }[]>('machineForks') ?? []
+    return [{ key: 'machine', id: settings.id, name: settings.name, fork: false }, ...forks.map(fork => ({ key: `machine:${fork.id}`, ...fork, fork: true }))]
+  }
+  #where() {
+    const { apiKey, region, endpoint } = this.#settings()
+    return { apiKey, timeoutMs: Host.handPolicy.machine_timeout_ms, ...(region ? { region } : {}), ...(endpoint ? { endpoint } : {}) }
+  }
+  #lifecycle(entry: Pooled) {
+    const where = this.#where()
+    return Machine.create({ storage: this.ctx.storage, key: entry.key, machine: MachineBoxd.create({ ...where, id: entry.id, wakeMs: where.timeoutMs }) })
+  }
+  async #records() {
+    return Promise.all((await this.#pool()).map(async entry => ({ entry, record: await this.#lifecycle(entry).read() })))
   }
   #hand(session: string): Machine.Hand {
     const stub = Host.session(this.env, session)
     return { issue: expires => stub.handIssue(expires), ready: () => stub.handReady(), revoke: () => stub.handRevoke() }
   }
-  /** The owner's explicit attach. It holds the machine until revoke, so it clears any idle release. */
-  async machineAttach(session: string, url: string) {
-    await this.ctx.storage.delete('machineIdle')
-    return this.#attach(session, url)
+  async #idleMap(): Promise<Record<string, number>> {
+    const stored = await this.ctx.storage.get<Record<string, number> | { ms: number; until: number }>('machineIdle') ?? {}
+    // Before the pool, one automatic attachment of the warm machine was stored as { ms, until }.
+    return 'until' in stored && typeof stored.until === 'number' && 'ms' in stored ? { machine: stored.until } : stored as Record<string, number>
   }
-  async #attach(session: string, url: string) {
-    const { leaseMs, lifecycle } = this.#machine()
-    return lifecycle.attach({ session, url, hand: this.#hand(session), expiresAtMs: Date.now() + leaseMs,
+  async #setIdle(key: string, until: number | null) {
+    const idle = await this.#idleMap()
+    if (until === null) delete idle[key]
+    else idle[key] = until
+    if (Object.keys(idle).length) await this.ctx.storage.put('machineIdle', idle)
+    else await this.ctx.storage.delete('machineIdle')
+    const next = Math.min(...Object.values(idle))
+    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next)
+  }
+  async #attach(entry: Pooled, session: string, url: string) {
+    const { leaseMs } = this.#settings()
+    return this.#lifecycle(entry).attach({ session, url, hand: this.#hand(session), expiresAtMs: Date.now() + leaseMs,
       maxFrameBytes: Host.limits.state_bytes, timeoutMs: Host.handPolicy.timeout_ms, waitMs: Host.handPolicy.attach_wait_ms })
   }
-  async machineView() {
-    const { lifecycle } = this.#machine()
-    const current = await lifecycle.read()
-    return lifecycle.view(current.session ? this.#hand(current.session) : undefined)
+  /** The owner's explicit attach of the warm machine. It holds the machine until revoke, so it clears any idle release. */
+  async machineAttach(session: string, url: string) {
+    const [warm] = await this.#pool()
+    await this.#setIdle(warm!.key, null)
+    return this.#attach(warm!, session, url)
   }
+  /** The warm machine's record, which the console shows, and every machine of the pool. */
+  async machineView() {
+    const records = await this.#records()
+    const viewed = await Promise.all(records.map(async ({ entry, record }) =>
+      ({ id: entry.id, name: entry.name, ...await this.#lifecycle(entry).view(record.session ? this.#hand(record.session) : undefined) })))
+    const { id: _id, name: _name, ...warm } = viewed[0]!
+    return { ...warm, machines: viewed }
+  }
+  /** Releases every machine that is not asleep, and returns the warm machine's record. */
   async machineRelease() {
-    const { lifecycle } = this.#machine()
-    const current = await lifecycle.read()
-    return lifecycle.release(current.session ? this.#hand(current.session) : null)
+    let warm: Machine.Record | undefined
+    for (const { entry, record } of await this.#records()) {
+      const released = record.state === 'Hibernated' ? record : await this.#lifecycle(entry).release(record.session ? this.#hand(record.session) : null)
+      if (released.state === 'Hibernated') await this.#setIdle(entry.key, null)
+      warm ??= released
+    }
+    return warm!
   }
   /**
-   * Attaches the machine to a session whose turn needs it, and releases it after the idle period. An automatic attachment
-   * moves to another session only while its own session runs no turn; a waking or attaching machine is left alone.
+   * Gives `session` a machine for a turn that needs one, as Amp gives a thread an orb. The session keeps the machine it holds,
+   * and a dropped or failed attachment of it is settled and started again. Otherwise it reuses a free machine, then an idle
+   * automatic attachment of a session that runs no turn, and forks a fresh machine from the template while the pool is under
+   * its cap. `fresh` forks first, for work that should not share a machine. Every automatic attachment sleeps after the idle period.
    */
-  async machineAuto(session: string, url: string): Promise<Machine.Record> {
-    const { idleMs, lifecycle } = this.#machine()
-    let current = await lifecycle.view(undefined)
-    const automatic = !!await this.ctx.storage.get('machineIdle')
-    if (current.state === 'Attached' && current.session === session && await this.#hand(session).ready().catch(() => false)) {
-      await this.machineTouch(session)
-      return current
+  async machineAuto(session: string, url: string, fresh = false): Promise<Assigned> {
+    const settings = this.#settings()
+    const idle = await this.#idleMap()
+    const records = await this.#records()
+    const held = records.find(({ record }) => record.session === session)
+    if (held && !fresh) {
+      if (held.record.state === 'Attached' && await this.#hand(session).ready().catch(() => false)) {
+        await this.machineTouch(session)
+        return { name: held.entry.name, record: held.record }
+      }
+      if (attaching(held.record)) return { name: held.entry.name, record: held.record }
     }
-    if (attaching(current)) return current
-    // An explicit attach holds the machine until the owner revokes it.
-    if (current.state === 'Attached' && current.session !== session && (!automatic || await Host.session(this.env, current.session!).handBusy())) return current
-    if (current.state !== 'Hibernated') {
-      current = await lifecycle.release(current.session ? this.#hand(current.session) : null)
-      if (current.state !== 'Hibernated') return current
+    if (held) {
+      const released = await this.#lifecycle(held.entry).release(this.#hand(session))
+      if (released.state !== 'Hibernated') return { name: held.entry.name, record: released }
+      held.record = released
+      if (!fresh) return await this.#take(held.entry, session, url) ?? { name: held.entry.name, record: released }
     }
-    await this.#idle(idleMs)
-    return this.#attach(session, url)
-  }
-  /** Restarts the idle period when a turn in the session holding an automatic attachment ends. */
-  async machineTouch(session: string): Promise<void> {
-    const idle = await this.ctx.storage.get<{ ms: number }>('machineIdle')
-    if (idle && (await this.ctx.storage.get<Machine.Record>('machine'))?.session === session) await this.#idle(idle.ms)
-  }
-  async #idle(ms: number) {
-    const until = Date.now() + ms
-    await this.ctx.storage.put('machineIdle', { ms, until })
-    await this.ctx.storage.setAlarm(until)
-  }
-  /** Releases an idle automatic attachment. A failed release is retried after another idle period; it never resends a lost call. */
-  async #idleAlarm(idle: { ms: number; until: number }) {
-    if (Date.now() < idle.until) return this.ctx.storage.setAlarm(idle.until)
-    const { lifecycle } = this.#machine()
-    const current = await lifecycle.read()
-    if (attaching(current) || current.state === 'Attached' && current.session && await Host.session(this.env, current.session).handBusy()) return this.#idle(idle.ms)
-    const released = current.state === 'Hibernated' ? current
-      : await lifecycle.release(current.session ? this.#hand(current.session) : null).catch(error => {
-        console.error('idle machine release failed:', error instanceof Error ? error.message.slice(0, 200) : 'error')
+    const free = records.filter(({ record }) => record.state === 'Hibernated')
+    const movable: typeof records = []
+    for (const candidate of records) {
+      const { record, entry } = candidate
+      if (record.state === 'Hibernated' || record.session === session || attaching(record)) continue
+      // An explicit enable holds its machine until the owner revokes it.
+      if (record.state === 'Attached' && (!(entry.key in idle) || await Host.session(this.env, record.session!).handBusy())) continue
+      movable.push(candidate)
+    }
+    const fork = async () => {
+      // Counted again: a fresh machine boxd deleted left the pool above.
+      if ((await this.#pool()).length >= settings.maxMachines) return null
+      try {
+        const made = await MachineBoxd.fleet(this.#where()).fork(settings.template, settings.keepSeconds)
+        const forks = await this.ctx.storage.get<{ id: string; name: string }[]>('machineForks') ?? []
+        await this.ctx.storage.put('machineForks', [...forks, made])
+        return this.#take({ key: `machine:${made.id}`, ...made, fork: true }, session, url)
+      } catch (error) {
+        console.error('fresh development machine not made:', error instanceof Error ? error.message.slice(0, 300) : 'error')
         return null
-      })
-    if (released?.state !== 'Hibernated') return this.#idle(idle.ms)
-    if ((await this.ctx.storage.get<{ until: number }>('machineIdle'))?.until === idle.until) await this.ctx.storage.delete('machineIdle')
+      }
+    }
+    if (fresh) { const made = await fork(); if (made) return made }
+    for (const { entry } of free) { const taken = await this.#take(entry, session, url); if (taken) return taken }
+    for (const { entry, record } of movable) {
+      const released = await this.#lifecycle(entry).release(record.session ? this.#hand(record.session) : null).catch(() => null)
+      if (released?.state !== 'Hibernated') continue
+      const taken = await this.#take(entry, session, url)
+      if (taken) return taken
+    }
+    if (!fresh) { const made = await fork(); if (made) return made }
+    return { name: null, record: { state: 'Failed', session: null, changed_at_ms: Date.now(), expires_at_ms: null,
+      reason: `All ${records.length} of at most ${settings.maxMachines} development machines are busy in other conversations.` } }
+  }
+  /** Attaches one machine automatically, or returns null when a fresh machine is gone and leaves the pool. */
+  async #take(entry: Pooled, session: string, url: string): Promise<Assigned | null> {
+    const { keepSeconds, idleMs } = this.#settings()
+    if (entry.fork) {
+      const fleet = MachineBoxd.fleet(this.#where())
+      if (!await fleet.exists(entry.id)) {
+        const forks = await this.ctx.storage.get<{ id: string; name: string }[]>('machineForks') ?? []
+        await this.ctx.storage.put('machineForks', forks.filter(fork => fork.id !== entry.id))
+        await this.ctx.storage.delete(entry.key)
+        await this.#setIdle(entry.key, null)
+        return null
+      }
+      // boxd deletes a fresh machine by itself once it goes unused this long.
+      await fleet.keep(entry.id, keepSeconds).catch(error => console.error('fresh machine keep not renewed:', error instanceof Error ? error.message.slice(0, 200) : 'error'))
+    }
+    await this.#setIdle(entry.key, Date.now() + idleMs)
+    return { name: entry.name, record: await this.#attach(entry, session, url) }
+  }
+  /** Restarts the idle period when a turn ends in a session holding an automatic attachment. */
+  async machineTouch(session: string): Promise<void> {
+    const idle = await this.#idleMap()
+    const held = (await this.#records()).find(({ record }) => record.session === session)
+    if (held && held.entry.key in idle) await this.#setIdle(held.entry.key, Date.now() + this.#settings().idleMs)
+  }
+  /** Releases idle automatic attachments. A failed release is retried after another idle period; it never resends a lost call. */
+  async #idleAlarm(idle: Record<string, number>) {
+    const { idleMs } = this.#settings()
+    for (const { entry, record } of await this.#records()) {
+      const until = idle[entry.key]
+      if (until === undefined || Date.now() < until) continue
+      if (attaching(record) || record.state === 'Attached' && record.session && await Host.session(this.env, record.session).handBusy()) {
+        await this.#setIdle(entry.key, Date.now() + idleMs)
+        continue
+      }
+      const released = record.state === 'Hibernated' ? record
+        : await this.#lifecycle(entry).release(record.session ? this.#hand(record.session) : null).catch(error => {
+          console.error('idle machine release failed:', error instanceof Error ? error.message.slice(0, 200) : 'error')
+          return null
+        })
+      await this.#setIdle(entry.key, released?.state === 'Hibernated' ? null : Date.now() + idleMs)
+    }
+    const left = await this.#idleMap()
+    for (const key of Object.keys(idle)) if (!(await this.#pool()).some(entry => entry.key === key)) delete left[key]
+    const next = Math.min(...Object.values(left))
+    if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next)
   }
   /** Whether a hand connection for this session may reach its session object. */
   async machineExpects(session: string): Promise<boolean> {
-    const current = await this.ctx.storage.get<Machine.Record>('machine')
-    return current?.session === session && (current.state === 'Attaching' || current.state === 'Attached')
+    return (await this.#records()).some(({ record }) => record.session === session && (record.state === 'Attaching' || record.state === 'Attached'))
   }
   async attentionByDefault() {
     return Attention.byDefault(this.ctx.storage, this.env)
   }
   override async alarm(): Promise<void> {
     // Only the `machine/<organization>` object stores machineIdle, and it runs no attention or tasks.
-    const idle = await this.ctx.storage.get<{ ms: number; until: number }>('machineIdle')
-    if (idle) return this.#idleAlarm(idle)
+    if (await this.ctx.storage.get('machineIdle')) return this.#idleAlarm(await this.#idleMap())
     if (await this.ctx.storage.get('attention')) return Attention.alarm(this.ctx.storage, this.env)
     const retry = Date.now() + Host.taskRetryMs
     await this.ctx.storage.setAlarm(retry)

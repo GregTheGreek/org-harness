@@ -27,7 +27,6 @@ export const grantPath = '/run/harness/grant.json'
 const script = (name: string, ...args: string[]) => ['sudo', '-n', `/opt/harness/hand/${name}`, ...args]
 const started = { 0: null, 2: 'The machine refused the hand arguments.', 3: 'A hand is already running on the machine.', 4: 'The machine found no grant file.' } as { [code: number]: string | null }
 
-const key = 'machine'
 const idle: Record = { state: 'Hibernated', session: null, changed_at_ms: 0, expires_at_ms: null, reason: null }
 
 /**
@@ -36,7 +35,7 @@ const idle: Record = { state: 'Hibernated', session: null, changed_at_ms: 0, exp
  * A dispatched call is never sent again: after a lost reply the state is Uncertain until a status read settles it.
  */
 export function create(options: create.Options) {
-  const { storage, machine } = options
+  const { storage, machine, key } = options
   const read = async () => await storage.get<Record>(key) ?? idle
   const write = async (state: State, change: Partial<Record> = {}) => {
     const next = { ...await read(), ...change, state, changed_at_ms: Date.now() }
@@ -131,5 +130,6 @@ export function create(options: create.Options) {
 }
 
 export declare namespace create {
-  type Options = { storage: DurableObjectStorage; machine: Machine }
+  /** `key` is where this machine's record lives in `storage`; each machine of a pool has its own. */
+  type Options = { storage: DurableObjectStorage; machine: Machine; key: string }
 }

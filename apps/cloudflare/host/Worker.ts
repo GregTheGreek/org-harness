@@ -314,8 +314,8 @@ async function developmentHand(operation: { op: string; action?: unknown; sessio
     return json(400, { error: 'Development hand action required: enable with a session, inspect or revoke' })
   const machine = Host.machine(env)
   if (action === 'inspect') {
-    const state = await machine.machineView()
-    return json(200, { machine: state, hand: state.session ? await Host.session(env, state.session).handView() : null })
+    const { machines, ...state } = await machine.machineView()
+    return json(200, { machine: state, machines, hand: state.session ? await Host.session(env, state.session).handView() : null })
   }
   if (action === 'revoke') return json(200, { machine: await machine.machineRelease() })
   if (typeof session !== 'string' || !identifier.test(session)) return json(400, { error: 'Session required' })

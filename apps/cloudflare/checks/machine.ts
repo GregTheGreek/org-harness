@@ -27,9 +27,12 @@ const machineId = 'vm-fixture'
 /** Every file the host wrote to the machine. No reply to a client may carry one. */
 const granted: { path: string; text: string; mode: number }[] = []
 const apiKey = 'bxd_synthetic_fixture_key'
+type Vm = { status: string; files: Map<string, { text: string; mode: number }>; child: ChildProcess.ChildProcess | undefined }
 const stub = {
   status: 'hibernated', calls: [] as string[], files: new Map<string, { text: string; mode: number }>(),
   child: undefined as ChildProcess.ChildProcess | undefined, logs: [] as Buffer[],
+  /** Fresh machines restored from the template, their calls in order, and the ones boxd deleted. */
+  forks: new Map<string, Vm>(), forkCalls: [] as string[], gone: new Set<string>(), lastFork: undefined as ChildProcess.ChildProcess | undefined,
   /** One call to answer by dropping the connection after its effect, or before it when `before` is set. */
   drop: undefined as { call: string; before?: boolean } | undefined,
   startExit: undefined as number | undefined,
@@ -52,48 +55,64 @@ function frames(body: Buffer) {
   return out
 }
 const words = (line: string) => [...line.matchAll(/'([^']*)'|(\S+)/g)].map(match => match[1] ?? match[2]!)
-function run(argv: string[]): { exitCode: number; stdout: string } {
+const alive = (child: ChildProcess.ChildProcess | undefined) => child !== undefined && child.exitCode === null && child.signalCode === null
+function run(vm: Vm, argv: string[]): { exitCode: number; stdout: string } {
   const [sudo, flag, script, ...args] = argv
   Assert.deepEqual([sudo, flag], ['sudo', '-n'])
-  const running = stub.child !== undefined && stub.child.exitCode === null && stub.child.signalCode === null
+  const running = alive(vm.child)
   if (script === '/opt/harness/hand/status') return { exitCode: 0, stdout: running ? 'active\n' : 'inactive\n' }
   if (script === '/opt/harness/hand/stop') {
     if (stub.stopExit !== undefined) return { exitCode: stub.stopExit, stdout: '' }
-    stub.child?.kill('SIGTERM')
+    vm.child?.kill('SIGTERM')
     return { exitCode: 0, stdout: '' }
   }
   Assert.equal(script, '/opt/harness/hand/start')
   if (stub.startExit !== undefined) return { exitCode: stub.startExit, stdout: '' }
   if (args.length !== 3) return { exitCode: 2, stdout: '' }
   if (running) return { exitCode: 3, stdout: '' }
-  const grant = stub.files.get('/run/harness/grant.json')
+  const grant = vm.files.get('/run/harness/grant.json')
   if (!grant) return { exitCode: 4, stdout: '' }
-  stub.files.delete('/run/harness/grant.json')
+  vm.files.delete('/run/harness/grant.json')
   // The machine's as-agent wrapper does not exist here: the shell runs under /usr (BOXD_MACHINE.root) as this user.
   Assert.deepEqual(JSON.parse(grant.text).development, { root: '/usr', max_sessions: 4, output_bytes: 65536, max_yield_ms: 30000 })
   const child = ChildProcess.spawn(hand, ['hand-attach', ...args], { stdio: ['pipe', 'ignore', 'pipe'], env: { ...process.env, ORG_HARNESS_DEV_WRAPPER: '/usr/bin/env' } })
   child.stderr!.on('data', chunk => stub.logs.push(chunk))
   child.stdin!.on('error', () => {})
   child.stdin!.end(grant.text)
-  stub.child = child
+  vm.child = child
+  if (vm === stub) stub.child = child
+  else stub.lastFork = child
   return { exitCode: 0, stdout: '' }
 }
 function answer(name: string, request: Record<string, any>[]): unknown[] {
   if (name === 'Whoami') return [{ userId: 'fixture', displayName: 'fixture' }]
-  Assert.equal(request[0]!.vmId, machineId, name)
-  if (name === 'GetVm') return [{ vmId: machineId, name: 'fixture', status: stub.status, os: 'linux' }]
-  if (name === 'WakeVm') { stub.status = 'running'; return [{}] }
-  if (name === 'HibernateVm') { stub.status = 'hibernated'; return [{}] }
-  Assert.equal(stub.status, 'running', `${name} on a ${stub.status} machine`)
+  if (name === 'CreateVmFromSnapshot') {
+    Assert.equal(request[0]!.snapshot, 'org-harness-template')
+    Assert.equal(request[0]!.isolated, true)
+    const id = `vm-fork-${stub.forks.size + 1}`
+    stub.forks.set(id, { status: 'running', files: new Map(), child: undefined })
+    return [{ machine: { vmId: id, name: `fork-${stub.forks.size}`, status: 'running', os: 'linux', deleteAtMs: Date.now() + request[0]!.deleteAfterSecs * 1000, deleteAfterCron: '' } }]
+  }
+  // After a not-found answer the SDK asks whether the machine is in another region; it is nowhere.
+  if (name === 'FindElsewhere') return [{}]
+  const id = request[0]!.vmId as string
+  if (stub.gone.has(id)) throw Object.assign(new Error('gone'), { grpc: 5 })
+  const vm: Vm = id === machineId ? stub : stub.forks.get(id)!
+  Assert.ok(vm, `${name} on unknown machine ${id}`)
+  if (name === 'GetVm') return [{ vmId: id, name: 'fixture', status: vm.status, os: 'linux' }]
+  if (name === 'SetDeleteAfter') return [{ deleteAtMs: Date.now() + request[0]!.deleteAfterSecs * 1000 }]
+  if (name === 'WakeVm') { vm.status = 'running'; return [{}] }
+  if (name === 'HibernateVm') { vm.status = 'hibernated'; return [{}] }
+  Assert.equal(vm.status, 'running', `${name} on a ${vm.status} machine`)
   if (name === 'FsWrite') {
     const path = new TextDecoder().decode(request[0]!.path)
     const text = Buffer.concat(request.map(chunk => chunk.data as Uint8Array)).toString()
-    stub.files.set(path, { text, mode: request[0]!.mode })
+    vm.files.set(path, { text, mode: request[0]!.mode })
     granted.push({ path, text, mode: request[0]!.mode })
     return [{ bytesWritten: text.length, entry: { path: request[0]!.path, name: Buffer.from('grant.json'), size: text.length, mode: request[0]!.mode } }]
   }
   Assert.equal(name, 'Exec')
-  const { exitCode, stdout } = run(words(request[0]!.command))
+  const { exitCode, stdout } = run(vm, words(request[0]!.command))
   return [...(stdout ? [{ data: Buffer.from(stdout) }] : []), { exitCode }]
 }
 const server = Http.createServer(async (request, response) => {
@@ -104,11 +123,21 @@ const server = Http.createServer(async (request, response) => {
   Assert.ok(method, `unexpected boxd call ${request.url}`)
   Assert.equal(request.headers.authorization, `Bearer ${apiKey}`)
   const name = method.name
-  if (name !== 'Whoami') stub.calls.push(name === 'Exec' ? 'Exec ' + Path.basename(words(method.requestType.decode(frames(body)[0]!).command)[2]!) : name)
+  const decoded = frames(body).map(payload => method.requestType.decode(payload))
+  // The warm machine's calls go to stub.calls, a fresh machine's to stub.forkCalls.
+  const label = name === 'Exec' ? 'Exec ' + Path.basename(words(decoded[0]!.command)[2]!) : name
+  if (name !== 'Whoami' && name !== 'FindElsewhere') (name === 'CreateVmFromSnapshot' || decoded[0]?.vmId !== machineId ? stub.forkCalls : stub.calls).push(label)
   const dropped = stub.drop?.call === stub.calls.at(-1) ? stub.drop : undefined
   if (dropped) stub.drop = undefined
   if (dropped?.before) { request.socket.destroy(); return }
-  const replies = answer(name, frames(body).map(payload => method.requestType.decode(payload)))
+  let replies: unknown[]
+  try { replies = answer(name, decoded) }
+  catch (error) {
+    if (!(error as { grpc?: number }).grpc) throw error
+    response.writeHead(200, { 'content-type': 'application/grpc-web+proto' })
+    response.end(frame(0x80, Buffer.from(`grpc-status:${(error as { grpc: number }).grpc}\r\ngrpc-message:not%20found\r\n`)))
+    return
+  }
   if (dropped) { request.socket.destroy(); return }
   response.writeHead(200, { 'content-type': 'application/grpc-web+proto' })
   for (const reply of replies) response.write(frame(0, method.responseType.encode(method.responseType.fromPartial(reply)).finish()))
@@ -213,7 +242,21 @@ async function turn(session: string, request: string, steps: unknown[], after: s
   }
 }
 const calls = () => stub.calls.splice(0)
-const handExited = async () => { if (stub.child && stub.child.exitCode === null && stub.child.signalCode === null) await once(stub.child, 'exit') }
+const handExited = async () => {
+  for (const child of [stub.child, ...[...stub.forks.values()].map(vm => vm.child)]) if (child && alive(child)) await once(child, 'exit')
+}
+const forkCalls = () => stub.forkCalls.splice(0)
+/** The turn the host starts by itself after `after`, once it settles. */
+async function continuation(session: string, after: string) {
+  const deadline = Date.now() + 30_000
+  for (;;) {
+    const turns = (await api({ op: 'conversation', session })).conversation.turns as { request: string; state: { status: string } }[]
+    const last = turns.at(-1)!
+    if (last.request !== after && (last.state.status === 'completed' || last.state.status === 'interrupted')) return last
+    Assert.ok(Date.now() < deadline, 'no continuation turn')
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+}
 const newSession = async () => {
   const created = await api({ op: 'session_new', role: 'executive' })
   await api({ op: 'session_create', session: created.session, role: 'executive', digest: created.digest })
@@ -281,15 +324,19 @@ try {
   Assert.equal(again.state.status, 'completed', JSON.stringify(again.state))
   Assert.match(again.requests[1]!, /again-5/)
   // The other session's message goes through the decision pass first; an explicit attach is never moved, even on YES.
-  const plain = await turn(other, 'plain', ['YES', null])
-  Assert.equal(plain.state.status, 'completed', JSON.stringify(plain.state))
+  // While the warm machine is held, another conversation that needs a machine gets a fresh one restored from the template.
+  const forkShell = { name: 'exec', input: { code: "text(await tools.dev_exec_command({hand:'workbench',cmd:'echo fork-$((3*3))',workdir:'/usr'}))" } }
+  const plain = await turn(other, 'plain', ['YES', forkShell, null])
+  Assert.equal(plain.state.status, 'completed', JSON.stringify(plain.state) + Buffer.concat(stub.logs))
   Assert.match(plain.requests[0]!, /YES or NO/)
-  Assert.ok(!tools(plain.requests[1]!).includes('exec') && tools(plain.requests[1]!).includes('memory_search'))
-  Assert.doesNotMatch(plain.requests[1]!, /offline workbench is attached/)
-  Assert.equal((await api(hand_('inspect'))).machine.session, session)
+  Assert.match(plain.requests[2]!, /fork-9/)
+  const pooled = await api(hand_('inspect'))
+  Assert.equal(pooled.machine.session, session)
+  Assert.deepEqual(pooled.machines.map((held: { id: string; session: string }) => [held.id, held.session]), [[machineId, session], ['vm-fork-1', other]])
   Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
+  Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['CreateVmFromSnapshot', 'SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
   Assert.equal(computed.blocked + plain.blocked, 0)
-  console.log('PASS chat turns in the attached session run workbench_run and the development shell on the machine, across turns; other sessions get no hand')
+  console.log('PASS chat turns in the attached session run workbench_run and the development shell on the machine, across turns; a second conversation gets a fresh machine from the template')
 
   const released = await api(hand_('revoke'))
   Assert.equal(released.machine.state, 'Hibernated')
@@ -360,11 +407,14 @@ try {
   Assert.match(reuse.requests[1]!, /auto-16/)
   Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
   // Another session that needs it takes over an idle automatic attachment, though its chat opened without a hand.
+  // Another session takes a free machine before it moves an idle attachment: here the fresh one it used before.
+  forkCalls()
   const moved = await turn(other, 'moved', ['YES', shell, null], 'plain')
   Assert.equal(moved.state.status, 'completed', JSON.stringify(moved.state) + Buffer.concat(stub.logs))
   Assert.match(moved.requests[2]!, /auto-16/)
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm', 'WakeVm', 'FsWrite', 'Exec start'])
-  Assert.equal((await api(hand_('inspect'))).machine.session, other)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
+  Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
+  Assert.equal((await api(hand_('inspect'))).machine.session, session)
   // With no turn for the idle period (2 s here, 5 minutes by default), the machine goes back to sleep by itself.
   const deadline = Date.now() + 20_000
   while ((await api(hand_('inspect'))).machine.state !== 'Hibernated') {
@@ -429,17 +479,8 @@ try {
   Assert.equal(asked.state.status, 'completed', JSON.stringify(asked.state) + Buffer.concat(stub.logs))
   Assert.ok(tools(asked.requests[1]!).includes('dev_machine_attach'))
   Assert.match(asked.requests[1]!, /remote development machine \(boxd\)/)
-  Assert.match(asked.requests[2]!, /The development machine is attached/)
-  const continued = await (async () => {
-    const deadline = Date.now() + 30_000
-    for (;;) {
-      const turns = (await api({ op: 'conversation', session })).conversation.turns as { request: string; state: { status: string } }[]
-      const last = turns.at(-1)!
-      if (last.request !== 'asked' && (last.state.status === 'completed' || last.state.status === 'interrupted')) return last
-      Assert.ok(Date.now() < deadline, 'no continuation turn')
-      await new Promise(resolve => setTimeout(resolve, 50))
-    }
-  })()
+  Assert.match(asked.requests[2]!, /The development machine org-harness-dev is attached/)
+  const continued = await continuation(session, 'asked')
   Assert.equal(continued.state.status, 'completed', JSON.stringify(continued.state))
   const after2 = await (await fetch(base + '/__fixture/requests')).json() as { requests: string[]; unused: number }
   Assert.equal(after2.unused, 0)
@@ -457,6 +498,37 @@ try {
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   await handExited()
   console.log('PASS a dropped hand reconnects at the next message')
+
+  // The pool: the agent asks for a fresh machine, the cap of three stops more, and a machine boxd deleted leaves the pool.
+  calls(); forkCalls()
+  const third = await newSession()
+  const freshTurn = await turn(third, 'fresh', ['NO', { name: 'dev_machine_attach', input: { fresh: true } }, 'Forking a machine.', forkShell, null])
+  Assert.equal(freshTurn.state.status, 'completed', JSON.stringify(freshTurn.state))
+  Assert.match(freshTurn.requests[2]!, /The development machine fork-2 is attached/)
+  Assert.equal((await continuation(third, 'fresh')).state.status, 'completed')
+  Assert.match((await (await fetch(base + '/__fixture/requests')).json() as { requests: string[] }).requests[4]!, /fork-9/)
+  Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['CreateVmFromSnapshot', 'SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
+  Assert.equal((await api(hand_('inspect'))).machines.length, 3)
+  const fourth = await newSession()
+  await turn(fourth, 'capped', ['NO', { name: 'dev_machine_attach', input: { fresh: true } }, 'Forking a machine.', shell, null])
+  Assert.equal((await continuation(fourth, 'capped')).state.status, 'completed')
+  Assert.ok(!forkCalls().includes('CreateVmFromSnapshot'), 'the cap stops a fourth machine')
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  await handExited()
+  calls(); forkCalls()
+  stub.gone.add('vm-fork-1'); stub.gone.add('vm-fork-2')
+  await attach(fourth)
+  calls()
+  const fifth = await newSession()
+  const regrown = await turn(fifth, 'regrown', ['YES', forkShell, null])
+  Assert.equal(regrown.state.status, 'completed', JSON.stringify(regrown.state))
+  Assert.match(regrown.requests[2]!, /fork-9/)
+  Assert.deepEqual((await api(hand_('inspect'))).machines.map((held: { id: string }) => held.id), [machineId, 'vm-fork-3'])
+  Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['CreateVmFromSnapshot', 'SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  await handExited()
+  console.log('PASS the agent forks a fresh machine on request, at most three machines run, and a machine boxd deleted leaves the pool')
   console.log('PASS the agent wakes the machine itself with dev_machine_attach, and the private chat continues in a turn with its shell')
 } catch (error) {
   console.error(Buffer.concat(logs).toString().slice(-4000))
@@ -464,6 +536,7 @@ try {
   throw error
 } finally {
   stub.child?.kill('SIGKILL')
+  for (const vm of stub.forks.values()) vm.child?.kill('SIGKILL')
   proc.kill('SIGKILL')
   server.close()
 }

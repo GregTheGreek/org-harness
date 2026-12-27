@@ -2288,7 +2288,7 @@ call and a 30 s yield. The hand stays off,
 with no route, operation or tools, unless the Worker has all three of:
 `BOXD_API_KEY` (a secret in `host/.secrets.json`), `BOXD_MACHINE`
 (`machine` in the deploy settings: `id`, optional `region`, `lease_minutes` up
-to 60, optional `idle_seconds`) and the `LOADER` Worker Loader binding for Code Mode cells.
+to 60, optional `idle_seconds`, `name`, `template`, `max_machines` and `keep_hours`) and the `LOADER` Worker Loader binding for Code Mode cells.
 
 | Module | Responsibility |
 | --- | --- |
@@ -2335,7 +2335,18 @@ to 60, optional `idle_seconds`) and the `LOADER` Worker Loader binding for Code 
   has the shell; in a space the owner's next message gets it. The attached
   hand is named `workbench`, and its instructions say that it is the boxd
   machine and that reports of shell work name the machine and full paths.
-- **Idle sleep:** an automatic attachment is released after `idle_seconds` (in
+- **Pool:** like Amp gives a thread an orb, each conversation that needs a
+  machine gets one. A session keeps the machine it holds, and a dropped or
+  failed attachment of it is settled and started again. Otherwise it reuses a
+  free machine, then an idle automatic attachment of a session that runs no
+  turn, and while the pool is under `max_machines` (default 3: the warm
+  machine plus two) it restores a fresh machine from the `template` snapshot
+  (default `org-harness-template`, saved from the warm machine). The agent's
+  `dev_machine_attach({fresh: true})` forks first, for work that should not
+  share a machine. Fresh machines are isolated, and boxd deletes each one by
+  itself `keep_hours` (default 24) after its last attach; a deleted one leaves
+  the pool at the next attempt to use it. `inspect` lists every machine.
+- **Idle sleep:** each automatic attachment is released after `idle_seconds` (in
   `machine`, default 300) with no running turn in its session. The
   `machine/<organization>` object's alarm runs the release; a failed release
   waits another idle period and never resends a lost call.

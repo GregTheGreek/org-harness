@@ -57,21 +57,22 @@ export class SessionObject extends DurableObject<Env> {
     // The machine's attachment outlives a turn: the runtime disposes its remote when a turn ends, but only revoke, expiry or a failed call close it.
     const remote: Hand.create.ReturnType['remote'] = async provider => ({ ...await this.#hand!.remote(provider), dispose: async () => {} })
     const live = () => this.#handLive && this.#hand ? { bind: this.#hand.bind, remote } : undefined
-    const machine = () => !this.#handLive && this.#machineUrl ? { attach: (signal: AbortSignal) => this.#attachMachine(this.#machineUrl!, signal) } : undefined
+    const machine = () => !this.#handLive && this.#machineUrl ? { attach: (fresh: boolean, signal: AbortSignal) => this.#attachMachine(this.#machineUrl!, fresh, signal) } : undefined
     return { connection: Object.defineProperties(connection, { hand: { get: live, enumerable: true }, machine: { get: machine, enumerable: true } }),
       cells: HostCells.create({ evaluate: LoaderCells.create({ loader: this.env.LOADER }) }) }
   }
-  /** The agent's own request for the development machine. A private chat continues in a new turn that has the machine's shell. */
-  async #attachMachine(url: string, signal: AbortSignal): Promise<string> {
+  /** The agent's own request for a development machine. A private chat continues in a new turn that has the machine's shell. */
+  async #attachMachine(url: string, fresh: boolean, signal: AbortSignal): Promise<string> {
     const { binding } = await this.#setup()
-    const record = await Host.machine(this.env).machineAuto(binding.session, url)
+    const { name, record } = await Host.machine(this.env).machineAuto(binding.session, url, fresh)
     signal.throwIfAborted()
     if (record.state !== 'Attached' || record.session !== binding.session)
-      return `The development machine could not be attached now: it is ${record.state}${record.session && record.session !== binding.session ? ' for another conversation' : ''}${record.reason ? ` (${record.reason})` : ''}. Say so plainly.`
+      return `No development machine could be attached now${name ? ` (${name} is ${record.state})` : ''}${record.reason ? `: ${record.reason}` : ''}. Say so plainly, and do not ask the person to run anything.`
+    const which = `The development machine ${name} is attached as the \`workbench\` hand; name it when you report work on it.`
     if (binding.context.scope.principal.startsWith('space:'))
-      return 'The development machine is attached. Its shell (the `workbench` hand) reaches you at the owner\'s next message in this space. Say it is ready and stop here.'
+      return `${which} Its shell reaches you at the owner's next message in this space. Say it is ready and stop here.`
     if (this.#lastSend) this.#continuation = { identity: this.#lastSend.identity, after: this.#lastSend.request, url }
-    return 'The development machine is attached. End this reply now in one short sentence: the host continues the request at once in a new turn that has its shell (the `workbench` hand).'
+    return `${which} End this reply now in one short sentence: the host continues the request at once in a new turn that has its shell.`
   }
   async #handReady() {
     this.#handLive = !!this.#hand && await this.#hand.ready().then(() => true, () => false)
