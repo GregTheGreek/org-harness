@@ -350,7 +350,8 @@ pub enum Refusal {
     NoModel,
     /// The host could not confirm the model sign-in.
     ModelUnconfirmed,
-    /// The agent was answering another message in this space.
+    /// The agent was answering another message in this space. Not shown as a refusal:
+    /// the host answers the message once that reply ends.
     Busy,
     /// The conversation since the agent's last reply does not fit one request.
     TooLong,

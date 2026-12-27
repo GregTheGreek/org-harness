@@ -272,6 +272,13 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     Images.label((reply.ok as { messages: { request: string }[] }).messages, await Images.store(env, { space }).attachedImages())
   if (live) for (const message of (reply.ok as { messages: { request: string; reply?: unknown }[] }).messages)
     if (message.request === live.request) message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial }
+  // Once no reply runs, the agent answers the newest mention that came in while it was busy, for its sender. That reply's
+  // prompt holds every message since the last reply, so it covers the earlier ones too. A repeated start is a replay.
+  if (op === 'space_messages' && typeof space === 'string' && !live) {
+    const queued = (reply.ok as { messages: { request: string; seq: number; sender: string; reply?: { status?: string } }[] }).messages
+      .findLast(message => message.reply?.status === 'queued')
+    if (queued) background(SpaceAgent.start(env, { ...who, principal: queued.sender }, space, queued, url))
+  }
   // Chat runs on this host for every member, so the snapshot says so. Access verified the member's email.
   if (op === 'snapshot') {
     const snapshot = reply.ok as { foreground: unknown; models?: unknown; member: Record<string, unknown>; spaces?: SpaceView[] }

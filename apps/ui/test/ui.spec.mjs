@@ -80,7 +80,9 @@ test('in a space, people talk and @agent answers', async ({ page, open }) => {
   await open('/?space=launch-7f3a21')
   await expect(page.locator('#title')).toHaveText('Launch')
   await expect(thread(page)).toContainText('Three things are open')
-  await expect(thread(page)).toContainText('Still answering an earlier message here')
+  // A mention made while the agent was busy shows no error; the agent answers it when it is free.
+  await expect(thread(page)).toContainText('@agent draft the support macros')
+  await expect(thread(page)).not.toContainText('Still answering')
   // The mention list offers the agent and the other members.
   await page.locator('#message').fill('@')
   await expect(page.locator('#mentions .mention .name')).toHaveText(['Agent', 'Maya', 'Sam'])

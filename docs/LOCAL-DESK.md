@@ -597,11 +597,12 @@ A contributor's message that names `@agent` as a word asks the space's agent.
 `space_messages` marks it `mention: true` and adds `reply`, shaped like a
 conversation turn's `state`: `starting` while the host opens the reply,
 `running` with `stage` and `partial`, `completed` with `answer`, `interrupted`
-with `reason`, or `unavailable` when no agent took it. Readers keep reading a
-`starting` or `running` reply until it ends. An `unavailable` reply carries the
+with `reason`, `queued` while it waits for the reply before it, or `unavailable`
+when no agent took it. Readers keep reading a `starting`, `queued` or `running`
+reply until it ends. An `unavailable` reply carries the
 `reason` the host recorded: `no_model`
 (no model is signed in), `model_unconfirmed` (the host could not confirm the
-sign-in), `busy` (another reply was running), `too_long` (the conversation since
+sign-in), `too_long` (the conversation since
 the last reply exceeds one request), `turn_limit` (the host's reply budget is
 spent) or `failed` (the turn could not start; the host logged why). A mention
 that no host opened or refused within a minute also reads as `failed`. Any
@@ -616,8 +617,11 @@ colleagues' messages since its last reply, each labeled with the sender's
 harness records the sender of each turn and rechecks, before every provider
 request and tool call, that the sender is still an active member and a contributor of the open space; removing or
 revoking them stops the reply. The desk runs one model turn at a time, so a
-mention during another reply posts as `unavailable` with reason `busy`; mention
-again when it finishes. The [host Worker](CLOUDFLARE.md#hosted-workspace-api)
+mention during another reply reads as `queued`, with no error. Once no reply
+runs, the host Worker answers the newest queued mention at the next read of the
+space; that reply's prompt holds every message since the last reply, so the
+earlier queued mentions then read as `completed` without an answer of their
+own. The local desk does not start it by itself: the next mention covers it. The [host Worker](CLOUDFLARE.md#hosted-workspace-api)
 runs the same turn in the space session's own object, and opens it after
 `space_send` returns, so a post never waits on the agent and readers see
 `starting` until the reply opens. An

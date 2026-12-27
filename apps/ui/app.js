@@ -111,7 +111,8 @@ const isSpaceChat = chat => chat?.kind === 'space';
 // Archived chats and spaces leave the sidebar and list under Archived on their list page.
 const isArchived = chat => isSpaceChat(chat) ? spaceOf(chat.space)?.state === 'archived' : !!chat?.archived;
 // A message the agent is still considering shows nothing, but is read again until the agent replies or stays quiet.
-const isConsidered = turn => turn.state.status === 'considering';
+// A mention that came in while the agent was busy waits quietly too, until the reply that answers it.
+const isConsidered = turn => turn.state.status === 'considering' || turn.state.status === 'queued';
 // Reads a space's messages after the ones already shown, page by page, again from the first reply still starting, running or considered.
 async function spaceTurns(id, known = []) {
   const live = known.findIndex(t => isLive(t) || isConsidered(t)), turns = live < 0 ? [...known] : known.slice(0, live);
@@ -306,7 +307,6 @@ function renderChoices(offer) {
 const UNAVAILABLE = {
   no_model: () => owner ? 'No model is signed in. Connect a plan with the model button above, then mention @agent again.' : 'No model is signed in. Ask the organization owner to connect a plan.',
   model_unconfirmed: () => 'The host could not confirm the model sign-in. Ask the organization owner to check the model plan.',
-  busy: () => 'Still answering an earlier message here. Mention @agent again when that reply finishes.',
   too_long: () => 'The messages since the last reply are too long for one request. Mention @agent again with less.',
   turn_limit: () => 'The agent reached its reply limit on this host. Ask the organization owner to raise it.',
   failed: () => 'The reply failed to start. Mention @agent again; if it repeats, ask the organization owner to check the host logs.',

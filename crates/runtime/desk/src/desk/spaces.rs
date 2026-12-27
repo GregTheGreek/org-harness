@@ -603,10 +603,24 @@ pub async fn messages(
             }
             // A recorded refusal says why the agent did not take the mention,
             // even when the host had already opened the reply before it failed.
+            // A mention that arrived while the agent was busy waits for that reply to end; the host then
+            // starts a reply whose prompt holds it. A reply to a later message covers it as well.
+            let busy = refusals.get(&message.request) == Some(&Refusal::Busy);
+            let covered = || {
+                page.messages
+                    .iter()
+                    .any(|m| m.seq > message.seq && replies.contains_key(&m.request))
+            };
             item["reply"] = match (
                 refusals.get(&message.request),
                 reply.map(|(_, state)| state),
             ) {
+                (_, Some(TurnState::Running { stage, partial, .. })) if busy => {
+                    json!({"status":"running","stage":stage,"partial":partial})
+                }
+                (_, Some(state)) if busy => serde_json::to_value(state)?,
+                _ if busy && covered() => json!({"status":"completed"}),
+                _ if busy => json!({"status":"queued"}),
                 (Some(reason), _) => json!({"status":"unavailable","reason":reason}),
                 (None, Some(TurnState::Running { stage, partial, .. })) => {
                     json!({"status":"running","stage":stage,"partial":partial})

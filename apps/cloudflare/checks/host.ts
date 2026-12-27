@@ -657,15 +657,22 @@ async function verify() {
       Assert.equal((await api({ op: 'space_send', space: room, request: 's2', text: '@agent what should we check first?' }, member)).mention, true)
       Assert.deepEqual(await settled('s2', 'completed'), { status: 'completed', answer: 'Space answer' })
       Assert.equal((await api({ op: 'space_history', space: room }, member)).sessions.length, 1)
-      // One reply runs at a time: a second mention says the agent is busy, any contributor can stop the first.
+      // One reply runs at a time: a second mention waits quietly, any contributor can stop the first,
+      // and the agent then answers the waiting mention by itself.
       await api({ op: 'space_send', space: room, request: 's3', text: '@agent SPACE_HOLD draft the plan' })
       await holding()
       Assert.equal((await said('s3', member)).reply?.status, 'running')
       await api({ op: 'space_send', space: room, request: 's4', text: '@agent and the budget?' }, member)
-      Assert.deepEqual((await said('s4')).reply, { status: 'unavailable', reason: 'busy' })
+      Assert.deepEqual((await said('s4')).reply, { status: 'queued' })
       await api({ op: 'space_stop', space: room, request: 's3' }, member)
       await fetch(held, { method: 'POST' })
       Assert.equal((await settled('s3', 'interrupted')).reason, 'cancelled')
+      for (const deadline = Date.now() + 30000; ;) {
+        const reply = (await said('s4')).reply
+        if (reply?.status === 'completed') { Assert.equal(reply.answer, 'Space answer'); break }
+        if (!['queued', 'starting', 'running'].includes(reply?.status ?? '') || Date.now() > deadline) throw new Error('Queued mention s4: ' + JSON.stringify(reply))
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
       // A provider failure ends the reply as failed, and the next mention continues the same session.
       await api({ op: 'space_send', space: room, request: 's5', text: '@agent SPACE_FAIL try again' }, member)
       Assert.equal((await settled('s5', 'interrupted')).reason, 'failed')
@@ -711,7 +718,7 @@ async function verify() {
       await api({ op: 'space_member', space: room, principal: 'member', role: 'viewer' })
       await api({ op: 'space_send', space: room, request: 's7', text: '@agent viewers cannot ask' }, member, 409)
       Assert.equal((await said('s6', member)).reply?.answer, 'Space answer')
-      console.log('PASS hosted space agent: mention answered with space-only context, busy, stop, provider failure, recovery, replay and viewer refused')
+      console.log('PASS hosted space agent: mention answered with space-only context, a mention while busy answered after stop, provider failure, recovery, replay and viewer refused')
     }
     const window = { limit: 1 }
     const receipts = { op: 'conversation_page', session, window }

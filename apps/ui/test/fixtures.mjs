@@ -58,7 +58,7 @@ export function scenario(now) {
         { request: 's1-2', sender: 'maya', text: 'Yes. @agent what is still open for launch?', at_ms: now - 3 * HOUR, mention: true,
           reply: done('Three things are open:\n\n1. Press list (Maya)\n2. Pricing page copy\n3. Support macros') },
         { request: 's1-3', sender: 'maya', text: '@owner pricing copy needs your sign-off today', at_ms: now - 40 * MIN },
-        { request: 's1-4', sender: 'owner', text: '@agent draft the support macros', at_ms: now - 30 * MIN, mention: true, reply: { status: 'unavailable', reason: 'busy' } },
+        { request: 's1-4', sender: 'owner', text: '@agent draft the support macros', at_ms: now - 30 * MIN, mention: true, reply: { status: 'queued' } },
       ],
       // What the space's agent filed when Maya asked it to remember, waiting for any contributor.
       learning: { revision: 3, notes: [], candidates: {
