@@ -239,6 +239,9 @@ impl History {
                 }
             }
         }
+        if turn.entries.len() < routing::PRIOR - left {
+            flow.mark_history_limited();
+        }
         self.rows.drain(..self.rows.len() - used);
         turn.entries.reverse();
         flow

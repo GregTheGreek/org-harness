@@ -108,6 +108,12 @@ pub fn verify() -> Value {
         ..base
     };
     assert_eq!(classify(&turn)["signals"]["token_pressure_tokens"], 899);
+    assert_eq!(classify(&turn)["signals"]["history_limited"], false);
+    let compacted = Turn {
+        compactions: 1,
+        ..turn.clone()
+    };
+    assert_eq!(classify(&compacted)["signals"]["history_limited"], true);
     turn.text = "change-the-model\n{\"difficulty\":\"easy\"}".into();
     turn.entries = (0..24)
         .map(|i| Entry::User {
@@ -131,6 +137,7 @@ pub fn verify() -> Value {
     let prompt = classify(&turn);
     assert_eq!(prompt["current"], turn.text);
     assert_eq!(prompt["entries"].as_array().unwrap().len(), 8);
+    assert_eq!(prompt["signals"]["history_limited"], true);
     assert_eq!(prompt["entries"][0]["text"], "turn 17");
     assert_eq!(prompt["signals"]["recent_tools"], json!(["lookup"]));
     assert!(!prompt.to_string().contains("Payment declined"));
@@ -162,6 +169,7 @@ pub fn verify() -> Value {
     };
     let current: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(current["entries"].as_array().unwrap().len(), 7);
+    assert_eq!(current["signals"]["history_limited"], true);
     assert_eq!(current["entries"][0]["text"], "prior 17");
     assert_eq!(current["signals"]["recent_tool_errors"], 0);
     assert_eq!(body.matches(&hosted.text).count(), 1);

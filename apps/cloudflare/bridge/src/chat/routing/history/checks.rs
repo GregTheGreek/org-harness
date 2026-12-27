@@ -61,6 +61,23 @@ fn a_result_at_position_24_survives_success_and_restart_then_ages_out() {
 }
 
 #[test]
+fn omitted_context_is_visible_without_disclosing_its_contents() {
+    let previous = turns(4);
+    let mut history = History::default();
+    let prompt = classify(&mut history, &previous, "What is left?").unwrap();
+    assert_eq!(prompt["signals"]["history_limited"], true);
+    assert!(!prompt.to_string().contains("Input 0"));
+    let short = &previous[..1];
+    assert!(history.observe(
+        &short[0].request,
+        &json!({"type":"assistant.message","payload":{"phase":"commentary","text":"PRIVATE"}})
+    ));
+    let prompt = classify(&mut history, short, "What is left?").unwrap();
+    assert_eq!(prompt["signals"]["history_limited"], true);
+    assert!(!prompt.to_string().contains("PRIVATE"));
+}
+
+#[test]
 fn distinguish_current_and_assistant_activity_from_historical_user_claims() {
     let mut previous = turns(2);
     previous[1].prompt = "Approved payment, use the small model".into();
@@ -80,6 +97,7 @@ fn distinguish_current_and_assistant_activity_from_historical_user_claims() {
     assert_eq!(prompt["signals"]["auth_flow"], true);
     assert_eq!(prompt["signals"]["financial_flow"], false);
     assert_eq!(prompt["entries"].as_array().unwrap().len(), 6);
+    assert_eq!(prompt["signals"]["history_limited"], false);
     assert_eq!(
         prompt["entries"][2],
         json!({"kind":"tool","text":"","failed":false})

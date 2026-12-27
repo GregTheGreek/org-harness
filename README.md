@@ -33,8 +33,9 @@ defaults to the organization. Personal preferences, private conversations and dr
 Portable Rust adds organizational memory, context, learning, task continuity and approval boundaries.
 Hosts authenticate members and supply resources. Optional [adaptive routing](docs/CLOUDFLARE.md#adaptive-model-routing)
 checks up to 24 recent entries locally before asking a tool-free selector to judge up to eight.
-A simple opening can use the lighter model and a harder follow-up can use the base model
-with the same conversation and pending approvals.
+The selector looks for the hardest part of the turn. With per-turn routing,
+a direct rewrite can use the lighter model. A follow-up that needs judgment
+or clarification keeps the base model and the same pending approvals.
 
 A [task sweep](docs/CLOUDFLARE.md#task-sweeps) can turn changes across
 selected accounts into a short private briefing and proposals for review.

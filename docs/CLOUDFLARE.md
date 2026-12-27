@@ -511,14 +511,23 @@ request cannot specify a router, model or reasoning setting.
    with no organizational tools, hand, memory injection or approval authority.
    The Rust classifier instructions occupy the system prompt. The input
    contains the current request once, up to seven preceding entries and
-   aggregate signals. Tool arguments and result bodies stay out. A request
-   that would exceed the input bounds uses the base model.
+   aggregate signals. Tool arguments and result bodies stay out.
+   `signals.history_limited` flags compaction or entries omitted from the
+   local scan’s summary, including private commentary. This warns the
+   selector about missing context without disclosing it. A request that
+   would exceed the input bounds uses the base model.
    Its native session has a separate ID in the same private SQL store.
    The selector shares the turn's request count, byte limit and deadline.
    `timeout_ms` must be shorter than the turn deadline. A charged attempt
-   counts even on failure. A valid `{"difficulty":"easy"}` selects the light
-   setting. Other answers, malformed output and selector failures use the
-   base setting. Withdrawal or cancellation stops the turn. If stopped
+   counts even on failure.
+
+   The selector judges the hardest operation in the entire next turn,
+   including unfinished work. It should reserve `easy` for low-risk
+   transformations of visible material. Deriving a conclusion, checking a
+   rule or using a tool calls for at least `medium`. Unclear requirements
+   call for `needs_info`. Only a valid `{"difficulty":"easy"}` selects the
+   light setting. All other answers and selector failures keep the base
+   setting. Withdrawal or cancellation stops the turn. If stopped
    during opening classification, an explicitly acknowledged follow-up
    can start the executor on the base model without replaying the selector.
 3. With `per_turn: true`, each eligible turn starts from the configured

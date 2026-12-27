@@ -31,6 +31,7 @@ for (const provider of ['codex', 'claude']) {
       Assert.equal(receipt.model, expected)
       Assert.equal(receipt.previous_model, previous === expected ? undefined : previous)
       Assert.equal(receipt.charged, !!difficulty)
+      if (difficulty) Assert.equal(receipt.reason, difficulty === 'needs_info' ? difficulty : 'classified_' + difficulty)
       const dispatched = (await requests()).slice(start)
       Assert.equal(dispatched.length, steps.length)
       if (difficulty) {
@@ -51,7 +52,9 @@ for (const provider of ['codex', 'claude']) {
         const data = JSON.parse(input.content[0].text)
         Assert.equal(data.current, prompt)
         Assert.ok(data.entries.length <= 7)
+        if (request === 'first') Assert.equal(data.signals.history_limited, false)
         if (request === 'third') {
+          Assert.equal(data.signals.history_limited, true)
           Assert.deepEqual(data.signals.recent_tools, ['actions_prepare', 'actions_revise'])
           Assert.equal(data.entries.some((entry: any) => entry.text === opening), false)
           Assert.ok(data.entries.some((entry: any) => entry.kind === 'tool' && entry.text === '' && !entry.failed))
@@ -86,6 +89,10 @@ for (const provider of ['codex', 'claude']) {
       id: 'change', revision: 1, body: 'Ask for Friday confirmation.' } })
     await turn('third', 'Consider other constraints.', 'hard', model)
     await turn('fourth', 'Suggest a title.', 'easy', alternate)
+    await turn('ambiguous', 'Do the other thing we discussed.', 'needs_info', model)
+    await turn('restatement', 'Rephrase this sentence. We are ready.', 'easy', alternate)
+    await turn('verify', 'Check whether the underlying claim still holds.', 'medium', model)
+    await turn('heading', 'Capitalize the supplied heading.', 'easy', alternate)
     const before = (await requests()).length
     await h.fixture(h.id, 'script', { steps: [null], failConnect: true, verdict: '{"difficulty":"hard"}' })
     await h.api(h.send('outage', 'Evaluate the new proposal.', after))
