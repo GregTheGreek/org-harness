@@ -78,6 +78,49 @@ impl TaskBindingFactory for BindingFactory {
     }
 }
 
+async fn bind_task(
+    policy: &Policy,
+    sql: Arc<dyn nanocode_durability_core::Sql + Send + Sync>,
+    access: &memory::MemoryAccess,
+    id: TaskId,
+    role: &RoleId,
+) -> Result<SessionBinding> {
+    let role = roles::latest(&roles::open(sql.clone(), policy).await?, role).await?;
+    let scope = access.scope().clone();
+    let catalog = catalog::CatalogStore::open(
+        sql.clone(),
+        scope.clone(),
+        AccountId::new("local-imports")?,
+        policy.workspace_bytes,
+    )
+    .await?;
+    let session = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
+    if let Some(record) = catalog.read().await? {
+        let memory = memory::MemoryStore::open(sql.clone())
+            .await?
+            .scoped(access.clone());
+        let context = ContextSnapshot::new(
+            scope,
+            id,
+            AccountId::new("local-imports")?,
+            role.revision.clone(),
+            vec![],
+            role.policy.clone(),
+        )?
+        .with_preference_profile(
+            preferences::load(&memory, policy.request_bytes).await?,
+            policy.request_bytes,
+        )?
+        .with_catalog(&record, policy.request_bytes)?;
+        Ok(SessionBinding::new(session, context))
+    } else {
+        Ok(BindingFactory { scope, role }.bind(id, session)?)
+    }
+}
+
+mod proposals;
+pub(crate) use proposals::{stage_adoption, stage_proposal, stage_revision};
+
 pub async fn apply(
     policy: &Policy,
     sql: Arc<dyn nanocode_durability_core::Sql + Send + Sync>,
@@ -106,37 +149,7 @@ pub async fn apply(
                 budget(&value, policy.workspace_bytes)?;
                 return Ok(value);
             }
-            let role = roles::latest(&roles::open(sql.clone(), policy).await?, &role).await?;
-            let scope = access.scope().clone();
-            let catalog = catalog::CatalogStore::open(
-                sql.clone(),
-                scope.clone(),
-                AccountId::new("local-imports")?,
-                policy.workspace_bytes,
-            )
-            .await?;
-            let session = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
-            let binding = if let Some(record) = catalog.read().await? {
-                let memory = memory::MemoryStore::open(sql.clone())
-                    .await?
-                    .scoped(access.clone());
-                let context = ContextSnapshot::new(
-                    scope,
-                    id,
-                    AccountId::new("local-imports")?,
-                    role.revision.clone(),
-                    vec![],
-                    role.policy.clone(),
-                )?
-                .with_preference_profile(
-                    preferences::load(&memory, policy.request_bytes).await?,
-                    policy.request_bytes,
-                )?
-                .with_catalog(&record, policy.request_bytes)?;
-                SessionBinding::new(session, context)
-            } else {
-                BindingFactory { scope, role }.bind(id, session)?
-            };
+            let binding = bind_task(policy, sql, &access, id, &role).await?;
             serde_json::to_value(if delegate {
                 tasks.delegate(binding, &intent, now).await?
             } else {

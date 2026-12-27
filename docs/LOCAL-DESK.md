@@ -186,6 +186,34 @@ A session selection adds no further copy of the body.
 Selection does not restrict other sessions that already have access to a
 member's imports. Do not use this route for one-time or binary inputs.
 
+### Queued private messages
+
+Use `conversation_queue` for text you want to keep while a private turn
+is running. The [hosted desk](CLOUDFLARE.md#hosted-conversation-api)
+uses the same commands. First list the queue to get its revision.
+
+```json
+{"op":"conversation_queue","session":"session-id","command":{"op":"list"}}
+```
+
+```json
+{"op":"conversation_queue","session":"session-id","command":{"op":"enqueue","revision":0,"request":"follow-up","after":"running-id","prompt":"Check the revised delivery date."}}
+```
+
+A queued message does not steer the running model or enter conversation
+history. To remove it, send `{"op":"delete","revision":1,"request":"follow-up"}`
+as the command. To submit it after the current turn settles, use `promote`
+with the latest turn as `after`. Include the same turn ID as `acknowledge`
+if it was interrupted. Re-read the queue if another edit changed the revision.
+
+```json
+{"op":"conversation_queue","session":"session-id","command":{"op":"promote","revision":1,"request":"follow-up","after":"running-id"}}
+```
+
+Promotion uses normal foreground admission, identity and budget checks.
+There is no automatic dispatch on completion or restart. Use the private
+conversation receipt to check admission if the response is lost.
+
 ## Preview the chat UI
 
 `apps/ui` holds a static chat client for this API. The

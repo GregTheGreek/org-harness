@@ -436,7 +436,7 @@ impl TurnContext {
         {
             notes.push("account_actions is incomplete. Follow next with actions_page(after) before declaring absence. Reread before editing.");
         } else if self.account_actions.is_some() {
-            notes.push("account_actions spans scoped sessions. Reuse matching IDs.");
+            notes.push("account_actions is the complete scoped account index at this snapshot. No need to list it again unless it changes. Reuse matching IDs.");
         }
         if !self.attachments.is_empty() {
             notes.push("Only current attachments are readable at the selected revision. Report changed, missing or unavailable files as gaps and request a new selection. Never reconstruct them from history.");
@@ -460,12 +460,12 @@ impl TurnContext {
         if self.space.is_some() {
             notes.push("This work is shared with space members. Use the goal and recorded sender. Never import personal preferences, private transcripts or connected accounts.");
         } else if let Some(tools) = foreground {
-            notes.push("Before replying, verify the intended result and name any unresolved dependency. Recommend the next useful step only if work remains.");
+            notes.push("Answer the current request directly. Use the supplied records first. Resolve only material gaps. Group independent reads when possible. Verify the intended result and name any unresolved dependency. Recommend a next step only if work remains.");
             if tools.drafts {
-                notes.push("Resolve ambiguous recipients from authorized records or ask. Recheck matching drafts with actions_read. Leave dismissed drafts closed. Verified sending does not establish a reply.");
+                notes.push("Resolve ambiguous recipients from authorized records or ask. Inspect existing matches with actions_read. A preparation receipt shows the saved draft and destination for review. Leave dismissed drafts closed. Verified sending does not establish a reply.");
             }
             if tools.tasks {
-                notes.push("For an external wait, check existing tasks for a real scheduled check before promising one. Otherwise give the condition and what to do for either outcome.");
+                notes.push("No task is attached. The snapshot task field is a binding key. Use only observed task IDs with read_task. For an external wait, verify a scheduled check before promising one. Otherwise give the condition and what to do for either outcome.");
             }
             if tools.learning
                 && matches!(

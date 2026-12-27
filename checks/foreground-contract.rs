@@ -2,6 +2,7 @@ use super::*;
 use nanocode::loop_guard::{self, GuardEvent, GuardInvocation};
 use org_harness::{
     actions::{ActionStore, Destination, MessageDraft},
+    conversation::{ConversationLog, QueueCommand, QueueReply, Stage, StopReason},
     prompt::{TurnContext, WorkspaceContext},
     tasks::{TaskChange, TaskDetails},
 };
@@ -67,6 +68,171 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
         .foreground()
         .tools(&names);
     let stable = policy.project_instructions();
+    let log = ConversationLog::open(sql.clone(), binding.clone(), limits.state_bytes).await?;
+    let old = org_harness::RequestId::new("old")?;
+    let turn = org_harness::RequestId::new("turn")?;
+    log.admit(
+        old.clone(),
+        "Private interrupted goal".into(),
+        None,
+        None,
+        "host",
+        1,
+    )
+    .await?;
+    log.progress(&old, Stage::Thinking, "PARTIAL_NOT_AUTHORITY")
+        .await?;
+    let queue = |command| {
+        log.queue(
+            command,
+            limits.memory.page_items,
+            limits.memory.result_bytes,
+        )
+    };
+    let enqueue = |revision, request| QueueCommand::Enqueue {
+        revision,
+        request,
+        after: old.clone(),
+        prompt: "Continue".into(),
+    };
+    assert!(
+        log.queue(
+            enqueue(0, turn.clone()),
+            limits.memory.page_items,
+            NonZeroUsize::MIN
+        )
+        .await
+        .is_err()
+    );
+    assert!(queue(enqueue(0, turn.clone())).await.is_err());
+    log.observe_prompt(&old, "Private interrupted goal").await?;
+    queue(enqueue(0, turn.clone())).await?;
+    assert!(
+        queue(enqueue(1, org_harness::RequestId::new("overflow")?))
+            .await
+            .is_err()
+    );
+    let promote = |revision| QueueCommand::Promote {
+        revision,
+        request: turn.clone(),
+        after: old.clone(),
+        acknowledge: Some(old.clone()),
+    };
+    let QueueReply::Promote(stale) = queue(promote(1)).await? else {
+        unreachable!()
+    };
+    assert!(stale.admit(&log, "host", 2).await.is_err());
+    queue(QueueCommand::Delete {
+        revision: 1,
+        request: turn.clone(),
+    })
+    .await?;
+    queue(enqueue(2, turn.clone())).await?;
+    let QueueReply::Promote(selected) = queue(promote(3)).await? else {
+        unreachable!()
+    };
+    log.recover("replacement").await?;
+    assert!(stale.admit(&log, "replacement", 2).await.is_err());
+    assert_eq!(log.load().await?.turns.len(), 1);
+    assert!(
+        log.admit(
+            turn.clone(),
+            "Hijack".into(),
+            Some(&old),
+            Some(&old),
+            "replacement",
+            2
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        log.admit(
+            turn.clone(),
+            "Continue".into(),
+            Some(&old),
+            Some(&old),
+            "replacement",
+            2
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        log.admit(
+            turn.clone(),
+            "Continue".into(),
+            Some(&old),
+            None,
+            "replacement",
+            2
+        )
+        .await
+        .is_err()
+    );
+    let (admitted, _) = selected.admit(&log, "replacement", 2).await?;
+    assert!(selected.admit(&log, "replacement", 2).await.is_err());
+    let QueueReply::List(empty) = queue(QueueCommand::List {}).await? else {
+        unreachable!()
+    };
+    assert_eq!(empty, json!({"revision":4,"items":[]}));
+    assert!(admitted.interrupted_goal(&old).is_none());
+    let resumed = HarnessPolicy::from_brain(brain.clone())?
+        .foreground_with_history(admitted.interrupted_goal(&turn))
+        .tools(&names);
+    let context = start(&resumed, "here").await?;
+    assert_eq!(context.len(), 2);
+    assert!(context[0].contains("No task is attached"));
+    assert!(context[1].contains("Private interrupted goal"));
+    assert!(!context[1].contains("PARTIAL_NOT_AUTHORITY"));
+    assert_eq!(resumed.project_instructions(), stable);
+    log.finish(&turn, Err(StopReason::Cancelled)).await?;
+    let next = org_harness::RequestId::new("next")?;
+    let (admitted, _) = log
+        .admit(
+            next.clone(),
+            "New subject".into(),
+            Some(&turn),
+            Some(&turn),
+            "replacement",
+            3,
+        )
+        .await?;
+    assert!(admitted.interrupted_goal(&next).is_none());
+    log.observe_prompt(&next, "New subject").await?;
+    log.progress(&next, Stage::Thinking, "Unfinished draft")
+        .await?;
+    log.finish_foreground(&next, Ok("  ".into())).await?;
+    let saved = log.load().await?;
+    let last = saved.turns.last().unwrap();
+    assert!(
+        matches!(&last.state, org_harness::conversation::TurnState::Interrupted { reason: StopReason::Failed, partial } if partial == "Unfinished draft")
+    );
+    assert_eq!(
+        log.turn_evidence(last).await?.unwrap()["phase"],
+        "missing_final"
+    );
+    let slow = org_harness::RequestId::new("slow")?;
+    log.admit(
+        slow.clone(),
+        "Inspect".into(),
+        Some(&next),
+        Some(&next),
+        "replacement",
+        4,
+    )
+    .await?;
+    log.observe_prompt(&slow, "Inspect").await?;
+    log.observe_deadline(&slow).await?;
+    log.finish_foreground(&slow, Err(StopReason::Failed))
+        .await?;
+    let timed = log.load().await?;
+    let diagnostic = log
+        .turn_evidence(timed.turns.last().unwrap())
+        .await?
+        .unwrap();
+    assert_eq!(diagnostic["deadline_elapsed"], true);
+    assert_eq!(diagnostic["phase"], "admitted");
     let scope_actions = ActionStore::open(sql).await?.scoped(scope);
     for (id, session, task, account) in [
         ("a", "here", "job", "work"),
@@ -159,5 +325,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     assert_eq!(task.len(), 2);
     assert!(task[0].starts_with("<task_start>"));
     assert!(!task[1].contains("Before replying"));
+    assert!(!task[1].contains("No task is attached"));
     Ok(())
 }

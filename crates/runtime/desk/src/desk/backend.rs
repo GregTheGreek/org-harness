@@ -146,6 +146,10 @@ pub enum Operation {
         session: SessionId,
         window: conversation::ReceiptWindow,
     },
+    ConversationQueue {
+        session: SessionId,
+        command: conversation::QueueCommand,
+    },
     ConversationSend {
         session: SessionId,
         request: RequestId,
@@ -517,6 +521,7 @@ impl Backend {
             | Operation::SettingsSignOut {}
             | Operation::Conversation { .. }
             | Operation::ConversationPage { .. }
+            | Operation::ConversationQueue { .. }
             | Operation::ConversationSend { .. }
             | Operation::ConversationStop { .. }
             | Operation::HostHealth {}

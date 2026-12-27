@@ -2,10 +2,14 @@
 mod briefing;
 #[path = "attention-evidence-contract.rs"]
 mod evidence_contract;
+#[path = "attention-history-contract.rs"]
+mod history;
 #[path = "attention-inbox-contract.rs"]
 mod inbox;
 #[path = "attention-judgment-contract.rs"]
 mod judgment;
+#[path = "attention-sweep-contract.rs"]
+mod sweep;
 use super::*;
 
 fn message(id: &str, author: &str, parent: Option<&str>) -> Value {
@@ -160,6 +164,8 @@ async fn revisit(f: &Fixture) -> Result<()> {
     Ok(())
 }
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
+    Box::pin(history::verify(sql.clone())).await?;
+    Box::pin(sweep::verify(sql.clone())).await?;
     Box::pin(evidence_contract::verify(sql.clone())).await?;
     Box::pin(inbox::verify(sql.clone())).await?;
     Box::pin(judgment::verify(sql.clone())).await?;

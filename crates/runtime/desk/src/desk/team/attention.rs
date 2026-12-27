@@ -1,9 +1,12 @@
 mod briefing;
 mod context;
+mod history;
+use history::Occupied;
 mod inbox;
 mod judgment;
 pub mod recent;
 mod sources;
+mod sweep;
 use super::*;
 use org_harness_runtime::{
     catalog::{CatalogPin, CatalogRecord},
@@ -50,6 +53,11 @@ pub enum Control {
     Mute {
         revision: u64,
         id: String,
+    },
+    Adopt {
+        revision: u64,
+        id: TaskId,
+        task_revision: u64,
     },
     DismissFinding {
         revision: u64,
@@ -111,6 +119,8 @@ pub enum Command {
 
 #[derive(Serialize, Deserialize)]
 struct Grant {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_of: Option<SessionId>,
     pin: CatalogPin,
     route: String,
     epoch: u64,
@@ -150,6 +160,8 @@ enum Stage {
 
 #[derive(Serialize, Deserialize)]
 struct Pending {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    observed_ms: Option<i64>,
     #[serde(default)]
     private_records: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -164,6 +176,8 @@ struct Pending {
 
 #[derive(Serialize, Deserialize)]
 struct Candidate {
+    #[serde(default)]
+    inactive: bool,
     task: TaskId,
     url: String,
     updated: String,
@@ -211,6 +225,8 @@ struct State {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     deferred: BTreeMap<String, Deferred>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    suggestions: BTreeMap<String, sweep::Suggestion>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     drafts: BTreeMap<String, SessionId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     draft_checks: BTreeMap<String, judgment::DraftCheck>,
@@ -243,6 +259,15 @@ impl State {
         Some(json!({"attempt":attempt,"number":self.attempts,"stage":stage}))
     }
 
+    fn follow_ups(&self) -> impl Iterator<Item = i64> + '_ {
+        self.revisit.values().copied().chain(
+            self.suggestions
+                .values()
+                .filter(|s| self.route.as_ref() == Some(&s.route))
+                .flat_map(sweep::Suggestion::times),
+        )
+    }
+
     fn status(&self) -> Value {
         let (status, alarm, grant) = match &self.phase {
             Phase::Paused => ("paused", None, None),
@@ -256,7 +281,8 @@ impl State {
         json!({
             "status":status, "revision":self.revision, "alarm_ms":alarm, "grant":grant,
             "attempts":self.attempts, "requests":self.requests, "current":self.occurrence(),
-            "follow_ups":{"waiting":self.revisit.len(),"earliest_ms":self.revisit.values().min()},
+            "follow_ups":{"waiting":self.follow_ups().count(),"earliest_ms":self.follow_ups().min()},
+            "suggestions":self.suggestions,
             "findings":self.findings, "inbox":self.inbox.active, "muted":self.inbox.muted, "last_completed_ms":self.last_completed_ms,
             "coverage":self.coverage, "last":self.last, "handoff":self.handoff
         })
@@ -267,6 +293,27 @@ impl State {
         self.phase = Phase::Incomplete;
     }
 
+    fn unavailable(&mut self, now: i64, mut grant: Grant, attempt: SessionId) -> Result<()> {
+        self.stop(now, "reader_unavailable");
+        if grant.remaining > 0
+            && grant.retry_of.is_none()
+            && grant
+                .policy
+                .feeds
+                .as_ref()
+                .is_some_and(|f| f.retry_unavailable == Some(true))
+        {
+            grant.retry_of = Some(attempt);
+            self.phase = Phase::Waiting {
+                due: now
+                    .checked_add(i64::from(grant.policy.interval_ms.get()))
+                    .ok_or(Error::InvalidRecord)?,
+                grant,
+            };
+        }
+        Ok(())
+    }
+
     fn complete(
         &mut self,
         grant: Grant,
@@ -274,6 +321,8 @@ impl State {
         outcome: &str,
         task: Option<&TaskId>,
     ) -> Result<()> {
+        let mut grant = grant;
+        grant.retry_of = None;
         self.last_completed_ms = Some(now);
         self.completed_digest = self.coverage.as_ref().map(|c| c.digest.clone());
         self.last = Some(json!({"at_ms":now,"outcome":outcome,"task":task}));
@@ -374,19 +423,24 @@ impl Team {
         };
         let occurrence = state.occurrence();
         let mut work = None;
-        let mut drafts = vec![];
+        let mut writes = source::Writes::default();
         match command {
             Command::Control {
                 control: Control::Read,
             } => {
+                self.refresh_suggestions(&scope, &mut state).await?;
                 let mut reply = state.status();
                 if let Some(task) = state.handoff.as_ref().and_then(|h| h["task"].as_str()) {
                     let current = self.attention_context(&scope, now).await?;
                     let tasks = current["tasks"].as_array().ok_or(Error::InvalidRecord)?;
                     let actions = current["actions"].as_array().ok_or(Error::InvalidRecord)?;
+                    let ids = state.handoff.as_ref().and_then(|h| h["tasks"].as_array());
+                    let included =
+                        |id: &Value| id == task || ids.is_some_and(|list| list.contains(id));
                     reply["execution"] = json!({
+                        "tasks":tasks.iter().filter(|t|included(&t["id"])).collect::<Vec<_>>(),
                         "task":tasks.iter().find(|t| t["id"] == task),
-                        "actions":actions.iter().filter(|a| a["task"] == task).collect::<Vec<_>>()
+                        "actions":actions.iter().filter(|a| included(&a["task"])).collect::<Vec<_>>()
                     });
                 }
                 if let Some(handoff) = &state.handoff
@@ -431,6 +485,36 @@ impl Team {
                 }
             }
             Command::Control {
+                control:
+                    Control::Adopt {
+                        revision,
+                        id,
+                        task_revision,
+                    },
+            } => {
+                if revision != state.revision || matches!(state.phase, Phase::Running { .. }) {
+                    return Err(Error::RevisionConflict.into());
+                }
+                let key = state
+                    .suggestions
+                    .iter()
+                    .find(|(_, s)| s.id == id && s.revision == task_revision)
+                    .map(|(k, _)| k.clone())
+                    .ok_or(Error::RevisionConflict)?;
+                writes.tasks.push(
+                    crate::task::stage_adoption(
+                        &self.policy,
+                        self.sql.clone(),
+                        &scope,
+                        &id,
+                        task_revision,
+                    )
+                    .await?,
+                );
+                state.suggestions.remove(&key);
+                state.revisit.remove(&key);
+            }
+            Command::Control {
                 control: Control::DismissFinding { revision, id },
             } => {
                 if revision != state.revision || matches!(state.phase, Phase::Running { .. }) {
@@ -468,6 +552,7 @@ impl Team {
                     || policy.timeout_ms.get() > i32::MAX as u32
                     || (policy.review_sessions == Some(true)
                         && (policy.feeds.is_none() || policy.recent_sessions.is_empty()))
+                    || (policy.task_mode().is_some() && !policy.recent_sessions.is_empty())
                     || (policy.feeds.is_none() && policy.page_items.get() > 100)
                     || policy.request_bytes.get() as usize > self.policy.request_bytes.get()
                 {
@@ -489,12 +574,14 @@ impl Team {
                     state.covered.clear();
                     state.revisit.clear();
                     state.deferred.clear();
+
                     state.last = None;
                     state.handoff = None;
                     state.route = Some(authority.route.clone());
                 }
                 state.phase = Phase::Waiting {
                     grant: Grant {
+                        retry_of: None,
                         pin,
                         route: authority.route,
                         epoch: authority.epoch,
@@ -644,6 +731,13 @@ impl Team {
                                 deadline,
                             };
                             match sweep.accept(&pass, &grant.policy, status, &body) {
+                                Err(_)
+                                    if recheck.is_none()
+                                        && matches!(status, 502..=504)
+                                        && grant.policy.feeds.is_some() =>
+                                {
+                                    state.unavailable(now, grant, attempt)?
+                                }
                                 Err(_) => state.stop(now, "unavailable_or_inconsistent_source"),
                                 Ok(Progress::Incomplete(reason)) => state.stop(now, reason),
                                 Ok(Progress::More(next)) => {
@@ -743,7 +837,7 @@ impl Team {
                             };
                             let recent =
                                 (!pending.recent.is_empty()).then(|| json!(&pending.recent));
-                            drafts = self
+                            writes = self
                                 .finish_attention(&mut state, &pass, grant, pending, report)
                                 .await?;
                             if let Some(recent) = recent {
@@ -761,6 +855,7 @@ impl Team {
         if let Some(occurrence) = occurrence
             && !matches!(state.phase, Phase::Running { .. })
         {
+            let waiting = state.follow_ups().count();
             let last = state.last.as_mut().ok_or(Error::InvalidRecord)?;
             last["occurrence"] = occurrence;
             result = Some(AttentionResult {
@@ -768,13 +863,13 @@ impl Team {
                 at_ms: now,
                 outcome: serde_json::from_value(last["outcome"].clone())?,
                 drafts: last["actions"].as_array().map_or(0, Vec::len),
-                waiting: state.revisit.len(),
+                waiting,
             });
             if !last["task"].is_null() || !last["action"].is_null() {
                 state.handoff = Some(last.clone());
             }
         }
-        source::save_review(self, &scope, state.revision, &state, &drafts, result).await?;
+        source::save_review(self, &scope, state.revision, &state, &writes, result).await?;
         let mut reply = state.status();
         reply["work"] = json!(work);
         Ok(reply)

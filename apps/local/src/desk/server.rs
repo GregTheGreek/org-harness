@@ -134,6 +134,7 @@ pub(crate) async fn run_with_chat(
                                 op,
                                 Operation::Conversation { .. }
                                     | Operation::ConversationPage { .. }
+                                    | Operation::ConversationQueue { .. }
                                     | Operation::ConversationSend { .. }
                                     | Operation::ConversationStop { .. }
                             ) {

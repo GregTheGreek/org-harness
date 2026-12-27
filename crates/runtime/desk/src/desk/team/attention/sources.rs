@@ -13,6 +13,10 @@ use std::collections::BTreeSet;
 pub(super) struct Selection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub briefing: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<sweep::Mode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_unavailable: Option<bool>,
     accounts: Vec<Read>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     draft_limit: Option<NonZeroU32>,
@@ -97,8 +101,24 @@ impl Selection {
             }
         }
         let mut route = digest(&(reader, &record.scope, &accounts, &self.links))?;
-        if self.briefing == Some(true) {
+        if self.briefing == Some(true) && !matches!(self.mode, Some(sweep::Mode::Tasks(_))) {
             route = digest(&("briefing", route))?;
+        }
+        if let Some(mode) = &self.mode {
+            if let sweep::Mode::Tasks(settings) = mode {
+                if self.draft_limit.is_some()
+                    || self.accounts.iter().any(|r| r.drafts)
+                    || self.briefing == Some(false)
+                {
+                    return Err(Error::InvalidInput(
+                        "Task sweeps require read-only accounts and an owner briefing".into(),
+                    )
+                    .into());
+                }
+                route = digest(&("tasks", route, settings.label_ids()?))?;
+            } else {
+                route = digest(&(mode, route))?;
+            }
         }
         let origins = accounts
             .values()

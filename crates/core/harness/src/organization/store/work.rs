@@ -40,6 +40,7 @@ pub enum Outcome {
     NeedsAttention,
     Briefed,
     Proposed,
+    Dismissed,
     Deferred,
     PossibleDuplicate,
     Incomplete,

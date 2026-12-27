@@ -129,6 +129,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!url.endsWith('/page') || after !== null || snapshot !== null || account.self_identity !== 'me-' + account.id)
       throw new Error('Unbound read')
     if (limit === 6 && account.id === 'two') return new Response('Unavailable', { status: 503 })
+    if (limit === 13) {
+      if (account.id !== 'one') throw new Error('Unexpected task source')
+      return Response.json({ scope, account, after, snapshot: 'forecast', total: 1, next: null,
+        items: [{ id: 'forecast', reference: 'record:forecast', revision: 'r7', at_ms: 2300,
+          summary: 'FORECAST_REVIEW Check the revised shipping forecast before the next planning cycle.',
+          event: { kind: 'work', status: 'open' } }] })
+    }
     if (limit === 12) {
       if (account.id !== 'one') throw new Error('Briefing account')
       return Response.json({ scope, account, after, snapshot: 'bulletin', total: 1, next: null,
@@ -206,6 +213,17 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       throw new Error('Incorrect relay request')
     const body = await input.text()
     const payload = JSON.parse(body)
+    if (body.includes('FORECAST_REVIEW')) {
+      const input = JSON.stringify(payload.input).replaceAll(String.fromCharCode(92), '')
+      if (payload.store !== false || payload.tools?.length || !input.includes('"task_limit":2') ||
+          /PRIVATE_|REVIEW_MY_CHOICE|SAMPLE_REVIEW|CONFIRM_SOURCE|CHECKED_START/.test(body))
+        throw new Error('Unexpected task sweep context')
+      return Provider.response(null, 'codex', JSON.stringify({ decision: 'review', items: [
+        { kind: 'task', ref: 1, change: { op: 'suggest', labels: ['ops'], checks: [],
+          details: { title: 'Review the shipping forecast', rationale: 'Check the planning window',
+            description: 'Compare the current projection to the prior period and report any missing evidence.' } } },
+      ], briefing: [{ section: 'hot', refs: [1], text: 'Review forecast.' }] }))
+    }
     if (body.includes('MATERIAL_CHANGE')) {
       if (payload.store !== false || payload.tools?.length || !body.includes('heads_up') ||
           /PRIVATE_|SAMPLE_REVIEW|CONFIRM_SOURCE|organization-visible title/.test(body)) throw new Error('Briefing scope')

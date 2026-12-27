@@ -8,6 +8,9 @@ mod input;
 pub use input::{ModelInput, task_event_turn};
 #[path = "lineage.rs"]
 mod lineage;
+#[path = "proposal.rs"]
+mod proposal;
+pub use proposal::StagedProposal;
 #[path = "reply_store.rs"]
 mod reply_store;
 #[path = "search.rs"]
@@ -67,6 +70,10 @@ impl ScopedTasks {
                 },
                 SqlStatement {
                     sql: delegation::SCHEMA,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: proposal::SCHEMA,
                     params: vec![],
                 },
                 SqlStatement {

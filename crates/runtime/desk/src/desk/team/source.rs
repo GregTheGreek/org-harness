@@ -60,7 +60,13 @@ pub(super) async fn save(
     version: u64,
     state: &impl Serialize,
 ) -> Result<()> {
-    save_review(team, scope, version, state, &[], None).await
+    save_review(team, scope, version, state, &Writes::default(), None).await
+}
+
+#[derive(Default)]
+pub(super) struct Writes {
+    pub drafts: Vec<actions::PendingInsert>,
+    pub tasks: Vec<tasks::StagedProposal>,
 }
 
 pub(super) async fn save_review(
@@ -68,7 +74,7 @@ pub(super) async fn save_review(
     scope: &impl Serialize,
     version: u64,
     state: &impl Serialize,
-    drafts: &[actions::PendingInsert],
+    writes: &Writes,
     result: Option<AttentionResult>,
 ) -> Result<()> {
     let key = serde_json::to_string(scope)?;
@@ -87,7 +93,7 @@ pub(super) async fn save_review(
         .into());
     }
     let mut statements = vec![SqlStatement {
-        sql: if drafts.is_empty() && result.is_none() {
+        sql: if writes.drafts.is_empty() && writes.tasks.is_empty() && result.is_none() {
             WRITE
         } else {
             COMMIT_REVIEW
@@ -102,7 +108,14 @@ pub(super) async fn save_review(
         });
     }
     statements.extend(
-        drafts
+        writes
+            .tasks
+            .iter()
+            .flat_map(tasks::StagedProposal::statements),
+    );
+    statements.extend(
+        writes
+            .drafts
             .iter()
             .flat_map(actions::PendingInsert::indexed_statements),
     );

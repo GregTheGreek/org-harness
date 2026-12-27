@@ -1,9 +1,13 @@
 use super::*;
+#[path = "plans.rs"]
+mod plans;
 
 const SEARCH: [&str; 2] = [
     "WITH headings AS (
        SELECT id,revision,json_extract(record,'$.details.title') AS title,
               json_extract(record,'$.state.status') AS status,
+              CASE WHEN EXISTS (SELECT 1 FROM org_task_proposals p WHERE p.scope=org_tasks.scope AND p.id=org_tasks.id AND p.revision=org_tasks.revision)
+                   THEN 'yes' ELSE 'no' END AS review_only,
               CASE json_extract(record,'$.state.status')
                    WHEN 'waiting_for_followup' THEN json_extract(record,'$.state.run_at_ms')
                    WHEN 'waiting_for_reply' THEN json_extract(record,'$.state.wait.expires_at_ms') END AS due
@@ -11,14 +15,17 @@ const SEARCH: [&str; 2] = [
      ), selected AS (
        SELECT * FROM headings
        WHERE ($4='' OR status=$4) AND ($5='' OR due>=CAST($5 AS INTEGER)) AND ($6='' OR due<CAST($6 AS INTEGER))
-       ORDER BY id LIMIT CAST($7 AS INTEGER)
+         AND ($7='' OR review_only=$7)
+       ORDER BY id LIMIT CAST($8 AS INTEGER)
      ), sized AS (
        SELECT *,sum(length(CAST(title AS BLOB))) OVER (ORDER BY id) AS total FROM selected
      )
-     SELECT id,revision,status,CAST(due AS TEXT),CASE WHEN total<=CAST($8 AS INTEGER) THEN title END,CAST(total AS TEXT) FROM sized ORDER BY id",
+     SELECT id,revision,status,review_only,CAST(due AS TEXT),CASE WHEN total<=CAST($9 AS INTEGER) THEN title END,CAST(total AS TEXT) FROM sized ORDER BY id",
     r#"WITH headings AS (
        SELECT id COLLATE "C" AS id,revision,record::jsonb#>>'{details,title}' AS title,
               record::jsonb#>>'{state,status}' AS status,
+              CASE WHEN EXISTS (SELECT 1 FROM org_task_proposals p WHERE p.scope=org_tasks.scope AND p.id=org_tasks.id AND p.revision=org_tasks.revision)
+                   THEN 'yes' ELSE 'no' END AS review_only,
               CASE record::jsonb#>>'{state,status}'
                    WHEN 'waiting_for_followup' THEN (record::jsonb#>>'{state,run_at_ms}')::bigint
                    WHEN 'waiting_for_reply' THEN (record::jsonb#>>'{state,wait,expires_at_ms}')::bigint END AS due
@@ -26,17 +33,20 @@ const SEARCH: [&str; 2] = [
      ), selected AS (
        SELECT * FROM headings
        WHERE ($4='' OR status=$4) AND ($5='' OR due>=NULLIF($5,'')::bigint) AND ($6='' OR due<NULLIF($6,'')::bigint)
-       ORDER BY id LIMIT $7::text::bigint
+         AND ($7='' OR review_only=$7)
+       ORDER BY id LIMIT $8::text::bigint
      ), sized AS (
        SELECT *,sum(octet_length(title)) OVER (ORDER BY id) AS total FROM selected
      )
-     SELECT id,revision,status,due::text,CASE WHEN total<=$8::text::numeric THEN title END,total::text FROM sized ORDER BY id"#,
+     SELECT id,revision,status,review_only,due::text,CASE WHEN total<=$9::text::numeric THEN title END,total::text FROM sized ORDER BY id"#,
 ];
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskSearch {
     status: Option<String>,
+    review_only: Option<bool>,
+    plans: Option<Vec<serde_json::Value>>,
     #[serde(default, deserialize_with = "milliseconds::optional")]
     scheduled_at_from_ms: Option<i64>,
     #[serde(default, deserialize_with = "milliseconds::optional")]
@@ -93,6 +103,8 @@ struct Heading {
     revision: u64,
     title: String,
     status: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    review_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     scheduled_at_ms: Option<i64>,
 }
@@ -101,6 +113,8 @@ struct Heading {
 pub struct TaskSearchPage {
     entries: Vec<Heading>,
     next: Option<TaskId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    plan_review: Option<plans::Review>,
 }
 
 impl TaskSearchPage {
@@ -148,6 +162,11 @@ impl ScopedTasks {
                         search.status.as_deref().unwrap_or_default(),
                         &from,
                         &before,
+                        match search.review_only {
+                            Some(true) => "yes",
+                            Some(false) => "no",
+                            None => "",
+                        },
                         &count,
                         &size,
                     ],
@@ -158,12 +177,14 @@ impl ScopedTasks {
         let mut page = TaskSearchPage {
             entries: Vec::new(),
             next: None,
+            plan_review: None,
         };
         for row in rows.iter().take(limit.get() as usize) {
             let [
                 Some(id),
                 Some(revision),
                 Some(status),
+                Some(review_only),
                 due,
                 title,
                 Some(size),
@@ -197,6 +218,11 @@ impl ScopedTasks {
                 revision: revision.parse().map_err(|_| Error::InvalidRecord)?,
                 title: title.clone(),
                 status: status.clone(),
+                review_only: match review_only.as_str() {
+                    "yes" if status == "recorded" => true,
+                    "no" => false,
+                    _ => return Err(Error::InvalidRecord),
+                },
                 scheduled_at_ms: due
                     .as_deref()
                     .map(str::parse)
@@ -211,6 +237,10 @@ impl ScopedTasks {
                 page.next = previous;
                 break;
             }
+        }
+        if let Some(plans) = search.plans {
+            self.budget(&plans)?;
+            page.plan_review = Some(plans::review(plans, &page.entries)?);
         }
         bounds.check_result(&page)?;
         Ok(page)

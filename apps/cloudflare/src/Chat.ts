@@ -7,7 +7,7 @@ import * as Session from './Session.ts'
 export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
-export type Command = { op: 'page'; window: unknown } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown } | { op: 'stop'; request: string }
+export type Command = { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown } | { op: 'stop'; request: string }
 type Dispatch = { request: string; prompt: string; deadline_ms: number; recover: string | null; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
 type Active = { request: string; abort: AbortController; done: Promise<void> }
@@ -108,7 +108,7 @@ export async function create(options: create.Options) {
   }
   return {
     async control(who: Identity, command: Command) {
-      const event = command.op === 'stop' || command.op === 'page' ? undefined : command.event
+      const event = command.op === 'read' || command.op === 'send' ? command.event : undefined
       const started_at_ms = await authorize(who, event)
       if (command.op === 'read') command = { op: 'read' }
       if (command.op === 'send' && active && command.request !== active.request) throw new Error('Previous execution is still settling')

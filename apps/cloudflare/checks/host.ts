@@ -1160,7 +1160,16 @@ async function verify() {
       const pair = { ...grant.policy, page_items: 7, feeds: {
         accounts: [{ account: 'one', drafts: true }, { account: 'two', drafts: true }], draft_limit: 2,
       } }
-      await attention({ ...grant, revision: unavailable.revision, policy: pair })
+      await attention({ ...grant, revision: unavailable.revision, policy: { ...grant.policy, attempts: 3, interval_ms: 100, page_items: 6,
+        feeds: { ...grant.policy.feeds, retry_unavailable: true } } })
+      const retried = await waitAttention()
+      Assert.equal(retried.status, 'incomplete')
+      Assert.equal(retried.last.reason, 'reader_unavailable')
+      Assert.equal(retried.requests, unavailable.requests)
+      Assert.equal(retried.attempts, unavailable.attempts + 2)
+      Assert.equal(retried.last_completed_ms, recorded.last_completed_ms)
+      Assert.deepEqual(retried.coverage, recorded.coverage)
+      await attention({ ...grant, revision: retried.revision, policy: pair })
       const joint = await waitAttention()
       Assert.equal(joint.last.outcome, 'drafted', JSON.stringify(joint))
       Assert.equal(joint.last.send_authorized, false)
@@ -1282,6 +1291,48 @@ async function verify() {
       Assert.equal(repeat.requests, digest.requests)
       Assert.deepEqual(repeat.findings, {})
       console.log('PASS private sourced briefing, distinct finding, organization sees only status, owner dismissal and suppression')
+      const sweep = { ...grant, revision: repeat.revision, policy: { ...grant.policy, page_items: 13,
+        feeds: { accounts: [{ account: 'one' }], mode: { kind: 'tasks', limit: 2, labels: ['ops'] } } } }
+      await attention({ ...sweep, policy: { ...sweep.policy,
+        feeds: { ...sweep.policy.feeds, accounts: [{ account: 'one', drafts: true }] } } }, 409)
+      const priorWork = await api({ op: 'snapshot' })
+      await attention(sweep)
+      const forecast = await waitAttention()
+      Assert.equal(forecast.last.outcome, 'proposed', JSON.stringify(forecast))
+      const taskId = forecast.last.task
+      Assert.deepEqual(forecast.last.tasks, [taskId])
+      Assert.equal(forecast.execution.task.id, taskId)
+      Assert.equal(forecast.execution.task.status, 'recorded')
+      Assert.equal(forecast.execution.task.attempt, null)
+      Assert.deepEqual(forecast.execution.actions, [])
+      const [origin] = forecast.last.briefing.lines[0].sources
+      const suggestion = forecast.suggestions[origin]
+      Assert.equal(suggestion.id, taskId)
+      Assert.equal(suggestion.revision, 1)
+      Assert.deepEqual(suggestion.labels, ['ops'])
+      Assert.deepEqual(suggestion.checks, [])
+      const projected = await api({ op: 'organization_work' }, member)
+      Assert.equal(projected.attention[0].outcome, 'proposed')
+      Assert.equal(projected.attention[0].drafts, 0)
+      Assert.equal(projected.entries.find((e: { task: string }) => e.task === taskId).title, 'Review the shipping forecast')
+      Assert.doesNotMatch(JSON.stringify(projected), /FORECAST_REVIEW|record:forecast|Review forecast[.]|Check the planning window|prior period/)
+      const adopt = { op: 'adopt', id: taskId, revision: forecast.revision, task_revision: suggestion.revision }
+      await api({ op: 'attention', control: adopt }, member, 403)
+      await attention({ ...adopt, task_revision: 2 }, 409)
+      await attention({ ...adopt, revision: repeat.revision }, 409)
+      const adopted = await attention(adopt)
+      const remaining = { ...forecast.suggestions }
+      delete remaining[origin]
+      Assert.deepEqual(adopted.suggestions, remaining)
+      await attention(adopt, 409)
+      const afterAdoption = await attention(readAttention)
+      Assert.equal(afterAdoption.execution.task.status, 'recorded')
+      Assert.equal(afterAdoption.execution.task.attempt, null)
+      Assert.equal(afterAdoption.execution.task.revision, 1)
+      const present = await api({ op: 'snapshot' })
+      Assert.deepEqual(present.task_attempts, priorWork.task_attempts)
+      Assert.deepEqual(present.actions, priorWork.actions)
+      console.log('PASS hosted task sweep, scoped suggestion, private briefing and owner adoption without execution')
 
 
     }

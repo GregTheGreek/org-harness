@@ -2,6 +2,7 @@ use super::{TurnAuthorization, TurnContextSource};
 use nanocode_tool_host::embedded::HostFuture;
 use org_harness_core::{
     Error, SessionBinding,
+    conversation::InterruptedGoal,
     prompt::ForegroundTools,
     tasks::{ResumeCause, ScopedTasks, Task, TaskState, TaskSummary},
 };
@@ -86,7 +87,7 @@ pub struct PolicyHooks {
 #[derive(Clone)]
 enum Mode {
     Standard,
-    Foreground,
+    Foreground(Option<InterruptedGoal>),
     Task(ScopedTasks, NonZeroUsize),
 }
 
@@ -202,7 +203,7 @@ impl HarnessPolicy {
     pub fn project_instructions(&self) -> String {
         let (task, handoff) = match self.mode {
             Mode::Standard => ("", ""),
-            Mode::Foreground => ("", org_harness_core::conversation::HANDOFF_GUIDANCE),
+            Mode::Foreground(_) => ("", org_harness_core::conversation::HANDOFF_GUIDANCE),
             Mode::Task(..) => (org_harness_core::prompt::TASK_PROMPT, ""),
         };
         format!(
@@ -213,9 +214,13 @@ impl HarnessPolicy {
         )
     }
 
-    pub fn foreground(mut self) -> Self {
+    pub fn foreground(self) -> Self {
+        self.foreground_with_history(None)
+    }
+
+    pub fn foreground_with_history(mut self, history: Option<InterruptedGoal>) -> Self {
         if matches!(self.mode, Mode::Standard) {
-            self.mode = Mode::Foreground;
+            self.mode = Mode::Foreground(history);
         }
         self
     }
@@ -324,10 +329,14 @@ impl HarnessPolicy {
                     context
                         .render_for(
                             *max_bytes,
-                            matches!(self.mode, Mode::Foreground).then_some(self.foreground_tools),
+                            matches!(self.mode, Mode::Foreground(_))
+                                .then_some(self.foreground_tools),
                         )
                         .map_err(|error| error.to_string())?,
                 );
+            }
+            if let Mode::Foreground(Some(history)) = &self.mode {
+                outcome.additional_context.push(history.context());
             }
             Ok(outcome)
         })

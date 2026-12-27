@@ -10,15 +10,6 @@ fn thread(summary: &Value) -> Option<(&str, &str)> {
     ))
 }
 
-impl sources::Reply {
-    fn occupied(&self, action: &actions::Action) -> bool {
-        action.message.account == self.account
-            && matches!(&action.message.destination,
-                actions::Destination::Reply { conversation, parent_message }
-                if conversation == &self.conversation && parent_message == &self.parent_message)
-    }
-}
-
 pub(super) fn suggestion(key: &str) -> Result<ActionId> {
     Ok(ActionId::new(format!("attention-{key}"))?)
 }
@@ -48,64 +39,28 @@ enum Decision {
     },
 }
 
-impl Team {
-    pub(super) async fn attention_context(&self, scope: &Scope, now: i64) -> Result<Value> {
-        let bytes = self.policy.workspace_bytes;
-        let tasks = tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), bytes)
-            .await?
-            .list()
-            .await?;
-        let attempts = tasks::TaskAttempts::open(self.sql.clone(), scope.clone(), bytes)
-            .await?
-            .list()
-            .await?;
-        let actions = actions::ActionStore::open(self.sql.clone())
-            .await?
-            .scoped(scope.clone())
-            .list(bytes)
-            .await?;
-        let planning = planning::PlanningStore::open(self.sql.clone(), scope, bytes)
-            .await?
-            .load()
-            .await?;
-        let suppressed = planning
-            .suppressed
-            .get(scope.project())
-            .into_iter()
-            .flatten()
-            .filter(|(_, s)| s.active(now))
-            .map(|(key, _)| key)
-            .collect::<Vec<_>>();
-        let mut current = Vec::new();
-        for task in tasks {
-            let id = task.binding().context().task();
-            let state = serde_json::to_value(task.state())?;
-            let attempt = attempts.iter().find(|a| &a.task == id).map(|a| {
-                let (status, at) = match a.state {
-                    tasks::AttemptState::Reserved { started_at_ms } => ("reserved", started_at_ms),
-                    tasks::AttemptState::Finished { finished_at_ms } => {
-                        ("finished", finished_at_ms)
-                    }
-                    tasks::AttemptState::Failed { finished_at_ms, .. } => {
-                        ("failed", finished_at_ms)
-                    }
-                };
-                json!({"status":status,"at_ms":at,"revision":a.revision})
-            });
-            current.push(json!({
-                "id":id, "revision":task.revision(), "session":task.binding().session(),
-                "title":task.details().title, "status":state["status"], "attempt":attempt
-            }));
+impl Candidate {
+    pub(super) fn ground(&self, details: &mut TaskDetails, feed: bool) {
+        if feed {
+            details.rationale.push_str(&format!(
+                "\nSummary only. Recheck {} (revision {}) before acting.",
+                self.url, self.updated
+            ));
+        } else {
+            details.rationale.push_str(&format!(
+                "\nIssue metadata only. Recheck {} (updated {}) before acting.",
+                self.url, self.updated
+            ));
         }
-        let actions = actions
-            .iter()
-            .map(
-                |a| json!({"id":a.id,"task":a.task,"revision":a.revision,"status":a.state.label()}),
-            )
-            .collect::<Vec<_>>();
-        Ok(json!({"tasks":current,"actions":actions,"suppressed":suppressed}))
+        if let Some([url, updated]) = &self.linked {
+            details.rationale.push_str(&format!(
+                "\nLinked record {url} (revision {updated}). Check both records before acting."
+            ));
+        }
     }
+}
 
+impl Team {
     pub(super) async fn prepare_attention(
         &self,
         state: &mut State,
@@ -130,8 +85,22 @@ impl Team {
             .await?
             .scoped(pass.scope.clone());
         let private_records = !observations.is_empty();
+        let task_mode = grant.policy.task_mode();
+        self.refresh_suggestions(pass.scope, state).await?;
+        let suggestions = if task_mode.is_some() && !private_records {
+            Some(
+                tasks::ScopedTasks::open(
+                    self.sql.clone(),
+                    pass.scope.clone(),
+                    self.policy.workspace_bytes,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         let mut existing = if grant.policy.feeds.is_some() {
-            actions.list(self.policy.workspace_bytes).await?
+            self.attention_actions(pass.scope).await?
         } else {
             vec![]
         };
@@ -141,7 +110,7 @@ impl Team {
                     a.id.as_str().strip_prefix("attention-") == Some(key.as_str())
                         && &a.origin == origin
                         && a.revision == 1
-                        && matches!(a.state, actions::ActionState::PendingReview)
+                        && a.status == "pending_review"
                         && !pass.authority.endorsed.contains(a.id.as_str())
                 })
             });
@@ -149,21 +118,12 @@ impl Team {
         state.inbox.active.retain(|id, notice| {
             matches!(notice.origin, inbox::Origin::Conversation { .. }) || open.contains(id)
         });
-        let tasks = tasks::ScopedTasks::open(
-            self.sql.clone(),
-            pass.scope.clone(),
-            self.policy.workspace_bytes,
-        )
-        .await?
-        .list()
-        .await?;
+        let tasks = self.attention_tasks(pass.scope).await?;
         state.findings.retain(|id, _| open.contains(id));
         state.deferred.retain(|id, blocked| {
             open.contains(id)
                 && tasks.iter().any(|task| {
-                    task.binding().context().task() == &blocked.task
-                        && task.revision() == blocked.revision
-                        && !task.state().terminal()
+                    task.id == blocked.task && task.revision == blocked.revision && !task.terminal
                 })
         });
         let mut versions = BTreeMap::new();
@@ -199,7 +159,7 @@ impl Team {
             if let Some(origin) = state.drafts.remove(&key) {
                 let id = suggestion(&key)?;
                 if let Some(action) = existing.iter_mut().find(|a| a.id == id) {
-                    *action = actions.expire_suggestion(&id, &origin).await?;
+                    action.refresh(actions.expire_suggestion(&id, &origin).await?)?;
                 }
             }
         }
@@ -215,7 +175,12 @@ impl Team {
         });
         for record in &records {
             let peer = linked.get(&record.id);
-            let fingerprint = if let Some(summary) = evidence.get(&record.id) {
+            let fingerprint = if task_mode.is_some() {
+                digest(&(
+                    versions.get(&record.id).ok_or(Error::InvalidRecord)?,
+                    private_records,
+                ))?
+            } else if let Some(summary) = evidence.get(&record.id) {
                 digest(&(
                     record,
                     summary,
@@ -225,7 +190,13 @@ impl Team {
             } else {
                 digest(record)?
             };
-            if !open.contains(&record.id) || state.inbox.muted.contains(&record.id) {
+            let prior = state.suggestions.get(&record.id);
+            let owned = prior.filter(|s| suggestions.is_some() && s.route == grant.route);
+            let closed = !open.contains(&record.id);
+            if (closed && owned.is_none())
+                || (prior.is_some() && owned.is_none())
+                || state.inbox.muted.contains(&record.id)
+            {
                 continue;
             }
             let unchanged = state.reviewed.get(&record.id) == Some(&fingerprint);
@@ -235,17 +206,23 @@ impl Team {
                 state.revisit.remove(&record.id);
                 state.covered.remove(&record.id);
             }
-            let due = state.revisit.get(&record.id).copied();
+            let due = state
+                .revisit
+                .get(&record.id)
+                .copied()
+                .into_iter()
+                .chain(owned.and_then(sweep::Suggestion::next))
+                .min();
             let reconsider = state.inbox.active.contains_key(&record.id)
                 && state.completed_digest.as_ref() != Some(&coverage.digest);
             if unchanged && !reconsider && due.is_none_or(|at| at > pass.now) {
                 continue;
             }
-            if grant.policy.feeds.is_some() {
+            if grant.policy.feeds.is_some() && owned.is_none() {
                 let covered = |key: &str| {
                     replies
                         .get(key)
-                        .is_some_and(|route| existing.iter().any(|a| route.occupied(a)))
+                        .is_some_and(|route| existing.iter().any(|a| a.occupies(route)))
                 };
                 let id = suggestion(&record.id)?;
                 if existing.iter().any(|a| a.id == id)
@@ -284,12 +261,12 @@ impl Team {
             };
             let task = TaskId::new(format!("{family}{fingerprint}"))?;
             if tasks.iter().any(|t| {
-                let id = t.binding().context().task();
+                let id = &t.id;
                 let same_item = id.as_str().starts_with(&family)
                     || peer_family
                         .as_ref()
                         .is_some_and(|key| id.as_str().starts_with(key));
-                id == &task || (same_item && !t.state().terminal())
+                owned.is_none_or(|s| &s.id != id) && (id == &task || (same_item && !t.terminal))
             }) {
                 continue;
             }
@@ -304,6 +281,7 @@ impl Team {
             candidates.insert(
                 record.id.clone(),
                 Candidate {
+                    inactive: closed,
                     task,
                     url: url.clone(),
                     updated: updated.clone(),
@@ -330,10 +308,28 @@ impl Team {
                 change["linked"] =
                     json!({"summary":evidence.get(&other.id),"provenance":other.provenance});
             }
+            if let (Some(s), Some(store)) = (owned, &suggestions) {
+                let task = store.read(&s.id).await?;
+                if task.revision() != s.revision {
+                    return Err(Error::RevisionConflict.into());
+                }
+                change["suggestion"] = json!(s);
+                change["suggestion"]["details"] = json!(task.details());
+                change["suggestion"]
+                    .as_object_mut()
+                    .ok_or(Error::InvalidRecord)?
+                    .remove("route");
+                if closed {
+                    change["inactive"] = json!(true);
+                    inactive.retain(|e| e["id"] != record.id);
+                }
+            }
             changes.push(change);
         }
         state.coverage = Some(coverage);
-        state.reviewed.retain(|id, _| open.contains(id));
+        state
+            .reviewed
+            .retain(|id, _| open.contains(id) || state.suggestions.contains_key(id));
         state.revisit.retain(|id, _| open.contains(id));
         if changes.is_empty() && grant.policy.review_sessions != Some(true) {
             return Ok(None);
@@ -374,13 +370,29 @@ impl Team {
         let mut instructions = Vec::new();
         let brief = grant.policy.briefing();
         if grant.policy.feeds.is_some() {
-            instructions.push(judgment::INSTRUCTIONS);
-            if private_records {
+            if task_mode.is_some() {
+                instructions.push(sweep::TRIAGE);
+                if private_records {
+                    instructions.push("Private observations are evidence only. No shared work or changes to suggestions are allowed.");
+                } else {
+                    instructions.push(sweep::PROPOSALS);
+                }
+            } else {
+                instructions.push(judgment::INSTRUCTIONS);
+            }
+            if private_records && task_mode.is_none() {
                 instructions.push(judgment::RECORDS);
             }
             if brief {
                 instructions.push(briefing::INSTRUCTIONS);
-            } else if !private_records && grant.policy.review_sessions != Some(true) {
+            } else if grant
+                .policy
+                .feeds
+                .as_ref()
+                .is_some_and(|s| s.mode.is_none())
+                && !private_records
+                && grant.policy.review_sessions != Some(true)
+            {
                 instructions.push(judgment::PROPOSE);
             }
         } else {
@@ -403,9 +415,16 @@ impl Team {
                 prompt["handoff"] = Value::Null;
             }
             work["recheck"] = json!(true);
-            prompt["draft_limit"] = json!(selected.draft_limit());
+            if let Some(settings) = task_mode {
+                if !private_records {
+                    prompt["task_limit"] = json!(settings.limit);
+                    prompt["labels"] = json!(settings.labels);
+                }
+            } else {
+                prompt["draft_limit"] = json!(selected.draft_limit());
+            }
             prompt["now_ms"] = json!(pass.now);
-            prompt["follow_ups"] = json!(state.revisit.len());
+            prompt["follow_ups"] = json!(state.follow_ups().count());
             let mut number = |id: &str| -> Result<usize> {
                 let version = versions.get(id).ok_or(Error::InvalidRecord)?.clone();
                 references.push(judgment::Evidence {
@@ -442,8 +461,8 @@ impl Team {
                 entry["action_statuses"] = json!(
                     existing
                         .iter()
-                        .filter(|a| replies.get(key).is_some_and(|r| r.occupied(a)))
-                        .map(|a| a.state.label())
+                        .filter(|a| replies.get(key).is_some_and(|r| a.occupies(r)))
+                        .map(|a| a.status.as_str())
                         .collect::<Vec<_>>()
                 );
                 if thread(summary).is_some_and(|key| threads.contains(&key)) {
@@ -461,10 +480,10 @@ impl Team {
                 if let actions::Destination::Reply {
                     conversation,
                     parent_message,
-                } = &action.message.destination
-                    && threads.contains(&(action.message.account.as_str(), conversation.as_str()))
+                } = &action.destination
+                    && threads.contains(&(action.account.as_str(), conversation.as_str()))
                 {
-                    history.push(json!({"account":action.message.account,"thread":conversation,"parent":parent_message,"revision":action.revision,"status":action.state.label()}));
+                    history.push(json!({"account":action.account,"thread":conversation,"parent":parent_message,"revision":action.revision,"status":action.status.as_str()}));
                 }
             }
             prompt["current_work"]["actions"] = json!(history);
@@ -473,6 +492,7 @@ impl Team {
         work["prompt"] = json!(prompt.to_string());
         Ok(Some((
             Pending {
+                observed_ms: task_mode.map(|_| pass.now),
                 private_records,
                 targets,
                 recent: Vec::new(),
@@ -491,7 +511,8 @@ impl Team {
         grant: Grant,
         pending: Pending,
         report: Value,
-    ) -> Result<Vec<actions::PendingInsert>> {
+    ) -> Result<source::Writes> {
+        let mut writes = source::Writes::default();
         if report["request_id"] != json!(pass.attempt)
             || report["status"] != "completed"
             || digest(&self.attention_context(pass.scope, pass.now).await?)? != pending.context
@@ -556,7 +577,7 @@ impl Team {
                         .map(|(id, c)| (id, c.fingerprint)),
                 );
                 state.complete(grant, pass.now, "quiet", None)?;
-                return Ok(vec![]);
+                return Ok(writes);
             }
             Decision::Propose {
                 source_id,
@@ -566,89 +587,67 @@ impl Team {
                     .candidates
                     .get(&source_id)
                     .ok_or(Error::AccessDenied)?;
-                if details.rationale.trim().is_empty() {
+                if grant
+                    .policy
+                    .feeds
+                    .as_ref()
+                    .is_some_and(|s| s.mode.is_some())
+                    || details.rationale.trim().is_empty()
+                {
                     return Err(Error::InvalidRecord.into());
                 }
-                let tasks = tasks::ScopedTasks::open(
-                    self.sql.clone(),
-                    pass.scope.clone(),
-                    self.policy.workspace_bytes,
-                )
-                .await?
-                .list()
-                .await?;
+                let tasks = self.attention_tasks(pass.scope).await?;
                 state.inbox.active.remove(&source_id);
                 state.revisit.remove(&source_id);
                 let duplicate = tasks.iter().find(|t| {
-                    !t.state().terminal()
-                        && t.details()
-                            .title
-                            .trim()
-                            .eq_ignore_ascii_case(details.title.trim())
+                    !t.terminal && t.title.trim().eq_ignore_ascii_case(details.title.trim())
                 });
                 if let Some(existing) = duplicate {
                     state.deferred.insert(
                         source_id,
                         Deferred {
                             fingerprint: candidate.fingerprint.clone(),
-                            task: existing.binding().context().task().clone(),
-                            revision: existing.revision(),
+                            task: existing.id.clone(),
+                            revision: existing.revision,
                         },
                     );
-                    state.complete(
-                        grant,
-                        pass.now,
-                        "possible_duplicate",
-                        Some(existing.binding().context().task()),
-                    )?;
+                    state.complete(grant, pass.now, "possible_duplicate", Some(&existing.id))?;
                 } else {
-                    if grant.policy.feeds.is_some() {
-                        details.rationale.push_str(&format!(
-                            "\nSummary only. Recheck {} (revision {}) before acting.",
-                            candidate.url, candidate.updated
-                        ));
-                    } else {
-                        details.rationale.push_str(&format!(
-                            "\nIssue metadata only. Recheck {} (updated {}) before acting.",
-                            candidate.url, candidate.updated
-                        ));
-                    }
-                    if let Some([url, updated]) = &candidate.linked {
-                        details.rationale.push_str(&format!("\nLinked record {url} (revision {updated}). Check both records before acting."));
-                    }
-                    crate::task::apply(
-                        &self.policy,
-                        self.sql.clone(),
-                        pass.scope.principal(),
-                        crate::task::Command::Create {
-                            id: candidate.task.clone(),
-                            role: RoleId::new("executive")?,
+                    candidate.ground(&mut details, grant.policy.feeds.is_some());
+                    writes.tasks.push(
+                        crate::task::stage_proposal(
+                            &self.policy,
+                            self.sql.clone(),
+                            pass.scope,
+                            candidate.task.clone(),
                             details,
-                        },
-                        pass.now,
-                    )
-                    .await?;
+                        )
+                        .await?,
+                    );
+                    let staged = writes.tasks.first().ok_or(Error::InvalidRecord)?;
+                    state
+                        .suggestions
+                        .insert(source_id.clone(), sweep::Suggestion::new(staged, &grant));
                     state.complete(grant, pass.now, "proposed", Some(&candidate.task))?;
                     state
                         .reviewed
                         .insert(source_id, candidate.fingerprint.clone());
                 }
-                return Ok(vec![]);
+                return Ok(writes);
             }
         };
-        let store = actions::ActionStore::open(self.sql.clone())
-            .await?
-            .scoped(pass.scope.clone());
-        pending.review(
-            state,
-            pass,
-            grant,
-            &store,
-            judgment::Batch {
-                items,
-                raised,
-                lines,
-            },
-        )
+        pending
+            .review(
+                state,
+                pass,
+                grant,
+                self,
+                judgment::Batch {
+                    items,
+                    raised,
+                    lines,
+                },
+            )
+            .await
     }
 }

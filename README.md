@@ -36,6 +36,12 @@ defaults to the organization. Personal preferences, private conversations and dr
 Portable Rust adds organizational memory, context, learning, task continuity and approval boundaries.
 Hosts authenticate members and supply resources. Optional workflows do not define the core.
 
+A [task sweep](docs/CLOUDFLARE.md#task-sweeps) can turn changes across
+selected accounts into a short private briefing and proposals for review.
+You can take over a proposal without starting it. If a foreground turn
+breaks, inspect its [last observed activity](docs/CLOUDFLARE.md#api-admission-and-recovery)
+before deciding whether to continue.
+
 [Architecture and principles](docs/FOUNDATION.md) · [Crate map](crates/README.md) ·
 [Capability ledger](docs/IDEAS.md) · [Contributor guide](AGENTS.md) · [Brand reference](docs/BRAND.md)
 

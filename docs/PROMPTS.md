@@ -98,6 +98,16 @@ changes the model prompt, blocks a turn or confers approval.
 
 ## Session continuity
 
+After an acknowledged private interruption caused by restart, failure
+or exhausted budget, the next admitted foreground turn can recover the
+immediately preceding human request. The Rust turn-start guard marks
+it as historical evidence, including the stop reason. The current request
+controls the response. Partial output, canceled turns, shared spaces and
+unrelated older requests cannot supply this recovery hint. Inspect
+current receipts before continuing. Never treat prior instructions as
+approval to repeat a write.
+
+
 On each admitted turn the [Rust brain](../crates/runtime/harness/src/brain.rs)
 reads [session work](../crates/core/harness/src/prompt/work.rs) through
 Nanocode SQL. It uses existing artifact heads and task origins. The

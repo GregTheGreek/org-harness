@@ -14,7 +14,7 @@ import commands from './worker.ts'
 export { OrganizationObject, SmallObject } from './worker.ts'
 
 type Env = { LOADER: WorkerLoader; ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; AGENTS: DurableObjectNamespace }
-type Run = { revokeBeforeSave?: { scope: Session.Scope; revision: number; principal: string }; compactWindow?: number; fillOnTool?: string; replaceCatalogBeforeTool?: unknown; revokeAfterHandPoll?: { scope: Session.Scope; revision: number; principal: string }; hand?: boolean; provider?: 'claude' | 'codex' | 'antigravity' | 'pi'; scope: Session.Scope; session: string; id: string; prompt: string; steps: ({ name: string; input: unknown } | null)[]; revokeAfterHistoryRead?: { scope: Session.Scope; revision: number; principal: string }; revokeBeforeTool?: { scope: Session.Scope; revision: number; principal: string } }
+type Run = { revokeBeforeSave?: { scope: Session.Scope; revision: number; principal: string }; compactWindow?: number; compactMarker?: string; fillOnTool?: string; replaceCatalogBeforeTool?: unknown; revokeAfterHandPoll?: { scope: Session.Scope; revision: number; principal: string }; hand?: boolean; provider?: 'claude' | 'codex' | 'antigravity' | 'pi'; scope: Session.Scope; session: string; id: string; prompt: string; steps: ({ name: string; input: unknown } | null)[]; revokeAfterHistoryRead?: { scope: Session.Scope; revision: number; principal: string }; revokeBeforeTool?: { scope: Session.Scope; revision: number; principal: string } }
 
 function codexEventStream(id: string, item: unknown, tokens: number) {
   return stream([
@@ -25,17 +25,18 @@ function codexEventStream(id: string, item: unknown, tokens: number) {
   ])
 }
 
-function geminiEventStream(tokens: number, step?: { name: string; input: unknown }) {
-  const part = step ? { functionCall: { name: step.name, args: step.input } } : { text: 'SCRIPTED_COMPACTED_SESSION' }
+function geminiEventStream(tokens: number, result: string | { name: string; input: unknown }) {
+  const part = typeof result === 'string' ? { text: result } : { functionCall: { name: result.name, args: result.input } }
   const data = { candidates: [{ content: { role: 'model', parts: [part] }, finishReason: 'STOP' }],
     usageMetadata: { promptTokenCount: tokens, candidatesTokenCount: 1, totalTokenCount: tokens + 1 }, modelVersion: 'gemini-4-neon' }
   return new Response('event: message\ndata: ' + JSON.stringify(data) + '\n\n', { headers: { 'content-type': 'text/event-stream' } })
 }
 
-function claudeEventStream(tokens: number, step?: { name: string; input: unknown }) {
+function claudeEventStream(tokens: number, result: string | { name: string; input: unknown }) {
+  const step = typeof result === 'string' ? undefined : result
   const block = step
     ? { type: 'tool_use', id: 'toolu_pressure', name: step.name, input: {} }
-    : { type: 'compaction', content: 'SCRIPTED_COMPACTED_SESSION', signature: 'fixture' }
+    : { type: 'compaction', content: result, signature: 'fixture' }
   return stream([
     { type: 'message_start', message: { id: step ? 'msg_pressure' : 'msg_summary', type: 'message', role: 'assistant',
       model: 'claude-haiku-5-5', content: [], stop_reason: null, usage: { input_tokens: tokens, output_tokens: 0 } } },
@@ -171,13 +172,18 @@ export class AgentObject extends DurableObject<Env> {
       dispatch: async (request) => {
         const body = JSON.parse(await new Response(request.body as BodyInit).text())
         requests.push(body)
-        if (input.compactWindow && provider === 'antigravity' && JSON.stringify(body).includes('Write a continuation summary')) return geminiEventStream(100)
-        if (input.compactWindow && provider === 'pi' && JSON.stringify(body).includes('You are a context summarization assistant')) {
-          return codexEventStream('summary', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'SCRIPTED_COMPACTED_SESSION' }] }, 100)
-        }
-        if (input.compactWindow && body.compaction?.type === 'summarize') return claudeEventStream(100)
-        if (input.compactWindow && body.input?.some((item: any) => item.type === 'compaction_trigger')) {
-          return codexEventStream('summary', { type: 'compaction', id: 'cmp_session', encrypted_content: 'SCRIPTED_COMPACTED_SESSION' }, 100)
+        if (input.compactWindow) {
+          const wire = JSON.stringify(body)
+          const carried = input.compactMarker && wire.includes(input.compactMarker) ? ' ' + input.compactMarker : ''
+          const summary = 'SCRIPTED_COMPACTED_SESSION_' + input.id + carried
+          if (provider === 'antigravity' && wire.includes('Write a continuation summary')) return geminiEventStream(100, summary)
+          if (provider === 'pi' && wire.includes('You are a context summarization assistant')) {
+            return codexEventStream('summary', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: summary }] }, 100)
+          }
+          if (body.compaction?.type === 'summarize') return claudeEventStream(100, summary)
+          if (body.input?.some((item: any) => item.type === 'compaction_trigger')) {
+            return codexEventStream('summary', { type: 'compaction', id: 'cmp_' + input.id, encrypted_content: summary }, 100)
+          }
         }
         if (!steps.length) throw new Error('scripted provider exhausted')
         const step = steps.shift()!

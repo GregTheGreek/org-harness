@@ -42,6 +42,10 @@ pub(super) enum Basis {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Item {
+    Task {
+        r#ref: usize,
+        change: sweep::Change,
+    },
     Draft {
         basis: Option<Basis>,
         r#ref: usize,
@@ -84,7 +88,8 @@ pub(super) enum Reason {
 impl Item {
     fn index(&self) -> usize {
         match self {
-            Self::Draft { r#ref, .. }
+            Self::Task { r#ref, .. }
+            | Self::Draft { r#ref, .. }
             | Self::Finding { r#ref }
             | Self::Attention { r#ref, .. }
             | Self::Quiet { r#ref, .. }
@@ -97,9 +102,11 @@ impl Item {
 
 impl Policy {
     pub(super) fn briefing(&self) -> bool {
-        self.feeds
-            .as_ref()
-            .is_some_and(|f| f.briefing == Some(true))
+        self.task_mode().is_some()
+            || self
+                .feeds
+                .as_ref()
+                .is_some_and(|f| f.briefing == Some(true))
     }
 }
 
@@ -137,14 +144,23 @@ impl Pending {
             .ok_or_else(|| Error::AccessDenied.into())
     }
 
-    pub(super) fn review(
+    pub(super) async fn review(
         &self,
         state: &mut State,
         pass: &Pass<'_>,
         grant: Grant,
-        store: &actions::ScopedActions,
+        team: &Team,
         batch: Batch,
-    ) -> Result<Vec<actions::PendingInsert>> {
+    ) -> Result<source::Writes> {
+        let store = actions::ActionStore::open(team.sql.clone())
+            .await?
+            .scoped(pass.scope.clone());
+        let mut writes = source::Writes::default();
+        let settings = grant
+            .policy
+            .task_mode()
+            .filter(|_| !self.private_records && self.targets.is_empty());
+        let mut proposals = sweep::Review::open(team, pass.scope, settings.is_some()).await?;
         let Batch {
             items,
             mut raised,
@@ -158,7 +174,7 @@ impl Pending {
             .draft_limit();
         let mut seen = BTreeSet::new();
         let mut threads = BTreeSet::new();
-        let mut inserts = Vec::new();
+        let mut task_ids = Vec::new();
         let mut ids = Vec::new();
         let mut receipts = Vec::new();
         let mut later = 0;
@@ -171,6 +187,10 @@ impl Pending {
                 matches!(
                     item,
                     Item::Draft { .. }
+                        | Item::Task {
+                            change: sweep::Change::Suggest { .. } | sweep::Change::Revise { .. },
+                            ..
+                        }
                         | Item::Quiet {
                             reason: Reason::Handled | Reason::NoReply,
                             ..
@@ -201,13 +221,53 @@ impl Pending {
                 state.revisit.remove(key);
                 state.covered.remove(key);
             }
+            if candidate.inactive
+                && !matches!(
+                    item,
+                    Item::Task {
+                        change: sweep::Change::Dismiss { .. },
+                        ..
+                    } | Item::Quiet { .. }
+                        | Item::Later { .. }
+                )
+            {
+                return Err(Error::AccessDenied.into());
+            }
+            if !matches!(item, Item::Later { .. })
+                && let Some(prior) = state.suggestions.get_mut(key)
+                && let Some(at) = self.observed_ms
+            {
+                prior.consume(at);
+            }
             match item {
+                Item::Task { change, .. } => {
+                    let settings = settings.ok_or(Error::AccessDenied)?;
+                    if writes.tasks.len() >= settings.limit.get() as usize
+                        || candidate.has_records()
+                    {
+                        return Err(Error::AccessDenied.into());
+                    }
+                    let dismissed = matches!(&change, sweep::Change::Dismiss { .. });
+                    let staged = proposals
+                        .stage(pass, settings, key, candidate, state, change)
+                        .await?;
+                    receipt["kind"] = json!(if dismissed { "dismissed" } else { "task" });
+                    receipt["task"] = json!(staged.id());
+                    receipt["task_revision"] = json!(staged.revision());
+                    if !dismissed {
+                        task_ids.push(staged.id().clone());
+                    }
+                    writes.tasks.push(staged);
+                }
                 Item::Draft {
                     intent,
                     body,
                     basis,
                     ..
                 } => {
+                    if grant.policy.task_mode().is_some() {
+                        return Err(Error::AccessDenied.into());
+                    }
                     let mut report = None;
                     receipt["basis"] = match basis {
                         Some(Basis::Record { index }) => {
@@ -253,7 +313,7 @@ impl Pending {
                         .as_ref()
                         .filter(|r| r.intent == intent)
                         .ok_or(Error::AccessDenied)?;
-                    if inserts.len() >= limit
+                    if writes.drafts.len() >= limit
                         || !threads.insert((&route.account, &route.conversation))
                     {
                         return Err(Error::AccessDenied.into());
@@ -267,7 +327,7 @@ impl Pending {
                         },
                         body,
                     };
-                    inserts.push(store.stage(
+                    writes.drafts.push(store.stage(
                         id.clone(),
                         pass.attempt.clone(),
                         candidate.task.clone(),
@@ -327,7 +387,11 @@ impl Pending {
             }
             receipts.push(receipt);
         }
-        if later > 0 && inserts.len() != limit {
+        let full = match grant.policy.task_mode() {
+            Some(mode) => settings.is_some() && writes.tasks.len() == mode.limit.get() as usize,
+            None => writes.drafts.len() == limit,
+        };
+        if later > 0 && !full {
             return Err(Error::InvalidRecord.into());
         }
         let brief = lines
@@ -347,7 +411,9 @@ impl Pending {
                 );
             }
         }
-        let outcome = if !ids.is_empty() {
+        let outcome = if !task_ids.is_empty() {
+            "proposed"
+        } else if !ids.is_empty() {
             "drafted"
         } else if raised {
             "needs_attention"
@@ -355,11 +421,19 @@ impl Pending {
             "deferred"
         } else if receipts.iter().any(|r| r["kind"] == "finding") {
             "briefed"
+        } else if !writes.tasks.is_empty() {
+            "dismissed"
         } else {
             "quiet"
         };
-        state.complete(grant, pass.now, outcome, None)?;
+        if task_ids.is_empty() && !writes.tasks.is_empty() {
+            task_ids.extend(writes.tasks.iter().map(|task| task.id().clone()));
+        }
+        state.complete(grant, pass.now, outcome, task_ids.first())?;
         let last = state.last.as_mut().ok_or(Error::InvalidRecord)?;
+        if !task_ids.is_empty() {
+            last["tasks"] = json!(task_ids);
+        }
         if let Some(brief) = brief {
             last["briefing"] = json!(brief);
         }
@@ -372,6 +446,6 @@ impl Pending {
         if receipts.len() == 1 && receipts[0]["kind"] == "revisit" {
             last["revisit_ms"] = receipts[0]["at_ms"].clone();
         }
-        Ok(inserts)
+        Ok(writes)
     }
 }

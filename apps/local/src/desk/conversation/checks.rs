@@ -173,6 +173,9 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         release.store(true,Ordering::SeqCst);
         let first=wait(url,token,&session,1,"completed").await?;
         assert_eq!(first["conversation"]["turns"][0]["state"]["answer"],"First desk answer");
+        assert_eq!(first["host"]["turn_evidence"]["phase"],"answered");
+        assert!(first["host"]["turn_evidence"]["tool_starts"].as_u64().is_some_and(|count|count>=1));
+        assert_eq!(first["host"]["turn_evidence"]["unmatched_tool_starts"],0);
         assert_eq!(first["host"]["vision_grounding"],json!({"mode":"shadow","request":"first","trigger":"prompt","observed":[]}));
         let snapshot=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
         assert_eq!(snapshot["actions"][0]["state"]["status"],"pending_review");
@@ -183,6 +186,7 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         let second=wait(url,token,&session,2,"waiting").await?;
         assert!(second["host"].get("vision_grounding").is_none());
         assert_eq!(second["conversation"]["turns"][1]["state"]["kind"],"human");
+        assert_eq!(second["host"]["turn_evidence"]["phase"],"handoff");
         let page=api(url,token,json!({"op":"conversation_page","session":session,"window":{"limit":1}}),StatusCode::OK).await?;
         assert_eq!(page["turns"][0]["request"],"first");
         assert_eq!(page["total"],2);
@@ -197,6 +201,12 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         nanocode_platform::timeout(Duration::from_secs(15),async { while calls.load(Ordering::SeqCst)<4 { nanocode_executor::yield_now().await; } }).await?;
         api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
         api(url,token,json!({"op":"conversation_send","session":session,"request":"overlap","prompt":"Do not overlap","after":"third"}),StatusCode::CONFLICT).await?;
+        let queue=|command: Value|json!({"op":"conversation_queue","session":session,"command":command});
+        let new_prompt="I reviewed existing work; continue. Check the diagram.";
+        let enqueued=api(url,token,queue(json!({"op":"enqueue","revision":0,"request":"fourth","prompt":new_prompt,"after":"third"})),StatusCode::OK).await?;
+        assert_eq!(enqueued["revision"],1);
+        let promote=queue(json!({"op":"promote","request":"fourth","after":"third","revision":1,"acknowledge":"third"}));
+        api(url,token,promote.clone(),StatusCode::CONFLICT).await?;
         api(url,token,json!({"op":"conversation_stop","session":session,"request":"first"}),StatusCode::CONFLICT).await?;
         api(url,token,json!({"op":"conversation_stop","session":session,"request":"third"}),StatusCode::OK).await?;
         let stopped=wait(url,token,&session,3,"interrupted").await?;
@@ -205,8 +215,13 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         release.store(true,Ordering::SeqCst);
         api(url,token,json!({"op":"conversation_send","session":session,"request":"fourth","prompt":"I reviewed existing work; continue","after":"third"}),StatusCode::CONFLICT).await?;
         api(url,token,json!({"op":"artifact_write","write":{"id":"plan","expected":null,"document":{"title":"Plan","summary":"Draft","kind":"markdown","body":"PRIVATE_CONTENT","evidence":"Notes","uncertainty":"Draft only"}}}),StatusCode::OK).await?;
-        api(url,token,json!({"op":"conversation_send","session":session,"request":"fourth","prompt":"I reviewed existing work; continue. Check the diagram.","after":"third","acknowledge":"third"}),StatusCode::OK).await?;
+        api(url,token,queue(json!({"op":"promote","request":"fourth","after":"third","revision":1})),StatusCode::CONFLICT).await?;
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"fourth","prompt":new_prompt,"after":"third","acknowledge":"third"}),StatusCode::CONFLICT).await?;
+        api(url,token,promote.clone(),StatusCode::OK).await?;
         let fourth=wait(url,token,&session,4,"completed").await?;
+        assert_eq!(fourth["conversation"]["turns"][3]["prompt"],new_prompt);
+        api(url,token,promote,StatusCode::CONFLICT).await?;
+        assert_eq!(api(url,token,queue(json!({"op":"list"})),StatusCode::OK).await?,json!({"revision":2,"items":[]}));
         assert_eq!(fourth["host"]["vision_grounding"],json!({"mode":"shadow","request":"fourth","trigger":"prompt","observed":["document_context"]}));
         assert_eq!(calls.load(Ordering::SeqCst),6,"one document read and no replay after interruption");
         api(url,token,send,StatusCode::OK).await?;

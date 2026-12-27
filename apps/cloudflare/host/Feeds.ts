@@ -18,6 +18,7 @@ export async function read(env: Host.Env, path: '/catalog' | '/page', query: unk
   }))
   if (response.status !== 200) {
     await response.body?.cancel()
+    if (path === '/page' && !response.headers.has('retry-after')) return { status: response.status, body: '' }
     throw new Error('Attention reader refused')
   }
   const result = await Body.read(response, { limit: Host.limits.request_bytes, tooLarge: 'oversized', invalid: 'invalid' })

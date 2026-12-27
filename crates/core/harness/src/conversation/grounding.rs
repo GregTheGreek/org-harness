@@ -78,9 +78,11 @@ impl ConversationLog {
             .principal()
             .as_str()
             .starts_with("space:")
-            && candidate(prompt)
         {
-            self.observe(request, "prompt").await?;
+            self.mark(request, "admitted", "").await?;
+            if candidate(prompt) {
+                self.observe(request, "prompt").await?;
+            }
         }
         Ok(())
     }

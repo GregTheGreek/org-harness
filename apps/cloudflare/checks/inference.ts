@@ -6,6 +6,7 @@ import * as Path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import * as Esbuild from 'esbuild'
 import workerdModule from 'workerd'
+import { compactDecision, verifyCompactions } from './compaction.ts'
 
 const workerd = typeof workerdModule === 'string' ? workerdModule : (workerdModule as unknown as { default: string }).default
 
@@ -244,12 +245,13 @@ try {
   const boundedHistory = await inference(owner, '01a29970-b4fd-7569-bbcb-21508112cead', 'bounded-history', [
     { name: 'history_query', input: { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query: { ...query, max_rows: 1 } } }, null,
   ])
-  const boundedText = JSON.parse(toolResult(boundedHistory.requests.at(-1))).content as string
-  const boundedLine = provider === 'antigravity'
-    ? boundedText.split('\n').find(line => line.startsWith('{"columns":'))
-    : boundedText
-  Assert.ok(boundedLine, 'native tool result must contain the bounded query response')
-  const bounded = JSON.parse(boundedLine)
+  function historyResult(request: any) {
+    const text = JSON.parse(toolResult(request)).content as string
+    const line = provider === 'antigravity' ? text.split('\n').find(line => line.startsWith('{"columns":')) : text
+    Assert.ok(line, 'native tool result must contain the bounded query response')
+    return JSON.parse(line)
+  }
+  const bounded = historyResult(boundedHistory.requests.at(-1))
   Assert.equal(bounded.row_count, 1)
   Assert.equal(bounded.truncated, true)
   for (const target of ['01a29970-b4fd-7569-bbcb-214f9d2f130c', '01a29970-b4fd-7569-bbcb-2151daaaf359', 'unregistered']) {
@@ -407,52 +409,43 @@ try {
       { name: 'artifacts_write', input: { id: 'outline', expected: null, document } },
       { name: 'create_task', input: { request_id: 'review', details: { title: 'Review', rationale: 'Open issue', description: 'UNRESOLVED_TASK_BODY' } } },
       null,
-    ], { compactWindow })
+    ], { compactWindow, prompt: compactDecision })
     Assert.equal(saved.turn.report.status, 'completed')
     Assert.deepEqual(turnContext(saved).attachments, { 'renewal-terms': 'current' })
     Assert.doesNotMatch(JSON.stringify(saved.requests), /ATTACHED_PRIVATE_TERMS/)
-    const piRecentTokens = 20_000
-    const piCharsPerToken = 4
-    const pressure = await inference(owner, id, 'compact', [
-      { name: 'actions_list', input: {} }, null,
-    ], { compactWindow, fillOnTool: 'actions_list',
-      ...(provider === 'pi' ? { prompt: 'Context for the next turn. '.padEnd(piRecentTokens * piCharsPerToken, 'x') } : {}),
-    })
-    Assert.equal(pressure.turn.report.status, 'completed')
-    const summaries = pressure.requests.slice(1, -1)
-    Assert.ok(summaries.length > 0)
-    for (const summary of summaries) {
-      if (provider === 'claude') Assert.equal(summary.compaction.type, 'summarize')
-      else if (provider === 'pi') Assert.match(JSON.stringify(summary), /You are a context summarization assistant/)
-      else if (provider === 'antigravity') Assert.match(JSON.stringify(summary), /Write a continuation summary/)
-      else Assert.ok(summary.input.some((item: any) => item.type === 'compaction_trigger'))
-    }
-    const compacted = JSON.stringify(pressure.requests.at(-1))
-    Assert.match(compacted, /SCRIPTED_COMPACTED_SESSION/)
-    Assert.match(compacted, /CATALOG_ACCOUNT_ONE/)
-    Assert.match(compacted, /CATALOG_PROCEDURE_ONE/)
-    Assert.match(compacted, /SERVER_GUIDE_ONE/)
-    Assert.match(compacted, /renewal-terms/)
-    Assert.doesNotMatch(compacted, /ATTACHED_PRIVATE_TERMS/)
-    Assert.doesNotMatch(compacted, /PRIVATE_DELIVERABLE_ONLY|UNRESOLVED_TASK_BODY/)
     const pending = (await call(owner, id, 'list_tasks', {})).entries.find((entry: any) => entry.details.description === 'UNRESOLVED_TASK_BODY')
     Assert.equal(pending.state.status, 'recorded')
+    const lastSummary = await verifyCompactions({
+      provider, compactWindow, turnContext, task: pending.id,
+      infer: (request, options) => inference(owner, id, request, [{ name: 'actions_list', input: {} }, null], options),
+      restart: async () => { await running.stop(); running = await launch() },
+    })
+    Assert.equal((await call(owner, id, 'read_task', { id: pending.id })).state.status, 'recorded')
     await running.stop()
     running = await launch()
+    const update = mutation('private-rule', { visibility: 'personal', organization: 'org', principal: 'owner' })
+    update.replacement.note.title = 'Review terms before renewal'
+    update.replacement.note.document = 'CORRECTED_BODY_REQUIRES_READ'
+    await send({ op: 'memory_correction', scope: owner, mutation: { ...update, expected: 1, request: 'correct-private', at_ms: 4 } })
     await call(owner, id, 'artifacts_write', { id: 'outline', expected: 1, document: { ...document, body: 'UPDATED_AFTER_PRESSURE' } })
+    const followUp = 'Verify the task and terms without sending anything.'
     const restored = await inference(owner, id, 'after-compact', [
       { name: 'artifacts_read', input: { id: 'outline' } },
       { name: 'read_task', input: { id: pending.id } },
       { name: 'org_sources_read', input: { id: 'renewal-terms', revision: 1 } }, null,
-    ], { compactWindow })
+    ], { compactWindow, prompt: followUp })
     Assert.equal(restored.turn.report.status, 'completed')
     Assert.equal(restored.requests.length, 4)
     const next = JSON.stringify(restored.requests[0])
-    Assert.match(next, /SCRIPTED_COMPACTED_SESSION/)
+    Assert.ok(next.includes(lastSummary))
     Assert.match(next, /CATALOG_ACCOUNT_ONE/)
     Assert.match(next, /CATALOG_PROCEDURE_ONE/)
-    Assert.doesNotMatch(next, /PRIVATE_DELIVERABLE_ONLY|UPDATED_AFTER_PRESSURE|UNRESOLVED_TASK_BODY/)
-    Assert.deepEqual(turnContext(restored).session_work, {
+    Assert.doesNotMatch(next, /PRIVATE_DELIVERABLE_ONLY|UPDATED_AFTER_PRESSURE|UNRESOLVED_TASK_BODY|CORRECTED_BODY_REQUIRES_READ/)
+    const fresh = turnContext(restored)
+    const rule = fresh.memory.flatMap((page: any) => page.entries).find((entry: any) => entry.id === 'private-rule')
+    Assert.equal(rule.revision, 2)
+    Assert.equal(rule.title, update.replacement.note.title)
+    Assert.deepEqual(fresh.session_work, {
       artifacts: { entries: [{ id: 'outline', revision: 2 }], more: false },
       tasks: { entries: [{ id: pending.id, revision: 1 }], more: false },
     })
@@ -461,6 +454,28 @@ try {
     Assert.match(next, /SERVER_GUIDE_ONE/)
     Assert.doesNotMatch(next, /ATTACHED_PRIVATE_TERMS/)
     Assert.match(toolResult(restored.requests[3]), /ATTACHED_PRIVATE_TERMS/)
+    const historyRead = (sql: string) => ({ name: 'history_query', input: { session: id, query: { sql } } })
+    const latest = historyRead('SELECT turn_id, prompt FROM nanocode_log_turns ORDER BY seq DESC LIMIT 1')
+    const deniedHistory = await inference(owner, reviewed.session, 'different-session-kind', [latest, null])
+    Assert.match(toolResult(deniedHistory.requests[1]), /not authorized/)
+    Assert.ok(!JSON.stringify(deniedHistory.requests).includes(followUp))
+    const other = { ...files, session: '01a29970-b4fd-7569-bbcb-215300000018' }
+    const nextSelection = await desk(other)
+    Assert.ok(nextSelection.ok, nextSelection.error)
+    const second = await desk({ ...other, digest: nextSelection.ok.digest })
+    Assert.ok(second.ok, second.error)
+    const history = await inference(owner, other.session, 'decision-after-compact', [
+      historyRead('SELECT turn_id FROM nanocode_log_turns ORDER BY seq'), latest, null,
+    ])
+    Assert.equal(history.turn.report.status, 'completed')
+    Assert.ok(!JSON.stringify(history.requests[0]).includes(followUp))
+    const retained = historyResult(history.requests[1])
+    Assert.ok(retained.compacted_before > 0)
+    Assert.equal(retained.truncated, false)
+    Assert.deepEqual(retained.rows, [['compact-3'], ['after-compact']])
+    Assert.deepEqual(historyResult(history.requests[2]).rows, [['after-compact', followUp]])
+    Assert.doesNotMatch(JSON.stringify(history.requests), /SCRIPTED_COMPACTED_SESSION|ATTACHED_PRIVATE_TERMS|PRIVATE_DELIVERABLE_ONLY|UNRESOLVED_TASK_BODY/)
+    Assert.ok(!JSON.stringify(history.requests).includes(compactDecision))
     await upload('UNREVIEWED_REPLACEMENT')
     const changed = await inference(owner, id, 'changed-file', [
       { name: 'org_sources_read', input: { id: 'renewal-terms', revision: 2 } }, null,

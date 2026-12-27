@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 
 pub(super) const INSTRUCTIONS: &str = r#"For this private owner briefing, a material change worth knowing that requires no action is {"kind":"finding","ref":1}. State the fact, never an imperative. Routine FYIs remain quiet.
 Include a "briefing" array beside "items". Explain what shifted across conversations and why it matters to someone returning after a few hours. Group connected developments into terse observations. Paraphrase only grounded information. Omit quotes, private excerpts, draft wording, counts, scanned apps, links and identifiers. Never imply approval, delivery or completion.
-Each line is {"section":"hot","refs":[1],"text":"one plain sentence"}. Cite exact numeric changes refs, once each. Use hot for drafts and personal attention, watching for revisits, heads_up for every finding and nothing else. Give each finding its own line with one reference. Omit lesser details and empty sections. No Markdown, headings or bullets in text. The rendered brief including headings must fit 1000 UTF-16 units. Use [] only when there is nothing material."#;
+Each line is {"section":"hot","refs":[1],"text":"one plain sentence"}. Cite exact numeric changes refs, once each. Use hot for proposed work, drafts and personal attention, watching for revisits, heads_up for every finding and nothing else. Give each finding its own line with one reference. Omit lesser details and empty sections. No Markdown, headings or bullets in text. The rendered brief including headings must fit 1000 UTF-16 units. Use [] only when there is nothing material."#;
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -71,10 +71,10 @@ pub(super) fn render(lines: Vec<Line>, receipts: &[Value]) -> Result<Brief> {
         let reference = receipt["ref"].as_u64().ok_or(Error::InvalidRecord)?;
         let source = receipt["source"].as_str().ok_or(Error::InvalidRecord)?;
         let section = match receipt["kind"].as_str() {
-            Some("draft" | "attention") => Some(Section::Hot),
+            Some("draft" | "attention" | "task") => Some(Section::Hot),
             Some("revisit") => Some(Section::Watching),
             Some("finding") => Some(Section::HeadsUp),
-            Some("quiet" | "later" | "covered") => None,
+            Some("quiet" | "later" | "covered" | "dismissed") => None,
             _ => return Err(Error::InvalidRecord.into()),
         };
         if reference == 0

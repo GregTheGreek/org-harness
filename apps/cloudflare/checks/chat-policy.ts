@@ -76,6 +76,13 @@ run({op:'dispatch',process:'host-one',request:'first',bytes:1025},false)
 run({op:'dispatch',process:'host-one',request:'first',bytes:1024})
 run({op:'task_input',process:'host-one',request:'first',status:200,body:{}},false)
 Assert.equal(check().budget.remaining,0)
+const queue=(command:unknown,allowed=true)=>control({op:'queue',command},allowed)?.conversation
+const entry={request:'next',after:'first',prompt:'PRIVATE_QUEUE'}
+queue({op:'enqueue',revision:0,...entry,event:{task:'session'}},false)
+Assert.deepEqual(queue({op:'enqueue',revision:0,...entry}),{revision:1,items:[entry]})
+queue({op:'delete',request:'next',revision:0},false)
+Assert.deepEqual(queue({op:'delete',request:'next',revision:1}),{revision:2,items:[]})
+queue({op:'enqueue',revision:2,...entry})
 run({op:'dispatch',process:'host-one',request:'first',bytes:1},false)
 const reserve={op:'dispatch',process:'host-one',request:'first',bytes:1,terminal:true}
 run({...reserve,process:'host-two'},false)
@@ -86,8 +93,12 @@ const events=(rows:unknown[],allowed=true)=>run({op:'events',process:'host-one',
 const result=(tool:string,status='completed',structured_result:unknown={},request='first',session='session')=>event('tool.result',{call_id:'sample',tool,status,duration_ns:1,result:'PRIVATE_TOOL',structured_result},request,session)
 events([event('assistant.delta',{text:'BEFORE_ADMISSION'},null),result('browser_snapshot')])
 Assert.equal(control({op:'read'}).conversation.turns[0].state.partial,'')
+Assert.equal(control({op:'read'}).host.turn_evidence.phase,'admitted')
 events([event('input.accepted',{request_id:'first'}),event('assistant.delta',{text:'PUBLIC_DELTA'},null),event('reasoning.summary.delta',{text:'PRIVATE_REASONING'}),event('tool.result',{result:'PRIVATE_TOOL'}),event('assistant.delta',{text:'FOREIGN'},'other'),event('assistant.delta',{text:'FOREIGN_ROOT'},null,'foreign')])
 Assert.equal(control({op:'read'}).conversation.turns[0].state.partial,'PUBLIC_DELTA')
+const call=event('tool.call',{call_id:'sample',tool:'PRIVATE_TOOL',arguments:{secret:'PRIVATE_ARGS'}})
+events([event('model.call.started',{}),call,call,event('tool.call',{call_id:'OTHER'},'other'),event('tool.result',{call_id:'sample'})])
+Assert.deepEqual(control({op:'read'}).host.turn_evidence,{request:'first',phase:'tool_result_unobserved',input_accepted:true,model_started:true,tool_starts:1,unmatched_tool_starts:1,deadline_elapsed:false})
 const before=control({op:'read'}).conversation.revision
 events([result('browser_snapshot','failed'),result('ocr','cancelled'),result('view_image','completed',{isError:true}),result('org_sources_read','completed',{is_error:true}),result('browser_snapshot','completed',{},'foreign'),result('ocr','completed',{},'first','other'),result('exec')])
 Assert.deepEqual(control({op:'read'}).host.vision_grounding.observed,[])
@@ -97,6 +108,13 @@ events([result('view_image'),result('browser_snapshot'),result('org_sources_read
 const observation=control({op:'read'})
 Assert.deepEqual(observation.host.vision_grounding,{mode:'shadow',request:'first',trigger:'prompt',observed:['browser_visual','document_context','local_file_context']})
 Assert.equal(observation.conversation.revision,before)
+Assert.equal(observation.host.turn_evidence.unmatched_tool_starts,0)
+Assert.equal(observation.host.turn_evidence.phase,'assistant_output')
+events([event('assistant.message',{phase:'final_answer',text:'PRIVATE_FINAL'})])
+const unconfirmed=control({op:'read'})
+Assert.equal(unconfirmed.host.turn_evidence.phase,'final_text_unconfirmed')
+Assert.equal(unconfirmed.conversation.turns[0].state.status,'running')
+Assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM org_turn_observations').all()),/PRIVATE|sample|OTHER|PUBLIC_DELTA/)
 Assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM org_vision_observations').all()),/PRIVATE|view_image|browser_snapshot|org_sources_read/)
 control({op:'stop',request:'other'},false)
 control({op:'stop',request:'first'})
@@ -107,8 +125,11 @@ Assert.equal(control({op:'read'}).conversation.turns[0].state.reason,'cancelled'
 active=null
 run({op:'finish',process:'host-one',request:'first',report:null},false)
 control({op:'send',request:'next',prompt:'Missing native state must not fresh-start',after:'first',acknowledge:'first'},false)
+queue({op:'promote',request:'next',revision:3,after:'first',acknowledge:'first'},false)
+Assert.deepEqual(queue({op:'list'}),{revision:3,items:[entry]})
 Assert.equal(control({op:'send',request:'first',prompt:visual}).dispatch,null)
 const rows=(db.prepare('SELECT body FROM org_conversations').get() as {body:string}).body
+Assert.doesNotMatch(rows,/PRIVATE_QUEUE/)
 Assert.ok(!rows.includes('PRIVATE_REASONING')&&!rows.includes('PRIVATE_TOOL')&&!rows.includes('FOREIGN'))
 await Fs.writeFile(Path.join(dir,'trace.json'),JSON.stringify(trace,null,2))
 if(process.env.CHAT_POLICY_NATIVE){

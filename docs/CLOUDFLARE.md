@@ -450,6 +450,10 @@ memory policy, task admission and approval. A foreground turn's tool list and
 tool calls carry its admitted message, so the agent can file a
 [remember request](ORGANIZATION-MEMORY.md#remember-requests) for approval.
 
+Use [queued private messages](LOCAL-DESK.md#queued-private-messages)
+to preserve a separate follow-up while a turn runs. Only explicit
+promotion can admit that text as a new user turn.
+
 ### Private receipts and waits
 
 On the local desk or example Worker, post
@@ -949,6 +953,13 @@ A new object instance marks the orphaned turn interrupted; it does not resume it
 schedule an alarm to replay it. Only a separately admitted, acknowledged new message
 opens the native session again and may cancel the single acknowledged entry.
 Unrelated or multiple pending entries stop execution for review.
+
+On the private read path, `host.turn_evidence` reports the latest observed
+phase for a request, including input acceptance, model activity, tool starts
+and unmatched results. A deadline or a missing final is distinct from
+a completed answer. The markers store no message text, arguments or result
+bodies. Missing telemetry cannot prove that a tool did nothing. A partial
+answer or a final text event without a terminal receipt remains uncertain.
 
 The [Rust chat host](../apps/cloudflare/bridge/src/chat.rs) counts each
 model request before dispatch. It sets nanocode's `hedge.cap_percent` to
@@ -1557,23 +1568,25 @@ conversations, inactive records and relevant action statuses. Status
 lookups exclude draft bodies. A previous draft is evidence of a proposal.
 It cannot prove delivery or completion.
 
-A `review` records one decision per change in priority order. Ordinary
-checks without independent observations may instead propose one unstarted
-task, leaving other changes eligible. A review with supporting observations,
-private session review or an [owner briefing](#owner-briefing) can never
-propose a task. Rust checks the response type before creating work. This
-keeps private evidence out of newly shared task titles in these modes.
+A `review` records one decision per change in priority order. Choose the
+output when enabling the grant. Set `feeds.mode` to `{"kind":"communication"}`
+for messaging and private review, or choose [task sweeps](#task-sweeps)
+for proposals. Omitting `mode` keeps existing behavior. A legacy check
+can propose a single unstarted task instead of a batch when briefing,
+private session review and independent observations are absent.
+A batch containing independent observations cannot create shared work.
 `last.review` records the source key, reference, revision and decision.
 
 | Decision | Effect |
 | --- | --- |
+| `task` | Suggest, revise or dismiss one review-only task on the cited change in task mode. |
 | `draft` | Prepare an answer or a due follow-up. Allow one per account and thread within the owner's limit. |
 | `covered` | Cite an exact draft, evidence of resolution, or supporting context. Reconsider if that evidence changes or disappears. |
 | `finding` | In briefing mode only, record a material update that needs no action. |
 | `attention` | Flag a personal decision, commitment or blocker in the owner’s inbox with its exact source reference. |
 | `quiet` | Record noise, handled work, ambiguity or no reply owed. |
 | `revisit` | Keep a specific future time. |
-| `later` | Leave excess work eligible when the draft limit is full. |
+| `later` | Leave excess work eligible when the applicable draft or task limit is full. |
 
 Missing or repeated references, chained coverage, invented routes and
 excess drafts invalidate the batch. Before accepting a model result, Rust requires a
@@ -1614,10 +1627,78 @@ between reads. It cannot guarantee a simultaneous view of several services.
 - Old paired-provider schedules stop as incomplete. Review and enable a
   new selection explicitly. For a single legacy issue listing omit `feeds`.
 
+### Task sweeps
+
+Within the owner's existing attention `enable` policy, use a connected
+[account reader](#connected-account-reader) with a selection like this.
+
+```json
+{"feeds":{"accounts":[{"account":"inbox"},{"account":"chat"}],"mode":{"kind":"tasks","limit":2,"labels":[{"id":"ops","name":"Operations"}]},"retry_unavailable":true}}
+```
+
+1. Use read-only accounts. Omit `draft_limit`, `recent_sessions` and
+   `review_sessions`. The [owner briefing](#owner-briefing) is on.
+   `limit` counts task operations per review. `labels` accepts existing
+   IDs or ID/name pairs. The owner supplies that vocabulary. The model
+   cannot create a label, change projects, draft messages or execute work.
+2. The worker compares current task, attempt and action headings with
+   the selected sources. It checks all headings for duplicates even if
+   the full private histories would exceed the budget. If the headings
+   themselves exceed the limit, the review cannot establish coverage.
+   Never use that error as evidence that the queue is empty.
+3. A suggestion includes a short title, why it matters, a handoff with
+   the source revision to check, and optional labels and checks. The
+   **title is visible to the organization**. Supply summaries suitable
+   for this purpose. The model receives a privacy instruction. It cannot
+   guarantee redaction of a sensitive summary. Keep private transcripts
+   outside these feeds. An independent observation blocks task changes
+   across that entire batch.
+4. After a second complete read, one SQL transaction records the task
+   changes, private decisions and briefing, shared outcome and checkpoint.
+   Unknown IDs, unsupported labels, stale revisions or a duplicate active
+   title reject the batch. `last.tasks` lists proposed or revised IDs in
+   priority order, or dismissed IDs for a dismissal-only batch. Read
+   `last.review` for every decision and `execution.tasks` for current state.
+   The singular `task` remains the first handoff.
+5. Read `suggestions` for the owner's pending reviews, including the
+   current task revision. A matching later sweep can replace the details,
+   labels and pending checks, or dismiss the suggestion. A direct reply
+   makes the earlier item eligible for reassessment even if the original
+   message did not change. A reply alone cannot prove completion.
+   A dismissal-only sweep reports `dismissed`.
+
+To keep one exact suggestion and end automated revisions, send the
+current attention revision and the task revision to the owner API.
+
+```json
+{"op":"attention","control":{"op":"adopt","revision":17,"id":"task-id-from-suggestions","task_revision":1}}
+```
+
+Adoption consumes only that suggestion's review authority and leaves the
+task recorded. Edit, cancel and start also protect the new revision. Start
+and any external approval remain separate. An active review blocks adoption.
+Changing the task limit preserves ownership. Changing readers, accounts,
+links or allowed label IDs cannot transfer the old sweep's authority.
+
+A suggestion can carry up to three ordered future checks. Each specifies
+`at_ms`, an `instruction` for both outcomes and an optional `agent_message`.
+The next authorized check with the same source at or after the due time
+reconsiders the suggestion. A deadline crossed during inference stays
+pending on an unchanged suggestion. Replacing the list reschedules or
+cancels checks. They grant no extra attempts, background execution or
+sends. Once adopted, use the [task lifecycle](TASKS.md#lifecycle).
+
+For any connected feed, opt into `retry_unavailable` to use **one remaining
+attempt** after a page returns HTTP 502, 503 or 504 before model dispatch.
+The failed occurrence stays incomplete. The next interval begins a fresh
+read with current authority. A repeated failure stops the grant. A server
+`Retry-After` header, an uncertain dispatch, a failed verification pass,
+a revoked grant or an exhausted allowance never triggers this retry.
+
 ### Owner briefing
 
 Set `briefing: true` inside `policy.feeds` on the owner's attention grant.
-It is off by default. For a read-only briefing, leave `drafts` off on
+Task mode enables it automatically. For a read-only briefing without task proposals, choose communication mode and leave `drafts` off on
 each account. Explicit draft permissions still require individual review.
 Changing mode resets the previous review baseline. A feed check that has
 nothing new can still finish without inference.
@@ -1631,7 +1712,7 @@ the source keys for lookup in `last.review`.
 
 | Section | Admitted decisions |
 | --- | --- |
-| What's hot | A reply prepared for review or a personal decision, commitment or blocker |
+| What's hot | A proposed task, a reply prepared for review or a personal decision, commitment or blocker |
 | Watching | A timed revisit |
 | Heads-up | One non-actionable finding per line |
 
@@ -2058,7 +2139,13 @@ and confirm no native gate-log table exists there.
 
 The [session continuity check](PROMPTS.md#session-continuity) drives the SDK's
 automatic compaction with a scripted high-usage tool response. It observes
-the compaction request, the following model input and a cold process restart.
+[three compactions](../apps/cloudflare/checks/compaction.ts) on each
+backend, the following input and two process restarts. Claude suppresses
+one rapid pressure event before the third compaction. All four preserve
+a scripted unresolved decision and selected guidance. Only Pi carries
+the entire dynamic turn context unchanged in the immediate continuation
+in these fixtures. The next turn refreshes the scoped references. A
+summary cannot establish that the original messages remain retrievable.
 All four backend fixtures inspect the first provider request for current file
 and task references and then read the corresponding records through real tools.
 The same checks use the Team API to import a private document, review its

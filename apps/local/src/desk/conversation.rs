@@ -109,6 +109,14 @@ impl operator::ConversationOutput for Output {
     ) -> nanocode_tool_host::embedded::HostFuture<'a, Result<()>> {
         Box::pin(async move {
             use nanocode::agent::events::AgentEventKind;
+            if self
+                .log
+                .observe_foreground(&self.request, event)
+                .await
+                .is_err()
+            {
+                eprintln!("foreground observation unavailable");
+            }
             let (stage, text) = match event.kind {
                 AgentEventKind::AssistantDelta => (
                     Stage::Thinking,
@@ -118,12 +126,6 @@ impl operator::ConversationOutput for Output {
                         .map(|delta| delta.text.into_owned())
                         .unwrap_or_default(),
                 ),
-                AgentEventKind::ToolResult => {
-                    if self.log.observe_result(&self.request, event).await.is_err() {
-                        eprintln!("foreground tool observation unavailable");
-                    }
-                    return Ok(());
-                }
                 AgentEventKind::ToolCall => (Stage::Tool, String::new()),
                 AgentEventKind::ModelCompactionStarted => (Stage::Compacting, String::new()),
                 AgentEventKind::ModelCallStarted => (Stage::Thinking, String::new()),
@@ -233,6 +235,7 @@ impl Chat {
         log: ConversationLog,
         permit: Arc<Permit>,
         space: Option<org_harness::spaces::SpaceTurns>,
+        promotion: Option<Promotion>,
     ) -> Result<()> {
         let config = self.launch.as_ref().ok_or("No model is connected")?;
         permit.check(&binding).await?;
@@ -246,8 +249,10 @@ impl Chat {
             config.model.timeout_ms.get(),
             config.model.request_bytes.get(),
         )?;
-        let (_, admitted) = log
-            .admit(
+        let (conversation, admitted) = if let Some(promotion) = promotion {
+            promotion.admit(&log, &self.process, super::now()?).await?
+        } else {
+            log.admit(
                 request.clone(),
                 prompt.clone(),
                 after.as_ref(),
@@ -255,7 +260,8 @@ impl Chat {
                 &self.process,
                 super::now()?,
             )
-            .await?;
+            .await?
+        };
         if !admitted {
             return Err(Error::RevisionConflict.into());
         }
@@ -296,6 +302,7 @@ impl Chat {
         });
         let input = operator::Execution::Conversation {
             session: Some(binding.session().clone()),
+            history: conversation.interrupted_goal(&request),
             role,
             prompt,
             request: request.as_str().into(),
@@ -341,6 +348,11 @@ impl Chat {
             let settled = if space.is_some() {
                 output.log.finish(&output.request, answer).await
             } else {
+                if matches!(answer, Err(StopReason::Failed))
+                    && std::time::Instant::now() >= permit.deadline
+                {
+                    let _ = output.log.observe_deadline(&output.request).await;
+                }
                 output.log.finish_foreground(&output.request, answer).await
             };
             if let Err(error) = settled {
@@ -492,6 +504,7 @@ impl Chat {
             log,
             permit,
             Some(turns),
+            None,
         )
         .await
     }
@@ -567,6 +580,7 @@ impl Chat {
         let session = match &op {
             Operation::Conversation { session }
             | Operation::ConversationPage { session, .. }
+            | Operation::ConversationQueue { session, .. }
             | Operation::ConversationSend { session, .. }
             | Operation::ConversationStop { session, .. } => session,
             _ => return Err("not a conversation operation".into()),
@@ -606,9 +620,41 @@ impl Chat {
             current = log.load().await?;
         }
 
+        let (op, promotion) = if let Operation::ConversationQueue { session, command } = op {
+            match log
+                .queue(
+                    command,
+                    self.policy.memory_page_items,
+                    self.policy.request_bytes,
+                )
+                .await?
+            {
+                QueueReply::List(queue) => return Ok(queue),
+                QueueReply::Promote(pending) => {
+                    let (request, prompt, after, acknowledge) = pending.input();
+                    (
+                        Operation::ConversationSend {
+                            session,
+                            request,
+                            prompt,
+                            after: Some(after),
+                            acknowledge,
+                        },
+                        Some(pending),
+                    )
+                }
+            }
+        } else {
+            (op, None)
+        };
         match op {
             Operation::Conversation { .. } => {
                 let mut host = self.snapshot(principal);
+                if let Some(turn) = current.turns.last()
+                    && let Some(evidence) = log.turn_evidence(turn).await?
+                {
+                    host["turn_evidence"] = evidence;
+                }
                 if let Some(turn) = current.turns.last()
                     && let Some(observation) = log.grounding(&turn.request).await?
                 {
@@ -648,7 +694,7 @@ impl Chat {
                 ..
             } => {
                 if let Some(turn) = current.turns.iter().find(|turn| turn.request == request) {
-                    if turn.prompt != prompt {
+                    if promotion.is_some() || turn.prompt != prompt {
                         return Err(Error::RequestConflict.into());
                     }
                     return Ok(json!({"request":request,"accepted":true,"replayed":false}));
@@ -694,6 +740,7 @@ impl Chat {
                     log,
                     permit,
                     None,
+                    promotion,
                 )
                 .await?;
                 Ok(json!({"request":request,"accepted":true,"replayed":false}))

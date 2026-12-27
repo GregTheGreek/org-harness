@@ -4,7 +4,9 @@ use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use org_harness::tasks::{ResumeCause, TaskEvent, task_event_turn};
 use org_harness::{
     Error, RequestId, Scope, SessionBinding, SessionId, SessionRegistry, SessionStart,
-    conversation::{ConversationLog, ReceiptWindow, Stage, StopReason, TurnState},
+    conversation::{
+        ConversationLog, QueueCommand, QueueReply, ReceiptWindow, Stage, StopReason, TurnState,
+    },
 };
 use org_harness_desk::desk::attention::recent;
 use serde::{Deserialize, Serialize};
@@ -47,6 +49,9 @@ pub struct Policy {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
     Read {},
+    Queue {
+        command: QueueCommand,
+    },
     Page {
         window: ReceiptWindow,
     },
@@ -170,6 +175,7 @@ impl Refusal {
 pub struct TurnBudget {
     remaining: u32,
     recovering: bool,
+    history: Option<org_harness::conversation::InterruptedGoal>,
 }
 
 impl TurnBudget {
@@ -184,7 +190,10 @@ impl TurnBudget {
                 GuardEvent::TurnStart => {
                     context.push(format!("Model requests available this turn including this one: {}. Each tool round needs another request. Reserve the last for a final answer without tools. Prioritize required evidence and verification. If short, report confirmed progress, gaps and the next safe step.", self.remaining));
                     if self.recovering {
-                        context.push("The previous turn was interrupted. Check current records and receipts before continuing. Never replay an uncertain write or treat acknowledgment as approval.".into());
+                        context.push("The previous turn was interrupted. Check relevant receipts before continuing. Never replay an uncertain write or treat acknowledgment as approval.".into());
+                        if let Some(history) = self.history {
+                            context.push(history.context());
+                        }
                     }
                 }
                 GuardEvent::BeforeTool { .. } if self.remaining == 0 => {
@@ -306,6 +315,14 @@ pub async fn execute(
             if process.is_empty() {
                 return Err(Error::InvalidInput("process is required".into()));
             }
+            if matches!(command, Input::Queue { .. })
+                && state
+                    .execution
+                    .as_ref()
+                    .is_some_and(|run| run.event.is_some())
+            {
+                return Err(Error::AccessDenied);
+            }
             let mut conversation = log.recover(&process).await?;
             if let Some(turn) = conversation.turns.last()
                 && matches!(turn.state, TurnState::Running { .. })
@@ -325,7 +342,39 @@ pub async fn execute(
             }
             let mut dispatch = None;
             let mut stop = None;
+            let (command, promotion) = if let Input::Queue { command } = command {
+                match log
+                    .queue(command, limits.page_items, limits.result_bytes)
+                    .await?
+                {
+                    QueueReply::List(queue) => {
+                        return Ok(
+                            json!({"conversation":queue,"host":{},"dispatch":null,"stop":null}),
+                        );
+                    }
+                    QueueReply::Promote(pending) => {
+                        if active.is_some() {
+                            return Err(Error::RevisionConflict);
+                        }
+                        let (request, prompt, after, acknowledge) = pending.input();
+                        (
+                            Input::Send {
+                                request,
+                                prompt,
+                                after: Some(after),
+                                acknowledge,
+                                event: None,
+                                started_at_ms: None,
+                            },
+                            Some(pending),
+                        )
+                    }
+                }
+            } else {
+                (command, None)
+            };
             match command {
+                Input::Queue { .. } => return Err(Error::InvalidRecord),
                 Input::Read {} => (),
                 Input::Page { window } => {
                     let page = conversation.page(window, limits.page_items, limits.result_bytes)?;
@@ -381,7 +430,7 @@ pub async fn execute(
                         return Err(Error::RequestConflict);
                     }
                     if let Some(old) = conversation.turns.iter().find(|t| t.request == request) {
-                        if old.prompt != prompt {
+                        if promotion.is_some() || old.prompt != prompt {
                             return Err(Error::RequestConflict);
                         }
                     } else {
@@ -413,15 +462,20 @@ pub async fn execute(
                             matches!(turn.state, TurnState::Interrupted { .. })
                                 .then_some(&turn.request)
                         });
-                        log.admit(
-                            request.clone(),
-                            prompt.clone(),
-                            after.as_ref(),
-                            acknowledge.as_ref(),
-                            &process,
-                            i64::try_from(now).map_err(|_| Error::InvalidRecord)?,
-                        )
-                        .await?;
+                        let at_ms = i64::try_from(now).map_err(|_| Error::InvalidRecord)?;
+                        if let Some(pending) = &promotion {
+                            pending.admit(&log, &process, at_ms).await?;
+                        } else {
+                            log.admit(
+                                request.clone(),
+                                prompt.clone(),
+                                after.as_ref(),
+                                acknowledge.as_ref(),
+                                &process,
+                                at_ms,
+                            )
+                            .await?;
+                        }
                         if start == Some(SessionStart::Prepared) {
                             registry.claim_start(&state.binding).await?;
                         }
@@ -453,9 +507,23 @@ pub async fn execute(
             if dispatch.is_none()
                 && stop.is_none()
                 && let Some(turn) = conversation.turns.last()
-                && let Some(observation) = log.grounding(&turn.request).await?
             {
-                host["vision_grounding"] = observation;
+                if let Some(observation) = log.grounding(&turn.request).await? {
+                    host["vision_grounding"] = observation;
+                }
+                if let Some(evidence) = log.turn_evidence(turn).await? {
+                    host["turn_evidence"] = evidence;
+                }
+            }
+            if promotion.is_some() {
+                let request = &conversation
+                    .turns
+                    .last()
+                    .ok_or(Error::InvalidRecord)?
+                    .request;
+                return Ok(
+                    json!({"conversation":{"request":request,"accepted":true,"replayed":false},"host":{},"dispatch":dispatch,"stop":null}),
+                );
             }
             Ok(json!({"conversation":conversation,"host":host,"dispatch":dispatch,"stop":stop}))
         }
@@ -465,9 +533,15 @@ pub async fn execute(
                 .requests_limit
                 .checked_sub(run.requests)
                 .ok_or(Error::InvalidRecord)?;
-            Ok(
-                json!({"authorized":true,"budget":{"remaining":remaining,"recovering":run.recovering}}),
-            )
+            let mut budget = json!({"remaining":remaining,"recovering":run.recovering});
+            if run.recovering
+                && run.event.is_none()
+                && run.requests == 0
+                && let Some(history) = log.load().await?.interrupted_goal(&request)
+            {
+                budget["history"] = json!(history);
+            }
+            Ok(json!({"authorized":true,"budget":budget}))
         }
         Command::TaskInput {
             process,
@@ -556,7 +630,24 @@ pub async fn execute(
                 {
                     continue;
                 }
-                let (stage, text) = match event["type"].as_str() {
+                let kind = event["type"].as_str();
+                if run.event.is_none()
+                    && matches!(
+                        kind,
+                        Some(
+                            "input.accepted"
+                                | "model.call.started"
+                                | "model.call.completed"
+                                | "assistant.message"
+                                | "tool.call"
+                                | "tool.result"
+                        )
+                    )
+                    && let Ok(observation) = serde_json::from_value(event.clone())
+                {
+                    let _ = log.observe_foreground(&request, &observation).await;
+                }
+                let (stage, text) = match kind {
                     Some("assistant.delta") => (
                         Stage::Thinking,
                         event["payload"]["text"]
@@ -564,14 +655,6 @@ pub async fn execute(
                             .ok_or(Error::InvalidRecord)?,
                     ),
                     Some("tool.call") => (Stage::Tool, ""),
-                    Some("tool.result") => {
-                        if run.event.is_none()
-                            && let Ok(result) = serde_json::from_value(event.clone())
-                        {
-                            let _ = log.observe_result(&request, &result).await;
-                        }
-                        continue;
-                    }
                     Some("model.compaction.started") => (Stage::Compacting, ""),
                     Some("model.call.started") => (Stage::Thinking, ""),
                     _ => continue,
@@ -594,6 +677,9 @@ pub async fn execute(
             } else if run.recovering && !run.native_started && run.requests == 0 {
                 Err(StopReason::RecoveryRequired)
             } else if nanocode_platform::unix_millis() >= run.deadline_ms {
+                if run.event.is_none() {
+                    let _ = log.observe_deadline(&request).await;
+                }
                 Err(StopReason::Failed)
             } else if let Some(report) = report.filter(|r| {
                 r["request_id"].as_str() == Some(request.as_str()) && r["status"] == "completed"
@@ -605,17 +691,19 @@ pub async fn execute(
             } else {
                 Err(StopReason::Failed)
             };
-            let completed = answer.is_ok();
             // A task turn and a space reply answer without handing off to one member.
-            if run.event.is_some()
+            let shared = run.event.is_some()
                 || state
                     .binding
                     .context()
                     .scope()
                     .principal()
                     .as_str()
-                    .starts_with("space:")
-            {
+                    .starts_with("space:");
+            let completed = answer
+                .as_ref()
+                .is_ok_and(|text| shared || !text.trim().is_empty());
+            if shared {
                 log.finish(&request, answer).await?;
             } else {
                 log.finish_foreground(&request, answer).await?;

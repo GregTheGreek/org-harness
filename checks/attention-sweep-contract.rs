@@ -1,0 +1,300 @@
+use super::*;
+use nanocode_durability_core::SqlStatement;
+
+fn feeds() -> Value {
+    json!({"mode":{"kind":"tasks","limit":2,"labels":[{"id":"ops","name":"Operations"}]},"accounts":[{"account":"mail"},{"account":"tasks"}]})
+}
+async fn enable(f: &Fixture, feeds: Value) -> Result<Value> {
+    let policy = json!({"attempts":1,"pages":2,"interval_ms":2000,"timeout_ms":5000,"page_items":10,"request_bytes":4200,"feeds":feeds});
+    f.run(10,json!({"op":"control","control":{"op":"enable","revision":f.read().await?["revision"],"pin":f.pin,"policy":policy}})).await
+}
+async fn read(f: &Fixture, mail: Vec<Value>, queue: Vec<Value>) -> Result<Value> {
+    enable(f, feeds()).await?;
+    let start = f.run(11, json!({"op":"poll"})).await?;
+    collect(f, &start["work"], mail, queue).await
+}
+fn change(input: &Value, id: &str) -> Value {
+    input["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["summary"]["source_id"] == id)
+        .unwrap()
+        .clone()
+}
+fn task(entry: &Value, title: &str) -> Value {
+    json!({"kind":"task","ref":entry["ref"],"change":{"op":"suggest","details":{"title":title,"rationale":"Deadline moved","description":"Recheck scope and draft a decision for approval."},"labels":["ops"],"checks":[]}})
+}
+fn check(at: i64) -> Value {
+    json!({"at_ms":at,"instruction":"Check for confirmation. If missing, flag it. Otherwise review the updated dates.","agent_message":"Only consider signed changes."})
+}
+fn review(a: Value, b: Value) -> Value {
+    json!({"decision":"review","items":[a,b],"briefing":[{"section":"hot","refs":[a["ref"]],"text":"The review window moved."}]})
+}
+pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    let (mut f, policy, store, mut catalog) = fixture(sql.clone(), "sweep").await?;
+    f.host["source"] = Value::Null;
+    f.host["reader"] = json!("https://reader.invalid");
+    catalog.accounts = serde_json::from_value(json!([
+        {"id":"mail","configuration":"r1","label":"Direct","service":"inbox","self_identity":"me","health":{"status":"available"}},
+        {"id":"tasks","configuration":"r2","label":"Team","service":"work","self_identity":"operator","health":{"status":"available"}}
+    ]))?;
+    catalog.capabilities.clear();
+    f.pin = json!(store.replace(Some(1), catalog).await?.pin()?);
+    let store = org_harness::tasks::ScopedTasks::open(
+        sql.clone(),
+        policy.scope.clone(),
+        policy.workspace_bytes,
+    )
+    .await?;
+    for (key, val) in [
+        ("draft_limit", json!(1)),
+        ("briefing", json!(false)),
+        ("accounts", json!([{"account":"mail","drafts":true}])),
+        (
+            "mode",
+            json!({"kind":"tasks","limit":1,"labels":["ops","ops"]}),
+        ),
+    ] {
+        let mut bad = feeds();
+        bad[key] = val;
+        assert!(enable(&f, bad).await.is_err());
+    }
+    let mail = vec![message("first", "peer", None)];
+    let queue = vec![item("open")];
+    let pass = read(&f, mail.clone(), queue.clone()).await?;
+    let input = prompt(&pass)?;
+    assert_eq!(input["task_limit"], 2);
+    assert!(input.get("draft_limit").is_none());
+    assert!(
+        !pass["work"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("\"kind\":\"draft\"")
+    );
+    let work = &pass["work"];
+    let first = change(&input, "first");
+    let second = change(&input, "x");
+    let mut a = task(&first, "Review dates");
+    a["change"]["checks"] = json!([check(20), check(30), check(40)]);
+    let b = task(&second, "Prepare options");
+    verify_again(&f, work, mail.clone(), queue.clone()).await?;
+    for (key, val) in [
+        ("labels", json!(["other"])),
+        ("checks", json!([check(10)])),
+        ("checks", json!([check(21), check(21)])),
+        (
+            "checks",
+            json!([check(20), check(30), check(40), check(50)]),
+        ),
+        ("start_work", json!(true)),
+        ("details", a["change"]["details"].clone()),
+    ] {
+        let mut bad = b.clone();
+        bad["change"][key] = val;
+        assert!(
+            f.run(14, finish(work, review(a.clone(), bad)))
+                .await
+                .is_err()
+        );
+    }
+    let draft = json!({"kind":"draft","ref":second["ref"],"intent":"answer","body":"Ready"});
+    assert!(
+        f.run(14, finish(work, review(a.clone(), draft)))
+            .await
+            .is_err()
+    );
+    let before = f.read().await?;
+    let batch = finish(work, review(a.clone(), b));
+    let schema = "CREATE TRIGGER fail_second BEFORE INSERT ON org_tasks WHEN (SELECT count(*) FROM org_tasks WHERE scope=NEW.scope)>0 BEGIN SELECT RAISE(ABORT,'second'); END";
+    sql.transaction(
+        "fixture.inject",
+        &[SqlStatement {
+            sql: schema,
+            params: vec![],
+        }],
+    )
+    .await?;
+    assert!(f.run(14, batch.clone()).await.is_err());
+    sql.transaction(
+        "fixture.repair",
+        &[SqlStatement {
+            sql: "DROP TRIGGER fail_second",
+            params: vec![],
+        }],
+    )
+    .await?;
+    assert_eq!(f.read().await?, before);
+    assert!(store.list().await?.is_empty() && store.proposals().await?.is_empty());
+    let result = f.run(15, batch).await?;
+    assert_eq!(result["last"]["outcome"], "proposed");
+    assert_eq!(result["last"]["tasks"].as_array().unwrap().len(), 2);
+    assert_eq!(result["follow_ups"]["earliest_ms"], 20);
+    let status = f.read().await?;
+    assert!(
+        status["execution"]["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["status"] == "recorded" && t["attempt"].is_null())
+    );
+    let id = &result["last"]["tasks"][0];
+    let other = &result["last"]["tasks"][1];
+    assert_eq!(
+        read(&f, mail.clone(), queue.clone()).await?["last"]["outcome"],
+        "quiet"
+    );
+    assert_eq!(result["follow_ups"]["waiting"], 3);
+    let answered = vec![mail[0].clone(), message("answer", "me", Some("first"))];
+    let answered_pass = read(&f, answered.clone(), queue.clone()).await?;
+    let answered_input = prompt(&answered_pass)?;
+    assert_eq!(change(&answered_input, "first")["inactive"], true);
+    assert_eq!(answered_input["changes"].as_array().unwrap().len(), 2);
+    verify_again(&f, &answered_pass["work"], answered, queue).await?;
+    f.run(15, finish(&answered_pass["work"],json!({"decision":"review","items":[{"kind":"quiet","ref":1,"reason":"handled"},{"kind":"quiet","ref":2,"reason":"handled"}],"briefing":[]}))).await?;
+    let mut changed = mail;
+    changed[0]["revision"] = json!("v2");
+    let closed = vec![item("resolved")];
+    let pass = read(&f, changed.clone(), closed.clone()).await?;
+    let input = prompt(&pass)?;
+    let one = change(&input, "first");
+    let two = change(&input, "x");
+    assert_eq!(one["suggestion"]["id"], *id);
+    assert_eq!(two["inactive"], true);
+    assert_eq!(one["suggestion"]["checks"].as_array().unwrap().len(), 3);
+    verify_again(&f, &pass["work"], changed.clone(), closed.clone()).await?;
+    let mut revised = task(&one, "Review revised dates");
+    revised["change"]["op"] = json!("revise");
+    revised["change"]["id"] = id.clone();
+    revised["change"]["revision"] = json!(1);
+    revised["change"]["checks"] = json!([check(35)]);
+    let cancel = json!({"kind":"task","ref":two["ref"],"change":{"op":"dismiss","id":other,"revision":1,"reason":"Resolved at source"}});
+    let mut bad = cancel.clone();
+    bad["change"]["id"] = id.clone();
+    assert!(
+        f.run(15, finish(&pass["work"], review(revised.clone(), bad)))
+            .await
+            .is_err()
+    );
+    let done = f
+        .run(15, finish(&pass["work"], review(revised, cancel)))
+        .await?;
+    assert_eq!(done["follow_ups"]["earliest_ms"], 35);
+    assert_eq!(done["last"]["task"], *id);
+    assert_eq!(store.proposals().await?.len(), 1);
+    assert!(
+        store
+            .read(&serde_json::from_value(other.clone())?)
+            .await?
+            .state()
+            .terminal()
+    );
+    changed[0]["revision"] = json!("v3");
+    let before_due = read(&f, changed.clone(), closed.clone()).await?;
+    verify_again(&f, &before_due["work"], changed.clone(), closed.clone()).await?;
+    let near=f.run(35,finish(&before_due["work"],json!({"decision":"review","items":[{"kind":"quiet","ref":1,"reason":"unclear"}],"briefing":[]}))).await?;
+    assert_eq!(near["follow_ups"]["earliest_ms"], 35);
+    let mut changed_limit = feeds();
+    changed_limit["mode"]["limit"] = json!(3);
+    changed_limit["briefing"] = json!(true);
+    enable(&f, changed_limit).await?;
+    let work = f.run(35, json!({"op":"poll"})).await?;
+    let page = f
+        .run(
+            36,
+            submit(&work["work"], page_data(&work["work"], changed.clone())),
+        )
+        .await?;
+    let due = f
+        .run(
+            37,
+            submit(&page["work"], page_data(&page["work"], closed.clone())),
+        )
+        .await?;
+    let input = prompt(&due)?;
+    assert_eq!(
+        change(&input, "first")["suggestion"]["checks"][0]["at_ms"],
+        35
+    );
+    let pass = &due["work"];
+    verify_again(&f, pass, changed, closed).await?;
+    let done=f.run(38,finish(pass,json!({"decision":"review","items":[{"kind":"quiet","ref":1,"reason":"unclear"}],"briefing":[]}))).await?;
+    assert_eq!(done["follow_ups"]["waiting"], 0);
+    let adopt = |rev| json!({"op":"control","control":{"op":"adopt","revision":done["revision"],"id":id,"task_revision":rev}});
+    assert!(f.run(39, adopt(1)).await.is_err());
+    let adopted = f.run(39, adopt(2)).await?;
+    assert!(adopted["suggestions"].as_object().unwrap().is_empty());
+    assert_eq!(f.read().await?["execution"]["task"]["status"], "recorded");
+    assert!(store.proposals().await?.is_empty());
+    let mail = vec![message("private", "peer", None)];
+    let private = vec![
+        json!({"id":"obs","reference":"record:1","revision":"v1","summary":"Private report","at_ms":2,"event":{"kind":"observation","subject":{"id":"private","thread":"delivery","account":"mail"}}}),
+    ];
+    let mut other = item("open");
+    other["id"] = json!("new-queue");
+    let mut private = private;
+    private.push(other.clone());
+    let pass = read(&f, mail.clone(), private.clone()).await?;
+    let input = prompt(&pass)?;
+    assert!(input.get("task_limit").is_none());
+    verify_again(&f, &pass["work"], mail, private).await?;
+    let entry = change(&input, "new-queue");
+    let hidden = change(&input, "private");
+    let mut bad = review(
+        task(&entry, "Leak"),
+        json!({"kind":"quiet","ref":hidden["ref"],"reason":"unclear"}),
+    );
+    assert!(f.run(40, finish(&pass["work"], bad.clone())).await.is_err());
+    bad["items"][0] = json!({"kind":"quiet","ref":entry["ref"],"reason":"unclear"});
+    bad["briefing"] = json!([]);
+    f.run(40, finish(&pass["work"], bad)).await?;
+    let clear = read(&f, vec![], vec![other.clone()]).await?;
+    assert_eq!(prompt(&clear)?["task_limit"], 2);
+    verify_again(&f, &clear["work"], vec![], vec![other.clone()]).await?;
+    let yes = json!({"decision":"review","items":[task(&prompt(&clear)?["changes"][0],"Check queue")],"briefing":[{"section":"hot","refs":[1],"text":"The queue needs review."}]});
+    let created = f.run(41, finish(&clear["work"], yes)).await?;
+    other["event"]["status"] = json!("cancelled");
+    let cancelled = read(&f, vec![], vec![other.clone()]).await?;
+    verify_again(&f, &cancelled["work"], vec![], vec![other]).await?;
+    let dismiss = json!({"decision":"review","items":[{"kind":"task","ref":1,"change":{"op":"dismiss","id":created["last"]["task"],"revision":1,"reason":"No longer active"}}],"briefing":[]});
+    let result = f.run(42, finish(&cancelled["work"], dismiss)).await?;
+    assert_eq!(result["last"]["outcome"], "dismissed");
+    let mut selection = feeds();
+    selection["retry_unavailable"] = json!(true);
+    let policy = json!({"attempts":3,"pages":2,"interval_ms":2000,"timeout_ms":5000,"page_items":10,"request_bytes":4200,"feeds":selection});
+    f.run(45,json!({"op":"control","control":{"op":"enable","revision":result["revision"],"pin":f.pin,"policy":policy}})).await?;
+    let unavailable = |w: &Value| json!({"op":"feed_page","attempt":w["attempt"],"sweep":w["sweep"],"status":503,"body":""});
+    let first = f.run(50, json!({"op":"poll"})).await?;
+    let failed = f.run(51, unavailable(&first["work"])).await?;
+    assert_eq!(failed["status"], "scheduled");
+    assert_eq!(failed["alarm_ms"], 2051);
+    assert_eq!(failed["last"]["outcome"], "incomplete");
+    assert_eq!(failed["last_completed_ms"], result["last_completed_ms"]);
+    let retry = f.run(2051, json!({"op":"poll"})).await?;
+    assert_ne!(retry["work"]["attempt"], first["work"]["attempt"]);
+    assert!(f.run(2052, unavailable(&first["work"])).await.is_err());
+    let stopped = f.run(2053, unavailable(&retry["work"])).await?;
+    assert_eq!(stopped["status"], "incomplete");
+    assert_eq!(stopped["requests"], result["requests"]);
+    assert_eq!(stopped["last_completed_ms"], result["last_completed_ms"]);
+    f.run(2060,json!({"op":"control","control":{"op":"enable","revision":stopped["revision"],"pin":f.pin,"policy":policy}})).await?;
+    let fresh = f.run(2061, json!({"op":"poll"})).await?;
+    let pass = collect(
+        &f,
+        &fresh["work"],
+        vec![message("another", "peer", None)],
+        vec![],
+    )
+    .await?;
+    let attempt = &pass["work"]["attempt"];
+    f.run(2064, json!({"op":"dispatch","attempt":attempt,"bytes":100}))
+        .await?;
+    let check = f
+        .run(2065, json!({"op":"recheck","attempt":attempt}))
+        .await?;
+    let stop = f.run(2066, unavailable(&check["work"])).await?;
+    assert_eq!(stop["status"], "incomplete");
+    assert!(stop["alarm_ms"].is_null());
+    assert!(store.proposals().await?.is_empty());
+    Ok(())
+}

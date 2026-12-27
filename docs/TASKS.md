@@ -44,6 +44,37 @@ uses current task records and separate compact check receipts. The
 [portable contract](../checks/organization-work-contract.rs) exercises
 duplicate IDs, pagination, legacy data and revocation.
 
+## Review-only work
+
+For [task sweeps](CLOUDFLARE.md#task-sweeps), the same `recorded` lifecycle
+starts with a revision-bound suggestion. Use `list_tasks` with
+`{"search":{"review_only":true}}` to see pending suggestions within the
+current account. The compact page marks them `review_only: true`.
+Filtering happens before pagination. Adoption releases that exact review
+claim without starting work. A human edit, start or cancellation also
+invalidates the original claim. Labels, check instructions, account
+references and handoff details stay out of `organization_work`.
+
+### Reviewing several changes
+
+When asked to suggest a plan, first inspect a compact `list_tasks`
+page. Repeat that selection and cursor with `search.plans`. For example,
+if the returned page includes a recorded task `forecast` at revision 3,
+the following checks a title change.
+
+```json
+{"search":{"plans":[{"title":"Clarify the review","detail":"Rename the open forecast review.","ops":[{"kind":"revise","tasks":[{"id":"forecast","revision":3}],"title":"Review the quarterly forecast"}]}]}}
+```
+
+`plan_review` contains up to three distinct plans, or none, and the
+positions and reasons for rejected proposals. Keep a mixed request in
+one plan. Each plan has one to eight operations. Cite actual page IDs
+and revisions on every step. Start with `create` based on cited work,
+then `revise` for a recorded title, `reschedule` with future `at_ms` or
+`clear_schedule` for a pending follow-up. Put `dismiss` last. A stale
+or off-page step rejects the entire plan. The review does not apply
+changes, certify the description or grant execution authority.
+
 ## What the question scenario measures
 
 In the [task-question case](../evals/task-question) the foreground model can

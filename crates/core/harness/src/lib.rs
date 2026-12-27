@@ -16,6 +16,7 @@ pub mod prompt;
 pub mod roles;
 mod session;
 pub mod tasks;
+pub mod work_history;
 
 pub use context::{ContextSnapshot, MemorySelection, Scope, SessionBinding, assemble_context};
 pub use error::Error;

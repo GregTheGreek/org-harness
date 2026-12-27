@@ -271,6 +271,7 @@ pub(crate) trait ConversationOutput: Send + Sync {
 pub(crate) enum Execution {
     Conversation {
         session: Option<SessionId>,
+        history: Option<org_harness::conversation::InterruptedGoal>,
         role: RoleId,
         prompt: String,
         request: String,
@@ -468,8 +469,13 @@ pub(crate) fn execute_open(
             authorization.check(&binding).await?;
             prompt_context = prompt_context.authorization(authorization.clone());
         }
-        if matches!(&input, Execution::Conversation { space: None, .. }) {
-            prompt_context = prompt_context.foreground();
+        if let Execution::Conversation {
+            space: None,
+            history,
+            ..
+        } = &input
+        {
+            prompt_context = prompt_context.foreground_with_history(history.clone());
         }
         let role = crate::roles::for_tasks(&roles, &binding).await?;
         let factory: Arc<dyn org_harness::tasks::TaskBindingFactory> =
