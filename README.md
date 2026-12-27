@@ -61,7 +61,8 @@ Use your existing remote's name if it is not `origin`. The folder itself need no
 In a private chat, start with [`/procedure-id`](docs/CATALOG.md#invoking-a-procedure)
 to apply a reviewed workflow for one turn. [Draft outcomes](docs/ACTIONS.md#private-action-updates)
 return to the originating chat. An attached task can [ask for a browser step](docs/TASKS.md#browser-help)
-and wait for the owner without asking for credentials.
+and wait for the owner without asking for credentials. It can also recover
+[earlier decisions](docs/TASKS.md#earlier-task-instructions) after a restart.
 
 ## Try it without credentials
 

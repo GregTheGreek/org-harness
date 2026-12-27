@@ -277,6 +277,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
         .is_err()
     );
     let resumed = invoke(read, json!({})).await?;
+    assert!(resumed.get("prior_user_updates").is_none());
     assert!(resumed["state"]["cause"].get("input_kind").is_none());
     assert_eq!(resumed["state"]["cause"]["question"], question);
     assert_eq!(resumed["state"]["cause"]["answer"], answer);
@@ -323,7 +324,21 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
         .await
         .is_err()
     );
-    assert_eq!(invoke(read, json!({})).await?["revision"], 14);
+    let after_withdrawal = invoke(read, json!({})).await?;
+    assert_eq!(after_withdrawal["revision"], 14);
+    assert_eq!(
+        after_withdrawal["prior_user_updates"],
+        json!({
+            "entries":[{"revision":12,"cause":resumed["state"]["cause"]}],"more":false
+        })
+    );
+    assert!(
+        invoke(read, json!({"current_only":true}))
+            .await?
+            .get("prior_user_updates")
+            .is_none()
+    );
+    assert!(invoke(read, json!({"current_only":"yes"})).await.is_err());
     let input = json!({"revision":14,"reason":reason});
     for bad in [
         json!({"revision":14,"reason":" "}),
@@ -485,8 +500,78 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
     let event = reopened.latest_event(&binding).await?.unwrap();
     let (_, prompt) = task_event_turn(&scope, &event)?;
     assert!(prompt.contains("Verify the current account"));
-    assert_eq!(invoke(read, json!({})).await?["state"]["status"], "running");
-
+    let current = invoke(read, json!({})).await?;
+    assert_eq!(current["state"]["status"], "running");
+    assert_eq!(
+        current["prior_user_updates"],
+        after_withdrawal["prior_user_updates"]
+    );
+    let count = std::num::NonZeroU32::MIN;
+    assert!(
+        reopened
+            .prior_user_updates(&binding, 20, count)
+            .await
+            .is_err()
+    );
+    let other = SessionBinding::new(SessionId::new("other")?, binding.context().clone());
+    assert!(
+        reopened
+            .prior_user_updates(&other, 21, count)
+            .await
+            .is_err()
+    );
+    let original = current["details"].clone();
+    for revision in 21..=42 {
+        reopened
+            .change(
+                &binding,
+                revision,
+                TaskChange::Followup {
+                    message: format!("Use revision {revision} for the draft."),
+                },
+                at + 2,
+            )
+            .await?;
+    }
+    let readback = invoke(read, json!({})).await?;
+    assert_eq!(readback["details"], original);
+    let updates = &readback["prior_user_updates"];
+    assert_eq!(updates["more"], true);
+    let entries = updates["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 20);
+    for (i, entry) in entries.iter().enumerate() {
+        assert_eq!(entry["revision"], 42 - i);
+        assert_eq!(
+            entry["cause"]["message"],
+            format!("Use revision {} for the draft.", 41 - i)
+        );
+    }
+    let mut clipped = readback.clone();
+    clipped["prior_user_updates"]["entries"] = json!([]);
+    let bytes = NonZeroUsize::new(serde_json::to_vec(&clipped)?.len()).unwrap();
+    let narrow = TaskTools::new(binding.clone(), reopened.clone(), bytes)?.into_tools();
+    assert_eq!(
+        call(&narrow, read, json!({}), session, session).await?,
+        clipped
+    );
+    assert_eq!(invoke(read, json!({})).await?, readback);
+    for revision in 43..=48 {
+        reopened
+            .change(
+                &binding,
+                revision,
+                TaskChange::Followup {
+                    message: "🗓".repeat(1200),
+                },
+                at + 2,
+            )
+            .await?;
+    }
+    let bounded = invoke(read, json!({})).await?;
+    let bounded = &bounded["prior_user_updates"];
+    assert_eq!(bounded["more"], true);
+    assert_eq!(bounded["entries"].as_array().unwrap().len(), 4);
+    assert_eq!(bounded["entries"][3]["cause"]["message"], "🗓".repeat(1200));
     let space = Scope::space(scope.organization().clone(), &SpaceId::new("delivery")?);
     let shared = ScopedTasks::open(sql, space.clone(), limit).await?;
     let binding = SessionBinding::new(
@@ -499,6 +584,12 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
             vec![],
             "Prepare only".into(),
         )?,
+    );
+    assert!(
+        shared
+            .prior_user_updates(&binding, 43, count)
+            .await
+            .is_err()
     );
     let tools = TaskTools::new(binding, shared, limit)?.into_tools();
     assert!(

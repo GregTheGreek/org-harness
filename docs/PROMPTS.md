@@ -40,6 +40,11 @@ sequenceDiagram
     N-->>H: Native result or interruption
 ```
 
+A leading [procedure ID](CATALOG.md#invoking-a-procedure) in an admitted
+private message adds one reviewed invocation at turn start. A
+[private action update](ACTIONS.md#private-action-updates) is a separate
+context block with its own input receipt. Neither is a new human message.
+
 `Resume` rechecks authority like `BeforeTool`. It does not refresh the whole
 turn snapshot. A blocked stop returns control to the native driver. Follow
 [lifetimes](#lifetimes), [account pins](#effective-catalogs),
@@ -509,11 +514,6 @@ grant approval. Learning review retains its separate authorization and provenanc
 requirements. Reading history can disclose the selected text to the model under
 the operator's workspace-data authorization.
 
-A leading [procedure ID](CATALOG.md#invoking-a-procedure) in an admitted
-private message adds one reviewed invocation at turn start. A
-[private action update](ACTIONS.md#private-action-updates) is a separate
-context block with its own input receipt. Neither is a new human message.
-
 ## Draft awareness
 
 On each admitted turn the Rust brain loads the first page of `account_actions`
@@ -633,7 +633,9 @@ guidance calls for current evidence, checking earlier effects and another
 check only if useful. Rust escapes tag delimiters in task data.
 [Current-task tools](../crates/runtime/harness/src/tasks/tools.rs) return
 details, revision and state with `binding.session` and the bound scope,
-task, read account and context revision. Neither projection repeats the
+task, read account and context revision. A private `current_task_read`
+can also recover [earlier answers and follow-ups](TASKS.md#earlier-task-instructions)
+after context loss. Neither projection repeats the
 operating policy, note bodies or procedures. The store still verifies the
 complete binding before use. Consumers of these tools should read identity
 from `binding` and treat the result as a projection, never a restorable task.

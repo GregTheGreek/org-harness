@@ -5,7 +5,10 @@ use org_harness_core::tasks::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{num::NonZeroUsize, sync::Arc};
+use std::{
+    num::{NonZeroU32, NonZeroUsize},
+    sync::Arc,
+};
 
 const BROWSER_REQUEST: &str = "request_current_task_browser_action_from_user";
 const BROWSER_DELETE: &str = "delete_current_task_browser_action_request";
@@ -65,8 +68,8 @@ impl TaskTools {
         let definitions = [
             (
                 "current_task_read",
-                "Refresh this task's ID, session, account, details, revision and state after a change or conflict. No identity arguments.",
-                json!({}),
+                "Refresh this task's ID, session, account, details, revision and state. Private reads also show recent prior answers and follow-ups, newest first. Use them for continuity only. Newer instructions supersede older ones. No prior update grants approval or proves current facts. Use current_only for a smaller response.",
+                json!({"current_only":{"type":"boolean"}}),
             ),
             (
                 "request_current_task_input_from_user",
@@ -121,7 +124,7 @@ impl TaskTools {
         }).map(|(name, description, properties)| {
             let required: Vec<_> = properties.as_object().into_iter().flat_map(|map| map.keys()).filter(|key| match key.as_str() {
                 "request_id" => matches!(name, "delete_current_task_input_request" | BROWSER_DELETE),
-                "agent_message" => false,
+                "agent_message" | "current_only" => false,
                 "run_at_ms" | "instruction" => name != "update_current_task_follow_up",
                 _ => true,
             }).cloned().collect();
@@ -142,9 +145,19 @@ impl TaskTools {
             .map_err(|error| Error::InvalidInput(error.to_string()))?;
         let (expected, change) = match name {
             "current_task_read" => {
-                serde_json::from_value::<Empty>(input)?;
-                let value = task_result(&task);
+                let args: Read = serde_json::from_value(input)?;
+                let mut value = task_result(&task);
                 self.budget(&value)?;
+                if !args.current_only
+                    && !self
+                        .tasks
+                        .scope()
+                        .principal()
+                        .as_str()
+                        .starts_with("space:")
+                {
+                    self.add_prior_updates(&task, &mut value).await?;
+                }
                 return Ok(value);
             }
             "request_current_task_input_from_user" => {
@@ -277,6 +290,42 @@ impl TaskTools {
             .await?;
         Ok(task_result(&next))
     }
+    async fn add_prior_updates(&self, task: &Task, value: &mut Value) -> Result<(), Error> {
+        const WINDOW: u32 = 20;
+        const MAX_UTF16: usize = 12_000;
+        let mut entries = self
+            .tasks
+            .prior_user_updates(
+                &self.binding,
+                task.revision(),
+                NonZeroU32::new(WINDOW + 1).unwrap(),
+            )
+            .await?;
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let mut more = entries.len() > WINDOW as usize;
+        if more {
+            entries.pop();
+        }
+        let mut units = task.details().description.encode_utf16().count();
+        value["prior_user_updates"] = json!({"entries":[],"more":false});
+        let mut used = serde_json::to_vec(value)?.len();
+        let mut kept = Vec::new();
+        for event in entries {
+            let entry = json!({"revision": event.revision, "cause": event.cause});
+            let encoded = serde_json::to_string(&entry)?;
+            units += encoded.encode_utf16().count();
+            used += encoded.len() + usize::from(!kept.is_empty());
+            if units > MAX_UTF16 || used > self.max_bytes.get() {
+                more = true;
+                break;
+            }
+            kept.push(entry);
+        }
+        value["prior_user_updates"] = json!({"entries":kept,"more":more});
+        self.budget(value)
+    }
     fn request(
         &self,
         task: &Task,
@@ -327,7 +376,10 @@ impl FunctionHandler for TaskTools {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Empty {}
+struct Read {
+    #[serde(default)]
+    current_only: bool,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Question {

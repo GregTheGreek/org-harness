@@ -64,7 +64,88 @@ pub enum ModelInput {
     ModelResponded,
 }
 
+const USER_UPDATES: [&str; 2] = [
+    "SELECT revision,event FROM org_task_outbox WHERE scope=$1 AND id=$2
+     AND (LENGTH(revision),revision)<(LENGTH($3),$3)
+     AND (json_extract(event,'$.cause.kind')='user_followup'
+       OR (json_extract(event,'$.cause.kind')='input_answered'
+           AND coalesce(json_extract(event,'$.cause.input_kind'),'question')='question'))
+     ORDER BY LENGTH(revision) DESC,revision DESC LIMIT CAST($4 AS INTEGER)",
+    r#"SELECT revision,event FROM org_task_outbox WHERE scope=$1 AND id=$2
+     AND (LENGTH(revision),revision COLLATE "C")<(LENGTH($3::text),$3::text)
+     AND (event::jsonb#>>'{cause,kind}'='user_followup'
+       OR (event::jsonb#>>'{cause,kind}'='input_answered'
+           AND coalesce(event::jsonb#>>'{cause,input_kind}','question')='question'))
+     ORDER BY LENGTH(revision) DESC,revision COLLATE "C" DESC LIMIT $4::text::bigint"#,
+];
+
 impl ScopedTasks {
+    pub async fn prior_user_updates(
+        &self,
+        binding: &SessionBinding,
+        revision: u64,
+        count: NonZeroU32,
+    ) -> Result<Vec<TaskEvent>, Error> {
+        binding.authorize(&self.scope)?;
+        if self.scope.principal().as_str().starts_with("space:") {
+            return Err(Error::AccessDenied);
+        }
+        let scope = serde_json::to_string(&self.scope)?;
+        let id = binding.context().task();
+        let task = self.read(id).await?;
+        task.authorize(binding)?;
+        if task.revision() != revision {
+            return Err(Error::RevisionConflict);
+        }
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "tasks.prior_updates",
+                &[SqlStatement {
+                    sql: self.sql.dialect().pick(&USER_UPDATES),
+                    params: vec![
+                        &scope,
+                        id.as_str(),
+                        &revision.to_string(),
+                        &count.to_string(),
+                    ],
+                }],
+            )
+            .await?;
+        let [rows] = rows.as_slice() else {
+            return Err(Error::InvalidRecord);
+        };
+        let mut before = revision;
+        let mut entries = Vec::new();
+        for row in rows {
+            let [Some(key), Some(raw)] = row.as_slice() else {
+                return Err(Error::InvalidRecord);
+            };
+            let event: TaskEvent = serde_json::from_str(raw)?;
+            if event.revision == 0
+                || event.revision >= before
+                || event.revision.to_string() != *key
+                || &event.session != binding.session()
+                || &event.task != id
+                || !matches!(
+                    event.cause,
+                    ResumeCause::UserFollowup { .. }
+                        | ResumeCause::InputAnswered {
+                            input_kind: TaskInputKind::Question,
+                            ..
+                        }
+                )
+            {
+                return Err(Error::InvalidRecord);
+            }
+            self.budget(&event)?;
+            before = event.revision;
+            entries.push(event);
+        }
+        Ok(entries)
+    }
+
     pub async fn observe_input(
         &self,
         binding: &SessionBinding,

@@ -298,6 +298,24 @@ a replacement after dismissal. Updating a question requires its current request 
 and exact task revision. Answers preserve the exact question and supplied answer,
 then atomically create a continuation event. Stale or deleted questions reject answers.
 
+### Earlier task instructions
+
+`current_task_read({})` in a private task adds `prior_user_updates` when
+earlier answers or explicit follow-ups exist. Each entry includes its
+task revision and cause. A reply includes its question. The current
+event is already in `state`. Read the newest update first and resolve
+conflicts in favor of newer instructions. Earlier answers cannot authorize
+an action, prove delivery or change shared memory.
+
+The tool reads the existing SQL events for the exact task and session.
+It keeps up to 20 complete entries. The description and encoded entries
+share 12,000 UTF-16 units and the whole result must fit the host byte
+budget. `more: true` indicates omitted history, even if no entry fits.
+Pass `{"current_only":true}` for just the current task. Browser reports,
+scheduled events and generated messages stay outside this history.
+The original brief and the organization listing stay unchanged.
+Shared-space tasks omit the private history.
+
 ### Browser help
 
 A private attached task can ask the owner to perform one browser step with
