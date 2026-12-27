@@ -54,6 +54,9 @@ distinct.
 - Commit only your work on master, rebase before pushing, never force-push and
   leave a clean tree with nothing ahead of origin. Record why and verification in
   conventional commit messages. Do not publish private research or history.
+- The same rule binds the remote development hand: it pushes fast-forwards to
+  master under its own GitHub identity, unsigned, with no branch or pull request.
+  Master releases automatically, so run the affected checks before every push.
 
 Changes inside an upstream checkout follow that repository's own instructions,
 including simulator, downstream, persisted-format and release gates where required.
