@@ -153,6 +153,8 @@ pub enum ResumeCause {
     },
     UserFollowup {
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        followed_by: Option<PrincipalId>,
     },
     Replanned {},
 }
@@ -217,6 +219,9 @@ impl TaskState {
             Self::Running {
                 cause: ResumeCause::InputAnswered { answered_by, .. },
             } => *answered_by = Some(member),
+            Self::Running {
+                cause: ResumeCause::UserFollowup { followed_by, .. },
+            } => *followed_by = Some(member),
             Self::Completed { accepted_by, .. } => *accepted_by = Some(member),
             _ => {}
         }
@@ -254,7 +259,7 @@ impl TaskState {
                 text(instruction)
             }
             Self::Running {
-                cause: ResumeCause::UserFollowup { message },
+                cause: ResumeCause::UserFollowup { message, .. },
             } => text(message),
             Self::WaitingForReply { wait, summary } => {
                 wait.validate()?;
@@ -421,7 +426,10 @@ impl Task {
             change => {
                 let answers = matches!(
                     change,
-                    TaskChange::Start {} | TaskChange::Answer { .. } | TaskChange::Accept {}
+                    TaskChange::Start {}
+                        | TaskChange::Followup { .. }
+                        | TaskChange::Answer { .. }
+                        | TaskChange::Accept {}
                 );
                 next.state = transition(&self.state, change, now_ms)?;
                 if answers && let Some(member) = by {
@@ -628,7 +636,10 @@ fn transition(state: &TaskState, change: TaskChange, now_ms: i64) -> Result<Task
             | TaskState::Completed { .. },
             TaskChange::Followup { message },
         ) => TaskState::Running {
-            cause: ResumeCause::UserFollowup { message },
+            cause: ResumeCause::UserFollowup {
+                message,
+                followed_by: None,
+            },
         },
         (TaskState::WaitingForReply { summary, .. }, TaskChange::CancelReply {}) => {
             TaskState::Reviewable {

@@ -50,6 +50,10 @@ pub enum Request {
     /// Admits at most one runnable task for a host-run turn.
     TaskAdmit {},
     TaskActive {},
+    /// Which of these sessions belong to an open task: started or waiting, not finished, cancelled or archived.
+    TaskOpen {
+        sessions: Vec<SessionId>,
+    },
     ConversationWatch {
         session: SessionId,
         route: Option<Box<org_harness::tasks::ReadbackRoute>>,
@@ -95,6 +99,9 @@ pub enum Request {
     TaskPass {
         stale_ms: std::num::NonZeroU32,
         quota: Option<String>,
+        /// How many task turns may run at once, each in its own task's session. One when omitted.
+        #[serde(default)]
+        parallel: Option<std::num::NonZeroU32>,
     },
     TaskDispatch {
         binding: Box<org_harness::SessionBinding>,
@@ -261,12 +268,21 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             .task_active(&command.principal)
             .await
             .map(|session| json!(session)),
-        Request::TaskPass { stale_ms, quota } => Ok(team
-            .task_pass_with_quota(
+        Request::TaskOpen { sessions } => team
+            .task_open(&command.principal, &sessions)
+            .await
+            .map(|open| json!(open)),
+        Request::TaskPass {
+            stale_ms,
+            quota,
+            parallel,
+        } => Ok(team
+            .task_pass_parallel(
                 &command.principal,
                 org_harness_desk::desk::now().map_err(|_| Error::InvalidRecord)?,
                 stale_ms,
                 quota.as_deref(),
+                parallel.unwrap_or(std::num::NonZeroU32::MIN),
             )
             .await
             .map_err(|error| Error::InvalidInput(error.to_string()))?),

@@ -619,6 +619,7 @@ fn task_admission_budgets_authentication_and_foreign_events_fail_closed() -> Res
             let mut forged = event.clone();
             forged.cause = ResumeCause::UserFollowup {
                 message: "injected".into(),
+                followed_by: None,
             };
             let log = SessionLog::new(sql.clone(), task.binding().session().as_str(), &migrated);
             assert!(

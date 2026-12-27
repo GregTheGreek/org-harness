@@ -125,6 +125,14 @@ impl TaskCatalog {
                 vec!["id", "revision", "reason"],
             ),
         ];
+        if this.turns.is_some() {
+            definitions.push((
+                "follow_up_task",
+                "Send a message into an open task's own thread, as the member who asked, the way a person steers it. Use it when new work belongs to that task: the same piece of work that ships with it. The task's next turn reads the message and runs as that member; a running turn stops and the task resumes with the message. A task waiting on a question takes the message as its answer. A finished or cancelled task takes no follow-up: create a new task instead. Read the task first.",
+                json!({"id":{"type":"string"},"message":{"type":"string","minLength":1}}),
+                vec!["id", "message"],
+            ));
+        }
         if this.directory.is_some()
             && !this
                 .tasks
@@ -281,6 +289,7 @@ impl TaskCatalog {
                 };
                 self.value(&current.summary())
             }
+            "follow_up_task" => self.follow_up(serde_json::from_value(input)?).await,
             "update_task" => {
                 let args: Edit = serde_json::from_value(input)?;
                 self.change(
@@ -396,6 +405,43 @@ impl TaskCatalog {
         Ok(receipt)
     }
 
+    /// Steers an open task with a member's message: a follow-up, or the answer to its pending question.
+    async fn follow_up(&self, args: FollowUp) -> Result<Value, Error> {
+        let member = self.asker().await?.ok_or(Error::AccessDenied)?;
+        let current = self.tasks.read(&args.id).await?;
+        let binding = self
+            .factory
+            .bind(args.id, current.binding().session().clone())?;
+        current.authorize(&binding)?;
+        let change = match current.state() {
+            TaskState::WaitingForInput { request, .. } => TaskChange::Answer {
+                request: request.clone(),
+                answer: args.message,
+            },
+            TaskState::Recorded {} => {
+                return Err(Error::InvalidInput(
+                    "this task has not started; revise it with update_task".into(),
+                ));
+            }
+            state if state.terminal() => {
+                return Err(Error::InvalidInput(
+                    "this task is finished; record the new work with create_task".into(),
+                ));
+            }
+            _ => TaskChange::Followup {
+                message: args.message,
+            },
+        };
+        let now = i64::try_from(nanocode_platform::unix_millis())
+            .map_err(|error| Error::InvalidInput(error.to_string()))?;
+        self.value(
+            &self
+                .tasks
+                .change_by(&binding, current.revision(), change, Some(member), now)
+                .await?
+                .summary(),
+        )
+    }
     async fn change(&self, id: &TaskId, revision: u64, change: TaskChange) -> Result<Value, Error> {
         let current = self.tasks.read(id).await?;
         if !matches!(current.state(), TaskState::Recorded {}) {
@@ -485,6 +531,12 @@ struct Edit {
     id: TaskId,
     revision: u64,
     details: TaskDetails,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FollowUp {
+    id: TaskId,
+    message: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

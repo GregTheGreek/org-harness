@@ -742,16 +742,14 @@ pub async fn agent_binding(
     scope: &Scope,
     account: &AccountId,
 ) -> Result<SessionBinding> {
-    let registry = SessionRegistry::open(sql.clone()).await?;
-    if let Some(session) = registry
-        .sessions(scope, policy.workspace_bytes)
-        .await?
-        .into_iter()
-        .next_back()
-    {
-        let binding = registry.load(scope, &session).await?;
+    // The space's task sessions register in its scope too; the agent's own session is the newest of the rest.
+    if let Some(binding) = agent_session(sql.clone(), policy, scope).await? {
+        let registry = SessionRegistry::open(sql.clone()).await?;
         if binding.context().read_account() != account
-            || registry.start_state(scope, &session).await?.is_none()
+            || registry
+                .start_state(scope, binding.session())
+                .await?
+                .is_none()
         {
             return Err(Error::BindingConflict.into());
         }

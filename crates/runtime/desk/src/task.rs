@@ -1,6 +1,6 @@
 pub(crate) mod quota;
 mod schedule;
-pub(crate) use schedule::{Pass, admit, reservation, schedule};
+pub(crate) use schedule::{Limits, Pass, admit, reservation, schedule};
 
 use crate::{
     Result,
@@ -224,8 +224,9 @@ pub async fn apply(
             change,
         } => {
             let current = tasks.read(&id).await?;
-            // A start records the member who pressed it; its turns run as them.
-            let by = matches!(change, TaskChange::Start {}).then(|| member.clone());
+            // A start or follow-up records the member who sent it; its turns run as them.
+            let by = matches!(change, TaskChange::Start {} | TaskChange::Followup { .. })
+                .then(|| member.clone());
             serde_json::to_value(
                 tasks
                     .change_by(current.binding(), revision, change, by, now)

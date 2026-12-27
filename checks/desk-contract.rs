@@ -372,6 +372,65 @@ async fn missed_schedule_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()>
     Ok(())
 }
 
+/// Task turns run beside each other up to the host's limit, one per task, and a
+/// follow-up to a running task waits for its turn to finish, then runs as its sender.
+async fn parallel_task_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    let mut policy = Policy::local()?;
+    policy.scope = Scope::new(
+        OrganizationId::new("parallel-contract")?,
+        PrincipalId::new("owner")?,
+        ProjectId::new("private")?,
+    );
+    let owner = policy.scope.principal().clone();
+    let mut team = Team::open_hosted(sql, policy, "parallel".into()).await?;
+    team.automatic_tasks(Some(owner.clone()));
+    let now = org_harness_desk::desk::now()?;
+    let stale = std::num::NonZeroU32::new(60_000).unwrap();
+    let two = std::num::NonZeroU32::new(2).unwrap();
+    let change = |id: &str, revision: u64, change: Value| json!({"op":"tasks","command":{"command":"change","id":id,"revision":revision,"change":change}});
+    for id in ["a", "b", "c"] {
+        let record = json!({"op":"tasks","command":{"command":"create","id":id,"role":"executive","details":{"title":"Change the code","rationale":"Requested","description":"Make the change and push it."}}});
+        call(&mut team, &owner, record).await?;
+        call(&mut team, &owner, change(id, 1, json!({"command":"start"}))).await?;
+    }
+    macro_rules! pass {
+        () => {
+            team.task_pass_parallel(&owner, now, stale, None, two).await?
+        };
+    }
+    let first = pass!();
+    let second = pass!();
+    assert_eq!(first["state"], "start");
+    assert_eq!(second["state"], "start");
+    assert_ne!(first["task"]["binding"]["session"], second["task"]["binding"]["session"]);
+    let started = [first["task"]["event"]["task"].clone(), second["task"]["event"]["task"].clone()];
+    assert_eq!(started, [json!("a"), json!("b")]);
+    // Both slots are busy: the third task waits, and one slot is the default.
+    assert_eq!(pass!()["state"], "waiting");
+    assert_eq!(team.task_pass(&owner, now, stale).await?["state"], "waiting");
+    // A follow-up to the running task does not start a second turn of it.
+    call(&mut team, &owner, change("a", 2, json!({"command":"followup","message":"Also rename the route."}))).await?;
+    let finish = |task: &Value| -> Result<_> {
+        Ok((serde_json::from_value::<org_harness::SessionBinding>(task["binding"].clone())?,
+            serde_json::from_value::<org_harness::tasks::TaskAttempt>(task["attempt"].clone())?))
+    };
+    let (binding, attempt) = finish(&second["task"])?;
+    team.task_finish(&owner, &binding, &attempt, None).await?;
+    let third = pass!();
+    assert_eq!(third["task"]["event"]["task"], "c");
+    assert_eq!(pass!()["state"], "waiting");
+    // Once the first turn of `a` ends, its follow-up runs in the same session, as the member who sent it.
+    let (binding, attempt) = finish(&first["task"])?;
+    team.task_finish(&owner, &binding, &attempt, Some("Interrupted by a follow-up".into())).await?;
+    let followed = pass!();
+    assert_eq!(followed["state"], "start");
+    assert_eq!(followed["task"]["binding"]["session"], first["task"]["binding"]["session"]);
+    assert_eq!(followed["task"]["event"]["cause"]["kind"], "user_followup");
+    assert_eq!(followed["task"]["event"]["cause"]["followed_by"], "owner");
+    assert_eq!(followed["task"]["sender"], "owner");
+    Ok(())
+}
+
 async fn external_event_contract(sql:Arc<dyn Sql+Send+Sync>)->Result<Value>{
     let mut policy=Policy::local()?;
     policy.scope=Scope::new(OrganizationId::new("event-contract")?,PrincipalId::new("owner")?,ProjectId::new("private")?);
@@ -1062,6 +1121,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     Box::pin(import_coverage(sql.clone())).await?;
     Box::pin(task_quota_contract(sql.clone())).await?;
     Box::pin(missed_schedule_contract(sql.clone())).await?;
+    Box::pin(parallel_task_contract(sql.clone())).await?;
     let inputs = Box::pin(external_event_contract(sql.clone())).await?;
     let hosted_tasks = task_host_contract(sql.clone()).await?;
     let mut policy = Policy::local()?;

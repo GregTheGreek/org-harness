@@ -51,6 +51,10 @@ fn guidance(names: &[&str], catalog: bool) -> String {
             "Use create_task for requested work with evidence, gaps, constraints, choices and success criteria. Reuse request_id on uncertain retries. Record by default. Pass start:true only when the person asks to begin now. Read the returned state before claiming a start.",
         ),
         (
+            &["list_tasks", "read_task", "follow_up_task"][..],
+            "Before creating work, check open tasks with list_tasks. Send work that ships with an open task into it with follow_up_task. Create a new task for separate work. Name the task you used.",
+        ),
+        (
             &["propose_followup", "org_sources_read", "list_tasks"][..],
             "Before propose_followup, check list_tasks for duplicates and cite current imported evidence. Include the result sought, why it matters and how to verify it. Leave proposals unstarted.",
         ),

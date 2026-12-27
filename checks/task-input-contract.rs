@@ -5,6 +5,7 @@ fn providers(scope: &Scope, event: &TaskEvent) -> Result<()> {
     let mut long = event.clone();
     long.cause = ResumeCause::UserFollowup {
         message: format!("{} End of the actual event.", "Review. ".repeat(2_100)),
+        followed_by: None,
     };
     let (_, prompt) = task_event_turn(scope, &long)?;
     let (_, other) = task_event_turn(scope, event)?;

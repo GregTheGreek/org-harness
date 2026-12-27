@@ -506,7 +506,7 @@ impl Team {
     }
 
     /// The member a task turn runs as. A private task runs as its member. A space
-    /// task runs as the member who last started or answered it, in a space turn
+    /// task runs as the member who last started, followed up or answered it, in a space turn
     /// admitted for them, so every check of the turn rechecks that they still
     /// contribute to the space.
     async fn task_sender(
@@ -530,6 +530,7 @@ impl Team {
                 Ok(event) => match event.cause {
                     ResumeCause::Start { started_by } => started_by,
                     ResumeCause::InputAnswered { answered_by, .. } => answered_by,
+                    ResumeCause::UserFollowup { followed_by, .. } => followed_by,
                     _ => None,
                 },
                 Err(Error::NotFound) => None,
@@ -572,6 +573,32 @@ impl Team {
         Ok(None)
     }
 
+    /// The sessions among `sessions` whose task is still open: not completed,
+    /// cancelled or archived. A session that holds no task is not open.
+    pub async fn task_open(
+        &self,
+        principal: &PrincipalId,
+        sessions: &[SessionId],
+    ) -> Result<Vec<SessionId>> {
+        let mut open = Vec::new();
+        for scope in self.scheduler_scopes(principal).await? {
+            let tasks =
+                tasks::ScopedTasks::open(self.sql.clone(), scope, self.policy.workspace_bytes)
+                    .await?;
+            let archived = tasks.archived().await?;
+            for task in tasks.list().await? {
+                let session = task.binding().session();
+                if sessions.contains(session)
+                    && !task.state().terminal()
+                    && !archived.contains(task.binding().context().task())
+                {
+                    open.push(session.clone());
+                }
+            }
+        }
+        Ok(open)
+    }
+
     pub async fn task_pass(
         &self,
         principal: &PrincipalId,
@@ -589,15 +616,31 @@ impl Team {
         stale_ms: std::num::NonZeroU32,
         quota: Option<&str>,
     ) -> Result<Value> {
+        self.task_pass_parallel(principal, now, stale_ms, quota, std::num::NonZeroU32::MIN)
+            .await
+    }
+
+    /// One scheduling pass that lets up to `parallel` task turns run at once, each in its own task's session.
+    pub async fn task_pass_parallel(
+        &self,
+        principal: &PrincipalId,
+        now: i64,
+        stale_ms: std::num::NonZeroU32,
+        quota: Option<&str>,
+        parallel: std::num::NonZeroU32,
+    ) -> Result<Value> {
         let scopes = self.scheduler_scopes(principal).await?;
         let mut pass = crate::task::schedule(
             self.sql.clone(),
             &scopes,
-            &self.policy.scope,
-            self.policy.workspace_bytes,
+            &crate::task::Limits {
+                quota_scope: &self.policy.scope,
+                bytes: self.policy.workspace_bytes,
+                stale_ms,
+                quota,
+                parallel,
+            },
             now,
-            stale_ms,
-            quota,
         )
         .await?;
         // A settling turn reports the member it ran as, as its start did.

@@ -85,7 +85,11 @@ pub(crate) async fn admit(
 }
 
 pub(crate) fn reservation(attempts: &[TaskAttempt]) -> Option<(&TaskAttempt, i64)> {
-    attempts.iter().find_map(|attempt| match attempt.state {
+    reservations(attempts).next()
+}
+
+fn reservations(attempts: &[TaskAttempt]) -> impl Iterator<Item = (&TaskAttempt, i64)> {
+    attempts.iter().filter_map(|attempt| match attempt.state {
         AttemptState::Reserved { started_at_ms } => Some((attempt, started_at_ms)),
         _ => None,
     })
@@ -100,17 +104,32 @@ pub(crate) enum Pass {
     Settle { task: Handoff },
 }
 
-/// One pass over every scope the host runs tasks for, in order. At most one task
-/// turn runs at a time across them, and they share one wake index and one quota.
+/// What bounds a scheduling pass: the shared quota, record size, how long a reserved
+/// turn may run before it is settled, and how many turns may run at once.
+pub(crate) struct Limits<'a> {
+    pub(crate) quota_scope: &'a Scope,
+    pub(crate) bytes: NonZeroUsize,
+    pub(crate) stale_ms: NonZeroU32,
+    pub(crate) quota: Option<&'a str>,
+    pub(crate) parallel: NonZeroU32,
+}
+
+/// One pass over every scope the host runs tasks for, in order. Up to `parallel` task
+/// turns run at once, each in its own task's session and at most one per task, and they
+/// share one wake index and one quota. A stale reservation settles before anything starts.
 pub(crate) async fn schedule(
     sql: Arc<Database>,
     scopes: &[Scope],
-    quota_scope: &Scope,
-    bytes: NonZeroUsize,
+    limits: &Limits<'_>,
     now: i64,
-    stale_ms: NonZeroU32,
-    quota: Option<&str>,
 ) -> Result<Pass> {
+    let Limits {
+        quota_scope,
+        bytes,
+        stale_ms,
+        quota,
+        parallel,
+    } = *limits;
     let mut stores = Vec::with_capacity(scopes.len());
     for scope in scopes {
         let tasks = ScopedTasks::open(sql.clone(), scope.clone(), bytes).await?;
@@ -127,37 +146,51 @@ pub(crate) async fn schedule(
             .ok_or(Error::InvalidRecord)?
             .try_into()?)
     };
-    for (tasks, _, previous) in &stores {
-        let Some((attempt, start)) = reservation(previous) else {
-            continue;
-        };
-        let task = tasks.read(&attempt.task).await?;
-        if task.binding().session() != &attempt.session {
-            return Err(Error::WrongSession.into());
-        }
-        let event = tasks.event_at(task.binding(), attempt.revision).await?;
-        let handoff = Handoff::new(&task, event, attempt.clone())?;
-        let due = match wakes.due(i64::MAX as u64, 1).await?.first() {
-            Some((key, saved)) if *key == wake_key(handoff.request.as_str()) => *saved,
-            _ => deadline(start)?,
-        };
-        if u64::try_from(now)? < due {
-            return Ok(Pass::Waiting { next_due_ms: due });
-        }
-        return Ok(Pass::Settle { task: handoff });
-    }
     let mut listed = Vec::with_capacity(stores.len());
     for (tasks, _, _) in &stores {
         advance_due(tasks, now).await?;
         listed.push(tasks.list().await?);
     }
+    let total = listed.iter().map(Vec::len).sum::<usize>();
+    let saved: BTreeMap<String, u64> = wakes
+        .due(i64::MAX as u64, total * 2 + 1)
+        .await?
+        .into_iter()
+        .collect();
     let mut scheduled = BTreeMap::new();
-    let runnable = stores
-        .iter()
-        .zip(&listed)
-        .find_map(|((tasks, attempts, previous), listed)| {
-            next_runnable(listed, previous).map(|task| (tasks, attempts, task))
-        });
+    let mut running = Vec::new();
+    for (tasks, _, previous) in &stores {
+        for (attempt, start) in reservations(previous) {
+            let task = tasks.read(&attempt.task).await?;
+            if task.binding().session() != &attempt.session {
+                return Err(Error::WrongSession.into());
+            }
+            let event = tasks.event_at(task.binding(), attempt.revision).await?;
+            let handoff = Handoff::new(&task, event, attempt.clone())?;
+            let key = wake_key(handoff.request.as_str());
+            let due = match saved.get(&key) {
+                Some(saved) => *saved,
+                None => deadline(start)?,
+            };
+            if u64::try_from(now)? >= due {
+                return Ok(Pass::Settle { task: handoff });
+            }
+            scheduled.insert(key, due);
+            running.push(attempt.task.clone());
+        }
+    }
+    let free = u32::try_from(running.len()).is_ok_and(|busy| busy < parallel.get());
+    let runnable = stores.iter().zip(&listed).filter(|_| free).find_map(
+        |((tasks, attempts, previous), listed)| {
+            listed
+                .iter()
+                .find(|task| {
+                    !running.contains(task.binding().context().task())
+                        && next_runnable(std::slice::from_ref(*task), previous).is_some()
+                })
+                .map(|task| (tasks, attempts, task))
+        },
+    );
     let reset = if runnable.is_some() {
         super::quota::charge(&*sql, quota_scope, quota, now, super::quota::Charge::Turn).await?
     } else {
@@ -178,8 +211,7 @@ pub(crate) async fn schedule(
         }
         None
     };
-    let total = listed.iter().map(Vec::len).sum::<usize>();
-    for (key, due) in wakes.due(i64::MAX as u64, total).await? {
+    for (key, due) in saved {
         if !key.starts_with("org-task/") {
             return Err(Error::InvalidInput(
                 "Hosted task scheduling requires a dedicated wake index".into(),
@@ -211,7 +243,7 @@ pub(crate) async fn schedule(
             task,
             next_due_ms: next.ok_or(Error::InvalidRecord)?,
         },
-        None if reset.is_some() => Pass::Waiting {
+        None if reset.is_some() || !running.is_empty() => Pass::Waiting {
             next_due_ms: next.ok_or(Error::InvalidRecord)?,
         },
         None => Pass::Idle { next_due_ms: next },
