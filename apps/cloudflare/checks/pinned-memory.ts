@@ -172,6 +172,8 @@ if (process.env.PINNED_MEMORY_NATIVE) {
     if (result.value?.additional_context) result.value.additional_context = result.value.additional_context.map((text: string) => {
       if (!text.startsWith('## Organizational turn context')) return text
       const lines = text.split('\n'), context = JSON.parse(lines.pop()!)
+      Assert.equal(context.observed_at_gmt, new Date(context.observed_at_ms).toUTCString())
+      delete context.observed_at_gmt
       delete context.observed_at_ms
       return [...lines, JSON.stringify(context)].join('\n')
     })

@@ -2,6 +2,7 @@ use super::{TurnAuthorization, TurnContextSource};
 use nanocode_tool_host::embedded::HostFuture;
 use org_harness_core::{
     Error, SessionBinding,
+    prompt::ForegroundTools,
     tasks::{ResumeCause, ScopedTasks, Task, TaskState, TaskSummary},
 };
 use serde::{Deserialize, Serialize};
@@ -96,6 +97,7 @@ pub struct HarnessPolicy {
     catalog: Option<crate::catalog::Catalog>,
     bound_instructions: String,
     tool_guidance: String,
+    foreground_tools: ForegroundTools,
     authorization: Option<Arc<dyn TurnAuthorization>>,
     mode: Mode,
     context: Option<(Arc<dyn TurnContextSource>, NonZeroUsize)>,
@@ -109,6 +111,7 @@ impl HarnessPolicy {
             catalog: None,
             bound_instructions: binding.context().bound_instructions()?,
             tool_guidance: String::new(),
+            foreground_tools: ForegroundTools::default(),
             context: None,
             mode: Mode::Standard,
             authorization: None,
@@ -219,6 +222,7 @@ impl HarnessPolicy {
 
     pub fn tools(mut self, names: &[&str]) -> Self {
         self.tool_guidance = self.binding.context().tool_guidance(names);
+        self.foreground_tools = ForegroundTools::installed(names);
         self
     }
 
@@ -318,7 +322,10 @@ impl HarnessPolicy {
                     .map_err(|error| error.to_string())?;
                 outcome.additional_context.push(
                     context
-                        .render(*max_bytes)
+                        .render_for(
+                            *max_bytes,
+                            matches!(self.mode, Mode::Foreground).then_some(self.foreground_tools),
+                        )
                         .map_err(|error| error.to_string())?,
                 );
             }

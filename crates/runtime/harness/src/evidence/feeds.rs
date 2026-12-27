@@ -60,6 +60,9 @@ pub enum Event {
         author: String,
         in_reply_to: Option<String>,
     },
+    Observation {
+        subject: Key,
+    },
     Work {
         status: Status,
     },
@@ -77,7 +80,7 @@ impl Entry {
     pub fn key(&self, account: &AccountId) -> Key {
         let thread = match &self.event {
             Event::Message { thread, .. } => Some(thread.clone()),
-            Event::Work { .. } => None,
+            Event::Work { .. } | Event::Observation { .. } => None,
         };
         Key {
             account: account.clone(),
@@ -91,6 +94,12 @@ impl Entry {
             || [&self.id, &self.revision, &self.reference, &self.summary]
                 .iter()
                 .any(|s| s.trim().is_empty())
+        {
+            return Err(Error::InvalidRecord);
+        }
+        if let Event::Observation { subject } = &self.event
+            && (subject.id.trim().is_empty()
+                || subject.thread.as_ref().is_none_or(|v| v.trim().is_empty()))
         {
             return Err(Error::InvalidRecord);
         }
@@ -205,5 +214,29 @@ impl Sweep {
             return Err(Error::InvalidRecord);
         }
         Ok(Some(records.to_vec()))
+    }
+}
+
+impl Sweep {
+    pub fn sample(
+        scope: &Scope,
+        account: &Account,
+        limit: NonZeroU32,
+        body: &str,
+        now: i64,
+    ) -> Result<(Vec<Entry>, usize), Error> {
+        let mut sweep = Self::default();
+        let complete = sweep.accept(scope, account, limit, body, now)?;
+        let total = sweep.total.ok_or(Error::InvalidRecord)?;
+        if let Some(records) = complete {
+            return Ok((records, total));
+        }
+        match sweep.pages.pop().ok_or(Error::InvalidRecord)?.result {
+            PageResult::Available {
+                records,
+                next: Some(_),
+            } if !records.is_empty() && records.len() < total => Ok((records, total)),
+            _ => Err(Error::InvalidRecord),
+        }
     }
 }

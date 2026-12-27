@@ -116,6 +116,7 @@ impl Team {
         let mut changes = vec![];
         let sources::Snapshot {
             coverage,
+            mut observations,
             records,
             open,
             linked,
@@ -146,14 +147,6 @@ impl Team {
         state.inbox.active.retain(|id, notice| {
             matches!(notice.origin, inbox::Origin::Conversation { .. }) || open.contains(id)
         });
-        for key in handled {
-            if let Some(origin) = state.drafts.remove(&key) {
-                let id = suggestion(&key)?;
-                if let Some(action) = existing.iter_mut().find(|a| a.id == id) {
-                    *action = actions.expire_suggestion(&id, &origin).await?;
-                }
-            }
-        }
         let tasks = tasks::ScopedTasks::open(
             self.sql.clone(),
             pass.scope.clone(),
@@ -186,6 +179,30 @@ impl Team {
                 );
             }
         }
+        let mut retire = handled;
+        for (id, check) in &state.draft_checks {
+            if pass.authority.origins.as_ref() == Some(&check.origins)
+                && state.drafts.contains_key(id)
+                && (versions.get(id) != Some(&check.parent_version)
+                    || check
+                        .report
+                        .as_ref()
+                        .is_some_and(|source| versions.get(&source.id) != Some(&source.version)))
+            {
+                retire.insert(id.clone());
+            }
+        }
+        for key in retire {
+            if let Some(origin) = state.drafts.remove(&key) {
+                let id = suggestion(&key)?;
+                if let Some(action) = existing.iter_mut().find(|a| a.id == id) {
+                    *action = actions.expire_suggestion(&id, &origin).await?;
+                }
+            }
+        }
+        state
+            .draft_checks
+            .retain(|id, _| state.drafts.contains_key(id));
         state.covered.retain(|id, link| {
             let keep = open.contains(id) && versions.get(&link.id) == Some(&link.version);
             if !keep {
@@ -289,6 +306,10 @@ impl Team {
                     fingerprint,
                     linked: counterpart,
                     reply,
+                    observations: observations.remove(&record.id).unwrap_or_default(),
+                    linked_observations: peer
+                        .and_then(|item| observations.remove(&item.id))
+                        .unwrap_or_default(),
                 },
             );
             let mut change = json!({
@@ -348,6 +369,9 @@ impl Team {
         let mut instructions = Vec::new();
         if grant.policy.feeds.is_some() {
             instructions.push(judgment::INSTRUCTIONS);
+            if candidates.values().any(Candidate::has_records) {
+                instructions.push(judgment::RECORDS);
+            }
             if grant.policy.review_sessions != Some(true) {
                 instructions.push(judgment::PROPOSE);
             }
@@ -490,6 +514,7 @@ impl Team {
                 body,
             } => vec![judgment::Item::Draft {
                 r#ref: pending.number(&source_id)?,
+                basis: None,
                 intent,
                 body,
             }],

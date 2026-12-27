@@ -3,6 +3,7 @@ mod consolidation;
 pub mod publication;
 use crate::{
     Error, Scope, SessionBinding, SessionId,
+    conversation::{ConversationLog, TurnState},
     desk::LearningTarget,
     history::export::{self, MessageContent, Page, Window},
     memory::review::{Finish, INSTRUCTIONS, Progress},
@@ -271,6 +272,8 @@ struct Proposal {
     change: Option<Change>,
     at_ms: Option<u64>,
     draft: Draft,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copy_conversation_revision: Option<u64>,
     #[serde(default)]
     publication: Publication,
 }
@@ -400,6 +403,7 @@ impl Run {
             },
             at_ms: source.at_ms,
             draft,
+            copy_conversation_revision: None,
             publication: Publication::default(),
         };
         let id = proposal.id.clone();
@@ -601,7 +605,7 @@ pub async fn execute(
                 last_review: None,
                 group: None,
             };
-            save(&*sql, state_bytes, &value, None).await?;
+            save(&*sql, state_bytes, &value, None, None).await?;
         }
         return Ok(json!({"bound":true}));
     }
@@ -632,6 +636,7 @@ pub async fn execute(
     let mut dispatch = None;
     let mut memory_request = None;
     let mut publication_done = None;
+    let mut conversation_revision = None;
     let value = match command {
         Command::Bind { .. } => unreachable!(),
         Command::Evidence { read } => {
@@ -761,6 +766,24 @@ pub async fn execute(
                     if !matches!(proposal.publication, Publication::Editing { .. }) {
                         return Err(Error::RevisionConflict);
                     }
+                    if proposal.source_session != *state.binding.session() {
+                        return Err(Error::BindingConflict);
+                    }
+                    let conversation =
+                        ConversationLog::open(sql.clone(), state.binding.clone(), state_bytes)
+                            .await?
+                            .load()
+                            .await?;
+                    if conversation.revision == 0
+                        || conversation
+                            .turns
+                            .iter()
+                            .any(|turn| matches!(turn.state, TurnState::Running { .. }))
+                    {
+                        return Err(Error::RevisionConflict);
+                    }
+                    proposal.copy_conversation_revision = Some(conversation.revision);
+                    conversation_revision = Some(conversation.revision);
                     proposal.publication = Publication::Editing {
                         copy: Some(copy),
                         conflict: false,
@@ -782,6 +805,13 @@ pub async fn execute(
                     else {
                         return Err(invalid("save an audience-specific copy before approving"));
                     };
+                    if proposal.source_session != *state.binding.session() {
+                        return Err(Error::BindingConflict);
+                    }
+                    conversation_revision =
+                        Some(proposal.copy_conversation_revision.ok_or_else(|| {
+                            invalid("save a fresh copy after checking the conversation")
+                        })?);
                     let mutation = copy.mutation(state.binding.context().scope())?;
                     publication_done = Some(json!({"id":id,"request":mutation.request}));
                     proposal.publication = Publication::Writing {
@@ -1218,7 +1248,14 @@ pub async fn execute(
         });
     }
     if !read_only {
-        save(&*sql, state_bytes, state, Some(base.as_str())).await?;
+        save(
+            &*sql,
+            state_bytes,
+            state,
+            Some(base.as_str()),
+            conversation_revision,
+        )
+        .await?;
     }
     Ok(reply)
 }
@@ -1287,6 +1324,7 @@ async fn save(
     limit: NonZeroUsize,
     state: &State,
     base: Option<&str>,
+    conversation_revision: Option<u64>,
 ) -> Result<(), Error> {
     let encoded = serde_json::to_string(state)?;
     if encoded.len() > limit.get() {
@@ -1295,12 +1333,23 @@ async fn save(
             allowed: limit.get(),
         });
     }
-    let statement = match base {
-        None => SqlStatement {
+    let revision = conversation_revision.map(|v| v.to_string());
+    let statement = match (base, revision.as_deref()) {
+        (None, Some(_)) => return Err(Error::InvalidRecord),
+        (None, None) => SqlStatement {
             sql: "INSERT INTO org_review_host (id,state) VALUES (1,$1) ON CONFLICT(id) DO NOTHING RETURNING id",
             params: vec![&encoded],
         },
-        Some(base) => SqlStatement {
+        (Some(base), Some(revision)) => SqlStatement {
+            sql: sql.dialect().pick(&[
+                "UPDATE org_review_host SET state=$1 WHERE id=1 AND state=$2 AND EXISTS
+                 (SELECT 1 FROM org_conversations WHERE session=$3 AND CAST(json_extract(body,'$.revision') AS TEXT)=$4) RETURNING id",
+                "UPDATE org_review_host SET state=$1 WHERE id=1 AND state=$2 AND EXISTS
+                 (SELECT 1 FROM org_conversations WHERE session=$3 AND body::jsonb->>'revision'=$4 FOR UPDATE) RETURNING id",
+            ]),
+            params: vec![&encoded, base, state.binding.session().as_str(), revision],
+        },
+        (Some(base), None) => SqlStatement {
             sql: "UPDATE org_review_host SET state = $1 WHERE id = 1 AND state = $2 RETURNING id",
             params: vec![&encoded, base],
         },

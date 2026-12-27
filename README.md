@@ -97,7 +97,11 @@ Cloudflare Access requests to `POST /api`. Its plan routes are Claude and
 Codex. It supports private foreground recall, scheduled review, owner task
 execution and optional GitHub evidence. With a [connected account reader](docs/CLOUDFLARE.md#connected-account-reader),
 one check can connect duplicate requests across conversations, revisit a
-commitment and queue several independent replies for review. The owner can [select private conversations](docs/CLOUDFLARE.md#selected-private-sessions)
+commitment and queue several independent replies for review. A reply can
+cite a separately read record tied to its message. A later check can
+expire an untouched draft if that record changes. Members can also
+[review a pattern](docs/CLOUDFLARE.md#connection-learning) from one
+account before saving it as personal memory. The owner can [select private conversations](docs/CLOUDFLARE.md#selected-private-sessions)
 to help the agent recognize work already handled. With explicit permission
 a scheduled check also surfaces new personal decisions in those chats,
 even on a quiet day. Only the owner sees the reminders and their sources.

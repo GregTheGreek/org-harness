@@ -2,7 +2,7 @@ use super::*;
 use org_harness::{
     organization::Membership,
     prompt::{PolicyEvent, PolicyInvocation},
-    tasks::{ScopedTasks, TaskChange, TaskDetails, TaskTools, task_event_turn},
+    tasks::{ScopedTasks, TaskCatalog, TaskChange, TaskDetails, TaskTools, task_event_turn},
 };
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Result {
@@ -138,6 +138,41 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
         }])
     );
     let reopened = ScopedTasks::open(sql, scope.clone(), limit).await?;
+    let catalog = TaskCatalog::new(
+        binding.clone(),
+        reopened.clone(),
+        Arc::new(Factory(binding.clone())),
+        NonZeroU32::MIN,
+        limit,
+    )?
+    .into_tools();
+    let scan = |query| call(&catalog, "list_tasks", query, session, session);
+    let due = json!({"search":{"status":"waiting_for_followup","scheduled_at_from_ms":at+1,"scheduled_at_before_ms":at+2}});
+    let mut from_code = due.clone();
+    from_code["search"]["scheduled_at_from_ms"] = json!(9007199254740990.0);
+    assert_eq!(scan(due.clone()).await?, scan(from_code).await?);
+    for invalid in [json!(0.5), json!(-1), json!(9007199254740992_u64)] {
+        assert!(
+            scan(json!({"search":{"scheduled_at_from_ms":invalid}}))
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(
+        scan(due.clone()).await?,
+        json!({"entries":[{
+        "id":"delivery","revision":6,"title":"Check delivery","status":"waiting_for_followup","scheduled_at_ms":at+1
+    }],"next":null})
+    );
+    assert_eq!(
+        scan(json!({"search":{"scheduled_at_before_ms":at+1}})).await?["entries"],
+        json!([])
+    );
+    assert!(
+        call(&catalog, "list_tasks", due.clone(), session, "foreign")
+            .await
+            .is_err()
+    );
     let page = reopened.page(None, NonZeroU32::new(1).unwrap()).await?;
     assert!(!serde_json::to_string(&page)?.contains("agent_message"));
     assert!(
@@ -150,6 +185,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
         .change(&binding, 6, TaskChange::Due {}, at + 1)
         .await?;
     assert_eq!(wake.agent_message(), Some(note));
+    assert_eq!(scan(due).await?["entries"], json!([]));
     let event = reopened.latest_event(&binding).await?.unwrap();
     let (_, payload) = task_event_turn(&scope, &event)?;
     assert!(payload.contains(instruction));
@@ -184,5 +220,79 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
         .await?;
     assert!(legacy.agent_message().is_none());
     assert_eq!(invoke(read, json!({})).await?.get("agent_message"), None);
+    let ask = "request_current_task_input_from_user";
+    for invalid in [
+        json!({"revision":9,"request_id":"fabricated","message":"Which date?"}),
+        json!({"revision":9,"request_id":null,"message":"Which date?"}),
+        json!({"revision":9,"message":"🗓".repeat(2001)}),
+    ] {
+        assert!(invoke(ask, invalid).await.is_err());
+    }
+    let pending = invoke(ask, json!({"revision":9,"message":"🗓".repeat(2000)})).await?;
+    let request = &pending["state"]["request"];
+    assert!(request.is_string());
+    let question = "- [x] Receipt checked. Two dates remain. Which date should I use?";
+    for invalid in [
+        json!({"revision":10,"message":question}),
+        json!({"revision":10,"request_id":"foreign","message":question}),
+    ] {
+        assert!(invoke(ask, invalid).await.is_err());
+    }
+    let updated = invoke(
+        ask,
+        json!({"revision":10,"request_id":request,"message":question}),
+    )
+    .await?;
+    assert_eq!(updated["state"]["request"], *request);
+    let answer = "Use the earlier private date";
+    reopened
+        .change(
+            &binding,
+            11,
+            TaskChange::Answer {
+                request: serde_json::from_value(request.clone())?,
+                answer: answer.into(),
+            },
+            at + 2,
+        )
+        .await?;
+    assert!(
+        invoke(
+            ask,
+            json!({"revision":12,"request_id":request,"message":"Try again?"})
+        )
+        .await
+        .is_err()
+    );
+    let resumed = invoke(read, json!({})).await?;
+    assert_eq!(resumed["state"]["cause"]["question"], question);
+    assert_eq!(resumed["state"]["cause"]["answer"], answer);
+    assert_eq!(
+        scan(json!({"search":{}})).await?,
+        json!({"entries":[{
+        "id":"delivery","revision":12,"title":"Check delivery","status":"running"
+    }],"next":null})
+    );
+    let fresh = invoke(
+        ask,
+        json!({"revision":12,"message":"One additional choice. Which route?"}),
+    )
+    .await?;
+    let next = &fresh["state"]["request"];
+    assert_ne!(next, request);
+    invoke(
+        "delete_current_task_input_request",
+        json!({"revision":13,"request_id":next}),
+    )
+    .await?;
+    assert!(
+        invoke(
+            ask,
+            json!({"revision":14,"request_id":next,"message":"Try again?"})
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(invoke(read, json!({})).await?["revision"], 14);
     Ok(())
 }

@@ -136,6 +136,14 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         pin,
     };
     assert_eq!(f.read().await?["status"], "idle");
+    assert!(
+        f.control(
+            json!({"op":"start","revision":0,"pin":f.pin,"account":"release","configuration":"v1",
+        "policy":{"items":2,"timeout_ms":5000,"request_bytes":4200,"retain_private_session":false}})
+        )
+        .await
+        .is_err()
+    );
     let a = issue("I_one", 9);
     let b = issue("I_two", 10);
     let mut closed = b.clone();
@@ -354,5 +362,149 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert!(f.control(json!({"op":"edit_guide","revision":review["revision"],"copy":propose()["guide"],"select":true})).await.is_err());
     f.discard().await?;
     assert!(f.start().await.is_err());
+    let mut current = store.read().await?.unwrap();
+    current.catalog.accounts = serde_json::from_value(json!([
+        {"id":"mail","service":"inbox","label":"Messages","self_identity":"owner","configuration":"c1","health":{"status":"available"}},
+        {"id":"work","service":"tasks","label":"UNSELECTED","self_identity":"other","configuration":"c2","health":{"status":"available"}}
+    ]))?;
+    current.catalog.capabilities.clear();
+    current.catalog.procedures.clear();
+    current.catalog.selected.clear();
+    f.pin = json!(
+        store
+            .replace(Some(current.revision), current.catalog)
+            .await?
+            .pin()?
+    );
+    f.host["source"] = Value::Null;
+    f.host["reader"] = json!("https://reader.invalid");
+    feed(&mut f).await
+}
+
+async fn feed(f: &mut Fixture) -> Result<()> {
+    let start = |fixture: &Fixture, revision: Value| {
+        json!({
+            "op":"start","revision":revision,"pin":fixture.pin,
+            "account":"mail","configuration":"c1",
+            "policy":{"provider":"feed","retain_private_session":true,"items":11,"request_bytes":4200,"timeout_ms":5000}
+        })
+    };
+    let mut refused = start(f, f.read().await?["revision"].clone());
+    refused["policy"]["retain_private_session"] = json!(false);
+    assert!(f.control(refused.clone()).await.is_err());
+    refused["policy"]
+        .as_object_mut()
+        .unwrap()
+        .remove("retain_private_session");
+    assert!(f.control(refused).await.is_err());
+    let mut stale = start(f, f.read().await?["revision"].clone());
+    stale["configuration"] = json!("old");
+    assert!(f.control(stale).await.is_err());
+    let message = |id: &str, thread: &str| {
+        json!({
+            "id":id,"reference":format!("record:{id}"),"revision":"r1","at_ms":80,
+            "summary":format!("PRIVATE REVIEW {id}"),"event":{"kind":"message","thread":thread,"author":"owner","in_reply_to":null}
+        })
+    };
+    let first = message("first", "a");
+    let other = message("second", "b");
+    let mut copied = other.clone();
+    copied["summary"] = json!("private  review FIRST");
+    let mut raw = other.clone();
+    raw["body"] = json!("NEVER_ACCEPT_BODY");
+    let mut foreign = other.clone();
+    foreign["event"] =
+        json!({"kind":"observation","subject":{"account":"work","thread":"b","id":"foreign"}});
+    let mut reserved = Value::Null;
+    for (items, expected) in [
+        (vec![first.clone(), raw], "incomplete"),
+        (vec![first.clone(), foreign], "incomplete"),
+        (vec![first.clone(), first.clone()], "incomplete"),
+        (vec![first.clone(), copied], "quiet"),
+        (vec![first.clone(), message("second", "a")], "quiet"),
+        (vec![first, other], "running"),
+    ] {
+        let grant = start(f, f.read().await?["revision"].clone());
+        let work = f.control(grant).await?["work"].clone();
+        assert_eq!(work["provider"], "feed");
+        assert_eq!(work["query"]["account"]["id"], "mail");
+        assert_eq!(work["query"]["limit"], 11);
+        assert!(!work.to_string().contains("UNSELECTED"));
+        assert!(f.run(102, page(&work, vec![], 0, None)).await.is_err());
+        let body = json!({"scope":work["query"]["scope"],"account":work["query"]["account"],"after":null,"snapshot":"exact","total":17,"items":items,"next":"unread"});
+        let result=f.run(102,json!({"op":"feed_page","attempt":work["attempt"],"status":200,"body":body.to_string()})).await?;
+        assert_eq!(result["status"], expected);
+        assert!(!f.read().await?.to_string().contains("PRIVATE REVIEW"));
+        if expected != "running" {
+            assert!(result["work"].is_null());
+            continue;
+        }
+        let infer = &result["work"];
+        let prompt: Value = serde_json::from_str(infer["prompt"].as_str().unwrap())?;
+        assert_eq!(prompt["records"][0]["direction"], "outbound");
+        assert_eq!(prompt["records"][1]["id"], "2");
+        assert_eq!(prompt["total"], 17);
+        assert_eq!(prompt["sampled"], 2);
+        assert!(!infer.to_string().contains("record:first"));
+        let dispatch = json!({"op":"dispatch","attempt":work["attempt"],"bytes":400});
+        f.run(103, dispatch.clone()).await?;
+        assert!(f.run(103, dispatch).await.is_err());
+        reserved = infer.clone();
+    }
+    let mut proposal = propose();
+    proposal["sources"] = json!(["1", "2"]);
+    assert!(
+        f.run(104, finish(&reserved, proposal.clone()))
+            .await
+            .is_err()
+    );
+    proposal["guide"] = Value::Null;
+    let mut copied = proposal.clone();
+    copied["observation"]["summary"] = json!("PRIVATE REVIEW second");
+    assert!(f.run(104, finish(&reserved, copied)).await.is_err());
+    for invalid in [json!(["1", "1"]), json!(["1", "3"]), json!(["1"])] {
+        let mut bad = proposal.clone();
+        bad["sources"] = invalid;
+        assert!(f.run(104, finish(&reserved, bad)).await.is_err());
+    }
+    let done = finish(&reserved, proposal);
+    f.host["reader"] = json!("https://changed.invalid");
+    assert_eq!(f.read().await?["status"], "blocked");
+    assert!(f.run(104, done.clone()).await.is_err());
+    f.host["reader"] = json!("https://reader.invalid");
+    let pending = f.run(104, done).await?;
+    assert_eq!(pending["status"], "review");
+    assert!(pending["review"]["guide"].is_null());
+    assert!(
+        pending["review"]["evidence"]
+            .as_str()
+            .unwrap()
+            .contains("record:first")
+    );
+    assert!(!pending.to_string().contains("PRIVATE REVIEW"));
+    let revision = &pending["revision"];
+    assert!(
+        f.control(json!({"op":"approve_memory","revision":revision}))
+            .await
+            .is_err()
+    );
+    let mut copy = json!({"audience":"organization","kind":"observation","title":"Pattern","summary":"Recurring review","document":"Confirm dates.","target":null,"uncertainty":"Limited sample","evidence":"not authoritative"});
+    assert!(
+        f.control(json!({"op":"edit_memory","revision":revision,"copy":copy}))
+            .await
+            .is_err()
+    );
+    copy["audience"] = json!("personal");
+    let edited = f
+        .control(json!({"op":"edit_memory","revision":revision,"copy":copy}))
+        .await?;
+    let saved = f
+        .control(json!({"op":"approve_memory","revision":edited["revision"]}))
+        .await?;
+    assert_eq!(
+        saved["review"]["memory"]["receipt"]["space"]["visibility"],
+        "personal"
+    );
+    assert!(!saved.to_string().contains("PRIVATE REVIEW"));
     Ok(())
 }

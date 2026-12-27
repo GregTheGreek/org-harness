@@ -49,7 +49,7 @@ enum Decision {
     Propose(Proposal),
 }
 
-fn normalized(text: &str) -> String {
+pub(super) fn normalized(text: &str) -> String {
     text.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -63,8 +63,11 @@ pub(super) fn decide(text: &str, titles: &[String], sample: &Coverage) -> Result
     let sources = proposal.sources.iter().collect::<BTreeSet<_>>();
     if sources.len() < 2
         || sources.len() != proposal.sources.len()
-        || sources.iter().any(|id| !sample.issues.contains_key(*id))
+        || sources
+            .iter()
+            .any(|id| !sample.references.entries().contains_key(*id))
         || (proposal.observation.is_none() && proposal.guide.is_none())
+        || (matches!(sample.references, References::Feed { .. }) && proposal.guide.is_some())
     {
         return Err(Error::InvalidRecord.into());
     }
@@ -128,7 +131,7 @@ impl Review {
         grant: Grant,
         sample: Coverage,
         proposal: Proposal,
-        access: &Access<'_>,
+        access: &Reader<'_>,
     ) -> Result<Self> {
         let id = Guide::id(&grant.account)?;
         let previous = access
@@ -141,11 +144,15 @@ impl Review {
         let references = proposal
             .sources
             .iter()
-            .map(|id| sample.issues[id].join(" "))
+            .map(|id| sample.references.entries()[id].join(" "))
             .collect::<Vec<_>>()
             .join(", ");
+        let kind = match sample.references {
+            References::Feed { .. } => "independent summaries",
+            References::Assignments { .. } => "open assignments",
+        };
         let evidence = format!(
-            "Sample of open assignments from {} at configuration {}, observed at {} ms. Metadata only. {}",
+            "Sample of {kind} from {} at configuration {}, observed at {} ms. Metadata only. {}",
             grant.account.as_str(),
             grant.configuration.as_str(),
             sample.at_ms,
@@ -175,7 +182,7 @@ impl Review {
         team: &Team,
         scope: &Scope,
         current: u64,
-        access: Access<'_>,
+        access: Reader<'_>,
         control: Control,
     ) -> Result<()> {
         let memory = team.memory.scoped(MemoryAccess::personal(scope.clone()));
@@ -255,7 +262,10 @@ impl Review {
                 else {
                     return Err(Error::RevisionConflict.into());
                 };
-                let installed = access.source.reviewed(&access.record)?;
+                let Route::Issues(source) = access.source else {
+                    return Err(Error::AccessDenied.into());
+                };
+                let installed = source.reviewed(&access.record)?;
                 let procedure = copy.procedure(
                     &access.record.catalog,
                     &self.grant.account,

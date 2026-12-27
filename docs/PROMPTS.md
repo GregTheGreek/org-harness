@@ -80,6 +80,22 @@ when applicable. It never injects note bodies from the discovery index. Byte
 limits still apply to the complete rendered value. The host neither infers a
 task class from user wording nor forces a tool sequence or extra model call.
 
+The clock at admission provides the weekday and time in GMT alongside
+`observed_at_ms`. Ask for a missing local zone before relying on a local
+deadline. In private foreground chat, close the loop by checking the result
+and naming remaining dependencies. Guidance for drafts, follow-ups and
+local learning depends on installed tools. These reminders do not add a
+blocking stop check to ordinary conversation.
+
+**Private evidence diagnostic.** When the latest human request contains
+a possible visual or document reference, the foreground conversation read
+can return `host.vision_grounding`. Its `observed` list records successful
+tool families reported by nanocode for that request. The SQL markers hold
+the session, request and family only. Empty means no qualifying success
+was recorded. This heuristic can miss relevant tools or match ordinary
+words. It cannot establish that a file was read correctly. It never
+changes the model prompt, blocks a turn or confers approval.
+
 ## Session continuity
 
 On each admitted turn the [Rust brain](../crates/runtime/harness/src/brain.rs)
@@ -91,9 +107,11 @@ Nanocode SQL. It uses existing artifact heads and task origins. The
 | --- | --- | --- |
 | Artifact | Current head last written by this session and task in this scope and account | Use `artifacts_read` by ID without a revision for the latest document. Save against the returned revision, then verify the stored version. |
 | Task | Task created from this session in this scope with the same read account | Use `read_task` by ID. Only unstarted records can be edited. A reminder never starts, approves or accepts a task. |
-| Draft | Existing `account_actions` metadata | Use `actions_read` for a known draft. Recheck destination and state before revising. |
+| Draft | `account_actions` and `session_work.off_page_actions` for this session, task, scope and account beyond the first action page | Use `actions_read` for a known draft. Recheck destination and state before revising. |
 
-The two reference lists contain IDs and revisions only. Each is ordered by
+File and task references contain IDs and revisions. Action references
+also give lifecycle status. They leave the account cursor unchanged and
+never establish delivery or a reply. Each list is ordered by
 ID and bounded by the host's `page_items`. A `more` flag marks additional
 matches. The complete rendered snapshot must fit the caller's byte limit.
 Use the installed list tools for missing or ambiguous IDs, wider coverage

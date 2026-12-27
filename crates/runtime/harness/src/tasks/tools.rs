@@ -1,6 +1,8 @@
 use crate::{Error, RequestId, SessionBinding};
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
-use org_harness_core::tasks::{ReadbackRoute, ScopedTasks, Task, TaskChange, TaskState};
+use org_harness_core::tasks::{
+    ReadbackRoute, ScopedTasks, Task, TaskChange, TaskState, milliseconds,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{num::NonZeroUsize, sync::Arc};
@@ -35,6 +37,8 @@ pub struct TaskTools {
     max_bytes: NonZeroUsize,
 }
 impl TaskTools {
+    const QUESTION_MAX_UTF16: usize = 4_000;
+
     pub fn new(
         binding: SessionBinding,
         tasks: ScopedTasks,
@@ -63,8 +67,8 @@ impl TaskTools {
             ),
             (
                 "request_current_task_input_from_user",
-                "Persist a concise self-contained Markdown question only the user can resolve, then stop. Returns immediately. Include work already done, decision context and the exact question. Omit request_id for a new question; use the pending ID to update it. Does not confer external-action approval.",
-                json!({"revision":{"type":"integer","minimum":1},"message":{"type":"string","minLength":1},"request_id":{"type":"string"}}),
+                "Ask one self-contained Markdown question only the user can resolve, then stop. Assume they have not seen the session. Start with a short checklist of progress and the context needed to decide, then ask the question. Omit request_id for a new question. To edit the pending question use its exact ID. An answer never approves an external action.",
+                json!({"revision":{"type":"integer","minimum":1},"message":{"type":"string","minLength":1,"maxLength":Self::QUESTION_MAX_UTF16},"request_id":{"type":"string"}}),
             ),
             (
                 "delete_current_task_input_request",
@@ -128,7 +132,19 @@ impl TaskTools {
             }
             "request_current_task_input_from_user" => {
                 let args: Question = serde_json::from_value(input)?;
-                let request = args.request_id.unwrap_or(self.id(args.revision, "input")?);
+                if args.message.encode_utf16().count() > Self::QUESTION_MAX_UTF16 {
+                    return Err(Error::InvalidInput(format!(
+                        "shorten the task question to {} UTF-16 units",
+                        Self::QUESTION_MAX_UTF16
+                    )));
+                }
+                let request = match (task.state(), args.request_id) {
+                    (TaskState::Running { .. }, None) => self.id(args.revision, "input")?,
+                    (TaskState::WaitingForInput { request, .. }, Some(id)) if request == &id => id,
+                    _ => return Err(Error::InvalidInput(
+                        "read current_task_read first. Only edit the pending request_id. Omit request_id for a new question on a running task".into()
+                    )),
+                };
                 (
                     args.revision,
                     TaskChange::RequestInput {
@@ -245,6 +261,7 @@ struct Empty {}
 struct Question {
     revision: u64,
     message: String,
+    #[serde(default, deserialize_with = "provided")]
     request_id: Option<RequestId>,
 }
 #[derive(Deserialize)]
@@ -264,7 +281,7 @@ struct Wait {
 #[serde(deny_unknown_fields)]
 struct Schedule {
     revision: u64,
-    #[serde(deserialize_with = "milliseconds")]
+    #[serde(deserialize_with = "milliseconds::required")]
     run_at_ms: i64,
     instruction: String,
     #[serde(default, deserialize_with = "provided")]
@@ -275,7 +292,7 @@ struct Schedule {
 struct Update {
     revision: u64,
     id: RequestId,
-    #[serde(default, deserialize_with = "provided_milliseconds")]
+    #[serde(default, deserialize_with = "milliseconds::optional")]
     run_at_ms: Option<i64>,
     #[serde(default, deserialize_with = "provided")]
     instruction: Option<String>,
@@ -328,26 +345,4 @@ fn provided<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     T::deserialize(deserializer).map(Some)
-}
-fn provided_milliseconds<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<i64>, D::Error> {
-    milliseconds(deserializer).map(Some)
-}
-
-fn milliseconds<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
-    let number = serde_json::Number::deserialize(deserializer)?;
-    let value = number
-        .as_f64()
-        .ok_or_else(|| serde::de::Error::custom("run_at_ms must be a number"))?;
-    const JAVASCRIPT_INTEGER_MAX: f64 = 9_007_199_254_740_991.0;
-    if !value.is_finite()
-        || !(0.0..=JAVASCRIPT_INTEGER_MAX).contains(&value)
-        || value.fract() != 0.0
-    {
-        return Err(serde::de::Error::custom(
-            "run_at_ms must be a nonnegative safe JavaScript integer",
-        ));
-    }
-    value.to_string().parse().map_err(serde::de::Error::custom)
 }

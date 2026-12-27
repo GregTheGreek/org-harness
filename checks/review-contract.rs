@@ -544,9 +544,81 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert_eq!(paused["state"]["pending"], previous["pending"]);
     let dismissed=command(&sql,json!({"op":"control","identity":who,"command":{"op":"dismiss","revision":paused["state"]["revision"],"id":finished["state"]["pending"][0]["id"]}})).await?;
     assert!(dismissed["state"]["pending"].as_array().unwrap().is_empty());
+    let provenance = intent::verify(&sql, &log, &who, &policy, &dismissed["state"]).await?;
+    copy_freshness(&sql, &log, &who).await?;
     Ok(
-        json!({"input_provenance":intent::verify(&sql,&log,&who,&policy,&dismissed["state"]).await?,"private_recall":recall,"roles_and_provenance":true,"native_provider_privacy":true,"plain_and_framed_chunk_bounds":true,"missing_retained_gate_refused":true,"unsupported_context_not_empty":true,"reasoning_and_tools_excluded":true,"private_scope":true,"unfinished_window_visible":true,"explicit_opt_in":true,"no_duplicate_dispatch":true,"guards_and_source_required":true,"human_grounded_proposals":true,"read_memory_first":true,"typed_correction_rechecked":true,"joint_comparison":true,"completion_receipt":true,"durable_request_budget":true,"pause_and_review_cas":true,"explicit_audience_copy":true,"correction_conflict_rereview":true,"publication_receipt_recovery":true,"private_proposal_retry":true,"distinct_reviewed_additions":true,"idempotent_explicit_retry":true,"shared_index_readback":true,"legacy_review_migration":true}),
+        json!({"input_provenance":provenance,"copy_freshness":true,"private_recall":recall,"roles_and_provenance":true,"native_provider_privacy":true,"plain_and_framed_chunk_bounds":true,"missing_retained_gate_refused":true,"unsupported_context_not_empty":true,"reasoning_and_tools_excluded":true,"private_scope":true,"unfinished_window_visible":true,"explicit_opt_in":true,"no_duplicate_dispatch":true,"guards_and_source_required":true,"human_grounded_proposals":true,"read_memory_first":true,"typed_correction_rechecked":true,"joint_comparison":true,"additional_peers":true,"completion_receipt":true,"durable_request_budget":true,"pause_and_review_cas":true,"explicit_audience_copy":true,"correction_conflict_rereview":true,"publication_receipt_recovery":true,"private_proposal_retry":true,"distinct_reviewed_additions":true,"idempotent_explicit_retry":true,"shared_index_readback":true,"legacy_review_migration":true}),
     )
+}
+
+async fn copy_freshness(
+    sql: &Arc<dyn Sql + Send + Sync>,
+    log: &org_harness::conversation::ConversationLog,
+    who: &Value,
+) -> Result<()> {
+    let read = || json!({"op":"control","identity":who,"command":{"op":"read"}});
+    let state = command(sql, read()).await?["state"].clone();
+    let id = state["pending"][0]["id"].clone();
+    let copy = json!({"audience":"personal","target":null,"kind":"preference","title":"Drafts","summary":"Brief","document":"Use concise drafts","evidence":"Member review","uncertainty":"Applies to drafts"});
+    let edit = |state: &Value| json!({"op":"control","identity":who,"command":{"op":"edit","revision":state["revision"],"id":id,"copy":copy}});
+    let control = |state: &Value, op: &str| json!({"op":"control","identity":who,"command":{"op":op,"revision":state["revision"],"id":id}});
+    let before = log.load().await?;
+    let edited = command(sql, edit(&state)).await?["state"].clone();
+    assert_eq!(
+        edited["pending"][0]["copy_conversation_revision"],
+        before.revision
+    );
+    let update = org_harness::RequestId::new("newer-message")?;
+    log.admit(
+        update.clone(),
+        "PRIVATE_UPDATE".into(),
+        before.turns.last().map(|t| &t.request),
+        None,
+        "fixture",
+        100,
+    )
+    .await?;
+    assert!(command(sql, control(&edited, "approve")).await.is_err());
+    assert!(command(sql, edit(&edited)).await.is_err());
+    log.finish(&update, Ok("Acknowledged".into())).await?;
+    assert!(command(sql, control(&edited, "approve")).await.is_err());
+    assert!(
+        command(sql, control(&edited, "retry_publication"))
+            .await
+            .is_err()
+    );
+    assert_eq!(command(sql, read()).await?["state"], edited);
+    let fresh = command(sql, edit(&edited)).await?["state"].clone();
+    let approved = command(sql, control(&fresh, "approve")).await?;
+    let writing = &approved["state"];
+    assert_eq!(writing["pending"][0]["publication"]["status"], "writing");
+    assert!(
+        !approved["memory_request"]
+            .to_string()
+            .contains("PRIVATE_UPDATE")
+    );
+    assert!(command(sql, control(writing, "approve")).await.is_err());
+    let next = org_harness::RequestId::new("after-approval")?;
+    log.admit(
+        next.clone(),
+        "More detail".into(),
+        Some(&update),
+        None,
+        "fixture",
+        101,
+    )
+    .await?;
+    log.finish(&next, Ok("Recorded".into())).await?;
+    let recovery = command(sql, control(writing, "reconcile")).await?;
+    let original = &approved["memory_request"]["command"]["operation"];
+    let reconcile = &recovery["memory_request"]["command"]["operation"];
+    assert_eq!(reconcile["op"], "reconcile");
+    assert_eq!(reconcile["mutation"], original["mutation"]);
+    assert_eq!(
+        recovery["state"]["pending"][0]["publication"],
+        writing["pending"][0]["publication"]
+    );
+    Ok(())
 }
 
 async fn joint(
@@ -592,9 +664,16 @@ async fn joint(
             "preference",
         ),
         ("guide", note["space"].clone(), "procedure"),
+        ("early", note["space"].clone(), "preference"),
+        ("late", note["space"].clone(), "preference"),
+        ("renamed", note["space"].clone(), "preference"),
+        ("uncertain", note["space"].clone(), "preference"),
     ] {
         let mut draft = peer["candidates"][0].clone();
         draft["id"] = json!(id);
+        if id == "renamed" {
+            draft["draft"]["document"] = json!("Time: early");
+        }
         draft["draft"]["correction"]["target"] =
             json!({"space":space,"id":id,"kind":kind,"revision":2});
         peer["candidates"].as_array_mut().unwrap().push(draft);
@@ -610,7 +689,7 @@ async fn joint(
     let plan = |pages: Value| json!({"op":"compare_plan","attempt":attempt,"snapshots":pages});
     assert!(command(sql, plan(json!([]))).await.is_err());
     let planned = command(sql, plan(json!([peer]))).await?;
-    assert_eq!(planned["reads"].as_array().unwrap().len(), 5);
+    assert_eq!(planned["reads"].as_array().unwrap().len(), 9);
     assert_eq!(planned["confirm"][0]["expected"], peer["revision"]);
     assert!(!planned.to_string().contains("OTHER_PRIVATE_PROPOSAL"));
     note.as_object_mut().unwrap().remove("recall");
@@ -635,8 +714,16 @@ async fn joint(
         other["revision"] = target["revision"].clone();
         other["state"]["note"]["kind"] = target["kind"].clone();
         other["state"]["note"]["title"] = json!(" STYLE ");
-        if target["id"] != "copy" {
-            other["state"]["note"]["document"] = json!("Format: detailed");
+        match target["id"].as_str().unwrap() {
+            "copy" => {}
+            "early" => other["state"]["note"]["document"] = json!("Time: early"),
+            "late" => other["state"]["note"]["document"] = json!("A note\nTime: late"),
+            "renamed" => {
+                other["state"]["note"]["title"] = json!("Timeline");
+                other["state"]["note"]["document"] = json!("Time: early\r\n");
+            }
+            "uncertain" => other["state"]["note"]["document"] = json!("Time: early\nTime: late"),
+            _ => other["state"]["note"]["document"] = json!("Format: detailed"),
         }
         notes.push(other);
     }
@@ -648,9 +735,27 @@ async fn joint(
         json!({"id":"style","revision":3,"finding":{"status":"possible_conflict","basis":"different_values","line":1,"other_line":1}})
     );
     assert_eq!(groups[2]["related"]["finding"]["status"], "same_text");
-    for i in [0, 3, 4] {
+    for i in [0, 3, 4, 7] {
         assert!(groups[i].get("related").is_none());
     }
+    for i in [0, 1, 3, 4, 5, 8] {
+        assert!(groups[i].get("additional_relations").is_none());
+    }
+    assert_eq!(groups[6]["related"]["finding"]["status"], "unresolved");
+    assert_eq!(
+        groups[6]["additional_relations"],
+        json!([{"id":"early","revision":2,"finding":{"status":"possible_conflict","basis":"different_values","line":2,"other_line":1}}])
+    );
+    assert_eq!(
+        groups[7]["additional_relations"],
+        json!([{"id":"early","revision":2,"finding":{"status":"same_text"}}])
+    );
+    assert_eq!(
+        groups[7]["matches_current_body"],
+        json!([{"session":"peer","id":"renamed"}])
+    );
+    assert!(groups[6].get("matches_current_body").is_none());
+    assert!(!done["state"].to_string().contains("Time: early"));
     assert!(!done["state"].to_string().contains("Format: detailed"));
     assert_eq!(done["state"]["cursor"], initial["cursor"]);
     assert_eq!(done["state"]["pending"], initial["pending"]);

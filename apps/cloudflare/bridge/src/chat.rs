@@ -439,15 +439,25 @@ pub async fn execute(
                             event: event.clone(),
                         });
                         save(&*sql, limits, &state).await?;
+                        if event.is_none() {
+                            let _ = log.observe_prompt(&request, &prompt).await;
+                        }
                         dispatch = Some(
                             json!({"request":request,"prompt":prompt,"deadline_ms":deadline,"event":event,"recover":recover,"hedge":{"cap_percent":0}}),
                         );
                     }
                 }
             }
-            Ok(
-                json!({"conversation":log.load().await?,"host":{"selection":state.selection,"max_turns":policy.max_turns,"requests_per_turn":policy.requests_per_turn,"timeout_ms":policy.timeout_ms,"stopping":state.execution.as_ref().is_some_and(|e| e.stopping)},"dispatch":dispatch,"stop":stop}),
-            )
+            let conversation = log.load().await?;
+            let mut host = json!({"selection":state.selection,"max_turns":policy.max_turns,"requests_per_turn":policy.requests_per_turn,"timeout_ms":policy.timeout_ms,"stopping":state.execution.as_ref().is_some_and(|e| e.stopping)});
+            if dispatch.is_none()
+                && stop.is_none()
+                && let Some(turn) = conversation.turns.last()
+                && let Some(observation) = log.grounding(&turn.request).await?
+            {
+                host["vision_grounding"] = observation;
+            }
+            Ok(json!({"conversation":conversation,"host":host,"dispatch":dispatch,"stop":stop}))
         }
         Command::Check { process, request } => {
             let run = active(&state, &log, &process, &request, true).await?;
@@ -554,6 +564,14 @@ pub async fn execute(
                             .ok_or(Error::InvalidRecord)?,
                     ),
                     Some("tool.call") => (Stage::Tool, ""),
+                    Some("tool.result") => {
+                        if run.event.is_none()
+                            && let Ok(result) = serde_json::from_value(event.clone())
+                        {
+                            let _ = log.observe_result(&request, &result).await;
+                        }
+                        continue;
+                    }
                     Some("model.compaction.started") => (Stage::Compacting, ""),
                     Some("model.call.started") => (Stage::Thinking, ""),
                     _ => continue,

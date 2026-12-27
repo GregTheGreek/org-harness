@@ -379,9 +379,12 @@ proposing a replacement. A person checks the revision, edits a separate
 copy and approves the intended audience. See [hosted review](CLOUDFLARE.md#hosted-proposal-review-api). Access to another session through a history
 tool does not authorize scheduled learning from it. [Joint review](CLOUDFLARE.md#joint-correction-review)
 requires each source to opt into one coordinator under the same member,
-project and account. It compares typed corrections and flags other current notes with the
-same normalized title, kind and audience among those targets. Only that
-member receives the comparison. Pausing removes the session’s link.
+project and account. It compares typed corrections among those targets,
+including same-title conflicts and matching bodies under different titles.
+Only that member receives the comparison. Pausing removes the session’s link.
+Editing captures the settled source chat revision. If the chat advances
+before publication intent is recorded, recheck the evidence and edit again.
+Other sessions are outside that freshness check.
 
 [Learning evidence](IDEAS.md#human-evidence) requires a private admission
 receipt for conversation text. A foreground CLI receipt stores the session

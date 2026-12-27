@@ -1,6 +1,7 @@
 use crate::{Error, RequestId, SessionBinding, SessionRegistry};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use serde::{Deserialize, Serialize};
+mod grounding;
 use std::{
     num::{NonZeroU32, NonZeroUsize},
     sync::Arc,
@@ -193,10 +194,16 @@ impl ConversationLog {
         sql.run(
             SqlAccess::Schema,
             "conversation_schema",
-            &[SqlStatement {
-                sql: SCHEMA,
-                params: vec![],
-            }],
+            &[
+                SqlStatement {
+                    sql: SCHEMA,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: grounding::SCHEMA,
+                    params: vec![],
+                },
+            ],
         )
         .await?;
         Ok(Self {

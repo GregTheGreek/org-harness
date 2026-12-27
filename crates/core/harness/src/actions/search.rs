@@ -56,7 +56,7 @@ SELECT CASE WHEN total<=$10::text::numeric THEN metadata END, total::text FROM s
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Status {
+pub(crate) enum Status {
     PendingReview,
     Approved,
     Executing,

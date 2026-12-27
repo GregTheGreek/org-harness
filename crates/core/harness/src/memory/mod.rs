@@ -1,5 +1,5 @@
 mod comparison;
-pub use comparison::{Basis, Comparison};
+pub use comparison::{Basis, Comparison, ComparisonIndex, PeerFinding, PeerFindings};
 mod recall;
 pub mod review;
 pub use recall::{MemoryRecall, RecallEvidence, RelativeTime, SourceAge};

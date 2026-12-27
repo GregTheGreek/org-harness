@@ -63,7 +63,7 @@ impl Selection {
         record: &CatalogRecord,
         reader: &str,
         pages: NonZeroU32,
-    ) -> Result<String> {
+    ) -> Result<(String, String)> {
         if self.accounts.is_empty() || self.accounts.len() > pages.get() as usize {
             return Err(Error::InvalidInput(
                 "Budget at least one page per selected account".into(),
@@ -94,7 +94,12 @@ impl Selection {
                 }
             }
         }
-        digest(&(reader, &record.scope, accounts, &self.links))
+        let route = digest(&(reader, &record.scope, &accounts, &self.links))?;
+        let origins = accounts
+            .values()
+            .map(|(a, _)| (&a.id, &a.service, &a.configuration, &a.self_identity))
+            .collect::<Vec<_>>();
+        Ok((route, digest(&(reader, &record.scope, origins))?))
     }
 }
 
@@ -249,7 +254,17 @@ pub(super) struct Reply {
     pub intent: Intent,
 }
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct Pointer {
+    pub source_id: String,
+    pub account: AccountId,
+    pub reference: String,
+    pub revision: String,
+    pub at_ms: i64,
+}
+
 pub(super) struct Snapshot {
+    pub observations: BTreeMap<String, Vec<Pointer>>,
     pub coverage: Checkpoint,
     pub records: Vec<CompactRecord>,
     pub open: BTreeSet<String>,
@@ -280,6 +295,7 @@ impl Snapshot {
         };
         Ok(Self {
             coverage,
+            observations: BTreeMap::new(),
             records,
             open,
             linked: BTreeMap::new(),
@@ -318,6 +334,7 @@ impl Snapshot {
                 key,
             ))
         };
+        let mut observations = BTreeMap::<String, Vec<Pointer>>::new();
         let mut handled = BTreeMap::new();
         let mut records = BTreeMap::new();
         let mut replies = BTreeMap::new();
@@ -326,6 +343,7 @@ impl Snapshot {
             let id = identity(key)?;
             let mut evidence = json!({"account":key.account,"event":item.event,"at_ms":item.at_ms,"summary":item.summary});
             match &item.event {
+                Event::Observation { .. } => continue,
                 Event::Work {
                     status: Status::Resolved | Status::Cancelled,
                 } => {
@@ -397,8 +415,37 @@ impl Snapshot {
                 },
             );
         }
+        for (key, (_, _, entry)) in &all {
+            let Event::Observation { subject } = &entry.event else {
+                continue;
+            };
+            let parent = identity(subject)?;
+            if !replies.contains_key(&parent) {
+                return Err(Error::InvalidRecord.into());
+            }
+            let list = observations.entry(parent.clone()).or_default();
+            let pointer = Pointer {
+                source_id: key.id.clone(),
+                account: key.account.clone(),
+                reference: entry.reference.clone(),
+                revision: entry.revision.clone(),
+                at_ms: entry.at_ms,
+            };
+            let mut details = json!(&pointer);
+            list.push(pointer);
+            details["index"] = json!(list.len());
+            details["summary"] = json!(entry.summary);
+            let summary = summaries.get_mut(&parent).ok_or(Error::InvalidRecord)?;
+            if summary.get("observations").is_none() {
+                summary["observations"] = json!([]);
+            }
+            summary["observations"]
+                .as_array_mut()
+                .ok_or(Error::InvalidRecord)?
+                .push(details);
+        }
         let mut linked = BTreeMap::new();
-        let total = records.len();
+        let total = all.len();
         let fingerprint = digest(&(&records, &summaries))?;
         for link in &selected.links {
             let primary = identity(&link.primary)?;
@@ -428,6 +475,7 @@ impl Snapshot {
                 );
             }
         }
+        snapshot.observations = observations;
         snapshot.coverage.records = total;
         snapshot.coverage.digest = fingerprint;
         snapshot.coverage.combined = Some(json!({"accounts":by_account,"withheld":handled}));

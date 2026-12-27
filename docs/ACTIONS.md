@@ -26,7 +26,8 @@ Only the counts and outcome appear in [organization work](TASKS.md#organization-
 The owner can edit just the wording
 through `{"op":"revise_reply","id":"draft","revision":1,"body":"New wording"}`.
 The account, conversation and parent stay fixed. A reply on the exact
-parent or a linked closure can expire an untouched suggestion. An
+parent, a linked closure or a change in [supporting evidence](CLOUDFLARE.md#connected-account-reader)
+can expire an untouched suggestion on a later complete check. An
 owner edit or copy endorsement preserves it for review. A prior action
 against the same account, thread and parent suppresses duplicate outreach.
 

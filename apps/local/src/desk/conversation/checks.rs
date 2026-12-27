@@ -34,6 +34,12 @@ impl HttpTransport for Script {
                     json!({"type":"input_json_delta","partial_json":json!({"code":format!("text(await tools.actions_prepare({{id:'chat-draft-{n}',destination:{{kind:'new_message',recipient:'review@example.test'}},body:'Review before sending'}}));")}).to_string()}),
                     "tool_use",
                 )
+            } else if n == 4 && wire.contains("Check the diagram") {
+                model::events(
+                    json!({"type":"tool_use","id":"read_plan","name":"exec","input":{}}),
+                    json!({"type":"input_json_delta","partial_json":json!({"code":"text(await tools.artifacts_read({id:'plan'}));"}).to_string()}),
+                    "tool_use",
+                )
             } else {
                 model::answer(if n == 1 {
                     "First desk answer"
@@ -153,7 +159,7 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         let session=nanocode_platform::uuid_v4().to_string();
         let review=api(url,token,json!({"op":"session_review","session":session,"role":"executive"}),StatusCode::OK).await?;
         api(url,token,json!({"op":"session_create","session":session,"role":"executive","digest":review["digest"]}),StatusCode::OK).await?;
-        let send=json!({"op":"conversation_send","session":session,"request":"first","prompt":"Remember this draft"});
+        let send=json!({"op":"conversation_send","session":session,"request":"first","prompt":"Remember this draft for the contract"});
         api(url,token,send.clone(),StatusCode::OK).await?;
         api(url,token,send.clone(),StatusCode::OK).await?;
         nanocode_platform::timeout(Duration::from_secs(15),async {
@@ -167,6 +173,7 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         release.store(true,Ordering::SeqCst);
         let first=wait(url,token,&session,1,"completed").await?;
         assert_eq!(first["conversation"]["turns"][0]["state"]["answer"],"First desk answer");
+        assert_eq!(first["host"]["vision_grounding"],json!({"mode":"shadow","request":"first","trigger":"prompt","observed":[]}));
         let snapshot=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
         assert_eq!(snapshot["actions"][0]["state"]["status"],"pending_review");
         assert!(snapshot["desk"]["endorsements"].as_object().unwrap().is_empty());
@@ -174,6 +181,7 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         api(url,token,json!({"op":"conversation_send","session":session,"request":"first","prompt":"changed"}),StatusCode::CONFLICT).await?;
         api(url,token,json!({"op":"conversation_send","session":session,"request":"second","prompt":"Continue without sending","after":"first"}),StatusCode::OK).await?;
         let second=wait(url,token,&session,2,"waiting").await?;
+        assert!(second["host"].get("vision_grounding").is_none());
         assert_eq!(second["conversation"]["turns"][1]["state"]["kind"],"human");
         let page=api(url,token,json!({"op":"conversation_page","session":session,"window":{"limit":1}}),StatusCode::OK).await?;
         assert_eq!(page["turns"][0]["request"],"first");
@@ -196,9 +204,11 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         assert_eq!(stopped["conversation"]["turns"][2]["state"]["reason"],"cancelled");
         release.store(true,Ordering::SeqCst);
         api(url,token,json!({"op":"conversation_send","session":session,"request":"fourth","prompt":"I reviewed existing work; continue","after":"third"}),StatusCode::CONFLICT).await?;
-        api(url,token,json!({"op":"conversation_send","session":session,"request":"fourth","prompt":"I reviewed existing work; continue","after":"third","acknowledge":"third"}),StatusCode::OK).await?;
-        wait(url,token,&session,4,"completed").await?;
-        assert_eq!(calls.load(Ordering::SeqCst),5,"interrupted message was replayed");
+        api(url,token,json!({"op":"artifact_write","write":{"id":"plan","expected":null,"document":{"title":"Plan","summary":"Draft","kind":"markdown","body":"PRIVATE_CONTENT","evidence":"Notes","uncertainty":"Draft only"}}}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"fourth","prompt":"I reviewed existing work; continue. Check the diagram.","after":"third","acknowledge":"third"}),StatusCode::OK).await?;
+        let fourth=wait(url,token,&session,4,"completed").await?;
+        assert_eq!(fourth["host"]["vision_grounding"],json!({"mode":"shadow","request":"fourth","trigger":"prompt","observed":["document_context"]}));
+        assert_eq!(calls.load(Ordering::SeqCst),6,"one document read and no replay after interruption");
         api(url,token,send,StatusCode::OK).await?;
         api(url,token,json!({"op":"conversation_send","session":session,"request":"budget","prompt":"extra","after":"fourth"}),StatusCode::CONFLICT).await?;
         let end=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;

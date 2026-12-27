@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 mod search;
+pub(crate) use search::Status;
 pub use search::{ActionSearch, SearchPage};
 mod page;
 pub use page::AccountActions;

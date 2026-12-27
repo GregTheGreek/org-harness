@@ -693,7 +693,11 @@ compose these objects. Never deploy its unauthenticated setup routes.
    target. A replacement carries its exact base revision and complete new text.
 3. `edit` saves an audience-specific copy, evidence and uncertainty privately.
    Shared publication must not automatically copy private source text or identifiers.
-4. `approve` is a separate human command over the saved revision. Rust creates an
+   The source conversation must be settled. Editing stamps its SQL revision.
+   A new turn before approval or an older unstamped copy requires a fresh
+   edit. This check covers the originating chat only.
+4. `approve` is a separate human command over the saved revision. Rust checks
+   that conversation revision while recording publication intent and creates an
    immutable mutation and request ID; memory CAS enforces current authority. The
    model reviewer has no publication tool. No frontend confirmation is synthesized.
 5. Read the receipt and canonical note. Stale corrections preserve the private edit
@@ -881,11 +885,14 @@ The controller compares pending corrections by exact memory space and note
 ID. When current notes in separate groups share the same space, kind and
 title, later groups include `related` with the first note's ID, revision
 and [comparison finding](ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes).
-Title matching lowercases and collapses whitespace. Each group compares
-only to the first match. This uses the notes already requested for pending
-corrections. It adds no transcript or note reads. The first match has no
-precedence. The stored conflict count still measures competing replacements
-for a single target. The cross-note hint stays in the private response.
+Title matching lowercases and collapses whitespace. `additional_relations`
+can point to earlier equivalent content under another title or conflicting
+fields in other same-title notes. These are compact examples from the same
+space and kind. `matches_current_body` identifies proposals whose document
+already matches the current body. Other fields may still differ. The
+comparison reuses the requested notes, reads no other sessions and never
+automatically merges or rejects a proposal. Only competing replacements
+for one target count toward the stored conflict total.
 
 New concepts, saved copies and transcripts stay outside the comparison.
 The coordinator gets private excerpts for this request only. It never sends
@@ -1310,9 +1317,11 @@ enter the note. This approval grants no task, connector or messaging authority.
 
 ## Connection learning
 
-The connected member can request **one sample** of their most recently
-updated open assignments in the reviewed repository. Connecting, repairing,
-scheduling attention or turning learning on never initiates this read.
+The connected member can request **one sample**. The default reader uses
+recent open assignments in the reviewed repository. A generic
+[account reader](#connected-account-reader) can instead supply a page of
+summaries. Connecting, repairing, scheduling attention or turning learning
+on never initiates this read.
 Change `configuration` on rebind and review the new catalog.
 
 1. Check `host_health.catalog.pin`, the account, configuration and
@@ -1352,6 +1361,25 @@ source object can retain this exchange. Organization SQL stores a
 member-scoped review with references and suggestions. Rust rejects full
 title copies and foreign or duplicate citations. Review paraphrases for
 privacy and accuracy. Discard does not erase native model logs.
+
+For a generic account, use the same control and catalog pin with that
+account's ID and configuration. Replace `policy` with the following only
+after the owner accepts retention of summaries in private session logs.
+
+```json
+{"provider":"feed","retain_private_session":true,"items":10,"timeout_ms":60000,"request_bytes":500000}
+```
+
+This reads just the first page. `total` includes unsampled rows. Rust
+excludes supporting observations and repeats by thread, reference or
+normalized summary. With fewer than two independent entries it stays
+quiet without inference. Otherwise a tool-free request carries numbered
+summaries, time, kind and direction or work status. A proposal must cite
+at least two entries. The owner can inspect `review.sample.records`,
+edit a personal observation and approve it separately. The generic
+catalog has no callable read tools, so it cannot install a procedure.
+The private inference session may retain submitted summaries. Review
+storage holds references, revisions and the proposed wording.
 
 `running` is a single attempt. An interrupted request is never resubmitted.
 Read after expiry for `incomplete`. A reserved request may already have
@@ -1507,6 +1535,18 @@ credentials and signed links. The adapter owns redaction and completeness.
 The schema rejects extra fields but cannot detect secrets inside a summary.
 The private inference object can retain input in native request records.
 
+A host can supply an independent record for a message on a selected
+account. Return it as another item on a selected feed, for example
+
+```json
+{"id":"event-4","reference":"calendar:event-4","revision":"v3","at_ms":1710000000000,"summary":"Workshop starts at 11 UTC.","event":{"kind":"observation","subject":{"account":"inbox","thread":"schedule","id":"question-2"}}}
+```
+
+The exact subject must be a message in this traversal. An observation
+counts toward coverage and the second read but cannot receive a reply
+or start a task. The host must verify what its summary represents. A
+valid reference alone cannot prove the draft's wording.
+
 **Decision and recovery.** The page budget covers all selected accounts
 together per traversal. A complete pass compares current messages,
 commitments, linked work, prior receipts and optional private chats.
@@ -1549,9 +1589,20 @@ between reads. It cannot guarantee a simultaneous view of several services.
   The owner can use `copy_preview`, `revise_reply` with `id`, `revision`
   and `body`, `endorse` or `dismiss_action`. Rust fixes the account,
   conversation and parent from evidence. The model chooses only a change,
-  reply intent and text. A preview or endorsement never sends a message.
+  reply intent, wording and evidence. A preview or endorsement never sends.
+- Private `last.review[].basis` distinguishes a reported claim, question,
+  coordination and a read record. `record` and `linked_record` use separate
+  one-based indices into the primary and linked message's observations.
+  Rust resolves the exact source ID, account, reference, time and revision.
+  Missing basis is accepted as `unspecified` only without attached records.
+  A `report` must refer to a numbered input. It identifies the source of
+  a statement, without independently verifying its content.
 - A later direct response or linked closure expires an untouched pending
-  suggestion. Edited and endorsed copies remain for human review.
+  suggestion. For a draft with a cited report or attached evidence, a
+  complete sweep over the same reader and account identities also expires
+  it when its parent, attached evidence or cited report changes or
+  disappears. A partial read or different selection cannot establish
+  withdrawal. Edited and endorsed copies remain for human review.
   A previous reply action on the exact account, thread and parent
   suppresses a duplicate even when a different workflow created it.
   Only a separately authorized writer can dispatch an action.

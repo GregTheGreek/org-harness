@@ -10,8 +10,11 @@ pub use input::{ModelInput, task_event_turn};
 mod lineage;
 #[path = "reply_store.rs"]
 mod reply_store;
+#[path = "search.rs"]
+mod search;
 use crate::{Scope, TaskId};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
+pub use search::{TaskSearch, TaskSearchPage};
 use std::{
     num::{NonZeroU32, NonZeroUsize},
     sync::Arc,

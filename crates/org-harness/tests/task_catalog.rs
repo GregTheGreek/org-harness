@@ -388,3 +388,57 @@ fn repeated_catalog_creation_preserves_a_legacy_session_binding() -> Result {
         Ok(())
     })
 }
+
+#[test]
+fn compact_task_discovery_filters_before_paging_and_preserves_private_context() -> Result {
+    runtime()?.block_on(async {
+        let (_,sql,tasks)=fixture().await?;
+        let old=SessionBinding::new(SessionId::new("previous")?,ContextSnapshot::new(
+            scope("alice"),TaskId::new("old")?,AccountId::new("previous")?,Revision::new("task-v1")?,vec![],"private account policy".into())?);
+        tasks.create(old,details("OTHER_ACCOUNT")).await?;
+        ScopedTasks::open(sql,scope("bob"),bytes()).await?.create(binding("bob","b","b")?,details("OTHER_USER")).await?;
+        for id in ["a","c","d","e"] {
+            let task=binding("alice",id,id)?;
+            let mut data=details(id);
+            data.description="private case history".repeat(250);
+            tasks.create(task.clone(),data).await?;
+            if id=="a" {continue;}
+            tasks.change(&task,1,TaskChange::Start{},1).await?;
+            tasks.change(&task,2,TaskChange::ScheduleWithHandoff{
+                id:RequestId::new(id)?,run_at_ms:if id=="c"{100}else{200},
+                instruction:"private check".into(),agent_message:Some("private wake".into())
+            },2).await?;
+        }
+        let catalog=tools(tasks.clone(),bytes())?;
+        let query=|input|call(&catalog,"list_tasks",input,"session");
+        let (_,first)=query(json!({"search":{}})).await?;
+        let first:Value=serde_json::from_str(&first)?;
+        assert_eq!(first["entries"][0],json!({"id":"a","revision":1,"title":"a","status":"recorded"}));
+        assert_eq!(first["next"],"c");
+        let (_,last)=query(json!({"search":{},"after":first["next"]})).await?;
+        let last:Value=serde_json::from_str(&last)?;
+        assert_eq!(last["entries"][0]["id"],"d");
+        assert_eq!(last["entries"][1]["id"],"e");
+        assert_eq!(last["next"],Value::Null);
+        let due=json!({"status":"waiting_for_followup","scheduled_at_from_ms":200,"scheduled_at_before_ms":201,"limit":1});
+        let (_,d)=query(json!({"search":due})).await?;
+        let d:Value=serde_json::from_str(&d)?;
+        assert_eq!(d,json!({"entries":[{"id":"d","revision":3,"title":"d","status":"waiting_for_followup","scheduled_at_ms":200}],"next":"d"}));
+        let (_,e)=query(json!({"search":due,"after":d["next"]})).await?;
+        let e:Value=serde_json::from_str(&e)?;
+        assert_eq!(e["entries"][0]["id"],"e");
+        assert_eq!(e["next"],Value::Null);
+        let small=tools(tasks.clone(),NonZeroUsize::new(serde_json::to_vec(&d)?.len()).unwrap())?;
+        let (ok,limited)=call(&small,"list_tasks",json!({"search":{"scheduled_at_from_ms":200}}),"session").await?;
+        assert!(ok,"{limited}");
+        assert_eq!(serde_json::from_str::<Value>(&limited)?,d);
+        let tiny=tools(tasks,NonZeroUsize::MIN)?;
+        assert!(!call(&tiny,"list_tasks",json!({"search":{}}),"session").await?.0);
+        for invalid in [
+            json!({"limit":0}),json!({"limit":3}),json!({"account":"previous"}),
+            json!({"status":"done"}),json!({"scheduled_at_from_ms":-1}),
+            json!({"scheduled_at_from_ms":200,"scheduled_at_before_ms":200}),
+        ] {assert!(!query(json!({"search":invalid})).await?.0);}
+        Ok(())
+    })
+}

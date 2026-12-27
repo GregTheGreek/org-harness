@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     AccountId,
-    memory::{MemoryRecord, MemorySpace},
+    memory::{ComparisonIndex, MemoryRecord, MemorySpace},
 };
 use nanocode_gatelog::{GateStore, Session};
 use std::collections::{BTreeMap, BTreeSet};
@@ -321,7 +321,7 @@ pub(super) async fn finish(
         let mut groups = vec![];
         let mut conflicts = 0;
         let mut stale = 0;
-        let mut by_title = BTreeMap::new();
+        let mut index = ComparisonIndex::default();
         for (mut concept, current) in batch.concepts.into_iter().zip(&result.notes) {
             if concept.id != current.id || concept.space != current.space {
                 return Err(Error::RevisionConflict);
@@ -346,19 +346,21 @@ pub(super) async fn finish(
             conflicts += usize::from(competing);
             stale += usize::from(changed);
             let mut group = json!({"current":current,"competing":competing,"stale":changed,"candidates":concept.candidates});
-            let title = note
-                .title
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase();
-            let first = by_title
-                .entry((&current.space, &note.kind, title))
-                .or_insert(current);
-            if first.id != current.id {
-                let finding = note.compare(&first.note()?.document);
-                group["related"] =
-                    json!({"id":first.id,"revision":first.revision,"finding":finding});
+            let peers = index.observe(current)?;
+            if let Some(related) = peers.related {
+                group["related"] = json!(related);
+            }
+            if !peers.additional.is_empty() {
+                group["additional_relations"] = json!(peers.additional);
+            }
+            let matching = concept
+                .candidates
+                .iter()
+                .filter(|c| note.same_text(&c.draft.document))
+                .map(|c| json!({"session":c.session,"id":c.id}))
+                .collect::<Vec<_>>();
+            if !matching.is_empty() {
+                group["matches_current_body"] = json!(matching);
             }
             groups.push(group);
         }

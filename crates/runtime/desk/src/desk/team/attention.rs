@@ -165,6 +165,10 @@ struct Candidate {
     linked: Option<[String; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reply: Option<sources::Reply>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    observations: Vec<sources::Pointer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    linked_observations: Vec<sources::Pointer>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -201,6 +205,8 @@ struct State {
     deferred: BTreeMap<String, Deferred>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     drafts: BTreeMap<String, SessionId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    draft_checks: BTreeMap<String, judgment::DraftCheck>,
     #[serde(default)]
     inbox: inbox::Inbox,
     #[serde(default)]
@@ -278,6 +284,7 @@ impl State {
 
 struct Authority<'a> {
     source: Option<&'a Source>,
+    origins: Option<String>,
     record: CatalogRecord,
     endorsed: std::collections::BTreeSet<String>,
     timeout_ms: NonZeroU32,
@@ -307,22 +314,24 @@ impl Team {
         policy: &Policy,
     ) -> Result<Authority<'a>> {
         let (record, desk) = self.reviewed_catalog(scope, host).await?;
-        let (source, route) = if let Some(selection) = &policy.feeds {
+        let (source, route, origins) = if let Some(selection) = &policy.feeds {
             let reader = host
                 .reader
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .ok_or(Error::AccessDenied)?;
-            (None, selection.route(&record, reader, policy.pages)?)
+            let (route, origins) = selection.route(&record, reader, policy.pages)?;
+            (None, route, Some(origins))
         } else {
             let source = host.source.as_ref().ok_or(Error::AccessDenied)?;
             source.reviewed(&record)?;
-            (Some(source), digest(source)?)
+            (Some(source), digest(source)?, None)
         };
         if !desk.attention_enabled {
             return Err(Error::AccessDenied.into());
         }
         Ok(Authority {
+            origins,
             source,
             record,
             route,

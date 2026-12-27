@@ -108,6 +108,19 @@ lifecycle, not pinned policy or preference bodies. Read the current task before
 editing or claiming progress. Neither an empty page nor a task description proves
 anything about live sources.
 
+For compact headings use `list_tasks` with a `search` object. For example
+
+```json
+{"search":{"status":"waiting_for_followup","scheduled_at_from_ms":1800000000000,"scheduled_at_before_ms":1800086400000,"limit":5}}
+```
+
+Search stays on the bound read account and orders by task ID. Pass `next`
+as top-level `after`. Each optional time filter applies to a pending
+follow-up time or reply deadline. The lower bound is inclusive and the
+upper bound exclusive. Use whole nonnegative Unix milliseconds within
+JavaScript's safe integer range. Omit the time bounds to include unscheduled
+work. The page limit cannot exceed the host limit. Use `read_task` for details.
+
 `create_task` accepts `request_id` and `details` (title, rationale, description).
 The host supplies scope, account, department policy and a new attached session.
 The request ID is stable within the originating session: identical retries return
@@ -198,7 +211,9 @@ A task can have one current stop condition. The model can persist
 or `reviewable`. The owner can add a [direct reply watch](#direct-reply-watches)
 after verified readback has produced a settled, reviewable outcome.
 
-Questions return immediately. Updating a question requires its current request ID
+Questions return immediately. Ask for one decision in at most 4,000 UTF-16
+units. Omit `request_id` for a new model question. An old ID cannot create
+a replacement after dismissal. Updating a question requires its current request ID
 and exact task revision. Answers preserve the exact question and supplied answer,
 then atomically create a continuation event. Stale or deleted questions reject answers.
 

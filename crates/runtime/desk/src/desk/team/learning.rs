@@ -1,3 +1,4 @@
+mod feed;
 pub mod observation;
 mod review;
 use super::{
@@ -5,7 +6,8 @@ use super::{
     *,
 };
 use org_harness_runtime::{
-    catalog::{Catalog, CatalogPin, CatalogRecord, Guide},
+    catalog::{Account, Catalog, CatalogPin, CatalogRecord, Guide, Health},
+    evidence::feeds,
     evidence::github::{Sample, Source, Sweep},
     memory::hosted::publication::{self, Audience, ReviewedCopy},
     procedures::Procedure,
@@ -59,6 +61,11 @@ pub enum Command {
         status: u16,
         body: String,
     },
+    FeedPage {
+        attempt: SessionId,
+        status: u16,
+        body: String,
+    },
     Dispatch {
         attempt: SessionId,
         bytes: NonZeroU32,
@@ -76,6 +83,10 @@ pub enum Command {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<Provider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retain_private_session: Option<bool>,
     items: NonZeroU32,
     request_bytes: NonZeroU32,
     timeout_ms: NonZeroU32,
@@ -120,8 +131,16 @@ struct Run {
     policy: Policy,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Provider {
+    Feed,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Grant {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    provider: Option<Provider>,
     account: AccountId,
     configuration: Revision,
     pin: CatalogPin,
@@ -144,35 +163,91 @@ struct Coverage {
     configuration: Revision,
     at_ms: i64,
     total: usize,
-    issues: BTreeMap<String, Vec<String>>,
+    #[serde(flatten)]
+    references: References,
     title_digest: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum References {
+    Assignments {
+        issues: BTreeMap<String, Vec<String>>,
+    },
+    Feed {
+        records: BTreeMap<String, Vec<String>>,
+    },
+}
+
+impl References {
+    fn entries(&self) -> &BTreeMap<String, Vec<String>> {
+        match self {
+            Self::Assignments { issues } => issues,
+            Self::Feed { records } => records,
+        }
+    }
 }
 
 impl Coverage {
     fn quiet(self) -> Phase {
         Phase::Quiet {
             at_ms: self.at_ms,
-            sampled: self.issues.len(),
+            sampled: self.references.entries().len(),
             total: self.total,
         }
     }
 }
 
-struct Access<'a> {
-    source: &'a Source,
+type Access<'a> = Connection<&'a Source>;
+type Reader<'a> = Connection<Route<'a>>;
+
+enum Route<'a> {
+    Issues(&'a Source),
+    Feed(&'a str),
+}
+
+struct Connection<S> {
+    source: S,
     record: CatalogRecord,
     epoch: u64,
     membership: u64,
 }
 
+impl Reader<'_> {
+    fn account(&self, id: &AccountId, configuration: &Revision) -> Result<&Account> {
+        self.record
+            .catalog
+            .accounts
+            .iter()
+            .find(|account| {
+                &account.id == id
+                    && &account.configuration == configuration
+                    && account.health == Health::Available
+            })
+            .ok_or_else(|| Error::AccessDenied.into())
+    }
+
+    fn route(&self, id: &AccountId, configuration: &Revision) -> Result<String> {
+        match self.source {
+            Route::Issues(source)
+                if id == source.account() && configuration == source.configuration() =>
+            {
+                digest(source)
+            }
+            Route::Feed(reader) => {
+                digest(&(reader, &self.record.scope, self.account(id, configuration)?))
+            }
+            _ => Err(Error::AccessDenied.into()),
+        }
+    }
+}
+
 impl Grant {
-    fn check(&self, access: &Access<'_>) -> Result<()> {
+    fn check(&self, access: &Reader<'_>) -> Result<()> {
         if self.membership != access.membership
             || self.epoch != access.epoch
             || self.pin != access.record.pin()?
-            || self.route != digest(access.source)?
-            || &self.account != access.source.account()
-            || &self.configuration != access.source.configuration()
+            || self.route != access.route(&self.account, &self.configuration)?
         {
             return Err(Error::AccessDenied.into());
         }
@@ -211,15 +286,25 @@ impl State {
         now: i64,
         grant: Grant,
         policy: Policy,
-        access: &Access<'_>,
+        access: &Reader<'_>,
     ) -> Result<Value> {
         grant.check(access)?;
         let attempt = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
         let deadline_ms = now
             .checked_add(i64::from(policy.timeout_ms.get()))
             .ok_or(Error::InvalidRecord)?;
-        let query = access.source.sample_query(policy.items)?;
-        let work = json!({"kind":"read","query":query,"attempt":attempt,"deadline_ms":deadline_ms});
+        let mut work = json!({"kind":"read","attempt":attempt,"deadline_ms":deadline_ms});
+        work["query"] = match access.source {
+            Route::Issues(source) => source.sample_query(policy.items)?,
+            Route::Feed(_) => {
+                work["provider"] = json!("feed");
+                feeds::Sweep::default().query(
+                    &access.record.scope,
+                    access.account(&grant.account, &grant.configuration)?,
+                    policy.items,
+                )?
+            }
+        };
         let run = Box::new(Run {
             grant,
             attempt,
@@ -236,7 +321,7 @@ impl State {
     fn advance(
         &mut self,
         now: i64,
-        access: &Access<'_>,
+        access: &Reader<'_>,
         command: Command,
     ) -> Result<Option<Value>> {
         let Phase::Running { run, stage } = std::mem::take(&mut self.phase) else {
@@ -244,8 +329,11 @@ impl State {
         };
         match (command, stage) {
             (Command::Page { status, body, .. }, Stage::Reading) => {
+                let Route::Issues(source) = access.source else {
+                    return Err(Error::AccessDenied.into());
+                };
                 let read = Sweep::default().read(
-                    access.source,
+                    source,
                     &access.record,
                     run.attempt.clone(),
                     run.policy.items,
@@ -270,10 +358,12 @@ impl State {
                     configuration: run.grant.configuration.clone(),
                     at_ms: now,
                     total,
-                    issues: records
-                        .iter()
-                        .map(|r| (r.id.clone(), r.provenance.clone()))
-                        .collect(),
+                    references: References::Assignments {
+                        issues: records
+                            .iter()
+                            .map(|r| (r.id.clone(), r.provenance.clone()))
+                            .collect(),
+                    },
                     title_digest: digest(&titles)?,
                 };
                 if records.len() < 2 {
@@ -287,6 +377,28 @@ impl State {
                     stage: Stage::Ready { sample },
                 };
                 return Ok(Some(work));
+            }
+            (Command::FeedPage { status, body, .. }, Stage::Reading) => {
+                let Route::Feed(_) = access.source else {
+                    return Err(Error::AccessDenied.into());
+                };
+                match feed::prepare(&run, access, status, &body, now) {
+                    Ok((sample, Some(work))) => {
+                        self.phase = Phase::Running {
+                            run,
+                            stage: Stage::Ready { sample },
+                        };
+                        return Ok(Some(work));
+                    }
+                    Ok((sample, None)) => self.phase = sample.quiet(),
+                    Err(_) => {
+                        self.phase = Phase::Incomplete {
+                            attempt: run.attempt,
+                            reason: "unavailable_or_inconsistent_source".into(),
+                            reserved: false,
+                        }
+                    }
+                }
             }
             (Command::Dispatch { bytes, .. }, Stage::Ready { sample })
                 if bytes <= run.policy.request_bytes =>
@@ -339,6 +451,39 @@ impl Team {
         })
     }
 
+    async fn learning_reader<'a>(
+        &self,
+        scope: &Scope,
+        host: &'a Host,
+        membership: u64,
+        provider: Option<Provider>,
+    ) -> Result<Reader<'a>> {
+        if provider.is_none() {
+            let access = self.learning_access(scope, host, membership).await?;
+            return Ok(Reader {
+                source: Route::Issues(access.source),
+                record: access.record,
+                epoch: access.epoch,
+                membership: access.membership,
+            });
+        }
+        let (record, desk) = self.reviewed_catalog(scope, host).await?;
+        let reader = host
+            .reader
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .ok_or(Error::AccessDenied)?;
+        if !desk.learning_enabled {
+            return Err(Error::AccessDenied.into());
+        }
+        Ok(Reader {
+            source: Route::Feed(reader),
+            record,
+            epoch: desk.learning_epoch,
+            membership,
+        })
+    }
+
     pub async fn connection_learning(
         &self,
         principal: &PrincipalId,
@@ -369,7 +514,9 @@ impl Team {
                         _ => None,
                     };
                     if let Some(grant) = grant {
-                        let active = self.learning_access(&scope, &host, org.revision).await;
+                        let active = self
+                            .learning_reader(&scope, &host, org.revision, grant.provider)
+                            .await;
                         if !active.is_ok_and(|access| grant.check(&access).is_ok()) {
                             return Ok(json!({"revision":state.revision,"status":"blocked"}));
                         }
@@ -396,20 +543,32 @@ impl Team {
                     if matches!(state.phase, Phase::Running { .. } | Phase::Review { .. }) {
                         return Err(Error::RevisionConflict.into());
                     }
+                    if !matches!(
+                        (policy.provider, policy.retain_private_session),
+                        (None, None) | (Some(Provider::Feed), Some(true))
+                    ) {
+                        return Err(Error::InvalidInput(
+                            "Feed learning requires consent to private session retention".into(),
+                        )
+                        .into());
+                    }
                     if policy.timeout_ms > host.timeout_ms
                         || policy.timeout_ms.get() > i32::MAX as u32
                         || policy.request_bytes.get() as usize > self.policy.request_bytes.get()
                     {
                         return Err(Error::InvalidInput("Check learning limits".into()).into());
                     }
-                    let access = self.learning_access(&scope, &host, org.revision).await?;
+                    let access = self
+                        .learning_reader(&scope, &host, org.revision, policy.provider)
+                        .await?;
                     let grant = Grant {
+                        provider: policy.provider,
+                        route: access.route(&account, &configuration)?,
                         pin,
                         account,
                         configuration,
                         epoch: access.epoch,
                         membership: org.revision,
-                        route: digest(access.source)?,
                     };
                     work = Some(state.begin(now, grant, policy, &access)?);
                 }
@@ -417,7 +576,9 @@ impl Team {
                     let Phase::Review { review } = &mut state.phase else {
                         return Err(Error::RevisionConflict.into());
                     };
-                    let access = self.learning_access(&scope, &host, org.revision).await?;
+                    let access = self
+                        .learning_reader(&scope, &host, org.revision, review.grant.provider)
+                        .await?;
                     review.grant.check(&access)?;
                     review
                         .control(self, &scope, state.revision, access, control)
@@ -430,6 +591,7 @@ impl Team {
                     let id = match &other {
                         Command::Check { attempt }
                         | Command::Page { attempt, .. }
+                        | Command::FeedPage { attempt, .. }
                         | Command::Dispatch { attempt, .. }
                         | Command::Finish { attempt, .. }
                         | Command::Fail { attempt } => attempt,
@@ -441,7 +603,9 @@ impl Team {
                     if matches!(other, Command::Fail { .. }) {
                         state.stop("unconfirmed_attempt")?;
                     } else {
-                        let access = self.learning_access(&scope, &host, org.revision).await?;
+                        let access = self
+                            .learning_reader(&scope, &host, org.revision, run.grant.provider)
+                            .await?;
                         run.grant.check(&access)?;
                         if run.policy.timeout_ms > host.timeout_ms {
                             return Err(Error::AccessDenied.into());
@@ -449,7 +613,7 @@ impl Team {
                         if matches!(other, Command::Check { .. }) {
                             return Ok(json!({"authorized":true}));
                         }
-                        if let Command::Page { body, .. } = &other
+                        if let Command::Page { body, .. } | Command::FeedPage { body, .. } = &other
                             && body.len() > self.policy.request_bytes.get()
                         {
                             return Err(Error::InvalidRecord.into());

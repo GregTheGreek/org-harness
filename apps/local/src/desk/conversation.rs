@@ -118,6 +118,12 @@ impl operator::ConversationOutput for Output {
                         .map(|delta| delta.text.into_owned())
                         .unwrap_or_default(),
                 ),
+                AgentEventKind::ToolResult => {
+                    if self.log.observe_result(&self.request, event).await.is_err() {
+                        eprintln!("foreground tool observation unavailable");
+                    }
+                    return Ok(());
+                }
                 AgentEventKind::ToolCall => (Stage::Tool, String::new()),
                 AgentEventKind::ModelCompactionStarted => (Stage::Compacting, String::new()),
                 AgentEventKind::ModelCallStarted => (Stage::Thinking, String::new()),
@@ -268,6 +274,9 @@ impl Chat {
                 log.finish(&request, Err(StopReason::Failed)).await?;
                 return Err(error.into());
             }
+        }
+        if space.is_none() && log.observe_prompt(&request, &prompt).await.is_err() {
+            eprintln!("foreground prompt observation unavailable");
         }
         self.attempted += 1;
         let output = Arc::new(Output {
@@ -599,7 +608,13 @@ impl Chat {
 
         match op {
             Operation::Conversation { .. } => {
-                Ok(json!({"conversation":current,"host":self.snapshot(principal)}))
+                let mut host = self.snapshot(principal);
+                if let Some(turn) = current.turns.last()
+                    && let Some(observation) = log.grounding(&turn.request).await?
+                {
+                    host["vision_grounding"] = observation;
+                }
+                Ok(json!({"conversation":current,"host":host}))
             }
             Operation::ConversationPage { window, .. } => {
                 let page = current.page(

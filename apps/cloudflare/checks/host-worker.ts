@@ -129,6 +129,26 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!url.endsWith('/page') || after !== null || snapshot !== null || account.self_identity !== 'me-' + account.id)
       throw new Error('Unbound read')
     if (limit === 6 && account.id === 'two') return new Response('Unavailable', { status: 503 })
+    if (limit === 11) {
+      if (account.id !== 'one') throw new Error('Sample account')
+      return Response.json({ scope, account, after, snapshot: 'sample', total: 17, next: 'unread',
+        items: ['north', 'south'].map((thread, i) => ({
+          id: 'sample-' + i, reference: 'mail:' + thread, revision: 'v1', at_ms: 2200 + i,
+          summary: 'SAMPLE_REVIEW ' + thread + ' asked the coordinator for cutoffs before confirming.',
+          event: { kind: 'message', thread, author: 'me-one' },
+        })) })
+    }
+    if (limit === 9 || limit === 10) {
+      const item = account.id === 'one' ? {
+        id: 'confirm', reference: 'conversation:time', revision: 'r1', at_ms: 2000,
+        summary: 'CONFIRM_SOURCE Is the workshop starting at ten?', event: { kind: 'message', thread: 'start', author: 'peer' },
+      } : {
+        id: 'record', reference: 'schedule:workshop', revision: limit === 9 ? 'r1' : 'r2', at_ms: 2100,
+        summary: limit === 9 ? 'CHECKED_START Workshop starts at eleven' : 'Workshop postponed',
+        event: { kind: 'observation', subject: { account: 'one', thread: 'start', id: 'confirm' } },
+      }
+      return Response.json({ scope, account, after, snapshot: 'v1', next: null, total: 1, items: [item] })
+    }
     if (limit === 8) return Response.json({ scope, account, after, snapshot: 'empty', next: null, total: 0, items: [] })
     if (limit === 7) return Response.json({ scope, account, after, snapshot: 'v1', next: null, total: 1, items: [{
       id: 'pair', reference: 'conversation:' + account.id, revision: 'r1', at_ms: 2000,
@@ -179,6 +199,16 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       throw new Error('Incorrect relay request')
     const body = await input.text()
     const payload = JSON.parse(body)
+    if (body.includes('SAMPLE_REVIEW')) {
+      if (payload.store !== false || payload.tools?.length || !body.includes('SAMPLE_REVIEW north') ||
+          !body.includes('SAMPLE_REVIEW south') || /PRIVATE_|REVIEW_MY_CHOICE|EARLY_CONTROL_|CONFIRM_SOURCE|actions_prepare|memory_read/.test(body))
+        throw new Error('Sample scope')
+      return Provider.response(null, 'codex', JSON.stringify({
+        decision: 'propose', sources: ['1', '2'], uncertainty: 'Two conversations in one sample only.',
+        observation: { title: 'Confirming cutoffs', summary: 'Deadlines need coordination',
+          document: 'Ask the coordinator about deadlines before confirming the booking.' }, guide: null,
+      }))
+    }
     if (body.includes('Look for one useful recurring responsibility')) {
       if (payload.store !== false || payload.tools?.length || !body.includes('EARLY_CONTROL_A') || !body.includes('EARLY_CONTROL_B') ||
           /BODY_LEAK|PRIVATE_|history_query|memory_read|actions_prepare|SOURCE_ONLY_SENTINEL|CHECKED_ORGANIZATION_NOTE|Check dependencies before drafting/.test(body))
@@ -198,6 +228,14 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         throw new Error('Review scope')
       return Provider.response(null, 'codex', JSON.stringify({ decision: 'review', items: [],
         sessions: [{ session, kind: 'attention', reason: 'decision' }] }))
+    }
+    if (body.includes('CONFIRM_SOURCE') && body.includes('Triage this private work queue')) {
+      if (!body.includes('CHECKED_START') || !body.includes('observations') || !body.includes('schedule:workshop') ||
+          payload.store !== false || payload.tools?.length || /PRIVATE_|REVIEW_MY_CHOICE/.test(body))
+        throw new Error('Invalid record scope')
+      return Provider.response(null, 'codex', JSON.stringify({ decision: 'review', items: [
+        { kind: 'draft', ref: 1, intent: 'answer', body: 'The workshop starts at eleven.', basis: { kind: 'record', index: 1 } },
+      ] }))
     }
     if (body.includes('PAIR_REVIEW')) {
       if (!body.includes('PAIR_REVIEW one') || !body.includes('PAIR_REVIEW two') || payload.store !== false ||
