@@ -832,11 +832,17 @@ In an ordinary private chat, ask for a recurring report by name, procedure,
 local time and number of runs. The model can inspect the member's schedule
 with `standing_list` and use `standing_propose` to prepare a revision-checked
 preview. Listing defaults to the policy page size. A smaller `limit` and an
-`after` cursor are optional. Proposal inputs include the assignment ID,
-revision, procedure ID, expected procedure revision, instruction, five-field
-cron, run count and optional approved source accounts. The host supplies the
-confirmed clock, catalog pin and per-run bounds. A nonexistent local time
-is skipped and the earlier occurrence wins on a repeated hour.
+`after` cursor are optional. A proposal binds two revisions.
+
+- `assignment` identifies the schedule. Use its current `revision` from
+  `standing_list` or zero for a new assignment.
+- `procedure` identifies a tool-free catalog entry. Copy that procedure's
+  revision into `expected`. Describe the work in `instruction`.
+
+Supply a five-field cron, a run count and any approved source accounts.
+The host supplies the confirmed clock, catalog pin and per-run bounds.
+A nonexistent local time is skipped and the earlier occurrence wins on a
+repeated hour.
 
 Read the pending assignment through the owner control below before confirming.
 The model gets dates, budget and warnings. Only the authenticated member can

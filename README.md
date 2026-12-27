@@ -94,7 +94,7 @@ The receiving member sees the destination tools and approves the copy.
 
 A private chat can [watch for a reply](docs/ACTIONS.md#private-conversation-reply-watches)
 or [branch from an earlier answer](docs/CLOUDFLARE.md#branch-at-an-earlier-answer).
-For recurring work, [review a schedule](docs/TASKS.md#standing-assignments)
+For recurring work, [review the schedule and pinned procedure](docs/TASKS.md#standing-assignments)
 and [choose when to interrupt](docs/CLOUDFLARE.md#reviewed-interruption-priorities).
 Scheduled account reads [check the current connections](docs/CLOUDFLARE.md#unattended-account-checks)
 before collecting evidence.

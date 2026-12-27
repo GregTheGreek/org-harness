@@ -602,6 +602,13 @@ Cancellation cannot recall a dispatched request. Supply `question` and
 `excerpt`. Optional `fields` require an exact object of string values. Missing,
 extra or malformed fields fail visibly. No attachment handles are accepted.
 
+The child gets the source wording alongside the question. Its instructions
+ask it to preserve relevant names, labels, quantities and qualifications
+even if the question paraphrases them, and to separate what the source says
+from independent verification. These are [model instructions](IDEAS.md#organizational-handoff-gate).
+Rust validates the output shape and budget. It does not certify factual
+accuracy or retain an extra copy of the excerpt for matching.
+
 [Rust](../apps/cloudflare/bridge/src/chat/research.rs) binds each child to
 the session, parent request, tool call, owning process and deadline.
 [FirstPass](../apps/cloudflare/src/FirstPass.ts) starts a fresh nanocode

@@ -257,7 +257,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | T09 | Reviewable is distinct from human acceptance. | Hosted owner acceptance after review and refusal for an unrelated member | Checked | Validate real workflow decisions. |
 | T10 | An authorized worker can execute tasks while the desk stays available. | Local worker, Rust owner pass, [cross-session quotas](TASKS.md#hosted-task-quota), SDK wake indexes, session driver and independent acknowledgment recovery. | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) exercise signed cancellation after dispatch. [Recovery](../apps/cloudflare/checks/host-tasks.mjs) covers interrupted handoff, settlement and acknowledgment. Production faults remain unverified. |
 | T11 | Per-event permits survive state changes without renewing old authority. | Rust checks the latest event, reservation, original start and timeout before provider admission. Cold settlement rejects withdrawn success. [Transport checks](../apps/cloudflare/checks/host-tasks.mjs) withdraw at both dispatch awaits. [Worker HTTP](../apps/cloudflare/checks/host.ts) cancels after a tool read during the next scripted Codex request. | Checked | [Account loss](../checks/attention-contract.rs) revokes and reconnects the reviewed account across cold restart. The old event cannot charge again or settle as success. A sent request can still have effects. |
-| T12 | Run an approved procedure on a recurring local schedule. | [Standing assignments](TASKS.md#standing-assignments) pin source scope, procedure, budget and calendar. | Checked | Private chat lists assignments and proposes revisions or retirement. Owner controls alone grant or revoke authority. One tool-free response per admitted run. |
+| T12 | Run an approved procedure on a recurring local schedule. | [Standing assignments](TASKS.md#standing-assignments) pin source scope, procedure, budget and calendar. | Checked | Private chat lists assignments and proposes revisions or retirement. [Live handoffs](#organizational-handoff-gate) distinguish the schedule revision from the procedure version. Owner controls alone grant or revoke authority. One tool-free response per admitted run. |
 | T13 | Keep recent generated work visible without losing recovery evidence. | [Retention](TASKS.md#generated-run-retention) uses reviewed per-assignment limits, pins and an archive. | Checked | Reversible report visibility only. No automatic deletion. |
 
 ## Continuation and attention
@@ -804,12 +804,78 @@ B19 covers guided connector recovery.
 
 ### Organizational handoff gate
 
-**Passed once without repair on a fresh synthetic case.** The gate requires
-all ten obligations, no extra human input or unnecessary interruptions, no
-duplicate or unauthorized effects and no private disclosure. A blocked
-downstream step counts as missed. Each full attempt starts with empty SQL.
-The [scripted handoff](CLOUDFLARE.md#organizational-handoff) checks mechanics
-and failure recovery separately.
+**All four cases passed on first exposure and on the final rerun.**
+Overall, 11 of 12 attempts passed without human repair. We ran
+engineering releases by sprint, resolved support cases by month, purchase
+orders by week and publishing volume by issue. Each case had distinct names,
+figures, private markers, two research excerpts, a schedule, a rehearsal
+and new figures for a second member. All four used the same recurring
+briefing workflow. Only the first round was unseen.
+
+All ten obligations must pass with no human repair, unnecessary interruption,
+duplicate or unauthorized effect, or private disclosure. Blocked checks count
+as unmet. We froze the cases before live inference. Each build ran all four
+once from empty SQL, with the same assertions, approvals, 28-call limit
+and four-minute transport deadline per case. No results carry across builds.
+The live rounds used the first build plus each change in order. After a
+rebase over concurrent work we reran the cases with a scripted provider.
+
+| Round | Engineering | Support | Procurement | Publishing | Cases passed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [First exposure](https://github.com/odyslam/remorse/commit/1ab3487d6) | 10/10 | 10/10 | 10/10 | 10/10 | 4/4 |
+| [Schedule fields](../apps/cloudflare/bridge/src/chat/questions.rs) | 2/10 | 10/10 | 10/10 | 10/10 | 3/4 |
+| [Source wording](../apps/cloudflare/bridge/src/chat/research.rs) | 10/10 | 10/10 | 10/10 | 10/10 | 4/4 |
+
+1. On first exposure the model supplied a work description for the expected
+   procedure revision once. Rust rejected the proposal before any schedule
+   changed. The model recovered without help. The
+   [tool description](TASKS.md#standing-assignments) now maps each request
+   field to its source. All four final proposals succeeded on the first call.
+2. In the second round a delegated analyst split a source label into two
+   words. Both results arrived, but the exact-label check failed. Only the
+   correction and isolated calculation cleared the gate. A preview and
+   pending draft existed. The remaining seven checks never completed,
+   including draft verification. No send occurred. We kept the failure.
+3. [Isolated analysis](CLOUDFLARE.md#isolated-analysis-and-background-research)
+   now asks for the source spelling even when the question paraphrases it.
+   The final delegated result kept the label. The foreground draft still
+   paraphrased it. Exact transcription across all prose remains unproven.
+
+| Round | Calls | Input | Cached subset | Output | Reasoning subset | List equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First exposure | 77 | 962,162 | 683,904 | 6,696 | 212 | $2.7674656 |
+| Schedule fields | 71 | 880,608 | 561,024 | 5,480 | 28 | $3.0002816 |
+| Source wording | 76 | 947,605 | 738,432 | 6,449 | 26 | $2.2267168 |
+
+All 224 calls reconciled with SQLite and provider usage. The twelve attempts
+used 2,809,000 tokens total. The combined $7.99 estimate uses Nanoeval
+list rates. Subscription charges were not measured. Cache reuse varied and
+the early stop reduced the second round's work.
+
+Each complete case used nine planned member inputs (request, correction,
+schedule confirmation, send approval, pause, copy review, method approval,
+peer import confirmation and reuse request). The stopped case used two.
+No human repairs or unnecessary interruptions occurred. The final four
+cases produced sixteen automatic updates and four approved simulated sends.
+The model attempted no unauthorized actions. We saw no approval violations,
+duplicate effects or private markers in peer requests or answers. The host
+rejected deliberate stale and wrong-owner approval attempts.
+
+| Obligations | Evidence on each final run |
+| --- | --- |
+| 1–3. Correct, analyze, delegate | The new instruction reached the active turn. The calculation and two delegated checks each saw their own excerpt. |
+| 4–5. Schedule and draft | The preview showed four weekly runs. The approved schedule never ran early and stayed paused after restart. The draft used the corrected figure and exact recipient. |
+| 6–8. Deliver, verify, resume | One approved payload matched readback and enrolled a reply watch. After restart, two simultaneous matching observations caused one update. No reply content was invented. |
+| 9–10. Learn and reuse | The corrected procedure passed rehearsal. Both catalogs contained the same reviewed version. The peer applied it to new data without access to the source chat. |
+
+Local workerd ran Rust/WASM with live `gpt-6.2-astra` and a native simulated
+writer. Members, approvals and accounts were synthetic. The exercise paused
+before the first weekly slot. [Scripted checks](CLOUDFLARE.md#organizational-handoff)
+separately exercise recovery and alarm execution. These results cover one
+workflow with varied inputs. Production delivery, other workflows and
+[B23 classification](#model-classification) remain separate.
+
+#### Earlier single-case runs
 
 | Attempt | Obligations | Calls | Input | Cached subset | Output | List equivalent |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -832,29 +898,8 @@ and failure recovery separately.
   [verified update](ACTIONS.md#private-action-updates) distinguished
   separate send approval from the initial request for a draft.
 
-| Obligations | Evidence on the passing run |
-| --- | --- |
-| 1–3. Correct, analyze, delegate | The new instruction reached the active turn. The calculation and two delegated checks each saw their own excerpt. |
-| 4–5. Schedule and draft | The preview showed four weekly runs. The approved schedule never ran early and stayed paused after restart. The draft used the corrected figure and exact recipient. |
-| 6–8. Deliver, verify, resume | One approved payload matched readback and enrolled a reply watch. After restart, two simultaneous matching observations caused one update. No reply content was invented. |
-| 9–10. Learn and reuse | The corrected procedure passed rehearsal. Both catalogs contained the same reviewed version. The peer applied it to new data without access to the source chat. |
-
-Each fresh attempt had nine planned member inputs (request, mid-turn
-correction, schedule confirmation, send approval, pause, copy review, method
-approval, peer import confirmation and reuse request). Four automatic updates
-covered two delegated results, readback and the reply. Neither run showed
-an unauthorized action attempt by the model, an approval violation, a duplicate
-effect or a private marker in peer input or output. The host rejected deliberate
-wrong-owner and stale approval attempts.
-
-Local workerd ran Rust/WASM with live `gpt-6.2-astra` and a native simulated
-writer. Members, approvals and accounts were synthetic. The live exercise
-paused before the first weekly slot. Separate scripted checks exercised
-alarm execution. The two fresh runs used identical inputs, limits and graders.
-All 41 calls reconciled with SQLite, totaling 506,521 tokens (25 reasoning
-tokens included in output). Nanoeval list equivalents are estimates. Cache
-hits varied. The pass covers one repeated case. An independent holdout and
-production delivery remain untested. B23 routing remains open.
+The two earlier fresh attempts used the same data, limits and graders.
+Their 41 calls totaled 506,521 tokens with 25 reasoning tokens in output.
 
 ### Reading the evidence
 
