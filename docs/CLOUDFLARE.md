@@ -2650,6 +2650,11 @@ sequenceDiagram
   carry the machine's own git identity to the sender's GitHub name and
   no-reply email, and pushes HEAD to `refs/heads/master`. Hooks are off, and
   the output never repeats the push URL.
+- **Exit codes:** the script stops with 10 when `~/work/remorse` is missing,
+  11 for uncommitted changes, 12 when fetching `origin/master` fails, 13 when
+  HEAD does not contain `origin/master`, 14 when HEAD already is
+  `origin/master` (nothing to push), 15 when rewriting authors fails and 16
+  when GitHub rejects the push.
 - **Status:** each turn's instructions say whether the sender connected GitHub and as which login, so the agent answers without pushing. A sender who is not connected is told to click Connect in Settings. The instructions also say the machine holds no credential, so the agent never tries `gh auth` or a token.
 - **Spaces:** the sender is the member who wrote the message, so a push in a
   space uses that member's account. A sender who has not connected GitHub gets
