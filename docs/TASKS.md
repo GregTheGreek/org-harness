@@ -827,6 +827,23 @@ Recovery on a deployed host remains unverified.
 
 ### Standing assignments
 
+In an ordinary private chat, ask for a recurring report by name, procedure,
+local time and number of runs. The model can inspect the member's schedule
+with `standing_list` and use `standing_propose` to prepare a revision-checked
+preview. Listing defaults to the policy page size. A smaller `limit` and an
+`after` cursor are optional. Proposal inputs include the assignment ID,
+revision, procedure ID, expected procedure revision, instruction, five-field
+cron, run count and optional approved source accounts. The host supplies the
+confirmed clock, catalog pin and per-run bounds. A nonexistent local time
+is skipped and the earlier occurrence wins on a repeated hour.
+
+Read the pending assignment through the owner control below before confirming.
+The model gets dates, budget and warnings. Only the authenticated member can
+submit the approval proof. Pause active work before requesting a revision.
+`standing_retire` checks the proposed target and revision and leaves the
+assignment unchanged until the owner revokes it. No helper, task turn or
+space can use these chat controls.
+
 A member can schedule a private, read-only report from an approved catalog
 procedure. Use authenticated `POST /api` with the same `assignment` name
 throughout. The name belongs to the signed-in member and project. The host

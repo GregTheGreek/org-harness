@@ -192,8 +192,23 @@ A readback proves no reply, business outcome or permission for another write.
 ## Private conversation reply watches
 
 The hosted owner's private chat can wait for a direct reply without an
-attached task. A verified action does not enroll itself. Configure the
+attached task. Configure the
 [trusted writer route](CLOUDFLARE.md#direct-reply-observations) first.
+
+Set `PRIVATE_REPLY_WINDOW_MS` on the trusted host to opt in for eligible
+verified owner sends. Use a positive integer in milliseconds up to 30 days.
+Without it, enrollment stays manual. Preparing copy, approving it or receiving
+a provider acceptance cannot arm a watch. Readback must match the exact
+session, action, account and connection revision.
+
+Inspect `watch.status` on the readback receipt. `waiting` includes a deadline.
+`not_applicable` means there is no eligible private conversation. `degraded`
+means verification succeeded but enrollment is unconfirmed. Read the watch
+before intervening. Redeliver the identical readback to repair alarm delivery.
+Duplicates read the existing watch and cannot rearm a cancellation or extend
+a deadline. Never resend the message to repair a missing watch. The model
+receives confirmed deadlines in `resolved_events.watch_until_ms` by action ID.
+
 Use authenticated `POST /api` on the originating session. Each request
 contains one command.
 

@@ -169,6 +169,33 @@ toolchain and build logs. For a supplied module, use a source path outside
 after verifying the adjacent receipt. An artifact check cannot establish
 that the full wrapper release builds from source.
 
+## Organizational handoff
+
+After the Worker build, run
+`(cd apps/cloudflare && node checks/host.ts --decision --handoff)`.
+The [scenario](../apps/cloudflare/checks/handoff.ts) uses local workerd,
+two synthetic members and the same SQL state across process restarts.
+It also runs with `scripts/check-cloudflare`.
+
+1. Correct an active request, inspect the schedule, isolate a calculation
+   and delegate two excerpt checks. Require the correction in model input,
+   two distinct private completions, the corrected draft and no early run.
+2. Confirm the schedule through owner controls. Pass the reviewed copy to
+   the [native writer fixture](../crates/org-harness/examples/reviewed_delivery.rs).
+   It tests refusal before approval, verifies the exact ticket and simulates
+   one acceptance. A fixture-only bridge checks and imports that receipt into
+   the originating draft. No production writer or external account is involved.
+3. Verify readback, restart, reject a wrong reply and submit duplicate exact
+   observations concurrently. Require one automatic reply update. Pause the
+   schedule, restart and verify that it remains paused.
+4. Extract the corrected method, refuse a bad rehearsal, approve a fresh
+   result and transfer only the reviewed packet. Have another member review
+   and apply it to unseen inputs. Check stale access, cancellation, delayed
+   evidence, a lost child and an attempted tool call during automatic delivery.
+
+This is the scripted recovery check. The [behavioral acceptance gate](IDEAS.md#organizational-handoff-gate)
+counts model errors and human interventions separately.
+
 ## Release decision check
 
 After [building the Worker](#build-and-verify), run one complete scenario
@@ -565,6 +592,32 @@ when the parent receipt identifies it exactly and cancellation confirms removal.
 Other pending work still requires review. For a successful example, use
 [procedure learning](CATALOG.md#learn-from-a-private-conversation) to generalize
 the corrected method.
+
+### Isolated analysis and background research
+
+A private foreground conversation offers three tools for selected text.
+`analyze_excerpt` waits for one answer. `delegate_research` returns a child
+ID after budget admission. `cancel_research` discards a pending result by ID.
+Cancellation cannot recall a dispatched request. Supply `question` and
+`excerpt`. Optional `fields` require an exact object of string values. Missing,
+extra or malformed fields fail visibly. No attachment handles are accepted.
+
+[Rust](../apps/cloudflare/bridge/src/chat/research.rs) binds each child to
+the session, parent request, tool call, owning process and deadline.
+[FirstPass](../apps/cloudflare/src/FirstPass.ts) starts a fresh nanocode
+session on the configured turn model with one dispatch charged to the parent.
+Only the submitted text and contract enter that call. There is no inherited
+history, search, hand, connector or approval authority. The parent chooses
+the excerpt, so sensitive details included in that text reach the model.
+
+The session alarm drains explicit member input, pending action updates and
+then eligible background results. A child that lost its process before
+recording a result is reported as interrupted. Settled evidence survives
+restart. The host never repeats a lost dispatch. A generated
+`org-research-` turn cannot call tools or supply human instructions. The
+provider may still see prior tool definitions in a resumed session. Execution
+checks remain mandatory. These are single-request excerpt checks, with no
+autonomous ability to gather new evidence from an account.
 
 ### Automatic status updates
 

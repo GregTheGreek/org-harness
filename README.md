@@ -233,6 +233,7 @@ uses the network. The checks use local fixtures.
 | Subtree imports, merges and artifact integrity | Git with `git subtree`, Python 3.11+ | `scripts/check-sdk-subtrees` |
 | Native, portable Rust and local API | `scripts/bootstrap` | `scripts/check` |
 | Worker, SDK bindings and four scripted providers | `scripts/bootstrap-cloudflare` | `scripts/check-cloudflare` |
+| [Organizational handoff](docs/CLOUDFLARE.md#organizational-handoff) including correction, restart and peer reuse | Included in the Worker check | `(cd apps/cloudflare && node checks/host.ts --decision --handoff)` |
 | Seven frozen scenarios on scripted Codex and Claude | `scripts/bootstrap-eval` after the Worker build | `scripts/check-eval` |
 | Four separate [two-turn workflows](checks/workflows-v1.md) on both providers | Same setup | `scripts/check-eval workflows-v1` |
 

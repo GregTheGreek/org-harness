@@ -153,8 +153,13 @@ no background extraction, connector access or scheduling in this flow.
    {"op":"rehearse","revision":3,"sample":{"inputs":{"period":"Q3","account":"Beta"},"facts":"Beta closed Q3 at 90.","contains":["Beta","Q3","90"],"excludes":["Q4"]}}
    ```
 
-   A failed check returns `edited` and `rehearsal_failed`. Inspect the
-   successful `ready` output before approval. A passing example provides
+   A failed check returns `edited` and `rehearsal_failed`. The response lists
+   zero-based indices into `contains` and `excludes` in `checks.missing` and
+   `checks.excluded`. `empty` and `source_overlap` flag other failures. No
+   rejected output or approval proof is returned. If the method mentions
+   material the person excluded, inspect every section, revise the rule and
+   try a fresh example. Inspect the successful `ready` output before approval.
+   A passing example provides
    no guarantee of behavior on other inputs.
 
 4. Send `{"op":"approve","revision":5,"proof":"returned-proof"}` with the
