@@ -105,13 +105,12 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .msg:hover .msg-gutter { visibility: visible; }
 .msg-body { flex: 1; min-width: 0; }
 .msg-head { display: flex; align-items: baseline; gap: 8px; } .msg-name { font-weight: 500; } .msg-head time { color: var(--muted); font-size: 11px; }
-.msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg .copy { position: absolute; top: 2px; right: 6px; width: 24px; height: 24px; border: 0; border-radius: 6px; background: var(--bg); box-shadow: var(--ring); color: var(--muted); visibility: hidden; }
 .msg .copy svg { width: 14px; height: 14px; } .msg:hover .copy, .msg:focus-within .copy { visibility: visible; }
 /* The copy button shows over the right edge, so the robot steps to its left meanwhile. */
 .msg:not(.own):hover .copy ~ .seen, .msg:not(.own):focus-within .copy ~ .seen { right: 36px; }
-.msg .reply p, .msg .reply ul, .msg .reply ol, .msg .reply pre { margin-bottom: 6px; } .msg .reply li { margin: 2px 0; } .msg .reply h3 { margin: 10px 0 4px; }
-.msg .reply > :last-child { margin-bottom: 0; }
+.msg .md p, .msg .md ul, .msg .md ol, .msg .md .code, .msg .md blockquote, .msg .md .table { margin-bottom: 6px; } .msg .md :is(h1, h2, h3, h4, h5, h6) { margin: 10px 0 4px; }
+.msg .md > :first-child { margin-top: 0; } .msg .md > :last-child { margin-bottom: 0; }
 .msg .status { margin: 2px 0 0; }
 .msg.own { flex-direction: row-reverse; text-align: right; } .msg.own .msg-body { flex: 0 1 auto; max-width: 80%; } .msg.own .msg-head { justify-content: flex-end; }
 .msg.own .msg-text { display: inline-block; text-align: left; background: var(--mine); border: 1px solid #0B0D0B17; border-radius: 10px; padding: 7px 11px; }
@@ -132,15 +131,28 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 #dialog[data-kind="image"] { width: auto; max-width: calc(100vw - 32px); padding: 0; background: none; box-shadow: none; cursor: zoom-out; }
 #dialog[data-kind="image"] img { display: block; max-width: calc(100vw - 32px); max-height: calc(100vh - 32px); border-radius: 8px; }
 .avatar.agent { background: var(--dark); } .avatar.agent svg { width: 13px; height: 13px; stroke-width: 1.6; }
-.reply { overflow-wrap: anywhere; }
-.reply > :first-child { margin-top: 0; } .reply > :last-child { margin-bottom: 0; }
-.reply p, .reply ul, .reply ol, .reply pre { margin: 0 0 10px; }
-.reply h3 { margin: 16px 0 6px; font-size: 13px; font-weight: 600; }
-.reply ul, .reply ol { padding-left: 22px; } .reply li { margin: 2px 0; }
-.reply p { white-space: pre-wrap; }
-.reply a { color: var(--accent); font-weight: 500; text-decoration: none; } .reply a:hover { text-decoration: underline; }
-.reply code { font: 11.05px/1.5 "Berkeley Mono", "SF Mono", ui-monospace, Menlo, monospace; background: var(--bubble); border-radius: 2px; padding: 1px 2px; }
-.reply pre { background: var(--bubble); border-radius: 6px; padding: 10px 12px; overflow-x: auto; } .reply pre code { background: none; padding: 0; }
+/* Markdown in replies and people's messages. The renderer adds no whitespace between blocks, so text keeps its line breaks. */
+.md { white-space: pre-wrap; overflow-wrap: anywhere; }
+.md > :first-child, .md blockquote > :first-child, .md li > :first-child { margin-top: 0; } .md > :last-child, .md blockquote > :last-child, .md li > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md .code, .md blockquote, .md .table { margin: 0 0 10px; }
+.md :is(h1, h2, h3, h4, h5, h6) { margin: 16px 0 6px; font-size: 13px; line-height: 20px; font-weight: 600; }
+.md h1 { font-size: 16px; line-height: 22px; } .md h2 { font-size: 15px; } .md h3 { font-size: 14px; }
+.md ul, .md ol { padding-left: 22px; } .md li { margin: 2px 0; } .md li > :is(ul, ol) { margin: 2px 0 0; }
+.md li.task { list-style: none; } .md li.task input { margin: 0 6px 0 -18px; vertical-align: -1px; }
+.md a { color: var(--accent); font-weight: 500; text-decoration: none; } .md a:hover { text-decoration: underline; }
+.md code { font: 11.05px/1.5 "Berkeley Mono", "SF Mono", ui-monospace, Menlo, monospace; background: var(--bubble); border-radius: 2px; padding: 1px 2px; }
+.md .code { position: relative; }
+.md pre { margin: 0; background: var(--bubble); border-radius: 6px; padding: 10px 12px; overflow-x: auto; white-space: pre; } .md pre code { background: none; padding: 0; }
+.md .code-copy { position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; border: 0; border-radius: 6px; background: var(--bg); box-shadow: var(--ring); color: var(--muted); visibility: hidden; }
+.md .code-copy svg { width: 14px; height: 14px; } .md .code:hover .code-copy, .md .code-copy:focus-visible { visibility: visible; }
+@media (hover: none) { .md .code-copy { visibility: visible; } }
+.md blockquote { margin-left: 0; margin-right: 0; padding-left: 10px; border-left: 3px solid var(--border); color: var(--muted); }
+.md hr { margin: 12px 0; border: 0; border-top: 1px solid var(--border); }
+/* A table keeps its words whole and scrolls sideways when it is wider than the message. */
+.md .table { max-width: 100%; overflow-x: auto; }
+.md table { border-collapse: collapse; overflow-wrap: normal; } .md table code { white-space: nowrap; }
+.md th, .md td { padding: 4px 10px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+.md th { font-weight: 600; background: var(--bubble); }
 .status { color: var(--muted); margin: 6px 0 12px; display: flex; align-items: center; gap: 9px; }
 .status.error { color: var(--error); }
 
@@ -260,7 +272,7 @@ body:has(#update:not([hidden])):has(#sidebar[hidden]) .foot { padding-bottom: ca
 /* Condensed replies: a pick is one line, and a stopped reply's partial text folds away. */
 .picked { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; }
 .picked svg { width: 15px; height: 15px; color: var(--accent); }
-.partial { margin: 2px 0 0; color: var(--muted); } .partial summary { cursor: pointer; font-size: 14px; } .partial[open] .reply { margin-top: 8px; color: var(--text); }
+.partial { margin: 2px 0 0; color: var(--muted); } .partial summary { cursor: pointer; font-size: 14px; } .partial[open] .md { margin-top: 8px; color: var(--text); }
 .dialog-head + .dialog-form { margin-top: 16px; }
 .dialog-form input[readonly] { color: var(--muted); background: var(--side); }
 #me { border: 0; padding: 0; } #me:hover { filter: brightness(0.95); }

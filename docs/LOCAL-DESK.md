@@ -368,6 +368,14 @@ that only acknowledges, such as "Got it" or "Sure, thanks", is not shown. A stop
 reply shows why it stopped, with its partial text folded behind a toggle. Stored
 history keeps every turn in full.
 
+Replies and people's messages, in private chats and spaces, render GitHub-flavoured
+Markdown: headings, emphasis, strikethrough, nested and task lists, links, inline
+code, fenced code with a copy button, quotes, rules and tables, including a table
+inside a quote. The client builds DOM nodes, so raw HTML shows as text, links open
+only http(s) and mailto addresses, and images show as links instead of loading. A
+table wider than the message scrolls sideways. Mentions keep their colour, and a
+plain message renders as plain text with its line breaks.
+
 The client uses `snapshot`, `sessions`, `conversation`, `session_new`,
 `session_create`, `conversation_send` and `conversation_stop` for private chats,
 and the space operations below for shared spaces.
@@ -390,7 +398,7 @@ URL it prints. `#token=owner` signs in as the owner. `maya` is a member,
 
 The mock serves the same top-level files the host Worker bundles and answers
 `POST /api` as the hosted Worker does. Chat is on, and `@agent` mentions in
-spaces get replies. Its fixtures cover private chats, spaces with members and
+spaces get replies; a message that says "table" gets a reply in rich Markdown. Its fixtures cover private chats, spaces with members and
 `@agent` replies, a viewer and an archived space, workflows, activity, memories,
 teammates, display names, and failed, refused and empty states. The browser tests in
 `apps/ui/test/ui.spec.mjs` save one screenshot per main state to

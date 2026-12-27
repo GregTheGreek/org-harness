@@ -697,6 +697,44 @@ test('an expired token and a refused load show their errors', async ({ page, des
   await shot(page, 'expired')
 })
 
+test('messages and replies render Markdown, and a plain message stays plain @touch', async ({ page, open, context }) => {
+  await open('/?space=launch-7f3a21')
+  const plain = thread(page).locator('.msg', { hasText: 'Morning @maya' }).locator('.msg-text')
+  await expect(plain.locator('> *')).toHaveCount(1)
+  await expect(plain.locator('p strong, p em, p code')).toHaveCount(0)
+  await page.locator('#message').fill('@agent put the rollout in a **table**, keep it `short` <b>now</b>')
+  await page.locator('#send').click()
+  const said = thread(page).locator('.msg-text').last()
+  await expect(said.locator('strong')).toHaveText('table')
+  await expect(said.locator('code')).toHaveText('short')
+  await expect(said.locator('.at')).toHaveText('@agent')
+  await expect(said).toContainText('<b>now</b>')
+  await expect(said.locator('b')).toHaveCount(0)
+  const reply = thread(page).locator('.reply').last()
+  await expect(reply.locator('h2')).toHaveText('Rollout status')
+  await expect(reply.locator('> p em')).toHaveText('pending')
+  // A table inside a quote, as agents often write a summary.
+  const table = reply.locator('blockquote .table table')
+  await expect(table.locator('th')).toHaveText(['Region', 'Status', 'Notes'])
+  await expect(table.locator('tbody tr')).toHaveCount(3)
+  await expect(table.locator('del')).toHaveText('Blocked')
+  await expect(table.locator('a')).toHaveAttribute('href', 'https://example.com/runbook')
+  await expect(reply.locator('ol > li')).toHaveCount(2)
+  await expect(reply.locator('ol > li ul > li')).toHaveText('retry every 5 minutes')
+  await expect(reply.locator('pre code')).toHaveText('scripts/check-ui')
+  // The page never grows sideways; a table wider than the message scrolls inside it.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize().width)
+  const phone = test.info().project.name === 'iphone'
+  if (!phone) {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await reply.locator('.code').hover()
+    await reply.getByRole('button', { name: 'Copy code' }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('scripts/check-ui')
+  }
+  await reply.locator('..').screenshot({ path: `${shots}rich-reply-${test.info().project.name}.png` })
+  await shot(page, `rich-chat-${test.info().project.name}`)
+})
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
   const width = page => page.evaluate(() => document.documentElement.scrollWidth)

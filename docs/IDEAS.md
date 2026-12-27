@@ -49,11 +49,11 @@ their original IDs.
 
 | Scope | Checked | SDK | Excluded | Total |
 | --- | ---: | ---: | ---: | ---: |
-| Foundation | 106 | 3 | 13 | 122 |
+| Foundation | 107 | 3 | 13 | 123 |
 | Shared spaces | 8 | 0 | 1 | 9 |
 | Backend portability | 7 | 2 | 1 | 10 |
 | Optional CRM | 13 | 0 | 0 | 13 |
-| All capabilities | 134 | 5 | 15 | 154 |
+| All capabilities | 135 | 5 | 15 | 155 |
 
 Use the [verification map](#verification-map) to find each check. The eight
 [research findings](#non-features-to-preserve) are separate from these counts.
@@ -123,6 +123,7 @@ account, source-day or business-destination requirement.
 | F08 | Separate delivery, readback and source coverage. | Action receipts and task states | Checked | [Action checks](../crates/org-harness/tests/actions.rs) and [issue coverage](../checks/attention-contract.rs) verify separate receipts. Live field correspondence belongs to each writer. |
 | F09 | Concrete follow-up proposals instead of vague offers. | [Source-backed proposals](TASKS.md#source-backed-proposals) use a private import revision, exact excerpt, scoped task lookup and atomic creation guard. | Checked | [Portable checks](../checks/catalog-contract.rs) exercise conflicting edits, a second session, pause and title collisions. [Hosted Codex fixture](../apps/cloudflare/checks/host.ts) observes an unstarted private task. Semantic relevance needs human judgment. T04 owns start and C11 recurrence. |
 | F10 | Members can attach images to a hosted chat or space message, and the model reads them as images. | The chat client sends data URLs with `conversation_send` and `space_send`. [Images.ts](../apps/cloudflare/host/Images.ts) checks them, the chat's session object stores them, and `Chat.ts` passes them to the native turn. | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) assert Claude image blocks on a private message and a space mention, refusals, reader-only GETs and erasure. [UI checks](../apps/ui/test/ui.spec.mjs) cover picker, paste, drop and the four-image limit. The local desk takes no images. Private retries require the same ordered images, including an empty set. A hosted message can be images alone. Images count toward the 2 MB model request. |
+| F11 | Chat messages and replies render GitHub-flavoured Markdown safely. | [The chat client](../apps/ui/app.js) builds DOM nodes from the text, as described in [Preview the chat UI](LOCAL-DESK.md#preview-the-chat-ui). | Checked | [UI checks](../apps/ui/test/ui.spec.mjs) cover a person's message and a reply with a quoted table, lists, links and code on desktop and an emulated iPhone, raw HTML shown as text and a plain message. No reference links, footnotes or composer toolbar. |
 
 ## Prompt and loop
 
@@ -364,6 +365,7 @@ workerd and `scripts/check-eval` for scripted model behavior.
 | --- | --- |
 | Decision across five members | [Worker scenario](../apps/cloudflare/checks/decision.ts) and [scripted provider](../apps/cloudflare/checks/decision-provider.ts) combine history, fresh evidence, review, handoff, drafts, membership and recovery. See [what each assertion covers](#first-acceptance-case). |
 | F10 | [Worker images](../apps/cloudflare/checks/host.ts) check Claude image blocks, image-only messages without an empty text block, type sniffing, exact private retries, rejected attachment rollback, space overflow by position, limits, reader-only GETs and erasure. The [mock UI suite](../apps/ui/test/ui.spec.mjs) covers attaching and display. Model answers about real images need a live plan. |
+| F11 | [UI check](../scripts/check-ui) renders a person's message and a rich reply in a space on desktop Chromium and an emulated iPhone, copies a code block and keeps a plain message plain. |
 | B12, B19 | [Local setup](../scripts/check-setup), [credential diagnostics](../scripts/check-settings), [portable recovery](../checks/desk-contract.rs) and [Worker health and account checks](../apps/cloudflare/checks/host.ts). Configuration records alone cannot establish live access. |
 | G01–G03, G06–G07 | [Backend admission](../crates/org-harness/tests/backend.rs), [session binding](../apps/cloudflare/checks/session.ts) and [four-provider inference](../apps/cloudflare/checks/inference.ts) check native hooks, scopes, refusal and recovery. [Release qualification](SDK.md#why-the-current-pins-use-forks) stays separate. |
 | G08 | [Hand policy](../apps/cloudflare/checks/hand-policy.ts), [authenticated attachment](../apps/cloudflare/checks/hand.ts), [development machine attach and release](../apps/cloudflare/checks/machine.ts) and [Team controls](../scripts/check-team). Pi rejects attachment at setup. |

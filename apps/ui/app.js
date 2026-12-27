@@ -315,39 +315,192 @@ const UNAVAILABLE = {
 const unavailable = reason => (UNAVAILABLE[reason] || UNAVAILABLE.failed)();
 const REASON = {cancelled: 'You stopped this reply.', failed: 'This reply failed before it finished.', host_restarted: 'The desk restarted before this reply finished.', budget_exhausted: 'This reply used up its model request budget.', request_too_large: 'This request was too large for the model.', recovery_required: 'The agent could not recover from an earlier failed reply. Ask the organization owner to check the host logs.'};
 
-// Small Markdown subset, built as DOM nodes so model output can never inject markup.
-function inline(parent, text) {
-  const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>)]*[^\s<>).,;:!?])/g;
-  let from = 0;
-  for (const m of text.matchAll(pattern)) {
-    if (m.index > from) parent.append(document.createTextNode(text.slice(from, m.index)));
-    if (m[1]) parent.append(node('code', undefined, m[1]));
-    else if (m[2]) parent.append(node('strong', undefined, m[2]));
-    else { const a = node('a', undefined, m[3] || m[5]); a.href = m[4] || m[5]; a.target = '_blank'; a.rel = 'noopener noreferrer'; parent.append(a); }
-    from = m.index + m[0].length;
+// GitHub-flavoured Markdown for chat messages. It builds DOM nodes, so no message can inject markup or raw HTML;
+// links open only http(s) and mailto addresses, and remote images show as links instead of loading.
+const ESCAPABLE = /[!-/:-@[-`{-~]/, SPACE = /\s/, PUNCT = /[\p{P}\p{S}]/u;
+const LINK_TAIL = /^\(\s*(<[^<>\n]*>|(?:[^\s()\\]|\\.|\((?:[^\s()\\]|\\.)*\))*)(?:\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?\s*\)/;
+function anchor(href) { const a = node('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener noreferrer'; return a; }
+// The end of the [label] that opens at i, skipping escapes and code spans, or -1.
+function labelEnd(text, i) {
+  for (let depth = 0, j = i; j < text.length; j++) {
+    if (text[j] === '\\') j++;
+    else if (text[j] === '`') { const run = text.slice(j).match(/^`+/)[0], end = text.indexOf(run, j + run.length); if (end > 0) j = end + run.length - 1; }
+    else if (text[j] === '[') depth++;
+    else if (text[j] === ']' && --depth === 0) return j;
   }
-  if (from < text.length) parent.append(document.createTextNode(text.slice(from)));
+  return -1;
+}
+// Appends text's inline Markdown to parent: code, emphasis, strikethrough, links and coloured mentions.
+function inline(parent, text, inLink = false) {
+  const toks = []; let buf = '', i = 0;
+  const put = t => { if (buf) toks.push({text: buf}); buf = ''; toks.push(t); };
+  while (i < text.length) {
+    const c = text[i], rest = text.slice(i), before = text[i - 1] || ' ';
+    let m;
+    if (c === '\\' && ESCAPABLE.test(text[i + 1] || '')) { buf += text[i + 1]; i += 2; continue; }
+    if (c === '\\' && text[i + 1] === '\n') { i++; continue; } // a hard break; the newline already breaks the line
+    if (c === '`') {
+      const run = rest.match(/^`+/)[0], close = new RegExp(`(?<!\`)${run}(?!\`)`, 'g'); close.lastIndex = i + run.length;
+      const end = close.exec(text);
+      if (!end) { buf += run; i += run.length; continue; }
+      let code = text.slice(i + run.length, end.index).replace(/\n/g, ' ');
+      if (/^ .* $/.test(code) && code.trim()) code = code.slice(1, -1);
+      put({el: node('code', undefined, code)}); i = end.index + run.length; continue;
+    }
+    if (!inLink && c === '<' && (m = rest.match(/^<((?:https?:\/\/|mailto:)[^\s<>]+)>/i))) { const a = anchor(m[1]); a.textContent = m[1]; put({el: a}); i += m[0].length; continue; }
+    if (!inLink && (c === '[' || (c === '!' && text[i + 1] === '['))) {
+      const open = c === '!' ? i + 1 : i, close = labelEnd(text, open), tail = close > 0 && text.slice(close + 1).match(LINK_TAIL);
+      if (tail) {
+        const label = text.slice(open + 1, close), url = tail[1].replace(/^<|>$/g, '').replace(/\\(.)/g, '$1');
+        const href = /^(?:https?:\/\/|mailto:)/i.test(url) ? url : null, target = href ? anchor(href) : document.createDocumentFragment();
+        if (c === '!') target.append(label || url); else inline(target, label, true);
+        put({el: target}); i = close + 1 + tail[0].length; continue;
+      }
+    }
+    if (!inLink && /[hw]/i.test(c) && !/[\p{L}\p{N}]/u.test(before) && (m = rest.match(/^(?:https?:\/\/|www\.)[^\s<]*[^\s<?!.,:*_~'"]/i))) {
+      let url = m[0];
+      while (url.endsWith(')') && url.split('(').length < url.split(')').length) url = url.slice(0, -1);
+      const a = anchor(/^www\./i.test(url) ? `https://${url}` : url); a.textContent = url; put({el: a}); i += url.length; continue;
+    }
+    if ((m = rest.match(/^(\*+|_+|~+)/))) {
+      const run = m[0], after = text[i + run.length] || ' ';
+      const left = !SPACE.test(after) && (!PUNCT.test(after) || SPACE.test(before) || PUNCT.test(before));
+      const right = !SPACE.test(before) && (!PUNCT.test(before) || SPACE.test(after) || PUNCT.test(after));
+      const open = c === '_' ? left && (!right || PUNCT.test(before)) : left, close = c === '_' ? right && (!left || PUNCT.test(after)) : right;
+      const strike = c !== '~' || run.length === 2;
+      put({ch: c, n: run.length, open: open && strike, close: close && strike}); i += run.length; continue;
+    }
+    buf += c; i++;
+  }
+  if (buf) toks.push({text: buf});
+  // Pair delimiter runs into <em>, <strong> and <del>, as CommonMark's emphasis algorithm does.
+  for (let k = 0; k < toks.length; k++) {
+    const closer = toks[k];
+    while (closer.ch && closer.close && closer.n) {
+      let j = k - 1;
+      for (; j >= 0; j--) {
+        const o = toks[j];
+        if (o.ch !== closer.ch || !o.open || !o.n) continue;
+        if (o.ch === '~' ? o.n === closer.n : !((o.close || closer.open) && (o.n + closer.n) % 3 === 0 && (o.n % 3 || closer.n % 3))) break;
+      }
+      if (j < 0) break;
+      const opener = toks[j], use = closer.ch === '~' ? 2 : opener.n >= 2 && closer.n >= 2 ? 2 : 1;
+      const el = node(closer.ch === '~' ? 'del' : use === 2 ? 'strong' : 'em');
+      emit(el, toks.splice(j + 1, k - j - 1, {el})); opener.n -= use; closer.n -= use; k = j + 2;
+    }
+  }
+  emit(parent, toks);
   return parent;
 }
-function markdown(text) {
-  const root = node('div', 'reply');
-  let para = [], list = null, code = null;
-  const flush = () => { if (para.length) root.append(inline(node('p'), para.join('\n'))); para = []; };
-  for (const line of text.split('\n')) {
-    if (code) { if (/^\s*```/.test(line)) { root.append(code.block); code = null; } else { code.lines.push(line); code.body.textContent = code.lines.join('\n'); } continue; }
-    if (/^\s*```/.test(line)) { flush(); list = null; code = {block: node('pre'), body: node('code'), lines: []}; code.block.append(code.body); continue; }
-    const item = line.match(/^\s*(?:[-*+]|(\d+)[.)])\s+(.*)/), heading = line.match(/^#{1,6}\s+(.*)/);
-    if (item) {
-      flush(); const tag = item[1] ? 'ol' : 'ul';
-      if (list?.tag !== tag) { list = {tag, el: node(tag)}; if (item[1]) list.el.start = Number(item[1]); root.append(list.el); }
-      list.el.append(inline(node('li'), item[2])); continue;
-    }
-    if (!line.trim()) { flush(); continue; }
-    list = null;
-    if (heading) { flush(); root.append(inline(node('h3'), heading[1])); continue; }
-    para.push(line);
+function emit(parent, toks) {
+  for (const t of toks) {
+    if (t.el) parent.append(t.el);
+    else if (t.ch) parent.append(t.ch.repeat(t.n));
+    else inked(parent, t.text, named);
   }
-  flush(); if (code) root.append(code.block);
+}
+
+const FENCE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^`]*)$/, HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))??(?:[ \t]+#+)?[ \t]*$/;
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/, SETEXT = /^ {0,3}(=+|-+)[ \t]*$/, QUOTE = /^ {0,3}> ?/;
+const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])(?:([ \t]+)(.*)|$)/, DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+// A line that ends a paragraph: a list starts mid-paragraph only with a bullet or "1.", and not when empty.
+function interrupts(line) {
+  const item = line.match(ITEM);
+  return FENCE.test(line) || HEADING.test(line) || RULE.test(line) || QUOTE.test(line) || !!(item?.[4]?.trim() && (!/\d/.test(item[2]) || parseInt(item[2]) === 1));
+}
+// A table row's cells, split on pipes that are not escaped.
+function cells(line) {
+  const out = [''];
+  for (let s = line.trim().replace(/^\|/, ''), i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && s[i + 1] === '|') { out[out.length - 1] += '|'; i++; } else if (s[i] === '|') out.push(''); else out[out.length - 1] += s[i];
+  }
+  if (out.length > 1 && !out.at(-1).trim()) out.pop();
+  return out.map(cell => cell.trim());
+}
+function codeBlock(text) {
+  const box = node('div', 'code'), pre = node('pre');
+  pre.append(node('code', undefined, text)); box.append(pre, copyButton(text, 'Copy code', 'code-copy'));
+  return box;
+}
+// Markdown lines as block elements: paragraphs, headings, rules, code, quotes, lists and tables.
+function blocks(lines) {
+  const out = []; let para = [];
+  const flush = () => { if (para.length) out.push(inline(node('p'), para.join('\n'))); para = []; };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]; let m;
+    if (!line.trim()) { flush(); continue; }
+    if ((m = line.match(FENCE))) {
+      flush(); const [, indent, fence] = m, body = [];
+      for (i++; i < lines.length && !new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`).test(lines[i]); i++) body.push(lines[i].replace(new RegExp(`^ {0,${indent.length}}`), ''));
+      out.push(codeBlock(body.join('\n'))); continue;
+    }
+    if ((m = line.match(HEADING))) { flush(); out.push(inline(node(`h${m[1].length}`), m[2] || '')); continue; }
+    if (para.length && (m = line.match(SETEXT))) { out.push(inline(node(m[1][0] === '=' ? 'h1' : 'h2'), para.join('\n'))); para = []; continue; }
+    if (RULE.test(line)) { flush(); out.push(node('hr')); continue; }
+    if (QUOTE.test(line)) {
+      flush(); const inner = [];
+      for (; i < lines.length; i++) {
+        if (QUOTE.test(lines[i])) inner.push(lines[i].replace(QUOTE, ''));
+        else if (lines[i].trim() && inner.at(-1)?.trim() && !interrupts(lines[i])) inner.push(lines[i]); // a lazy continuation
+        else break;
+      }
+      i--; const quote = node('blockquote'); quote.append(...blocks(inner)); out.push(quote); continue;
+    }
+    const head = cells(line);
+    if (line.includes('|') && lines[i + 1]?.includes('|') && DELIMITER.test(lines[i + 1]) && cells(lines[i + 1]).length === head.length) {
+      flush();
+      const align = cells(lines[i + 1]).map(d => d.endsWith(':') ? (d.startsWith(':') ? 'center' : 'right') : d.startsWith(':') ? 'left' : '');
+      const row = (tag, values) => { const tr = node('tr'); tr.append(...align.map((a, k) => { const c = inline(node(tag), values[k] || ''); if (a) c.style.textAlign = a; return c; })); return tr; };
+      const table = node('table'), thead = node('thead'), tbody = node('tbody'), wrap = node('div', 'table');
+      thead.append(row('th', head));
+      for (i += 2; i < lines.length && lines[i].trim() && !interrupts(lines[i]); i++) tbody.append(row('td', cells(lines[i])));
+      i--; table.append(thead); if (tbody.children.length) table.append(tbody); wrap.append(table); out.push(wrap); continue;
+    }
+    if ((m = line.match(ITEM)) && (!para.length || interrupts(line))) {
+      flush(); i = list(lines, i, out) - 1; continue;
+    }
+    para.push(line.trim().replace(/\\$/, ''));
+  }
+  flush(); return out;
+}
+// Reads the list that starts at line i into out and returns the line after it. Items hold their own blocks.
+function list(lines, i, out) {
+  const first = lines[i].match(ITEM), ordered = /\d/.test(first[2]), marker = first[2].at(-1);
+  const el = node(ordered ? 'ol' : 'ul'), items = []; let loose = false;
+  if (ordered && parseInt(first[2]) !== 1) el.start = parseInt(first[2]);
+  while (i < lines.length) {
+    const m = lines[i].match(ITEM);
+    if (!m || /\d/.test(m[2]) !== ordered || m[2].at(-1) !== marker || RULE.test(lines[i])) break;
+    if (items.length && !lines[i - 1].trim()) loose = true;
+    const gap = m[3] ? (m[3].length > 4 ? 1 : m[3].length) : 1, width = m[1].length + m[2].length + gap;
+    const body = [m[3] ? lines[i].slice(m[1].length + m[2].length + gap) : ''];
+    let fenced = !!FENCE.test(body[0]), blank = false;
+    for (i++; i < lines.length; i++) {
+      const line = lines[i];
+      if (!line.trim()) { body.push(''); blank = true; continue; }
+      if (line.match(/^ */)[0].length >= width) {
+        const inner = line.slice(width);
+        if (blank && !fenced && !/^\s/.test(inner) && body.some(l => l.trim())) loose = true;
+        if (FENCE.test(inner)) fenced = !fenced;
+        body.push(inner); blank = false; continue;
+      }
+      if (!blank && !fenced && !interrupts(line) && !ITEM.test(line)) { body.push(line); continue; } // a lazy continuation
+      break;
+    }
+    while (body.length && !body.at(-1).trim()) body.pop();
+    const li = node('li'), task = body[0].match(/^\[([ xX])\][ \t]+/);
+    if (task) body[0] = body[0].slice(task[0].length);
+    li.append(...blocks(body)); items.push(li);
+    if (task) { const box = node('input'); box.type = 'checkbox'; box.disabled = true; box.checked = task[1] !== ' '; li.className = 'task'; (li.firstChild?.tagName === 'P' ? li.firstChild : li).prepend(box); }
+  }
+  // A tight list shows its items' paragraphs as bare lines.
+  if (!loose) for (const li of items) for (const p of [...li.children].filter(c => c.tagName === 'P')) p.replaceWith(...p.childNodes);
+  el.append(...items); out.push(el);
+  return i;
+}
+function markdown(text, className = 'reply') {
+  const root = node('div', `md ${className}`);
+  root.append(...blocks(text.replace(/\r\n?/g, '\n').split('\n')));
   return root;
 }
 
@@ -365,11 +518,11 @@ function clock(at, className, short) {
     : today ? date.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) : date.toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
   const time = node('time', className, text); time.dateTime = date.toISOString(); time.title = date.toLocaleString(); return time;
 }
-function copyButton(text) {
-  const copy = iconButton('copy', 'Copy message', async () => {
+function copyButton(text, label = 'Copy message', className = 'copy') {
+  const copy = iconButton('copy', label, async () => {
     try { await navigator.clipboard.writeText(text); setIcon(copy, 'check'); setTimeout(() => setIcon(copy, 'copy'), 1200); } catch (_) { copy.title = 'Copy failed'; }
   });
-  copy.classList.add('copy'); return copy;
+  copy.classList.add(className); return copy;
 }
 const working = text => { const line = node('div', 'status'); line.append(node('span', 'spin'), node('span', undefined, text)); return line; };
 
@@ -394,8 +547,8 @@ function inked(e, text, show = part => part) {
   }
   return e;
 }
-// A person's message, with mentions coloured and a mention of the reader in bold.
-const messageText = text => inked(node('div', 'msg-text'), text, named);
+// A person's message, in Markdown like a reply, with mentions coloured and a mention of the reader in bold.
+const messageText = text => markdown(text, 'msg-text');
 // A message's text, which an image-only message does not have, or its pick.
 const said = (prompt, picked) => picked ? [pickedLine(prompt, picked.label)] : prompt.trim() ? [messageText(prompt)] : [];
 // A message's images, by URL. Each opens full size.

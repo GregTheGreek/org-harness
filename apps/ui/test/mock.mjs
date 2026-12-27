@@ -42,7 +42,27 @@ const managed = (principal, id, revision) => {
 }
 const roleIn = (space, principal) => space.members.find(m => m.principal === principal)?.role
 const later = fn => setTimeout(fn, REPLY_MS)
-const answerFor = (prompt, ids = []) => ids.length ? `I can see ${ids.length === 1 ? 'the image' : `all ${ids.length} images`} you attached.` : /option|choose|which/i.test(prompt)
+// A reply in GitHub-flavoured Markdown, shaped like a real one: a quoted table, emphasis, links, lists and code.
+const RICH = `## Rollout status
+
+The **hosted desk** is ready; one check is still *pending*.
+
+> **Summary:** two of three regions pass.
+>
+> | Region | Status | Notes |
+> |---|---|---|
+> | \`us-east\` | **Ready** | Deployed at 09:14 |
+> | \`eu-west\` | Ready | Waiting on the [runbook](https://example.com/runbook) sign-off from the on-call engineer |
+> | \`ap-south\` | ~~Blocked~~ Retrying | Cache warm-up |
+
+1. Confirm the \`eu-west\` sign-off
+2. Watch \`ap-south\`
+   - retry every 5 minutes
+
+\`\`\`sh
+scripts/check-ui
+\`\`\``
+const answerFor = (prompt, ids = []) => ids.length ? `I can see ${ids.length === 1 ? 'the image' : `all ${ids.length} images`} you attached.` : /\btable\b/i.test(prompt) ? RICH : /option|choose|which/i.test(prompt)
   ? 'Here is what I found.\n\nWhich one should I do next?\n\n1. **Draft it** (recommended) – I write a first version\n2. **Research more** – I look for more sources'
   : `Done. Here is a short answer to “${prompt.replace(/@agent\s*/i, '').slice(0, 80)}”.`
 
