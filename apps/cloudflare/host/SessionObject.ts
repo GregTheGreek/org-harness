@@ -179,6 +179,11 @@ export class SessionObject extends DurableObject<Env> {
     if (JSON.stringify(setup.binding) !== JSON.stringify(binding)) throw new Error('Session binding changed')
     return Procedure.run(this.ctx.storage, this.env, setup, this.#storedChat().execute, command)
   }
+  async procedureEvidence(binding: Setup['binding'], read: unknown) {
+    const setup = await this.#setup()
+    if (JSON.stringify(setup.binding) !== JSON.stringify(binding)) throw new Error('Session binding changed')
+    return Procedure.evidence(this.env, setup, this.#storedChat().execute, read)
+  }
   async recoveryEvidence(binding: Setup['binding']) {
     const setup = await this.#setup()
     const { execute } = this.#storedChat()

@@ -4,7 +4,7 @@ pub use policy::{
     HarnessPolicy, PolicyDecision, PolicyEvent, PolicyHooks, PolicyInvocation, PolicyOutcome,
 };
 mod resolutions;
-pub use resolutions::{ResolutionInput, confirms_resolutions};
+pub use resolutions::{ResolutionInput, confirms_resolutions, observe_procedure_input};
 mod requests;
 pub use requests::{AuthorizedRequests, authorize_requests, guard_requests};
 mod workspace;

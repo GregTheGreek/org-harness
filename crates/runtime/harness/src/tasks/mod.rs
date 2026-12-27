@@ -1,4 +1,5 @@
 mod input;
+pub(crate) use input::after_user_input;
 pub use input::{TaskInputLayer, confirms_task_input};
 mod permit;
 pub use permit::TaskPermit;

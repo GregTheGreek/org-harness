@@ -154,6 +154,44 @@ fn command_space(c: char) -> bool {
     (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
 }
 
+pub(crate) fn procedure_command<'a>(binding: &SessionBinding, prompt: &'a str) -> Option<&'a str> {
+    let command = prompt.trim_start_matches(command_space).strip_prefix('/')?;
+    let id = command.split(command_space).next()?;
+    (!id.is_empty()
+        && !id.eq_ignore_ascii_case("compact")
+        && binding.context().attachments().is_empty())
+    .then_some(id)
+}
+
+impl crate::catalog::Catalog {
+    pub(crate) fn invocation(
+        &self,
+        id: &str,
+    ) -> Result<Option<(&crate::procedures::Procedure, serde_json::Value)>, Error> {
+        let mut matches = self
+            .procedures
+            .iter()
+            .filter(|p| p.id.as_str().eq_ignore_ascii_case(id));
+        let Some(procedure) = matches.next() else {
+            return Ok(None);
+        };
+        if matches.next().is_some() {
+            return Err(Error::InvalidInput(
+                "ambiguous procedure command in the reviewed catalog".into(),
+            ));
+        }
+        procedure.validate(&self.available())?;
+        let invoked = if self.selected.contains(&procedure.id) {
+            serde_json::json!({"id":procedure.id,"revision":procedure.revision,"selected":true})
+        } else {
+            serde_json::to_value(procedure)?
+        };
+        Ok(Some((procedure, invoked)))
+    }
+}
+
+pub(crate) const TURN_HEADER: &str = "## Organizational turn context\n\n";
+
 impl TurnContext {
     pub fn new(
         binding: &SessionBinding,
@@ -281,36 +319,13 @@ impl TurnContext {
         record: &crate::catalog::CatalogRecord,
         prompt: &str,
     ) -> Result<Self, Error> {
-        let Some(command) = prompt.trim_start_matches(command_space).strip_prefix('/') else {
+        let Some(id) = procedure_command(binding, prompt) else {
             return Ok(self);
         };
-        let id = command.split(command_space).next().unwrap_or_default();
-        if id.is_empty()
-            || id.eq_ignore_ascii_case("compact")
-            || !binding.context().attachments().is_empty()
-        {
-            return Ok(self);
-        }
         self.authorize(binding)?;
         record.authorize(binding)?;
-        let mut matches = record
-            .catalog
-            .procedures
-            .iter()
-            .filter(|p| p.id.as_str().eq_ignore_ascii_case(id));
-        let Some(procedure) = matches.next() else {
+        let Some((_, invoked)) = record.catalog.invocation(id)? else {
             return Ok(self);
-        };
-        if matches.next().is_some() {
-            return Err(Error::InvalidInput(
-                "ambiguous procedure command in the reviewed catalog".into(),
-            ));
-        }
-        procedure.validate(&record.catalog.available())?;
-        let invoked = if record.catalog.selected.contains(&procedure.id) {
-            serde_json::json!({"id":procedure.id,"revision":procedure.revision,"selected":true})
-        } else {
-            serde_json::to_value(procedure)?
         };
         self.catalog.as_mut().ok_or(Error::BindingConflict)?["invoked"] = invoked;
         Ok(self)
@@ -545,7 +560,7 @@ impl TurnContext {
             }
         }
         let rendered = format!(
-            "## Organizational turn context\n\n{}\n{}",
+            "{TURN_HEADER}{}\n{}",
             notes.join(" "),
             serde_json::to_string(self)?
         );

@@ -101,6 +101,13 @@ pub enum Command {
         status: u16,
         body: Value,
     },
+    ProcedureInput {
+        process: String,
+        request: RequestId,
+        context: Vec<String>,
+        status: u16,
+        body: Value,
+    },
     ProcedureLearning {
         binding: Box<SessionBinding>,
         selection: Selection,
@@ -353,6 +360,28 @@ pub async fn execute(
             status,
             body,
         } => steering::observe(&state, &log, &process, &request, status, &body).await,
+        Command::ProcedureInput {
+            process,
+            request,
+            context,
+            status,
+            body,
+        } => {
+            let run = active(&state, &log, &process, &request, true).await?;
+            if run.event.is_some() || run.requests == 0 || run.refusal.is_some() {
+                return Err(Error::AccessDenied);
+            }
+            let recorded = org_harness::prompt::observe_procedure_input(
+                &log,
+                &request,
+                &context,
+                state.selection.provider.name(),
+                status,
+                &body,
+            )
+            .await?;
+            Ok(json!({"recorded":recorded}))
+        }
         Command::Route {
             process,
             request,
@@ -735,8 +764,12 @@ pub async fn execute(
                         if event.is_none() {
                             log.observe_prompt(&request, &prompt).await?;
                         }
+                        let procedure = event.is_none()
+                            && automatic.is_none()
+                            && attached == 0
+                            && log.procedure_candidate(&prompt);
                         dispatch = Some(
-                            json!({"request":request,"prompt":prompt,"deadline_ms":deadline,"event":event,"automatic":automatic,"recover":recover,"recover_steers":recover_steers,"hedge":{"cap_percent":0},"route":state.router.is_some()}),
+                            json!({"request":request,"prompt":prompt,"procedure":procedure,"deadline_ms":deadline,"event":event,"automatic":automatic,"recover":recover,"recover_steers":recover_steers,"hedge":{"cap_percent":0},"route":state.router.is_some()}),
                         );
                     }
                 }

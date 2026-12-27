@@ -179,6 +179,68 @@ evidence, negative examples, stale tests and catalog admission. The
 [hosted check](../apps/cloudflare/checks/procedure.ts) exercises the private
 review across restart and invokes the result in a new chat.
 
+## Revise a procedure after repeated use
+
+Use this when separate conversations exposed the same problem with an existing
+method. A member chooses the examples. No scheduled scan reads other chats.
+The review changes the instructions of one procedure in the member's catalog.
+Its ID, title, description, required capabilities and selection stay fixed.
+Reserved server and connection guidance have their own review paths.
+
+1. In each private hosted conversation, page through confirmed invocations with
+   the same authenticated `procedure_learning` envelope as above.
+
+   ```json
+   {"op":"procedure_learning","session":"current-chat","command":{"op":"uses","window":{"limit":10}}}
+   ```
+
+   The result gives the conversation revision, `uses` with request, ID and
+   procedure revision, and `next` for `window.cursor`. An empty page can have
+   another page. The SQL observation stores a fingerprint of the invocation.
+   Rust checks the human slash command and the matching catalog context in a
+   successful provider request, then requires a completed answer. Earlier
+   chats without a receipt, generated turns and interrupted work do not count.
+   This confirms delivery. Read the result to judge whether the method worked.
+
+2. Choose two or three distinct chats with the same current catalog pin.
+   Each window starts with one verified use of that procedure and ends
+   with a completed result. Include the human follow-up, or use a single
+   turn with a correction confirmed in model input. Use actual receipt IDs
+   and revisions. The combined windows must fit the host page and byte limits.
+
+   ```json
+   {"op":"procedure_learning","session":"current-chat","command":{"op":"refine","revision":0,"id":"period-report","expected":"procedure-revision","window":{"revision":7,"first":"use-b","last":"repair-b"},"prior":[{"session":"earlier-chat","window":{"revision":5,"first":"use-a","last":"repair-a"}}]}}
+   ```
+
+   The host reads each window from its owning session. The model compares
+   the current method with the selected examples in isolation. A follow-up
+   alone does not establish a correction. Temporary, conflicting, uncertain
+   or already covered requests should produce `kept` with a reason. That
+   state cannot be installed. Discard it to start a new review.
+
+3. For `proposed`, inspect `change.why`, both questions, the current catalog
+   and the proposed instructions. The evidence labels number the prior
+   chats in order, then the current chat. Check for contrary examples,
+   harmful omissions or copied details. Use `edit` with the complete copy.
+   Rehearse on two fresh samples. Exercise an existing requirement first,
+   then vary the inputs and facts to test the repair. Set meaningful
+   `contains` and `excludes` checks for each. The host rejects repeated
+   inputs or facts after case and whitespace normalization.
+
+4. The first pass stays `edited` with its output in `change.regression`.
+   A failed check gives no approval proof. Editing resets both tests.
+   Inspect both outputs before using the second pass's `ready` proof
+   with `approve`. Approval replaces the exact catalog revision. Verify
+   `catalog_status`, review a fresh session and invoke the same slash command.
+
+The review keeps source references and a digest. It rechecks selected
+conversations before inference, on return, and before accepting approval.
+Changes require a fresh review. These reads span session objects and are
+not one distributed transaction. Catalog installation compares the current
+revision and preserves unrelated entries. Recovery follows the same
+readback rules as a new procedure. No conversation, receipt, sample, prior
+action consent or rehearsal output is installed alongside the method.
+
 ## Compose and refresh
 
 1. Read the current catalog for the authenticated scope/account.

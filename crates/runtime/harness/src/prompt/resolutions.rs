@@ -46,7 +46,25 @@ pub fn confirms_resolutions(
     if !(200..300).contains(&status) {
         return Ok(false);
     }
-    let block = page.context()?;
+    Ok(confirms_context(provider, body, page.context()?, 0))
+}
+
+pub async fn observe_procedure_input(
+    log: &crate::conversation::ConversationLog,
+    request: &RequestId,
+    context: &[String],
+    provider: &str,
+    status: u16,
+    body: &Value,
+) -> Result<bool, Error> {
+    log.observe_procedure(request, context, |prompt, block| {
+        crate::tasks::after_user_input(provider, status, body, prompt, context)
+            .is_some_and(|start| confirms_context(provider, body, block.to_owned(), start))
+    })
+    .await
+}
+
+fn confirms_context(provider: &str, body: &Value, block: String, start: usize) -> bool {
     let (items, role, content, kind, expected) = match provider {
         "claude" if body["compaction"]["type"] != "summarize" => {
             (&body["messages"], "user", "content", "text", block)
@@ -66,10 +84,10 @@ pub fn confirms_resolutions(
             "",
             format!("\n\n<SYSTEM_MESSAGE>\n{block}\n</SYSTEM_MESSAGE>"),
         ),
-        _ => return Ok(false),
+        _ => return false,
     };
-    Ok(items.as_array().is_some_and(|items| {
-        items.iter().rev().any(|item| {
+    items.as_array().is_some_and(|items| {
+        items.iter().skip(start).rev().any(|item| {
             if item["role"] != role || item.get("type").is_some_and(|kind| kind != "message") {
                 return false;
             }
@@ -86,7 +104,7 @@ pub fn confirms_resolutions(
             }
             part["type"] == kind && text == expected
         })
-    }))
+    })
 }
 
 pub struct ResolutionInput {

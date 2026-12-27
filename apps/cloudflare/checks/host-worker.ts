@@ -285,6 +285,24 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (payload.tools?.length || body.includes('OLD_CLIENT') || !body.includes('fully closed periods')) throw new Error('Rehearsal scope')
       return Provider.response(null, 'codex', 'Beta Q3 total 90')
     }
+    if (decisionCheck && body.includes('Review repeated uses of one approved procedure')) {
+      if (payload.tools?.length || !['example-1', 'example-2', 'fully closed periods', 'Show the unit', 'State the currency'].every(v => body.includes(v))
+          || body.includes('OLD_CLIENT') || body.includes('REHEARSAL_FACTS')) throw new Error('Example selection')
+      if (body.includes('once only')) return Provider.response(null, 'codex', JSON.stringify({ decision: 'keep', why: 'Temporary request.' }))
+      return Provider.response(null, 'codex', JSON.stringify({
+        decision: 'revise', why: 'Repeated unit ambiguity.', inputs: { account: 'Source', period: 'Quarter' },
+        steps: ['Verify the period has closed and name the currency.'], output: 'Account, period, total and currency',
+        checks: ['Compare amounts in the same unit.'], evidence: ['example-1', 'example-2'], questions: ['Which accounts?', 'Which units?'],
+      }))
+    }
+    if (decisionCheck && body.includes('NEW_FACTS')) {
+      if (payload.tools?.length || !body.includes('name the currency') || body.includes('State the currency')) throw new Error('Unexpected evidence in rehearsal')
+      return Provider.response(null, 'codex', body.includes('EUR') ? 'Delta Q1 55 EUR' : 'Echo Q4 22 GBP')
+    }
+    if (decisionCheck && body.includes('REVISED_REUSE')) {
+      if (body.includes('fully closed periods') || body.includes('Show the unit') || !body.includes('name the currency')) throw new Error('Superseded method')
+      return Provider.response(null, 'codex', 'New method in use')
+    }
     if (decisionCheck && body.includes('REUSE_METHOD')) {
       if (body.includes('OLD_CLIENT') || !body.includes('fully closed periods')) throw new Error('Bad invocation')
       return Provider.response(null, 'codex', 'Reviewed method in use')

@@ -7,8 +7,18 @@ use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub fn confirms_task_input(provider: &str, status: u16, body: &Value, prompt: &str) -> bool {
+    after_user_input(provider, status, body, prompt, &[]).is_some()
+}
+
+pub(crate) fn after_user_input(
+    provider: &str,
+    status: u16,
+    body: &Value,
+    prompt: &str,
+    guard: &[String],
+) -> Option<usize> {
     if !(200..300).contains(&status) || prompt.is_empty() {
-        return false;
+        return None;
     }
     let (items, content, kind) = match provider {
         "claude" if body["compaction"]["type"] != "summarize" => {
@@ -16,26 +26,22 @@ pub fn confirms_task_input(provider: &str, status: u16, body: &Value, prompt: &s
         }
         "codex" | "pi" => (&body["input"], "content", "input_text"),
         "antigravity" => (&body["contents"], "parts", ""),
-        _ => return false,
+        _ => return None,
     };
-    let Some(items) = items.as_array() else {
-        return false;
-    };
-    for message in items.iter().rev() {
+    let items = items.as_array()?;
+    for (index, message) in items.iter().enumerate().rev() {
         match message["role"].as_str() {
             Some("system" | "developer") => continue,
             Some("user") if message.get("type").is_none_or(|t| t == "message") => {}
-            _ => return false,
+            _ => return None,
         }
         let Some([part]) = message[content].as_array().map(Vec::as_slice) else {
-            return false;
+            return None;
         };
-        let Some(text) = part["text"].as_str() else {
-            return false;
-        };
+        let text = part["text"].as_str()?;
         if provider == "antigravity" {
             if part.as_object().is_none_or(|fields| fields.len() != 1) {
-                return false;
+                return None;
             }
             if text.starts_with("The following is a <SYSTEM_MESSAGE> ") {
                 continue;
@@ -44,14 +50,16 @@ pub fn confirms_task_input(provider: &str, status: u16, body: &Value, prompt: &s
                 .strip_prefix("<USER_REQUEST>\n")
                 .and_then(|t| t.strip_prefix(prompt))
                 .and_then(|t| t.strip_prefix("\n</USER_REQUEST>"))
-                .is_some_and(|t| t.is_empty() || t.starts_with("\n<ADDITIONAL_METADATA>"));
+                .is_some_and(|t| t.is_empty() || t.starts_with("\n<ADDITIONAL_METADATA>"))
+                .then_some(index + 1);
         }
         if part["type"] != kind {
-            return false;
+            return None;
         }
         let context = match provider {
             "claude" => {
-                text.starts_with("## Organizational turn context\n\n")
+                guard.iter().any(|block| text == block)
+                    || text.starts_with("## Organizational turn context\n\n")
                     || text.starts_with("<task_start>\n")
                     || text.starts_with("<system-reminder>\n")
             }
@@ -59,10 +67,10 @@ pub fn confirms_task_input(provider: &str, status: u16, body: &Value, prompt: &s
             _ => false,
         };
         if !context {
-            return text == prompt;
+            return (text == prompt).then_some(index + 1);
         }
     }
-    false
+    None
 }
 
 pub struct TaskInputLayer {

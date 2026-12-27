@@ -13,6 +13,17 @@ type Reply = {
   failed?: boolean
 }
 
+export async function evidence(env: Host.Env, setup: Host.Setup, execute: Engine.create.ReturnType['execute'], read: unknown) {
+  const { binding, provider, model } = setup
+  const { scope } = binding.context
+  const organization = Host.organization(env)
+  const current = await organization.desk({ policy: Host.deskPolicy(env), principal: scope.principal, automatic: Host.taskMember,
+    request: { kind: 'operation', operation: { op: 'catalog_read' } } })
+  if (!('ok' in current)) throw new Error('Catalog unavailable')
+  await Chat.authorizeTurn(organization, execute, { scope, session: binding.session })
+  return execute({ op: 'procedure_learning', binding, selection: { provider, model }, record: current.ok, step: { op: 'evidence', read } })
+}
+
 export async function run(storage: DurableObjectStorage, env: Host.Env, setup: Host.Setup, execute: Engine.create.ReturnType['execute'], command: unknown) {
   const { binding, provider, model } = setup
   const { scope } = binding.context
@@ -27,7 +38,20 @@ export async function run(storage: DurableObjectStorage, env: Host.Env, setup: H
   const step = async (step: unknown, reviewOnly = false) => {
     const record = await desk({ op: 'catalog_read' })
     if (!reviewOnly) await Chat.authorizeTurn(organization, execute, identity)
-    return execute({ op: 'procedure_learning', binding, selection: { provider, model }, record, step })
+    const input = { op: 'procedure_learning', binding, selection: { provider, model } }
+    const result = execute({ ...input, record, step }) as { reads?: { source: { session: string } }[] }
+    if (!result.reads) return result
+    const cases = []
+    for (const read of result.reads) {
+      const { session } = read.source
+      const source = await organization.desk({ policy: Host.deskPolicy(env), principal: scope.principal, automatic: Host.taskMember,
+        request: { kind: 'binding', session } })
+      if (!('ok' in source)) throw new Error('Example unavailable')
+      cases.push(await Host.session(env, session).procedureEvidence(source.ok as Host.Setup['binding'], read))
+    }
+    const latest = await desk({ op: 'catalog_read' })
+    await Chat.authorizeTurn(organization, execute, identity)
+    return execute({ ...input, record: latest, step: { op: 'collected', step, cases } })
   }
   const op = (command as { op?: unknown })?.op
   let reply = await step({ op: 'member', command }, op === 'read' || op === 'discard') as Reply

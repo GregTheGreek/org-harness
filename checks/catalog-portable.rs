@@ -6,12 +6,18 @@ mod desk_contract;
 mod github_contract;
 #[path = "procedure-contract.rs"]
 mod procedure_contract;
+#[path = "reuse-contract.rs"]
+mod reuse_contract;
+#[path = "refinement-contract.rs"]
+mod refinement_contract;
 
 async fn verify(
     sql: std::sync::Arc<dyn nanocode_durability_core::Sql + Send + Sync>,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error + Send + Sync>> {
     let mut result = Box::pin(contract::verify(sql.clone())).await?;
     result["procedure_learning"] = Box::pin(procedure_contract::verify(sql.clone())).await?;
+    result["procedure_reuse"] = Box::pin(reuse_contract::verify(sql.clone())).await?;
+    result["procedure_refinement"] = Box::pin(refinement_contract::verify(sql.clone())).await?;
     result["headless_controls"] = Box::pin(desk_contract::verify(sql)).await?;
     result["github_issues"] = github_contract::verify()?;
     Ok(result)

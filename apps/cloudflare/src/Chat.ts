@@ -12,7 +12,7 @@ export type Command = { op: 'steer'; request: string; after: string; prompt: str
 export type Routing = { alternate: string; per_turn?: boolean; context_window: number; timeout_ms: number; max_tokens: number; effort?: { base: Contracts.Thinking; light: Contracts.Thinking } }
 type Routed = { action: 'run'; resume_model?: Contracts.AgentConfiguration['resume_model']; route: { model: string; thinking?: Contracts.Thinking } }
 type Selector = { action: 'classify'; instructions: string; prompt: string; model: string; timeout_ms: number; max_tokens: number }
-type Dispatch = { automatic?: unknown; route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; recover_steers: readonly string[]; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
+type Dispatch = { automatic?: unknown; procedure?: boolean; route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; recover_steers: readonly string[]; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
 type Active = {
   request: string
@@ -57,9 +57,10 @@ export async function create(options: create.Options) {
     const check = async () => { await budget() }
     let inputRecorded = false
     let resolutions: unknown
+    let procedure: readonly string[] | undefined
     const send: Turn.ProviderDispatch = async (request, signal, timing, before) => {
       const observeInitial = (input.event || resolutions) && !inputRecorded
-      if ((!observeInitial && !job.observeCorrection) || request.subagent) {
+      if ((!observeInitial && !procedure && !job.observeCorrection) || request.subagent) {
         const response = await options.dispatch(request, signal, timing, before)
         if (!input.event && !request.subagent && response.status === 413) command('payload_refused')
         return response
@@ -72,6 +73,8 @@ export async function create(options: create.Options) {
           command('payload_refused')
           return response
         }
+        if (procedure && (command('procedure_input', { status: response.status, body, context: procedure }) as { recorded: boolean }).recorded)
+          procedure = undefined
         if (job.observeCorrection && (command('steer_input', { status: response.status, body }) as { recorded: boolean }).recorded)
           job.observeCorrection = false
         if (!observeInitial) return response
@@ -127,7 +130,8 @@ export async function create(options: create.Options) {
       const { route, resume_model } = routed
       const connection = await Session.connect({ organization: options.organization, ...identity,
         provider: base.provider, model: route.model, ...host, budget, sourceEvent: input.event, signal: job.abort.signal,
-        ...(input.event ? {} : { turn: { request: input.request, prompt: input.prompt }, onResolutions(page: unknown) { resolutions = page } }) })
+        ...(input.event ? {} : { turn: { request: input.request, prompt: input.prompt }, onResolutions(page: unknown) { resolutions = page },
+          onTurnContext(context: readonly string[]) { if (input.procedure) procedure = context } }) })
       report = await Native.run({
         steering(steer) { if (!input.event && !job.automatic) job.steer = steer },
         module: options.agentModule, sql,

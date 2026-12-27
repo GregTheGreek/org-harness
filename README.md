@@ -71,7 +71,10 @@ and wait for the owner without asking for credentials. It can also recover
 On the hosted desk, [correct an active turn or send next](docs/CLOUDFLARE.md#correct-a-running-conversation).
 [Verified results](docs/CLOUDFLARE.md#automatic-status-updates) can resume an idle
 private chat. To teach a successful method, [extract a procedure](docs/CATALOG.md#learn-from-a-private-conversation),
-rehearse it on new inputs and approve the reviewed copy.
+rehearse it on new inputs and approve the reviewed copy. When a correction
+recurs across chats, [review a revision](docs/CATALOG.md#revise-a-procedure-after-repeated-use)
+against the existing method. Two fresh rehearsals and explicit approval
+are required before a new session can use the revised instructions.
 
 ## Try it without credentials
 

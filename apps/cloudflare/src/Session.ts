@@ -75,6 +75,8 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
           ...(options.budget ? { budget: await options.budget() } : {}),
         }, signal) as Contracts.GuardDecision & { resolutions?: unknown }
         if (resolutions) options.onResolutions?.(resolutions)
+        if (invocation.event.event === 'turn_start' && decision.decision === 'continue')
+          options.onTurnContext?.(decision.context)
         return decision
       },
       tools: {
@@ -131,6 +133,7 @@ export declare namespace connect {
     push?: { run(signal: AbortSignal): Promise<string> }
     budget?(): Promise<unknown>
     onResolutions?(page: unknown): void
+    onTurnContext?(context: readonly string[]): void
     sourceEvent?: unknown
     readback?: unknown
     /** The member's message that started this foreground turn. Rust captures it when the agent proposes a memory without a source. */
