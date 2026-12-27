@@ -27,9 +27,13 @@ export async function start(env: Env, who: Member, space: string, message: { req
     const signedIn = await model(env)
     if (signedIn) return await refuse(signedIn)
     await Host.organization(env).execute({ op: 'initialize', owner: Host.owner(env) })
-    const opened = ok(await agent({ op: 'start', request: message.request, seq: message.seq })) as { binding?: Setup['binding']; prompt?: string }
+    // A session keeps its model, so a new chat model starts the space's next reply in a new session.
+    const { chat } = await Host.roles(env)
+    const current = ok(await agent({ op: 'session' })) as Setup['binding'] | null
+    const fresh = current !== null && (await Host.session(env, current.session).provision({ binding: current, provider: env.MODEL_PROVIDER, model: chat })).model !== chat
+    const opened = ok(await agent({ op: 'start', request: message.request, seq: message.seq, ...(fresh ? { fresh } : {}) })) as { binding?: Setup['binding']; prompt?: string }
     if (!opened.binding || opened.prompt === undefined) return
-    const { stub, identity } = await session(env, opened.binding)
+    const { stub, identity } = await session(env, opened.binding, chat)
     const turns = await read(stub, identity)
     const last = turns.at(-1)
     await stub.converse(identity, { op: 'send', request: message.request, prompt: opened.prompt,
@@ -39,6 +43,26 @@ export async function start(env: Env, who: Member, space: string, message: { req
     console.error('space agent did not start:', text.slice(0, 300))
     // Refusing closes the organization's turn, so a session that did accept it stops at its next check.
     await refuse(/turn budget exhausted/.test(text) ? 'turn_limit' : 'failed').catch(() => {})
+  }
+}
+
+/**
+ * The first pass over `message`, which `who` posted without mentioning the agent. The organization decides whether a pass
+ * runs and records its decision; the decision model reads only the space's recent messages, with no tools. When the
+ * pass chooses to act, the agent replies on the chat model as if mentioned. Every failure leaves the agent quiet.
+ */
+export async function consider(env: Env, who: Member, space: string, message: { request: string; seq: number }): Promise<void> {
+  const agent = command(env, who, space)
+  try {
+    if (await model(env)) return
+    const work = ok(await agent({ op: 'consider', request: message.request, seq: message.seq })) as { prompt?: string; instructions?: string }
+    if (work.prompt === undefined || work.instructions === undefined) return
+    const { decision } = await Host.roles(env)
+    const answer = await Host.decisions(env).decide({ prompt: work.prompt, instructions: work.instructions, model: decision })
+    const { act } = ok(await agent({ op: 'decide', request: message.request, answer })) as { act: string }
+    if (act !== 'quiet') await start(env, who, space, message)
+  } catch (error) {
+    console.error('space first pass did not finish:', error instanceof Error ? error.message.slice(0, 300) : 'error')
   }
 }
 
@@ -86,9 +110,10 @@ function ok(reply: DeskReply): unknown {
   return reply.ok
 }
 
-async function session(env: Env, binding: Setup['binding']) {
+/** The space's session object, provisioned with `model` when it is new. An existing session keeps its own model. */
+async function session(env: Env, binding: Setup['binding'], model?: string) {
   const stub = Host.session(env, binding.session)
-  await stub.provision({ binding, provider: env.MODEL_PROVIDER, model: env.MODEL })
+  await stub.provision({ binding, provider: env.MODEL_PROVIDER, model: model ?? (await Host.roles(env)).chat })
   return { stub, identity: { scope: binding.context.scope, session: binding.session } }
 }
 

@@ -24,8 +24,15 @@ const HOSTED = {
   'snapshot.member.email': ['string', 'apps/cloudflare/host/Worker.ts', 'snapshot.member.email = who.email'],
   'snapshot.foreground.backend': ['string', 'apps/cloudflare/host/Worker.ts', 'foreground = { enabled: true, backend'],
   'snapshot.foreground.model': ['string', 'apps/cloudflare/host/Worker.ts', 'foreground = { enabled: true, backend: env.MODEL_PROVIDER, model'],
-  'conversation.host.backend': ['string', 'apps/cloudflare/host/Worker.ts', 'enabled: true, backend: env.MODEL_PROVIDER, model: env.MODEL,'],
-  'conversation.host.model': ['string', 'apps/cloudflare/host/Worker.ts', 'enabled: true, backend: env.MODEL_PROVIDER, model: env.MODEL,'],
+  'conversation.host.backend': ['string', 'apps/cloudflare/host/Worker.ts', 'enabled: true, backend: env.MODEL_PROVIDER, model: setup.model,'],
+  'conversation.host.model': ['string', 'apps/cloudflare/host/Worker.ts', 'enabled: true, backend: env.MODEL_PROVIDER, model: setup.model,'],
+  'snapshot.models': ['object', 'apps/cloudflare/host/Worker.ts', 'snapshot.models = { available: Model.available(env), roles }'],
+  'snapshot.models.available': ['array', 'apps/cloudflare/host/Worker.ts', 'snapshot.models = { available: Model.available(env), roles }'],
+  'snapshot.models.available[]': ['string', 'apps/cloudflare/host/Model.ts', 'export function available(env: Env): string[]'],
+  'snapshot.models.roles': ['object', 'apps/cloudflare/host/Model.ts', 'export type Roles = { chat: string; decision: string; hand: string }'],
+  'snapshot.models.roles.chat': ['string', 'apps/cloudflare/host/Model.ts', 'export type Roles = { chat: string; decision: string; hand: string }'],
+  'snapshot.models.roles.decision': ['string', 'apps/cloudflare/host/Model.ts', 'export type Roles = { chat: string; decision: string; hand: string }'],
+  'snapshot.models.roles.hand': ['string', 'apps/cloudflare/host/Model.ts', 'export type Roles = { chat: string; decision: string; hand: string }'],
   'conversation.host.turns_remaining': ['number', 'apps/cloudflare/host/Worker.ts', 'turns_remaining: Math.max'],
   'conversation.host.active': ['null|object', 'apps/local/src/desk/conversation.rs', '"active":self.active'],
   'conversation_send': ['object', 'apps/cloudflare/host/Worker.ts', "json(200, { request, accepted: true, replayed: false })"],
@@ -56,7 +63,7 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
     for (const [, op] of read(`apps/ui/${file}`).matchAll(/\{\s*op:\s*'(\w+)'/g)) sent.add(op)
   const unknown = [...sent].filter(op => !ops[op] && !nested[op])
   assert.deepEqual(unknown, [], `ops the desk would refuse: ${unknown.join(', ')}`)
-  for (const op of ['teammate_sign_ins', 'connection_learning', 'memory_review']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
+  for (const op of ['teammate_sign_ins', 'connection_learning', 'memory_review', 'model_roles']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
 })
 
 test('fields only the hosted Worker adds are still in its source', () => {
@@ -65,8 +72,8 @@ test('fields only the hosted Worker adds are still in its source', () => {
 
 // One turn or space reply against the Rust types. Returns problems.
 function turnState(state, where, reply = false) {
-  // A mention its host has not opened yet carries no fields (desk/spaces.rs).
-  if (reply && state.status === 'starting') return Object.keys(state).length === 1 ? [] : [`${where}: ${JSON.stringify(state)}`]
+  // A mention its host has not opened yet, and a message the agent is still considering, carry no fields (desk/spaces.rs).
+  if (reply && (state.status === 'starting' || state.status === 'considering')) return Object.keys(state).length === 1 ? [] : [`${where}: ${JSON.stringify(state)}`]
   if (reply && state.status === 'unavailable') return Object.keys(state).every(k => ['status', 'reason'].includes(k)) && refusals.includes(state.reason) ? [] : [`${where}: ${JSON.stringify(state)}`]
   // A running space reply carries only its stage and partial text (desk/spaces.rs).
   const variant = turnStates[state.status], fields = reply && state.status === 'running' ? ['stage', 'partial'] : variant ? [...variant.required, ...variant.optional] : null

@@ -41,6 +41,7 @@ let pending = null;       // the submission in flight or unconfirmed; retries re
 let member = '', query = '', spacesEnabled = false, owner = false;
 let names = {}, email = ''; // display names of active members by principal; the hosted Worker adds the member's sign-in email
 let plan = null;          // the owner's last `settings` reply: the model plan the desk host configured and its sign-in state
+let models = null;        // the hosted Worker's {available, roles}: the models its plan serves and the one each role uses
 let sending = false, ready = false, reviewed = null, problem = null, authGeneration = 0;
 
 // Links: the address names the open chat (?chat=ID) or space (?space=ID), so it can be shared, reloaded, opened in
@@ -107,9 +108,11 @@ const spaceKey = id => `space:${id}`;
 const isSpaceChat = chat => chat?.kind === 'space';
 // Archived chats and spaces leave the sidebar and list under Archived on their list page.
 const isArchived = chat => isSpaceChat(chat) ? spaceOf(chat.space)?.state === 'archived' : !!chat?.archived;
-// Reads a space's messages after the ones already shown, page by page, again from the first reply still starting or running.
+// A message the agent is still considering shows nothing, but is read again until the agent replies or stays quiet.
+const isConsidered = turn => turn.state.status === 'considering';
+// Reads a space's messages after the ones already shown, page by page, again from the first reply still starting, running or considered.
 async function spaceTurns(id, known = []) {
-  const live = known.findIndex(isLive), turns = live < 0 ? [...known] : known.slice(0, live);
+  const live = known.findIndex(t => isLive(t) || isConsidered(t)), turns = live < 0 ? [...known] : known.slice(0, live);
   for (let after = turns.at(-1)?.seq || 0; ;) {
     const page = await api({op: 'space_messages', space: id, after});
     turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, prompt: m.text, at_ms: m.at_ms, seq: m.seq, mention: !!m.mention, state: m.reply || {status: 'completed'}})));
@@ -130,7 +133,7 @@ async function loadChats(quiet = false) {
   try {
     const [snapshot, page] = await Promise.all([api({op: 'snapshot'}), api({op: 'sessions'})]);
     host = snapshot.foreground || {enabled: false}; member = snapshot.member?.principal || ''; owner = snapshot.member?.owner === true;
-    names = snapshot.people || {}; email = snapshot.member?.email || '';
+    names = snapshot.people || {}; email = snapshot.member?.email || ''; models = snapshot.models || null;
     // Only the owner may read or change the model plan; other members never send `settings`.
     if (owner && !plan) await loadPlan();
     // One unreadable chat must not hide the others.
@@ -645,6 +648,12 @@ async function planCommand(op, extra = {}) {
   if (generation !== authGeneration) return;
   planBusy = false; renderPlan(); render();
 }
+async function setRole(key, model) {
+  planBusy = true; planProblem = null; renderPlan();
+  try { models = await api({op: 'model_roles', roles: {...models.roles, [key]: model}}); host = {...host, model: models.roles.chat}; }
+  catch (error) { planProblem = error.message; }
+  planBusy = false; renderPlan(); render();
+}
 function showPlan() { openDialog('Model'); $('#dialog').dataset.kind = 'plan'; renderPlan(); planCommand('settings'); }
 function renderPlan() {
   const dialog = $('#dialog');
@@ -654,6 +663,18 @@ function renderPlan() {
   const line = node('div', 'plan-state'); line.append(node('span', `led ${tone}`), node('strong', undefined, name), node('span', 'hint', label));
   if (host.model) line.append(node('span', 'hint', `· ${host.model}`));
   body.append(line);
+  // Each role picks one of the models the plan serves.
+  if (models) {
+    const roles = node('div', 'roles');
+    for (const [key, label] of [['chat', 'Chat'], ['decision', 'Decision'], ['hand', 'Hand']]) {
+      const row = node('label', 'role', label), pick = node('select');
+      for (const name of models.available) { const option = node('option', undefined, name); option.value = name; pick.append(option); }
+      pick.value = models.roles[key]; pick.disabled = planBusy;
+      pick.addEventListener('change', () => setRole(key, pick.value));
+      row.append(pick); roles.append(row);
+    }
+    body.append(roles);
+  }
   const say = (text, className = 'hint') => body.append(node('p', className, text));
   const actions = node('div', 'plan-actions'), act = (text, action, primary) => { const b = button(text, action); b.className = primary ? 'primary' : 'secondary'; b.disabled = planBusy; actions.append(b); return b; };
   if (p) {

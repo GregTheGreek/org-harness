@@ -84,13 +84,18 @@ export class SessionObject extends DurableObject<Env> {
     if (!Host.devMachine(this.env)) return new Response('Not found', { status: 404 })
     return this.#attachment().fetch(request)
   }
-  /** Stores the registered binding one time. A session never changes its binding or model selection. */
-  async provision(setup: Setup): Promise<void> {
+  /**
+   * Stores the registered binding one time and returns the stored setup. A session never changes its binding or
+   * model selection: `setup`'s model applies only to a new session, and an existing one keeps the model it started with.
+   */
+  async provision(setup: Setup): Promise<Setup> {
     Model.configuration(this.env, setup)
-    await this.ctx.storage.transaction(async transaction => {
+    return await this.ctx.storage.transaction(async transaction => {
       const current = await transaction.get<Setup>('hostSetup')
-      if (!current) await transaction.put('hostSetup', setup)
-      else if (JSON.stringify(current) !== JSON.stringify(setup)) throw new Error('Session binding is immutable')
+      if (!current) { await transaction.put('hostSetup', setup); return setup }
+      if (JSON.stringify(current.binding) !== JSON.stringify(setup.binding) || current.provider !== setup.provider)
+        throw new Error('Session binding is immutable')
+      return current
     })
   }
   #history() {

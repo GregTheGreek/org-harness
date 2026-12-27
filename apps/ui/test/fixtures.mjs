@@ -3,6 +3,8 @@
 // Values are synthetic. Times are relative to `now` so the UI shows "2h ago" rather than a fixed date.
 
 export const MODEL = 'claude-sonnet-4-5'
+// The models the mock plan serves, as the hosted Worker lists them for each role.
+export const MODELS = [MODEL, 'claude-opus-5-5', 'claude-haiku-5-5']
 const MIN = 60000, HOUR = 60 * MIN
 
 // Who can sign in to the mock, by token: `/#token=owner`. `newcomer` is a member with nothing yet, for empty states.
@@ -152,5 +154,5 @@ export function scenario(now) {
       document: '# Prepare a follow-up\n\nCheck the source, then the destination, then draft for review with an independent readback.' },
     approval: { id: 'prepare-followup', change: { action: 'install' }, digest: 'g'.repeat(64) } } }
 
-  return { chats, spaces, workflows, memories, candidates, sources, tasks, attention, reviews, learning, guidance, names: {}, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
+  return { chats, spaces, workflows, memories, candidates, sources, tasks, attention, reviews, learning, guidance, roles: { chat: MODEL, decision: 'claude-haiku-5-5', hand: MODEL }, names: {}, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
 }

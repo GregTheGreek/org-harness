@@ -1009,3 +1009,70 @@ fn deleting_a_space_removes_its_work_and_keeps_members_private_work() -> Result 
         Ok(())
     })
 }
+
+#[test]
+fn first_pass_considers_each_message_once_within_daily_caps() -> Result {
+    runtime()?.block_on(async {
+        let (sql, directory) = founders().await?;
+        let organization = directory.load().await?;
+        let space = space();
+        let messages = SpaceMessages::open(sql.clone()).await?;
+        let triage = SpaceTriage::open(sql.clone()).await?;
+        let day = 20_000 * 86_400_000;
+        let mut posted = vec![];
+        for n in 0..4 {
+            let request = RequestId::new(format!("m{n}"))?;
+            messages
+                .post(
+                    &organization,
+                    &space,
+                    request.clone(),
+                    who("carol"),
+                    format!("note {n}"),
+                    None,
+                    day,
+                    NonZeroUsize::new(1000).unwrap(),
+                )
+                .await?;
+            posted.push(request);
+        }
+        // A message is considered once, and only while the space has passes left today.
+        assert!(triage.consider(&space, &posted[0], day, 2).await?);
+        assert!(!triage.consider(&space, &posted[0], day + 1, 2).await?);
+        assert!(triage.consider(&space, &posted[1], day + 2, 2).await?);
+        assert!(!triage.consider(&space, &posted[2], day + 3, 2).await?);
+        assert!(
+            triage
+                .consider(&space, &posted[2], day + 86_400_000, 2)
+                .await?
+        );
+        assert!(
+            !triage
+                .consider(&space, &RequestId::new("never-posted")?, day, 2)
+                .await?
+        );
+        // Acts past the daily cap record as quiet, and a decision never changes.
+        assert_eq!(
+            triage.decide(&space, &posted[0], Act::Reply, 1).await?,
+            Act::Reply
+        );
+        assert_eq!(
+            triage.decide(&space, &posted[1], Act::Task, 1).await?,
+            Act::Quiet
+        );
+        assert_eq!(
+            triage.decide(&space, &posted[0], Act::Quiet, 1).await?,
+            Act::Reply
+        );
+        assert_eq!(
+            triage.decide(&space, &posted[2], Act::Remember, 1).await?,
+            Act::Remember
+        );
+        let seen = triage.triaged(&space, &[&posted[0], &posted[3]]).await?;
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[&posted[0]].act, Some(Act::Reply));
+        assert!(mentions_person("thanks @carol"));
+        assert!(!mentions_person("@agent what next? email a@b"));
+        Ok(())
+    })
+}

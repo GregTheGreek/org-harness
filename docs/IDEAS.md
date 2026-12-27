@@ -34,11 +34,11 @@ their original IDs.
 
 | Scope | Checked | SDK | Excluded | Total |
 | --- | ---: | ---: | ---: | ---: |
-| Foundation | 88 | 3 | 13 | 104 |
-| Shared spaces | 7 | 0 | 1 | 8 |
+| Foundation | 89 | 3 | 13 | 105 |
+| Shared spaces | 8 | 0 | 1 | 9 |
 | Backend portability | 6 | 2 | 1 | 9 |
 | Optional CRM | 13 | 0 | 0 | 13 |
-| All capabilities | 114 | 5 | 15 | 134 |
+| All capabilities | 116 | 5 | 15 | 136 |
 
 Use the [verification map](#verification-map) to find each check. The eight
 [research findings](#non-features-to-preserve) are separate from these counts.
@@ -195,6 +195,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | S05 | Isolate space memory and list space foreground sessions for current members. | `MemoryAccess::shared` and `member_history_tool`. The [Team catalog](LOCAL-DESK.md#space-history) pages exact space/account foreground IDs on both hosts. [Desk checks](../checks/desk-contract.rs) cover stale cursors, archive access and background exclusion. | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover an empty space catalog, member removal and the agent session a hosted mention creates. Local mentions check real reply linkage. |
 | S06 | A space never uses a member's private connected account. | [Space writer controls](LOCAL-DESK.md#space-writers) require one exact host grant for connected review. [Native/WASM](../checks/desk-contract.rs), [local HTTP](../scripts/check-team) and [Worker](../apps/cloudflare/checks/host.ts) cover account, scope, expiry, revocation, connection changes and attributed approval. | Checked | Host-configured authority only. No provider probe or dispatch. Execution requires fresh checks against the live connection and reviewer at claim time. |
 | S08 | Members can post attributed messages and ask the agent with an explicit mention. | `spaces::SpaceMessages`; desk `space_create`/`space_member`/`space_messages`/`space_send`/`space_stop` in the shared `Team` handler; both hosts run mentions through `SpaceTurns` and `Brain::for_space_turn` in the space's own session and record why an unanswered mention was refused | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover a scripted reply, busy, stop, provider failure, recovery and refusal reasons. A second mention cannot steer a running reply. |
+| S09 | On the host Worker, the agent considers every message without a mention and replies, proposes a memory or task, or stays quiet. | Rust `spaces::SpaceTriage` and desk `consider`/`decide` build a tool-free first pass from the space's recent messages, record one decision per message and cap passes and acts per space per day; `SpaceAgent.consider` runs it on the decision model, then starts the ordinary space turn | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover a message naming a person (no model call), a quiet default, a marked reply on the decision model and a memory proposal waiting in the space's queue. The local desk answers mentions only. Model judgment on real conversations is unmeasured. |
 
 ## Actions and review
 
@@ -257,6 +258,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | B18 | Isolate an explicitly selected helper model for bounded extraction. | Rust ephemeral source summarizer: exact model, one request, byte/token/time budgets, memory-only nanocode session, no tools, validated summary receipt | Checked | [Helper checks](../apps/local/src/crm/semantic/checks.rs) exercise budgets, withheld output and isolation. Exclude automatic model routing. Comparative cost, quality and confidentiality require separate evidence. |
 | B19 | Recovery remains usable when agent startup or a connector fails. | [`account_recovery`](CATALOG.md#account-recovery) reads the exact scoped catalog and optional private binding without inference. Native/WASM and authenticated HTTP checks cover stale pins, changed configuration, affected capabilities and a reviewed replacement after repair. | Checked | Trusted hosts verify and repair connectors, then refresh the reviewed catalog. Recorded availability cannot attest live access, expand grants or retry work. |
 | B20 | Keep optional workflows outside the foundation. | Separate `workflows/crm-core` and `workflows/crm` crates; generic `evidence::media` and `evidence::extract`; dependency gate and native/WASM extraction parity | Checked | Additional host adapters must enforce their own source coverage, exact-model capabilities and publication approvals |
+| B21 | The owner picks the model for each role from the models the connected plan serves. | Worker `model_roles` and `Model.roles`: chat, decision and hand, defaulting to the host's model and the plan's cheapest model for decisions. A session keeps the model it started with; a new chat model starts a space's next reply in a new session | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover owner-only changes, refusal of a model the plan does not serve, the new space session and its model. Tasks and attention keep the host's model. The hand role is stored for the development hand. |
 
 ## Optional workflow example: bounded CRM
 
@@ -344,6 +346,7 @@ workerd and `scripts/check-eval` for scripted model behavior.
 | Today planning and intake | `checks/planning-contract.rs` native/WASM: calendar, Unicode, CAS, scope, rollback, retained plans and single-start delegation; `scripts/check-today`: real HTTP, lost response, revocation and restart. The Worker routes private `morning` through Team. These checks exclude hosted HTTP acceptance and space planning. |
 | Local foreground conversation | `desk/conversation/checks.rs`, `backend/checks.rs`: real HTTP with all four native backends, private durable input, progress, deduplication, resume, stop, timeout, revocation and pending-review drafts. `tests/contracts.rs`: restart uncertainty and binding/budget checks; portable native/WASM receipt parity and authenticated API integration. |
 | S03 | [Portable checks](../checks/space-learning-contract.rs) recover a committed write without a second publication and reject a forgotten note, an archived space and the wrong reviewer. [Local HTTP](../scripts/check-team) verifies the organization copy after restart. [Worker HTTP](../apps/cloudflare/checks/host.ts) exercises the space audience, peer isolation and a refused organization grant. |
+| S09, B21 | [Worker first pass and model roles](../apps/cloudflare/checks/host.ts) on scripted Claude and Codex plans. |
 | S01–S02, S04–S06, S08 | `scripts/check-team` and `apps/cloudflare/checks/host.ts` two-member chat, author attribution, host writer grants, removal, revocation and archive. [Portable desk](../checks/desk-contract.rs) covers task decisions, session paging and retired IDs. See `crates/org-harness/tests/spaces.rs`; `checks/spaces-contract.rs` native/WASM and pre-dispatch denial; `checks/hosted-desk-contract.rs` plus workerd workspace member/CAS/archive checks. Local and hosted mentions run; other hosted space-scope execution remains refused. |
 | F01–F02, F04–F09, B08 | [Workflow guidance](../crates/org-harness/tests/workflow.rs), [artifacts](../crates/org-harness/tests/artifacts.rs), [local operator](../apps/local/src/operator.rs), [hand](../apps/cloudflare/checks/hand.ts) and B04. Human usefulness and delivery remain separate. |
 | P01–P10, P14, B01–B02, B05 | [Backend refusal](../crates/org-harness/tests/backend.rs), [prompt](../crates/org-harness/tests/prompt.rs), [native guards](../apps/local/src/backend/guard_checks.rs), [catalog](../checks/catalog-contract.rs), [roles](../checks/roles-contract.rs) and [hosted inference](../apps/cloudflare/checks/inference.ts). |

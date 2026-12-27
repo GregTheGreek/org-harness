@@ -101,7 +101,7 @@ const json = (status: number, value: unknown) => Response.json(value, { status, 
 
 /** One desk operation. The desk's own Rust handler runs it inside the organization object, over that object's SQLite. */
 async function deskApi(request: Request, options: deskApi.Options): Promise<Response> {
-  const { env, who, url } = options
+  const { env, who, url, background } = options
   if (!sameOrigin(request, url)) return json(403, { error: 'Same-origin request required' })
   if (url.search || url.hash) return json(400, { error: 'Query parameters are not accepted' })
   if (request.headers.get('content-type') !== 'application/json') return json(415, { error: 'JSON required' })
@@ -170,7 +170,20 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       return json(200, await Settings.control(Model.account(env), { input: operation, provider: Model.configuration(env).provider }))
     }
     if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk })
-    if (op === 'development_hand') return await developmentHand(operation as { op: string }, { env, who, url })
+    if (op === 'development_hand') return await developmentHand(operation as { op: string }, options)
+    if (op === 'model_roles') {
+      if (who.principal !== 'owner') return json(403, { error: 'Only the owner picks models.' })
+      const { roles } = operation as { roles?: Record<string, unknown> }
+      if (roles !== undefined) {
+        const available = Model.available(env)
+        if (!roles || typeof roles !== 'object' || Object.keys(operation).length !== 2 ||
+            Object.keys(roles).some(key => !(Model.roleNames as readonly string[]).includes(key)) ||
+            Model.roleNames.some(name => typeof roles[name] !== 'string' || !available.includes(roles[name] as string)))
+          return json(400, { error: 'Pick a model the plan serves for each role.' })
+        await Host.directory(env).setModelRoles(roles as Model.Roles)
+      } else if (Object.keys(operation).length !== 1) return json(400, { error: 'Invalid operation or fields' })
+      return json(200, { available: Model.available(env), roles: await Host.roles(env) })
+    }
     if (op === 'space_stop') {
       const { space, request } = operation as { space?: unknown; request?: unknown }
       if (typeof space !== 'string' || typeof request !== 'string' || Object.keys(operation).length !== 3) return json(400, { error: 'Space and request required' })
@@ -232,13 +245,17 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   if (op === 'space_send' && typeof space === 'string') {
     const posted = reply.ok as { request: string; seq: number; mention?: boolean }
     if (posted.mention) await SpaceAgent.start(env, who, space, posted)
+    // Other messages get the first pass after the post returns, so posting never waits on a model.
+    else background(SpaceAgent.consider(env, who, space, posted))
   }
   if (live) for (const message of (reply.ok as { messages: { request: string; reply?: unknown }[] }).messages)
     if (message.request === live.request) message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial }
   // Chat runs on this host for every member, so the snapshot says so. Access verified the member's email.
   if (op === 'snapshot') {
-    const snapshot = reply.ok as { foreground: unknown; member: Record<string, unknown>; spaces?: SpaceView[] }
-    snapshot.foreground = { enabled: true, backend: env.MODEL_PROVIDER, model: env.MODEL }
+    const snapshot = reply.ok as { foreground: unknown; models?: unknown; member: Record<string, unknown>; spaces?: SpaceView[] }
+    const roles = await Host.roles(env)
+    snapshot.foreground = { enabled: true, backend: env.MODEL_PROVIDER, model: roles.chat }
+    snapshot.models = { available: Model.available(env), roles }
     snapshot.member.email = who.email
     await waitingTeammates(snapshot, { env, organization, policy })
     // The owner's visit starts or renews default attention once a source is configured; a failure never blocks the page.
@@ -249,7 +266,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
 }
 
 declare namespace deskApi {
-  type Options = { env: Env; who: SignedIn; url: URL }
+  type Options = { env: Env; who: SignedIn; url: URL; background(work: Promise<unknown>): void }
 }
 
 async function admit(who: Member, options: admit.Options): Promise<boolean> {
@@ -340,7 +357,8 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   const stub = Host.session(env, session)
   const binding = found.ok as Setup['binding']
   if (operation.op === 'conversation_receipt') return json(200, await stub.receipt(binding, request))
-  await stub.provision({ binding, provider: env.MODEL_PROVIDER, model: env.MODEL })
+  // A new chat uses the owner's chat model; an existing one keeps the model it started with.
+  const setup = await stub.provision({ binding, provider: env.MODEL_PROVIDER, model: (await Host.roles(env)).chat })
   const identity = { scope: binding.context.scope, session }
   if (operation.op === 'memory_review') return json(200, await stub.review(identity, operation.command!))
   const text = (value: unknown) => typeof value === 'string' ? value : null
@@ -353,7 +371,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   if (command.op === 'page' || command.op === 'queue') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })
-  return json(200, { conversation: result.conversation, host: { ...result.host, enabled: true, backend: env.MODEL_PROVIDER, model: env.MODEL,
+  return json(200, { conversation: result.conversation, host: { ...result.host, enabled: true, backend: env.MODEL_PROVIDER, model: setup.model,
     turns_remaining: Math.max(0, Host.chatPolicy.max_turns - (result.conversation.turns?.length ?? 0)) } })
 }
 
@@ -362,7 +380,7 @@ declare namespace deskChat {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
     if (url.pathname.startsWith('/hand/')) return handRoute(request, env, url.pathname.slice('/hand/'.length))
     let who: SignedIn | null
@@ -375,7 +393,14 @@ export default {
     }
     if (!who) return plain(403, 'Access denied. Sign in with an account that is a member of this organization.')
 
-    if (url.pathname === '/api' && request.method === 'POST') return deskApi(request, { env, who, url })
+    // Without an execution context, as in some checks, background work finishes before the response.
+    const pending: Promise<unknown>[] = []
+    const background = (work: Promise<unknown>) => ctx ? ctx.waitUntil(work) : void pending.push(work)
+    if (url.pathname === '/api' && request.method === 'POST') {
+      const response = await deskApi(request, { env, who, url, background })
+      await Promise.all(pending)
+      return response
+    }
     if (request.method === 'GET') { const file = page(url); if (file) return file }
     return plain(404, 'Not found')
   },

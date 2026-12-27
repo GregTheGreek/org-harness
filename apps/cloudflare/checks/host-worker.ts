@@ -103,7 +103,22 @@ let keyReads = 0
 let blockedFetches = 0
 let relayed = 0, taskRequests = 0, reviewRequests = 0, externalRequests = 0
 let claudeRequests = 0
+// First passes over space messages: the model each used, in order.
+const passes: string[] = []
+const spaceModels: string[] = []
+// The first pass acts only on a marked newest message. It never sees tools or anything private.
+function firstPass(body: string, payload: { model?: string; tools?: unknown[] }, provider: 'claude' | 'codex') {
+  if (payload.tools?.length || /PRIVATE_|CLAUDE_PRIVATE_SENTINEL/.test(body)) throw new Error('First pass scope')
+  passes.push(payload.model ?? '')
+  const act = /NEWEST [^\\]*PROACTIVE_REPLY/.test(body) ? 'reply' : /NEWEST [^\\]*PROACTIVE_REMEMBER/.test(body) ? 'remember' : 'quiet'
+  return Provider.response(null, provider, JSON.stringify({ act }))
+}
+const passMarker = 'Decide whether the agent in this shared space should act'
 // A member asks the agent to remember something: it proposes from their current message, then answers.
+function toolResultIn(body: string) {
+  const latest = JSON.parse(body).messages.at(-1)
+  return Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
+}
 function remember(payload: { input: { type?: string; role?: string; output?: string }[] }, excerpt: string, answer?: string) {
   const turn = payload.input.slice(payload.input.findLastIndex(item => item.role === 'user'))
   const output = turn.find(item => item.type === 'function_call_output')?.output
@@ -180,8 +195,10 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (new Headers(init?.headers).get('authorization') !== 'Bearer PRIVATE_CLAUDE_PLAN') throw new Error('Incorrect Claude plan request')
     const body = new TextDecoder().decode(init?.body as Uint8Array)
     claudeRequests++
+    if (body.includes(passMarker)) return firstPass(body, JSON.parse(body), 'claude')
     // The space request carries only the space's conversation, never the member's private chat.
     if (body.includes('You are the agent in the shared space')) {
+      if (!toolResultIn(body)) spaceModels.push(JSON.parse(body).model)
       if (/CLAUDE_PRIVATE_SENTINEL|PRIVATE_/.test(body)) throw new Error('Space agent received private context')
       // Like a live Claude turn, the agent looks something up before it answers.
       const latest = JSON.parse(body).messages.at(-1)
@@ -219,6 +236,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       throw new Error('Incorrect relay request')
     const body = await input.text()
     const payload = JSON.parse(body)
+    if (body.includes(passMarker)) return firstPass(body, payload, 'codex')
     if (body.includes('FORECAST_REVIEW')) {
       const input = JSON.stringify(payload.input).replaceAll(String.fromCharCode(92), '')
       if (payload.store !== false || payload.tools?.length || !input.includes('"task_limit":2') ||
@@ -321,11 +339,12 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       // Earlier turns stay in the request, so only the latest message steers the fixture.
       const latest = JSON.stringify(payload.input.filter((item: { role?: string }) => item.role === 'user').at(-1))
       if (/Inspect authorized context|Continue with the reviewed note|github_issues_list|PRIVATE_/.test(body)) throw new Error('Space agent received private context')
-      if (!latest.includes("s last message for everyone in the space") ||
+      if (!/s last message (for everyone in the space|is for you|holds a decision)/.test(latest) ||
           (latest.includes('what should we check first') && !(latest.includes('owner: Context line from member') && latest.includes('Answer Ody Lam (@member)')))) throw new Error('Space prompt lost the conversation')
       if (latest.includes('SPACE_FAIL')) throw new Error('Synthetic provider failure')
       if (latest.includes('SPACE_HOLD')) { await new Promise<void>(resolve => { release = resolve }); release = undefined }
       if (latest.includes('SPACE_REMEMBER')) return remember(payload, 'Demo day moves to Friday.', 'Space answer')
+      if (latest.includes('PROACTIVE_REMEMBER')) return remember(payload, 'Launch moves to Monday.', 'Noted for approval.')
       return Provider.response(null, 'codex', 'Space answer')
     }
     if (decisionCheck) return Decision.step(body, payload.input, history)
@@ -462,7 +481,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 }
 
 export default {
-  async fetch(request: Request, env: FixtureEnv) {
+  async fetch(request: Request, env: FixtureEnv, ctx: ExecutionContext) {
     jwks = env.FIXTURE_JWKS
     const url = new URL(request.url)
     const plans = env.PLANS.get(env.PLANS.idFromName(env.ORGANIZATION)) as unknown as MockPlans
@@ -496,10 +515,11 @@ export default {
       await plans.configure(await request.json() as PlanFixture)
       return Response.json({ configured: true })
     }
+    if (url.pathname === '/__fixture/passes') return Response.json({ passes, spaceModels })
     if (url.pathname === '/__fixture/codex-metrics') return Response.json({ relayed, taskRequests, reviewRequests, blockedFetches })
     if (url.pathname === '/__fixture/unrelayed') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, RELAY_SECRET: '' })
     if (url.pathname === '/__fixture/metrics') return Response.json({ keyReads, blockedFetches, claudeRequests, planOperations: await plans.operations() })
     if (url.pathname === '/__fixture/unsupported') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, MODEL_PROVIDER: 'pi' })
-    return Worker.fetch(request, env)
+    return Worker.fetch(request, env, ctx)
   },
 }

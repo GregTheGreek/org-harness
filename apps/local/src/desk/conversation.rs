@@ -490,6 +490,7 @@ impl Chat {
             sender,
             seq,
             after.as_ref(),
+            None,
         )
         .await?;
         validate_selection(&self.root, self.sql.clone(), &binding, &config.model.model).await?;

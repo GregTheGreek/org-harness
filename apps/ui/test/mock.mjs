@@ -7,7 +7,7 @@ import http from 'node:http'
 import { readFile, readdir } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { operations, refusal } from './contract.mjs'
-import { MEMBERS, MODEL, scenario } from './fixtures.mjs'
+import { MEMBERS, MODEL, MODELS, scenario } from './fixtures.mjs'
 
 const ui = new URL('../', import.meta.url)
 const ops = operations()
@@ -56,9 +56,12 @@ function snapshot(principal) {
     member: { directory_revision: 6, membership: member.membership, owner: member.owner, principal, name: state.names[principal] ?? null, email: member.email },
     people: { ...state.names },
     // The hosted Worker sets `foreground`; see Worker.ts deskApi.
-    foreground: { enabled: true, backend: 'claude', model: MODEL },
+    foreground: { enabled: true, backend: 'claude', model: state.roles.chat },
+    // The hosted Worker adds the models its plan serves and the one each role uses.
+    models: { available: MODELS, roles: { ...state.roles } },
     model_review: { enabled: false }, reviewed_copies: [], spaces, task_attempts: [], task_worker: { enabled: false }, tasks: [],
     visible_attention: member.owner ? Object.values(state.attention).filter(a => a.state.status === 'open').map(a => a.id) : [] }
+
 }
 
 const audiences = principal => ({ personal: `personal:${principal}`, project: `project:${MEMBERS[principal].membership.project}`, organization: 'organization:' })
@@ -102,7 +105,7 @@ const handlers = {
   space_messages: (p, { space, after }) => {
     const s = spaceOf(space, p)
     const messages = s.messages.map((m, i) => ({ seq: i + 1, ...m })).filter(m => m.seq > (after || 0))
-      .map(({ reply, mention, ...m }) => ({ ...m, ...(mention ? { mention, reply } : {}) }))
+      .map(({ reply, mention, ...m }) => ({ ...m, ...(mention ? { mention } : {}), ...(reply ? { reply } : {}) }))
     return { messages, next: null }
   },
   space_send: (p, { space, request, text }) => {
@@ -118,9 +121,26 @@ const handlers = {
         m.reply = { status: 'running', stage: 'thinking', partial: '' }
         later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: answerFor(text) } })
       })
+      // Like the hosted first pass: a message is considered silently, and the agent answers only a question for it.
+      else {
+        m.reply = { status: 'considering' }
+        later(() => {
+          if (!/\?\s*$/.test(text) || /@\w/.test(text)) { delete m.reply; return }
+          m.reply = { status: 'running', stage: 'thinking', partial: '' }
+          later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: answerFor(text) } })
+        })
+      }
     }
     const seq = s.messages.indexOf(m) + 1
     return { seq, request, sender: m.sender, text: m.text, at_ms: m.at_ms, ...(m.mention ? { mention: true } : {}) }
+  },
+  model_roles: (p, { roles }) => {
+    if (!MEMBERS[p].owner) refuse('Only the owner picks models.', 403)
+    if (roles) {
+      if (Object.keys(roles).sort().join() !== 'chat,decision,hand' || Object.values(roles).some(m => !MODELS.includes(m))) refuse('Pick a model the plan serves for each role.', 400)
+      state.roles = { ...roles }
+    }
+    return { available: MODELS, roles: { ...state.roles } }
   },
   space_stop: (p, { space, request }) => {
     const m = spaceOf(space, p).messages.find(m => m.request === request && m.reply?.status === 'running') || refuse('This reply is no longer running.')

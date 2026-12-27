@@ -162,8 +162,8 @@ even on a quiet day. Only the owner sees the reminders and their sources.
 The agent can [find an existing draft](docs/PROMPTS.md#draft-awareness)
 by destination and leave a [private handoff](docs/TASKS.md#lifecycle)
 for a scheduled follow-up. Hosted spaces support people,
-shared documents, proposal review and task decisions. Agent mentions run
-only locally. The owner can attach one [development machine](docs/CLOUDFLARE.md#development-machine)
+shared documents, proposal review and task decisions. The hosted agent
+answers mentions and screens other messages with a cheap first pass. The owner can attach one [development machine](docs/CLOUDFLARE.md#development-machine)
 on boxd to a private session. Its shell runs as an unprivileged user and
 pushes to master like any thread. Without its settings the hand stays off.
 

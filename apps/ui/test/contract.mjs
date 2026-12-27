@@ -43,6 +43,7 @@ const WORKER_OPS = {
   connection_learning: { required: ['control'], optional: [] },
   memory_review: { required: ['session', 'command'], optional: [] },
   settings_complete: { required: ['code'], optional: [] },
+  model_roles: { required: [], optional: ['roles'] },
 }
 
 export function operations() {

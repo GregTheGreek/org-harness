@@ -4,6 +4,7 @@ import type * as Review from '../src/Review.ts'
 import type * as Session from '../src/Session.ts'
 import type { DirectoryObject } from './DirectoryObject.ts'
 import type { SessionObject } from './SessionObject.ts'
+import * as Model from './Model.ts'
 
 export type Env = {
   ORGANIZATIONS: DurableObjectNamespace
@@ -148,6 +149,16 @@ export function learning(env: Env, who: Member) {
 /** The organization's one development machine and its lifecycle state. */
 export function machine(env: Env) {
   return env.DIRECTORY.get(env.DIRECTORY.idFromName('machine/' + env.ORGANIZATION)) as unknown as DirectoryObject
+}
+
+/** The model each role uses on this host: the owner's choice, else the default. */
+export async function roles(env: Env): Promise<Model.Roles> {
+  return Model.roles(env, await directory(env).modelRoles())
+}
+
+/** Where first passes over space messages run, apart from the task and attention schedules. */
+export function decisions(env: Env) {
+  return env.DIRECTORY.get(env.DIRECTORY.idFromName('decision/' + env.ORGANIZATION)) as unknown as DirectoryObject
 }
 
 export function attention(env: Env) {

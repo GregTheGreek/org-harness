@@ -632,6 +632,229 @@ fn message(row: &[Option<String>]) -> Result<SpaceMessage, Error> {
     })
 }
 
+/// Whether a message names someone other than the agent with `@`, such as
+/// `@maya`. People addressing each other are not asking the agent.
+pub fn mentions_person(text: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '@' || c == '-' || c == '_'))
+        .any(|word| word.len() > 1 && word.starts_with('@') && !word.eq_ignore_ascii_case("@agent"))
+}
+
+const TRIAGE: &str = "CREATE TABLE IF NOT EXISTS org_space_triage (space TEXT NOT NULL, request TEXT NOT NULL, day INTEGER NOT NULL, record TEXT NOT NULL, PRIMARY KEY(space, request))";
+// SQLite numbers `$N` parameters by first appearance, so each statement uses them in order.
+// `$5` caps how many messages of one space one UTC day may consider.
+const CONSIDER: &str = "INSERT INTO org_space_triage (space, request, day, record) SELECT $1, $2, CAST($3 AS INTEGER), $4 WHERE EXISTS (SELECT 1 FROM org_space_messages WHERE space = $1 AND request = $2) AND (SELECT COUNT(*) FROM org_space_triage WHERE space = $1 AND day = CAST($3 AS INTEGER)) < CAST($5 AS INTEGER) ON CONFLICT(space, request) DO NOTHING";
+const CONSIDERED: &str = "SELECT record FROM org_space_triage WHERE space = $1 AND request = $2";
+const DECIDE: &str = "UPDATE org_space_triage SET record = $1 WHERE space = $2 AND request = $3 AND json_extract(record, '$.act') IS NULL";
+const ACTED: &str = "SELECT COUNT(*) FROM org_space_triage WHERE space = $1 AND day = CAST($2 AS INTEGER) AND json_extract(record, '$.act') IN ('reply', 'remember', 'task')";
+const TRIAGED: &str = "SELECT request, record FROM org_space_triage WHERE space = $1 AND request IN (SELECT value FROM json_each($2))";
+const DAY_MS: i64 = 86_400_000;
+
+/// What the agent does about a message nobody addressed to it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
+    /// The message is not for the agent.
+    Quiet,
+    /// The agent answers it.
+    Reply,
+    /// The agent files a memory suggestion for a member to approve.
+    Remember,
+    /// The agent records work for a member to start.
+    Task,
+}
+
+/// One considered message. `act` is empty while its first pass runs.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Triage {
+    pub at_ms: i64,
+    pub act: Option<Act>,
+}
+
+/// The agent's first pass over messages that do not mention it. Each message
+/// is considered at most once, and each space has a daily cap on passes and
+/// on the replies they start.
+#[derive(Clone)]
+pub struct SpaceTriage {
+    sql: Arc<dyn Sql + Send + Sync>,
+}
+
+impl SpaceTriage {
+    pub async fn open(sql: Arc<dyn Sql + Send + Sync>) -> Result<Self, Error> {
+        SpaceMessages::open(sql.clone()).await?;
+        sql.run(
+            SqlAccess::Schema,
+            "space_triage.schema",
+            &[SqlStatement {
+                sql: TRIAGE,
+                params: vec![],
+            }],
+        )
+        .await?;
+        Ok(Self { sql })
+    }
+
+    /// Starts the pass over `request`, a message in `space`. False when the
+    /// message was already considered or the space reached `daily` passes today.
+    pub async fn consider(
+        &self,
+        space: &Scope,
+        request: &RequestId,
+        now_ms: i64,
+        daily: u32,
+    ) -> Result<bool, Error> {
+        let key = serde_json::to_string(space)?;
+        let day = now_ms.div_euclid(DAY_MS).to_string();
+        let record = serde_json::to_string(&Triage {
+            at_ms: now_ms,
+            act: None,
+        })?;
+        let daily = daily.to_string();
+        let rows = self
+            .sql
+            .transaction(
+                "space_triage.consider",
+                &[
+                    SqlStatement {
+                        sql: CONSIDER,
+                        params: vec![&key, request.as_str(), &day, &record, &daily],
+                    },
+                    SqlStatement {
+                        sql: CONSIDERED,
+                        params: vec![&key, request.as_str()],
+                    },
+                ],
+            )
+            .await?;
+        let stored = rows
+            .get(1)
+            .and_then(|rows| rows.first())
+            .and_then(|row| row.first())
+            .and_then(Option::as_deref);
+        Ok(stored == Some(record.as_str()))
+    }
+
+    /// Records the pass's decision about a message still being considered.
+    /// An act past the space's `daily` acting cap is recorded as quiet.
+    /// Returns the recorded act.
+    pub async fn decide(
+        &self,
+        space: &Scope,
+        request: &RequestId,
+        act: Act,
+        daily: u32,
+    ) -> Result<Act, Error> {
+        let key = serde_json::to_string(space)?;
+        let current = self.read(space, request).await?.ok_or(Error::NotFound)?;
+        if let Some(act) = current.act {
+            return Ok(act);
+        }
+        let day = current.at_ms.div_euclid(DAY_MS).to_string();
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "space_triage.acted",
+                &[SqlStatement {
+                    sql: ACTED,
+                    params: vec![&key, &day],
+                }],
+            )
+            .await?;
+        let acted: u32 = rows
+            .first()
+            .and_then(|rows| rows.first())
+            .and_then(|row| row.first())
+            .and_then(Option::as_deref)
+            .and_then(|count| count.parse().ok())
+            .ok_or(Error::InvalidRecord)?;
+        let act = if act != Act::Quiet && acted >= daily {
+            Act::Quiet
+        } else {
+            act
+        };
+        let record = serde_json::to_string(&Triage {
+            at_ms: current.at_ms,
+            act: Some(act),
+        })?;
+        self.sql
+            .transaction(
+                "space_triage.decide",
+                &[SqlStatement {
+                    sql: DECIDE,
+                    params: vec![&record, &key, request.as_str()],
+                }],
+            )
+            .await?;
+        Ok(self
+            .read(space, request)
+            .await?
+            .and_then(|t| t.act)
+            .unwrap_or(Act::Quiet))
+    }
+
+    async fn read(&self, space: &Scope, request: &RequestId) -> Result<Option<Triage>, Error> {
+        let key = serde_json::to_string(space)?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "space_triage.read",
+                &[SqlStatement {
+                    sql: CONSIDERED,
+                    params: vec![&key, request.as_str()],
+                }],
+            )
+            .await?;
+        rows.first()
+            .and_then(|rows| rows.first())
+            .map(|row| {
+                Ok(serde_json::from_str(
+                    row.first()
+                        .and_then(Option::as_deref)
+                        .ok_or(Error::InvalidRecord)?,
+                )?)
+            })
+            .transpose()
+    }
+
+    /// The recorded passes among `requests`. It checks no access; `page` does.
+    pub async fn triaged(
+        &self,
+        space: &Scope,
+        requests: &[&RequestId],
+    ) -> Result<std::collections::BTreeMap<RequestId, Triage>, Error> {
+        if requests.is_empty() {
+            return Ok(Default::default());
+        }
+        let key = serde_json::to_string(space)?;
+        let list = serde_json::to_string(requests)?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "space_triage.triaged",
+                &[SqlStatement {
+                    sql: TRIAGED,
+                    params: vec![&key, &list],
+                }],
+            )
+            .await?;
+        rows.first()
+            .ok_or(Error::InvalidRecord)?
+            .iter()
+            .map(|row| {
+                let field = |i: usize| {
+                    row.get(i)
+                        .and_then(Option::as_deref)
+                        .ok_or(Error::InvalidRecord)
+                };
+                Ok((RequestId::new(field(0)?)?, serde_json::from_str(field(1)?)?))
+            })
+            .collect()
+    }
+}
+
 fn decode(encoded: Option<&str>) -> Result<SpaceTurn, Error> {
     Ok(serde_json::from_str(encoded.ok_or(Error::InvalidRecord)?)?)
 }
@@ -661,6 +884,7 @@ pub async fn purge(
     MemoryStore::open(sql.clone()).await?;
     SpaceTurns::open(sql.clone()).await?;
     SpaceMessages::open(sql.clone()).await?;
+    SpaceTriage::open(sql.clone()).await?;
     sql.run(
         SqlAccess::Schema,
         "conversation_schema",
@@ -692,6 +916,7 @@ pub async fn purge(
         "DELETE FROM org_artifact_versions WHERE scope = $1",
         "DELETE FROM org_space_messages WHERE space = $1",
         "DELETE FROM org_space_refusals WHERE space = $1",
+        "DELETE FROM org_space_triage WHERE space = $1",
     ]
     .into_iter()
     .map(|sql| SqlStatement {

@@ -414,7 +414,16 @@ check. The Worker copies a finished reply into organization SQL when a member
 reads the space. Any contributor can stop the running reply with `space_stop`.
 When the agent cannot answer, the message records why: no signed-in or
 unconfirmed plan, a running reply, an oversized conversation, a spent reply
-budget or a start failure. A client cannot choose a member's private account.
+budget or a start failure. Every other message gets a [first
+pass](LOCAL-DESK.md#the-agent-in-a-space) after the post returns. Rust builds
+it and records its decision, and the Worker runs it as one tool-free request
+to the decision model in a separate directory object. The owner picks the
+model for each role with `model_roles {roles: {chat, decision, hand}}`, from
+the models the plan serves; the snapshot shows them as `models`. Chat defaults
+to `MODEL`, decision to the plan's cheapest model (or `MODEL`) and hand to
+`MODEL`. A session keeps the model it started with, so a new chat model applies
+to new private chats and starts a space's next reply in a new session. Tasks
+and attention keep `MODEL`. A client cannot choose a member's private account.
 Steering a running reply and space worker execution remain unavailable.
 `delete_session` and `delete_space` run in Rust first; the Worker then erases
 each returned session's object (transcript, memory review, hand grant and
@@ -471,7 +480,7 @@ The receipt identifies the request, current log revision and whether it is
 remain addressable. A historical wait is no longer an open question.
 The receipt omits submitted text, partial output and process identity.
 The hosted desk can read it after a host model change. Sending on the old
-binding still requires the original model.
+binding keeps the original model while the plan serves it.
 
 On the local desk or example Worker, post
 `{"op":"conversation_page","session":"…","window":{"limit":5}}`.

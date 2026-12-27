@@ -4,6 +4,8 @@ import * as Attention from './Attention.ts'
 import * as Machine from './Machine.ts'
 import * as MachineBoxd from './MachineBoxd.ts'
 import * as Host from './Host.ts'
+import * as Decision from './Decision.ts'
+import type * as Model from './Model.ts'
 import type { Admitted, Env, Member } from './Host.ts'
 
 type TaskPass =
@@ -96,6 +98,17 @@ export class DirectoryObject extends DurableObject<Env> {
       await stub.settleTask(task, Host.taskUnconfirmed)
       return retry
     }
+  }
+  /** The owner's model choice for each role. Unset roles use defaults. */
+  async modelRoles(): Promise<Partial<Model.Roles>> {
+    return await this.ctx.storage.get<Partial<Model.Roles>>('modelRoles') ?? {}
+  }
+  async setModelRoles(roles: Model.Roles): Promise<void> {
+    await this.ctx.storage.put('modelRoles', roles)
+  }
+  /** Runs one first pass over a space message on the decision model. */
+  async decide(pass: Decision.Pass): Promise<string> {
+    return Decision.run(this.ctx.storage, this.env, pass)
   }
   async learn(principal: string, control: unknown) {
     const command = SourceTurn.bind(this.env, 'connection_learning', principal)

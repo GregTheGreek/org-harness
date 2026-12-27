@@ -94,6 +94,37 @@ test('in a space, people talk and @agent answers', async ({ page, open }) => {
   await shot(page, 'space')
 })
 
+test('without @agent, the agent answers a question for it and stays out of people talking', async ({ page, open }) => {
+  await open('/?space=launch-7f3a21')
+  const agentRows = thread(page).locator('.msg-name', { hasText: 'Agent' })
+  const before = await agentRows.count()
+  await page.locator('#message').fill('Thanks @maya, that works')
+  await page.keyboard.press('Enter')
+  await page.locator('#message').fill('Has anyone checked the pricing page yet?')
+  await page.keyboard.press('Enter')
+  // Considering shows nothing; the reply then looks like any other.
+  await expect(thread(page)).toContainText('Done. Here is a short answer to “Has anyone checked the pricing page yet?”')
+  await expect(agentRows).toHaveCount(before + 1)
+  await expect(thread(page)).not.toContainText('Starting…')
+  await shot(page, 'space-proactive')
+})
+
+test('the owner picks a model for each role', async ({ page, open }) => {
+  await open('/')
+  await page.click('#model')
+  const dialog = page.locator('#dialog')
+  await expect(dialog.locator('.role')).toHaveText(['Chat', 'Decision', 'Hand'].map(label => new RegExp(`^${label}`)))
+  await expect(dialog.getByLabel('Decision')).toHaveValue('claude-haiku-5-5')
+  await dialog.getByLabel('Chat').selectOption('claude-opus-5-5')
+  await expect(dialog.getByLabel('Chat')).toBeEnabled()
+  await expect(page.locator('#model')).toContainText('claude-opus-5-5')
+  await shot(page, 'model-roles')
+  await page.reload()
+  await page.click('#model')
+  await expect(dialog.getByLabel('Chat')).toHaveValue('claude-opus-5-5')
+  await expect(dialog.getByLabel('Hand')).toHaveValue('claude-sonnet-4-5')
+})
+
 test('a tap or click on a mention row inserts it @touch', async ({ page, open, isMobile }) => {
   await open('/?space=launch-7f3a21')
   const box = page.locator('#message'), rows = page.locator('#mentions .mention')

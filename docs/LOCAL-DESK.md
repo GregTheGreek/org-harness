@@ -626,6 +626,17 @@ that process's turn budget. A picked suggestion sends `after` with the `seq` of 
 message it answers; the post is refused only when a newer message has asked the
 agent since, not when colleagues have kept talking.
 
+On the [host Worker](CLOUDFLARE.md#hosted-workspace-api), a message without a
+mention gets a first pass. A message that names a person with `@` skips it. The
+pass reads the space's last twelve messages on the owner's decision model, with
+no tools, and returns one act: `quiet`, `reply`, `remember` (propose a memory
+for a member to approve) or `task` (record work for a member to start). Any act
+but `quiet` starts the ordinary space turn on that message, so the reply looks
+like any other. `space_messages` shows `reply` `{status: "considering"}` while
+the pass runs and nothing once the agent stays quiet. A failed proactive reply
+stays hidden. Each space runs at most 200 passes and 20 acts per UTC day, and
+no pass while a reply is running.
+
 ## Workflows
 
 The Workflows page (`apps/ui/workflows.js`) lists every trigger the desk runs for

@@ -464,7 +464,6 @@ async function verify() {
     await rotate(installed.replace(text('MODEL', 'claude-haiku-5-5'), text('MODEL', 'claude-sonnet-4-6')))
     Assert.deepEqual(await api({ op: 'conversation_receipt', session, request: 'size' }), refused)
     await api({ op: 'conversation_receipt', session, request: 'size' }, member, 409)
-    await api({ op: 'conversation_send', session, request: 'other', prompt: 'No migration', after: 'size', acknowledge: 'size' }, owner, 409)
     const preview = await api(recovery)
     await rotate(installed)
     await configure({ claude: { state: 'authenticated' } })
@@ -482,6 +481,26 @@ async function verify() {
     Assert.equal(resumed.state.answer, 'Fresh request', JSON.stringify(resumed))
     Assert.deepEqual(await api({ op: 'conversation_receipt', session, request: 'size' }), refused)
     console.log('PASS hosted oversized recovery, owner review, fresh request and original receipt retained')
+    // The owner picks a model per role. A new chat model starts the space's next reply in a new session, and the
+    // earlier replies stay readable. An existing private chat keeps the model it started with.
+    const roles = (await api({ op: 'model_roles' })).roles
+    Assert.deepEqual(roles, { chat: 'claude-haiku-5-5', decision: 'claude-haiku-5-5', hand: 'claude-haiku-5-5' })
+    Assert.deepEqual((await api({ op: 'model_roles', roles: { ...roles, chat: 'claude-sonnet-5-5' } })).roles, { ...roles, chat: 'claude-sonnet-5-5' })
+    Assert.equal((await api({ op: 'snapshot' }, member)).foreground.model, 'claude-sonnet-5-5')
+    const sessions = (await api({ op: 'space_history', space: room }, member)).sessions.length
+    for (const request of ['c4', 'c5']) {
+      await api({ op: 'space_send', space: room, request, text: '@agent and now?' }, member)
+      Assert.equal((await until(async () => {
+        const r = await reply(request)
+        Assert.ok(r?.status === 'starting' || r?.status === 'running' || r?.status === 'completed', JSON.stringify(r))
+        return r?.status === 'completed' ? r : undefined
+      })).answer, 'Space answer')
+    }
+    Assert.deepEqual((await (await fetch(base + '/__fixture/passes')).json() as { spaceModels: string[] }).spaceModels.slice(-2), ['claude-sonnet-5-5', 'claude-sonnet-5-5'])
+    Assert.equal((await api({ op: 'space_history', space: room }, member)).sessions.length, sessions + 1)
+    Assert.equal((await reply('c1'))?.answer, 'Space answer')
+    Assert.equal((await api({ op: 'conversation', session: own.session })).host.model, 'claude-haiku-5-5')
+    await api({ op: 'model_roles', roles })
     // Delete: only the chat's member and the space's owner. Rust removes the records, the Worker erases the session
     // objects, a repeat succeeds so a failed erase can finish, and a deleted chat's ID is never bound again.
     const deleteChat = { op: 'delete_session', session: own.session }
@@ -494,11 +513,11 @@ async function verify() {
     const deleteRoom = { op: 'delete_space', id: room, revision: ((await api({ op: 'snapshot' })).spaces as { id: string; revision: number }[]).find(s => s.id === room)!.revision }
     await api(deleteRoom, member, 409)
     const deleted = await api(deleteRoom) as { sessions: string[] }
-    Assert.equal(deleted.sessions.length, 1)
+    Assert.equal(deleted.sessions.length, sessions + 1)
     Assert.deepEqual(await api(deleteRoom), deleted)
     Assert.equal(((await api({ op: 'snapshot' }, member)).spaces as { id: string }[]).some(s => s.id === room), false)
     await configure({ claude: { state: 'signed_out' } })
-    console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, private chat kept out of the space, a reply still starting reads as starting, then both deleted by their owner only')
+    console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, private chat kept out of the space, a reply still starting reads as starting, a new chat model starts a new space session, then both deleted by their owner only')
   }
   for (const op of ['settings', 'settings_sign_in', 'settings_sign_out', 'settings_complete']) await api({ op, ...(op === 'settings_complete' ? { code: 'synthetic' } : {}) }, member, 403)
   const malformed = await fetch(base + '/api', { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': owner }, body: '{' })
@@ -617,6 +636,39 @@ async function verify() {
       Assert.equal((await settled('s6', 'completed')).answer, 'Space answer')
       await api({ op: 'space_send', space: room, request: 's6', text: '@agent one more time' })
       Assert.equal((await said('s6')).reply?.answer, 'Space answer')
+      // Without a mention, a cheap first pass decides. A message naming a person never reaches the model.
+      const fixture = async () => await (await fetch(base + '/__fixture/passes')).json() as { passes: string[]; spaceModels: string[] }
+      const waitFor = async (request: string, done: (reply: Said['reply'], passes: string[]) => boolean) => {
+        const deadline = Date.now() + 30000
+        for (;;) {
+          const reply = (await said(request)).reply, { passes } = await fixture()
+          if (done(reply, passes)) return reply
+          if (reply?.status === 'interrupted' || reply?.status === 'unavailable' || Date.now() > deadline) throw new Error(`First pass ${request}: ` + JSON.stringify(reply))
+          await new Promise(resolve => setTimeout(resolve, 20))
+        }
+      }
+      const before = (await fixture()).passes.length
+      await api({ op: 'space_send', space: room, request: 'p1', text: 'Thanks @member, that helps' })
+      await api({ op: 'space_send', space: room, request: 'p2', text: 'Lunch was great' }, member)
+      Assert.equal(await waitFor('p2', (reply, passes) => passes.length > before && reply === undefined), undefined)
+      Assert.equal((await said('p1')).reply, undefined)
+      await api({ op: 'space_send', space: room, request: 'p3', text: 'PROACTIVE_REPLY which risks remain?' }, member)
+      Assert.deepEqual(await waitFor('p3', reply => reply?.status === 'completed'), { status: 'completed', answer: 'Space answer' })
+      const used = (await fixture()).passes.slice(before)
+      Assert.deepEqual(used, ['gpt-6.2-astra', 'gpt-6.2-astra'])
+      // A memory the first pass spots waits for a member's approval in the space's queue, like an asked one.
+      await api({ op: 'space_send', space: room, request: 'p5', text: 'PROACTIVE_REMEMBER we agreed: Launch moves to Monday.' }, member)
+      Assert.equal((await waitFor('p5', reply => reply?.status === 'completed'))?.answer, 'Noted for approval.')
+      const queue = await api({ op: 'space_learning', space: room, command: { op: 'read' } })
+      const filed = (Object.values(queue.candidates) as { source: string; excerpt: string; state: { status: string } }[]).filter(c => c.state.status === 'proposed')
+      Assert.deepEqual(filed.map(c => c.excerpt), ['Launch moves to Monday.'])
+      // Only the owner picks role models, and only models the plan serves. A plan with one model uses it for every role.
+      await api({ op: 'model_roles' }, member, 403)
+      const roles = (await api({ op: 'model_roles' })).roles
+      Assert.deepEqual(roles, { chat: 'gpt-6.2-astra', decision: 'gpt-6.2-astra', hand: 'gpt-6.2-astra' })
+      await api({ op: 'model_roles', roles: { ...roles, chat: 'gpt-unknown' } }, owner, 400)
+      Assert.deepEqual((await api({ op: 'snapshot' }, member)).models, { available: ['gpt-6.2-astra'], roles })
+      console.log('PASS hosted first pass: addressed messages skipped, quiet by default, marked reply answered on the decision model, proposal for approval, owner-only role models')
       await api({ op: 'space_stop', space: room, request: 's6' }, member, 409)
       await api({ op: 'space_messages', space: room }, token('stranger@example.test'), 403)
       await api({ op: 'space_member', space: room, principal: 'member', role: 'viewer' })
