@@ -19,8 +19,8 @@ const lines = ["check:host", "check:runtime", "check:hand-policy", "check:chat-p
 for (const provider of ["claude", "codex", "antigravity", "pi"])
   for (const name of ["check:review", "check:chat", "check:inference", "check:hand"])
     lines.push(...split(name).map((command) => `CHECK_PROVIDER=${provider} ${command}`))
-console.log(lines.join("\n"))
-' | xargs -d '\n' -P "${CHECK_JOBS:-$(nproc)}" -I{} sh -c '
+process.stdout.write(lines.join("\0") + "\0")
+' | xargs -0 -P "${CHECK_JOBS:-$(node -p 'require("node:os").availableParallelism()')}" -I{} sh -c '
 log="$1/$(printf %s "$2" | tr -c "A-Za-z0-9" -).log"
 if sh -c "$2" > "$log" 2>&1; then tail -n 1 "$log"; else echo "FAIL $2" >&2; cat "$log" >&2; exit 1; fi
 ' _ "$logs" {}
