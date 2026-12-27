@@ -118,6 +118,42 @@ test("the agent's question mid-reply takes a choice button or a typed answer", a
   await expect(thread(page)).toContainText('Using Lisbon.')
 })
 
+test("in a space only the member who asked answers the agent's question", async ({ page, open }) => {
+  const choices = thread(page).locator('.suggestions button'), asked = page.locator('#thread .msg').filter({ hasText: 'Which city should I use?' })
+  const answer = () => page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'space_question')
+  await open('/?space=launch-7f3a21')
+  await page.locator('#message').fill('@agent ask me which city to book')
+  await page.keyboard.press('Enter')
+  await expect(choices).toHaveText(['Athens', 'Berlin'])
+  await asked.screenshot({ path: `${shots}space-question.png` })
+
+  // Another contributor sees the question without its buttons, and the box still posts to everyone.
+  await page.goto('about:blank')
+  await open('/?space=launch-7f3a21', 'maya')
+  await expect(asked).toHaveCount(1)
+  await expect(choices).toHaveCount(0)
+  await expect(page.locator('#message')).not.toHaveAttribute('placeholder', 'Type your answer')
+  await asked.screenshot({ path: `${shots}space-question-others.png` })
+
+  await page.goto('about:blank')
+  await open('/?space=launch-7f3a21')
+  const picked = answer()
+  await choices.getByText('Athens').click()
+  expect((await picked).postDataJSON()).toMatchObject({ space: 'launch-7f3a21', command: { op: 'answer', answer: 'Athens' } })
+  await expect(thread(page)).toContainText('Using Athens.')
+
+  // An open question takes the asker's typed answer instead of posting it.
+  await page.locator('#message').fill('@agent ask me a city')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#message')).toHaveAttribute('placeholder', 'Type your answer')
+  await page.locator('#message').fill('Lisbon')
+  const typed = answer()
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  expect((await typed).postDataJSON().command).toMatchObject({ answer: 'Lisbon' })
+  await expect(thread(page)).toContainText('Using Lisbon.')
+  await expect(thread(page).locator('.msg-text', { hasText: /^Lisbon$/ })).toHaveCount(0)
+})
+
 test('a failed reply shows in the chat list and in the chat', async ({ page, open }) => {
   await open('/')
   await expect(page.locator('#chats')).toContainText('Reply failed')

@@ -278,7 +278,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | C14 | Correct the current private turn without replaying it. | [Hosted steering](CLOUDFLARE.md#correct-a-running-conversation) binds new or queued text to an active nanocode request and records model input separately. Queued images travel only on a new turn. | Checked | Four scripted backends. Cannot rewind a dispatch or establish model compliance. Pi omitted keyed steering evidence from memory export. |
 | C15 | Decide when to interrupt using a reviewed rule. | [Priority selection](CLOUDFLARE.md#reviewed-interruption-priorities) honors project precedence and records the effective revision. | Checked | Ordinary triage only. Mutes and task-specific instructions remain in force. |
 | C16 | Resume a private chat on an exact reply or expiry. | [Conversation watches](ACTIONS.md#private-conversation-reply-watches) use scoped SQL, a session alarm and verified delivery. | Checked | A trusted host adapter supplies a matching receipt. No send authority or retained reply body. |
-| C17 | Let a tool wait for a human answer. | [Private tool questions](TASKS.md#private-tool-questions) bind one result to the originating session, turn and tool call. | Checked | Answers survive restart. Interrupted tools stay interrupted. No approval or sign-in authority. The app answers choices with buttons and open questions from the message box. |
+| C17 | Let a tool wait for a human answer. | [Tool questions](TASKS.md#tool-questions) bind one result to the originating session, turn and tool call. | Checked | Answers survive restart. Interrupted tools stay interrupted. No approval or sign-in authority. The app answers choices with buttons and open questions from the message box. In a space only the contributor who asked the agent answers. |
 | C18 | Verify the current account set before unattended evidence collection. | [Discovery](CLOUDFLARE.md#unattended-account-checks) compares selected records before scheduled feed reads and during attention rechecks. | Checked | Generic reader only. A failure records the cause and stops the attempt. A completed traversal and a successful judgment remain distinct. |
 
 ## Tools and product
@@ -977,7 +977,7 @@ private services. Coverage of that bundle does not establish implementation here
 
 - [History discovery](CLOUDFLARE.md#find-a-conversation) searches a recent
   window. Alternate vocabulary or older evidence can still hide a decision.
-- [Tool questions](TASKS.md#private-tool-questions) settle once. Recovery
+- [Tool questions](TASKS.md#tool-questions) settle once. Recovery
   after a crash requires another turn to inspect the receipt.
 - [Retention](TASKS.md#generated-run-retention) separates closed assignment
   reports. Shared attention outcomes and active work stay outside that policy.

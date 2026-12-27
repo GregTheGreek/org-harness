@@ -62,6 +62,8 @@ The **hosted desk** is ready; one check is still *pending*.
 \`\`\`sh
 scripts/check-ui
 \`\`\``
+const question = (request, prompt) => ({ id: `q-${request}`, ticket: { request, call_id: 'call-1', tool: 'request_member_input',
+  prompt: { question: 'Which city should I use?', choices: /which/i.test(prompt) ? ['Athens', 'Berlin'] : [] } }, state: { status: 'pending' } })
 const answerFor = (prompt, ids = []) => ids.length ? `I can see ${ids.length === 1 ? 'the image' : `all ${ids.length} images`} you attached.` : /\btable\b/i.test(prompt) ? RICH : /option|choose|which/i.test(prompt)
   ? 'Here is what I found.\n\nWhich one should I do next?\n\n1. **Draft it** (recommended) – I write a first version\n2. **Research more** – I look for more sources'
   : `Done. Here is a short answer to “${prompt.replace(/@agent\s*/i, '').slice(0, 80)}”.`
@@ -125,8 +127,7 @@ const handlers = {
       const t = { request, prompt, ...withImages(ids), at_ms: Date.now(), state: { status: 'running', process: 'mock', stage: 'thinking', partial: '' } }
       chat.turns.push(t)
       // "ask me …" makes the agent stop mid-reply with a question, as the hosted request_member_input tool does; "which" offers choices.
-      if (/^ask me\b/i.test(prompt)) later(() => { if (t.state.status === 'running') state.questions.push({ session, id: `q-${request}`,
-        ticket: { request, call_id: 'call-1', tool: 'request_member_input', prompt: { question: 'Which city should I use?', choices: /which/i.test(prompt) ? ['Athens', 'Berlin'] : [] } }, state: { status: 'pending' } }) })
+      if (/^ask me\b/i.test(prompt)) later(() => { if (t.state.status === 'running') state.questions.push({ session, ...question(request, prompt) }) })
       else later(() => { if (t.state.status === 'running') t.state = { status: 'completed', answer: answerFor(prompt, ids) } })
     }
     return { request, accepted: true, replayed: false }
@@ -143,6 +144,17 @@ const handlers = {
     later(() => { if (t.state.status === 'running') t.state = { status: 'completed', answer: `Using ${answer}.` } })
     const { session: _, ...receipt } = q
     return receipt
+  },
+  // The Worker's answer to a space reply's question: only the contributor whose mention started the reply (SpaceAgent.answer).
+  space_question: (p, { space, request, command }) => {
+    const s = spaceOf(space, p), m = s.messages.find(m => m.request === request), q = m?.reply?.status === 'running' && m.reply.question
+    const settled = 'Question unavailable or already settled. Read the receipt before retrying.'
+    if (!q || roleIn(s, p) !== 'contributor' || m.sender !== p || command.op !== 'answer' || command.id !== q.id) refuse(settled)
+    const { choices } = q.ticket.prompt
+    if (!command.answer?.trim() || (choices.length && !choices.includes(command.answer))) refuse(settled)
+    delete m.reply.question
+    later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: `Using ${command.answer}.` } })
+    return { ...q, state: { status: 'answered', answer: command.answer } }
   },
   conversation_stop: (p, { session, request }) => {
     const t = chatOf(p, session).turns.find(t => t.request === request && t.state.status === 'running') || refuse('This reply is no longer running.')
@@ -168,7 +180,10 @@ const handlers = {
       // Like the hosted desk, a mention shows as starting until its host opens the reply.
       if (mention) later(() => {
         m.reply = { status: 'running', stage: 'thinking', partial: '' }
-        later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: answerFor(text, m.images) } })
+        // "@agent ask me …" waits on a question for the sender, which the Worker shows on the running reply (SpaceAgent.settle).
+        const asks = text.replace(/@agent\s*/i, '')
+        if (/^ask me\b/i.test(asks)) later(() => { if (m.reply.status === 'running') m.reply.question = question(request, asks) })
+        else later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: answerFor(text, m.images) } })
       })
       // Like the hosted first pass: a message is considered silently, and the agent answers only a question for it.
       else {

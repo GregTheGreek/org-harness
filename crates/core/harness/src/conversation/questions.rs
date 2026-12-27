@@ -62,6 +62,15 @@ pub enum Command {
     Cancel { id: RequestId },
 }
 
+/// A member's private chat or a space's reply may ask; a task session never does.
+/// In a space the host lets only the member whose message started the reply answer.
+fn check_session(binding: &SessionBinding) -> Result<(), Error> {
+    if binding.session().as_str() != binding.context().task().as_str() {
+        return Err(Error::AccessDenied);
+    }
+    Ok(())
+}
+
 fn checked<T: Serialize>(value: &T, limit: usize) -> Result<(), Error> {
     let required = serde_json::to_vec(value)?.len();
     if required > limit {
@@ -110,7 +119,7 @@ impl ConversationLog {
         prompt: Prompt,
         bytes: NonZeroUsize,
     ) -> Result<Receipt, Error> {
-        recovery::check_private(&self.binding)?;
+        check_session(&self.binding)?;
         if context.session_id() != self.binding.session().as_str()
             || context.root_session_id() != context.session_id()
         {
@@ -189,7 +198,7 @@ impl ConversationLog {
     }
 
     pub async fn tool_question(&self, id: &RequestId) -> Result<Receipt, Error> {
-        recovery::check_private(&self.binding)?;
+        check_session(&self.binding)?;
         let rows=self.sql.run(SqlAccess::Read,"questions.read",&[SqlStatement{
             sql:"SELECT id,ticket,result FROM org_tool_questions WHERE session=$1 AND id=$2",params:vec![self.binding.session().as_str(),id.as_str()]
         }]).await?;
@@ -206,7 +215,7 @@ impl ConversationLog {
         limit: NonZeroU32,
         bytes: NonZeroUsize,
     ) -> Result<Value, Error> {
-        recovery::check_private(&self.binding)?;
+        check_session(&self.binding)?;
         let session = self.binding.session().as_str();
         let bytes = bytes.get().min(self.max_bytes.get());
         let (id, outcome) = match command {

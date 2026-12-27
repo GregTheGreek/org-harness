@@ -53,6 +53,7 @@ const WORKER_OPS = {
   github: { required: [], optional: [] },
   github_disconnect: { required: [], optional: [] },
   conversation_question: { required: ['session', 'command'], optional: [] },
+  space_question: { required: ['space', 'request', 'command'], optional: [] },
 }
 
 // Fields the hosted Worker takes off a desk op before the desk reads it. The contract test checks each line in Worker.ts.

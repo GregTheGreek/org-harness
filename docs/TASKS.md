@@ -399,10 +399,11 @@ receipt. A reviewable summary alone proves none of these.
 Cancellation prevents later dispatch of queued task events. It does not undo any
 external effect. The task tools and native hook reject terminal tasks.
 
-## Private tool questions
+## Tool questions
 
-When a private foreground chat needs one fact from the member, the model
-can call `request_member_input` with `question` and optional `choices`.
+When a private chat or a space reply needs one fact, the model can call
+`request_member_input` with `question` and optional `choices`. In a space,
+the question goes to the member whose message started the reply.
 The hosted session persists the question before waiting. The existing turn
 deadline still applies. A reply resumes the waiting tool in that turn. The [chat client](LOCAL-DESK.md#preview-the-chat-ui)
 shows the question inside the running reply and answers it with the commands below.
@@ -435,10 +436,22 @@ The app reads the pending page while a private reply runs. It shows the
 question in the reply, with any choices as buttons that send the answer.
 An open question takes the answer from the message box.
 
+In a space, `space_messages` adds the pending receipt to the running reply
+as `question`, for every reader. Only the contributor whose message started
+the reply can answer, and only with `answer`:
+
+```json
+{"op":"space_question","space":"<space>","request":"<request>","command":{"op":"answer","id":"<id>","answer":"north"}}
+```
+
+The organization checks that member's role and the open reply. The space
+session then settles the question. The app shows choices and the answer box
+to that member only. Everyone else sees the question without controls.
+
 Keep secrets out of questions and answers. The member's response supplies
 data only. Login, a task decision, publication and approval of an external
-action each require their own controls. The host excludes space, task and
-automatic turns. The question and answer live in the private session.
+action each require their own controls. The host excludes task and
+automatic turns. The question and answer live in the asking session.
 
 Rust adapters use [`ConversationLog::ask_member`](../crates/core/harness/src/conversation/questions.rs)
 with the active request, nanocode `ToolContext`, trusted tool name, prompt
@@ -448,7 +461,9 @@ each complete tool receipt by the configured response bytes and, conservatively,
 one byte per tool output token. Oversized inputs fail before settlement.
 [Portable checks](../checks/tool-question-contract.rs) cover two independent
 tools. [Hosted checks](../apps/cloudflare/checks/questions.ts) exercise the
-authenticated owner path and restart during a pending call.
+authenticated owner path and restart during a pending call. The [space
+check](../apps/cloudflare/checks/host.ts) refuses another contributor, a
+wrong choice and a stale reply before the sender's answer resumes the turn.
 
 ## One-shot event waits
 

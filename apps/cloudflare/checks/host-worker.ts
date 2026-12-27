@@ -252,6 +252,17 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (body.includes('You are the agent in the shared space')) {
       if (!toolResultIn(body)) spaceModels.push(JSON.parse(body).model)
       if (/CLAUDE_PRIVATE_SENTINEL|PRIVATE_/.test(body)) throw new Error('Space agent received private context')
+      // The agent asks the member who mentioned it, then answers with their choice. Only the newest mention asks:
+      // a fresh session's prompt carries the earlier ones too.
+      const prompt = JSON.stringify(JSON.parse(body).messages.filter((m: { content: unknown }) => JSON.stringify(m.content).includes('You are the agent in the shared space')).at(-1))
+      if (/SPACE_QUESTION_TEST(\\n)+Answer/.test(prompt)) {
+        if (!body.includes('request_member_input')) throw new Error('Space agent lacks the question tool')
+        const last = JSON.parse(body).messages.at(-1)?.content
+        const result = (Array.isArray(last) ? last : []).find((part: { type: string }) => part.type === 'tool_result') as { content: string | { text: string }[] } | undefined
+        if (!result) return Provider.response({ name: 'request_member_input', input: { question: 'Which venue?', choices: ['north', 'south'] } }, 'claude')
+        const receipt = JSON.parse(typeof result.content === 'string' ? result.content : result.content.map(part => part.text).join(''))
+        return Provider.response(null, 'claude', `SPACE_USED_${receipt.state.answer}`)
+      }
       // Like a live Claude turn, the agent looks something up before it answers.
       const latest = JSON.parse(body).messages.at(-1)
       // The PNG on the mention that asks what is next arrives with it as an image block, and its prompt line notes it. The

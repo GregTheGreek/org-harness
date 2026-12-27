@@ -997,6 +997,11 @@ pub enum AgentCommand {
     Stop {
         request: RequestId,
     },
+    /// Opens the running reply `request` for an answer to its question, from
+    /// the contributor whose message started it.
+    Question {
+        request: RequestId,
+    },
 }
 
 pub async fn hosted(
@@ -1045,6 +1050,25 @@ pub async fn hosted(
                 return Err("This reply is no longer running.".into());
             }
             Ok(open)
+        }
+        AgentCommand::Question { request } => {
+            let scope = Scope::space(org.organization.clone(), space);
+            org.space_contributor(&scope, principal).map_err(refused)?;
+            let binding = agent_session(sql.clone(), policy, &scope)
+                .await?
+                .ok_or("This reply is no longer running.")?;
+            let turn = SpaceTurns::open(sql)
+                .await?
+                .open_turn(binding.session())
+                .await?
+                .filter(|turn| turn.request == request)
+                .ok_or("This reply is no longer running.")?;
+            if turn.sender != *principal {
+                return Err("Only the member who asked the agent can answer its question.".into());
+            }
+            Ok(
+                json!({"binding":binding,"request":turn.request,"admitted_at_ms":turn.admitted_at_ms}),
+            )
         }
     }
 }

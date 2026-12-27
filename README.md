@@ -81,7 +81,7 @@ are required before a new session can use the revised instructions.
 
 To find an earlier decision, [search private chats](docs/CLOUDFLARE.md#find-a-conversation)
 by distinctive words. Check the original speaker before acting. A tool can
-[ask for a missing fact](docs/TASKS.md#private-tool-questions) and wait for
+[ask for a missing fact](docs/TASKS.md#tool-questions) and wait for
 a reply. Answers leave approval requirements in place. For a message,
 [inspect recipients and attachments](docs/ACTIONS.md#addressed-replies)
 before approving the exact copy.

@@ -412,6 +412,8 @@ connectors. The organization service admits a space scope only for that open
 turn's session commands and rechecks the sender's contributor role on every
 check. The Worker copies a finished reply into organization SQL when a member
 reads the space. Any contributor can stop the running reply with `space_stop`.
+The reply can [ask its sender one question](TASKS.md#tool-questions), which
+only that contributor answers with `space_question`.
 When the agent cannot answer, the message records why: no signed-in or
 unconfirmed plan, a running reply, an oversized conversation, a spent reply
 budget or a start failure. Every other message gets a [first

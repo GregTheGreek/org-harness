@@ -510,6 +510,29 @@ async function verify() {
       Assert.ok(r?.status === 'starting' || r?.status === 'running' || r?.status === 'completed', JSON.stringify(r))
       return r?.status === 'completed' ? r : undefined
     })).answer, 'Space answer')
+    // A space reply asks the member whose mention started it. Every reader sees the question; only that contributor answers.
+    await api({ op: 'space_send', space: room, request: 'cq', text: '@agent SPACE_QUESTION_TEST' }, member)
+    type Asked = { status: string; question?: { id: string; ticket: { request: string; prompt: unknown } } }
+    const waiting = await until(async () => {
+      const r = await reply('cq') as Asked | undefined
+      Assert.ok(r?.status === 'starting' || r?.status === 'running', JSON.stringify(r))
+      return r?.question
+    })
+    Assert.deepEqual([waiting.ticket.request, waiting.ticket.prompt], ['cq', { question: 'Which venue?', choices: ['north', 'south'] }])
+    const seen = ((await api({ op: 'space_messages', space: room }, owner)).messages as { request: string; reply?: Asked }[]).find(m => m.request === 'cq')?.reply
+    Assert.equal(seen?.question?.id, waiting.id)
+    const answer = { op: 'space_question', space: room, request: 'cq', command: { op: 'answer', id: waiting.id, answer: 'north' } }
+    await api(answer, owner, 409)
+    await api({ ...answer, command: { ...answer.command, answer: 'east' } }, member, 409)
+    await api({ ...answer, request: 'c3' }, member, 409)
+    await api({ ...answer, command: { op: 'cancel', id: waiting.id } }, member, 400)
+    Assert.deepEqual((await api(answer, member)).state, { status: 'answered', answer: 'north' })
+    Assert.equal((await until(async () => {
+      const r = await reply('cq')
+      Assert.ok(r?.status === 'running' || r?.status === 'completed', JSON.stringify(r))
+      return r?.status === 'completed' ? r : undefined
+    })).answer, 'SPACE_USED_north')
+    console.log('PASS space tool question: sender-only answer, wrong choice and stale reply refused, reply resumes')
     const oversized = await api({ op: 'session_new', role: 'executive' })
     const session = oversized.session
     await api({ op: 'session_create', session, role: 'executive', digest: oversized.digest })

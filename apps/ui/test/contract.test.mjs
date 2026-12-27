@@ -85,7 +85,7 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
     for (const [, op] of read(`apps/ui/${file}`).matchAll(/\{\s*op:\s*'(\w+)'/g)) sent.add(op)
   const unknown = [...sent].filter(op => !ops[op] && !nested[op])
   assert.deepEqual(unknown, [], `ops the desk would refuse: ${unknown.join(', ')}`)
-  for (const op of ['teammate_sign_ins', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
+  for (const op of ['teammate_sign_ins', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
 })
 
 test('fields only the hosted Worker adds or takes are still in its source', () => {
@@ -100,12 +100,12 @@ function turnState(state, where, reply = false) {
   // carry no fields (desk/spaces.rs).
   if (reply && (state.status === 'starting' || state.status === 'queued' || state.status === 'considering')) return Object.keys(state).length === 1 ? [] : [`${where}: ${JSON.stringify(state)}`]
   if (reply && state.status === 'unavailable') return Object.keys(state).every(k => ['status', 'reason'].includes(k)) && refusals.includes(state.reason) ? [] : [`${where}: ${JSON.stringify(state)}`]
-  // A running space reply carries only its stage and partial text (desk/spaces.rs).
-  const variant = turnStates[state.status], fields = reply && state.status === 'running' ? ['stage', 'partial'] : variant ? [...variant.required, ...variant.optional] : null
+  // A running space reply carries its stage and partial text (desk/spaces.rs), and the Worker adds any pending question (SpaceAgent.settle).
+  const variant = turnStates[state.status], fields = reply && state.status === 'running' ? ['stage', 'partial', 'question'] : variant ? [...variant.required, ...variant.optional] : null
   if (!fields) return [`${where}: unknown status ${state.status}`]
   const keys = Object.keys(state).filter(k => k !== 'status').sort()
   // Rust leaves out an empty optional field, such as `suggestions`.
-  const required = reply && state.status === 'running' ? fields : variant.required
+  const required = reply && state.status === 'running' ? ['stage', 'partial'] : variant.required
   const problems = required.every(k => keys.includes(k)) && keys.every(k => fields.includes(k)) ? [] : [`${where}: ${state.status} has ${keys}, Rust has ${fields}`]
   if (state.reason && !stopReasons.includes(state.reason)) problems.push(`${where}: reason ${state.reason}`)
   if (state.stage && !stages.includes(state.stage)) problems.push(`${where}: stage ${state.stage}`)

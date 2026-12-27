@@ -170,18 +170,24 @@ async function loadChat(session, space) {
   if (chat) Object.assign(chat, {turns, question}); else chats.push({session, space, turns, question});
   sortChats();
 }
-// A running private reply can stop to ask its member one question (the hosted Worker's `conversation_question`).
-// A desk without these questions refuses the read, and the reply just shows as working.
+// A running reply can stop to ask one question. A private chat reads it beside the reply (the hosted Worker's
+// `conversation_question`); a desk without these questions refuses the read, and the reply just shows as working.
+// A space's running reply carries its question, for the member whose message started the reply.
 async function pendingQuestion(session, request) {
   try { return (await api({op: 'conversation_question', session, command: {op: 'pending', after: null}})).pending.find(q => q.ticket.request === request) || null; }
   catch (_) { return null; }
 }
 let answered = []; // question IDs answered from this page, so a read that raced the answer cannot show them again
-const questionOf = chat => !isSpaceChat(chat) && chat?.question && isRunning(chat) && !answered.includes(chat.question.id) ? chat.question : null;
+function questionOf(chat) {
+  const question = isSpaceChat(chat) ? chat.turns.find(t => isLive(t) && t.state.question)?.state.question : isRunning(chat) && chat?.question;
+  return question && !answered.includes(question.id) ? question : null;
+}
+// Everyone sees the question; only the chat's owner, or in a space the contributor who asked the agent, answers it.
+const answersQuestion = (chat, question) => !isSpaceChat(chat) || (spaceOf(chat.space)?.role === 'contributor' && chat.turns.find(t => t.request === question.ticket.request)?.sender === member);
 async function answerQuestion(question, answer) {
-  const session = current;
+  const chat = chatOf(current), command = {op: 'answer', id: question.id, answer};
   answered = [...answered, question.id].slice(-50); render();
-  try { await api({op: 'conversation_question', session, command: {op: 'answer', id: question.id, answer}}); }
+  try { await api(isSpaceChat(chat) ? {op: 'space_question', space: chat.space, request: question.ticket.request, command} : {op: 'conversation_question', session: chat.session, command}); }
   catch (error) { answered = answered.filter(id => id !== question.id); problem = error.message; }
   render();
 }
@@ -1088,7 +1094,7 @@ function render(jump = false) {
     if ((shown || status === 'waiting') && turn.state.suggestions?.length && turn === chat.turns.at(-1)) reply.push(suggested = replyButtons(turn.state.suggestions, suggest));
     if (status === 'starting') reply.push(working('Starting…'));
     const question = status === 'running' && questionOf(chat)?.ticket.request === turn.request && questionOf(chat);
-    if (question) { reply.push(markdown(question.ticket.prompt.question)); if (question.ticket.prompt.choices.length) reply.push(replyButtons(question.ticket.prompt.choices, choice => answerQuestion(question, choice))); }
+    if (question) { reply.push(markdown(question.ticket.prompt.question)); if (question.ticket.prompt.choices.length && answersQuestion(chat, question)) reply.push(replyButtons(question.ticket.prompt.choices, choice => answerQuestion(question, choice))); }
     else if (status === 'running') {
       // A running reply shows what the harness reports: its stage and the text streamed so far.
       reply.push(working(STAGE[turn.state.stage] || 'Working…'));
@@ -1134,7 +1140,7 @@ function render(jump = false) {
     options.forEach(([label, action], i) => { const b = button('', action); b.className = 'option'; b.append(node('span', 'n', String(i + 1)), node('span', undefined, label)); notice.append(b); });
   };
   let blocked = true;
-  const asking = questionOf(chat), typesAnswer = !!asking && !asking.ticket.prompt.choices.length;
+  const asking = questionOf(chat), typesAnswer = !!asking && !asking.ticket.prompt.choices.length && answersQuestion(chat, asking);
   const unsent = outgoing().find(j => !j.sending), sendingHere = outgoing().some(j => j.sending);
   if (unsent) tell(unsent.problem || 'Not confirmed.', ['Retry', () => post(unsent)], ['Edit', () => discard(unsent)]);
   else if (problem) tell(problem, ...(token ? [['Reload', () => loadChats()]] : []));
@@ -1268,7 +1274,7 @@ $('#composer').addEventListener('submit', e => {
   const last = lastTurn();
   if ($('#send').disabled) return;
   const live = chatOf(current)?.turns.find(t => t.state.status === 'running'), asking = questionOf(chatOf(current));
-  if (asking && !asking.ticket.prompt.choices.length && message.value.trim()) { answerQuestion(asking, message.value.trim()); message.value = ''; grow(); return; }
+  if (asking && !asking.ticket.prompt.choices.length && answersQuestion(chatOf(current), asking) && message.value.trim()) { answerQuestion(asking, message.value.trim()); message.value = ''; grow(); return; }
   if (live && !(currentSpace() && (message.value.trim() || attached.length))) { stop(live); return; }
   const job = {session: current, blank, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: message.value.trim(), images: attached, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null, at: Date.now()};
   message.value = ''; attached = []; attachError = null; grow(); post(job);

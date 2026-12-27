@@ -8,6 +8,8 @@ export type Refusal = 'no_model' | 'model_unconfirmed' | 'busy' | 'too_long' | '
 type TurnState = { status: string; [field: string]: unknown }
 type Turn = { request: string; state: TurnState }
 type Open = { binding: Setup['binding']; request: string; admitted_at_ms: number }
+/** A question the running reply asked the member whose message started it (conversation/questions.rs `Receipt`). */
+type Question = { id: string; ticket: { request: string; prompt: { question: string; choices: string[] } }; state: { status: string } }
 
 // A reply the session object never admitted, after its organization turn opened, failed to start.
 const startGraceMs = 30_000
@@ -79,19 +81,24 @@ export async function consider(env: Env, who: Member, space: string, message: { 
  * Copies a finished reply from the space session into the organization and closes its turn.
  * Returns the reply that is still running, with its progress, for the reader to see.
  */
-export async function settle(env: Env, who: Member, space: string): Promise<Turn | null> {
+export async function settle(env: Env, who: Member, space: string): Promise<(Turn & { question?: Question }) | null> {
   const agent = command(env, who, space)
   const open = ok(await agent({ op: 'open' })) as Open | null
   if (!open) return null
-  let turn: Turn | undefined, readable = true
+  let turn: Turn | undefined, readable = true, question: Question | undefined
   try {
     const { stub, identity } = await session(env, open.binding)
     turn = (await read(stub, identity)).find(t => t.request === open.request)
+    // A running reply may wait on its question; every reader sees it, and only its sender can answer (`answer`).
+    if (turn?.state.status === 'running') {
+      const page = (await stub.converse(identity, { op: 'question', command: { op: 'pending', after: null } }) as { conversation: { pending: Question[] } }).conversation
+      question = page.pending.find(q => q.ticket.request === open.request)
+    }
   } catch (error) {
     readable = false
     console.error('space reply unreadable:', error instanceof Error ? error.message.slice(0, 300) : 'error')
   }
-  if (turn?.state.status === 'running') return turn
+  if (turn?.state.status === 'running') return question ? { ...turn, question } : turn
   const age = Date.now() - open.admitted_at_ms
   // A reply nobody can read stays open until its own deadline could have passed.
   const lost = !turn && age > (readable ? startGraceMs : Host.chatPolicy.timeout_ms + startGraceMs)
@@ -100,6 +107,13 @@ export async function settle(env: Env, who: Member, space: string): Promise<Turn
     ok(await agent({ op: 'settle', request: open.request, state }))
   }
   return null
+}
+
+/** Answers the question the running reply `request` asked. Only the contributor whose message started the reply can. */
+export async function answer(env: Env, who: Member, space: string, request: string, reply: unknown): Promise<unknown> {
+  const open = ok(await command(env, who, space)({ op: 'question', request })) as Open
+  const { stub, identity } = await session(env, open.binding)
+  return (await stub.converse(identity, { op: 'question', command: reply }) as { conversation: unknown }).conversation
 }
 
 /** Stops the space's running reply. Any contributor can. */

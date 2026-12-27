@@ -231,6 +231,13 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       } else if (Object.keys(operation).length !== 1) return json(400, { error: 'Invalid operation or fields' })
       return json(200, { available: Model.available(env), roles: await Host.roles(env) })
     }
+    if (op === 'space_question') {
+      const { space, request, command } = operation as { space?: unknown; request?: unknown; command?: { op?: unknown; id?: unknown; answer?: unknown } }
+      if (typeof space !== 'string' || typeof request !== 'string' || Object.keys(operation).length !== 4 || !command || command.op !== 'answer' ||
+          typeof command.id !== 'string' || typeof command.answer !== 'string' || Object.keys(command).length !== 3)
+        return json(400, { error: 'Space, request and answer required' })
+      return json(200, await SpaceAgent.answer(env, who, space, request, command))
+    }
     if (op === 'space_stop') {
       const { space, request } = operation as { space?: unknown; request?: unknown }
       if (typeof space !== 'string' || typeof request !== 'string' || Object.keys(operation).length !== 3) return json(400, { error: 'Space and request required' })
@@ -238,7 +245,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       return json(200, { stop_requested: true, request })
     }
   } catch (error) {
-    if (op === 'conversation_question') return json(409, { error: 'Question unavailable or already settled. Read the receipt before retrying.' })
+    if (op === 'conversation_question' || op === 'space_question') return json(409, { error: 'Question unavailable or already settled. Read the receipt before retrying.' })
     if (op === 'conversation_watch') return json(409, { error: 'Watch unavailable. Read its current revision before retrying.' })
     if (op === 'procedure_learning') return json(409, { error: 'Procedure review unavailable or refused. Recheck the session, revision, example and catalog before retrying.' })
     if (op === 'source_correction') return json(409, { error: 'Correction refused. Read the current review and recheck its evidence before deciding again.' })
@@ -315,7 +322,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   if (op === 'space_messages' && typeof space === 'string')
     Images.label((reply.ok as { messages: { request: string }[] }).messages, await Images.store(env, { space }).attachedImages())
   if (live) for (const message of (reply.ok as { messages: { request: string; reply?: unknown }[] }).messages)
-    if (message.request === live.request) message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial }
+    if (message.request === live.request) message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial, ...(live.question ? { question: live.question } : {}) }
   // Once no reply runs, the agent answers the newest mention that came in while it was busy, for its sender. That reply's
   // prompt holds every message since the last reply, so it covers the earlier ones too. A repeated start is a replay.
   if (op === 'space_messages' && typeof space === 'string' && !live) {
