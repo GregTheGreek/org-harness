@@ -2105,8 +2105,10 @@ reconnect and external business connectors are not supplied here.
 ### Development machine
 
 The host Worker can attach one remote machine to one of the owner's private
-sessions. Phase 1 attaches the existing `workbench_run` hand from that machine;
-the machine runs the same `hand-attach` client as above. The hand stays off,
+sessions. The machine runs the same `hand-attach` client as above and offers
+`workbench_run` plus the [development shell](WORKBENCH.md#development-shell):
+the host policy grants root `/home/agent`, 4 sessions, 64 KiB of output per
+call and a 30 s yield. The hand stays off,
 with no route, operation or tools, unless the Worker has all three of:
 `BOXD_API_KEY` (a secret in `host/.secrets.json`), `BOXD_MACHINE`
 (`machine` in the deploy settings: `id`, optional `region`, `lease_minutes` up
