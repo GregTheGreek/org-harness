@@ -35,6 +35,38 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let log = ConversationLog::open(sql.clone(), binding, policy.workspace_bytes).await?;
     let id = RequestId::new("request")?;
     log.admit(id.clone(),"PRIVATE_CHOICE I need to choose a time for the review. I will follow up with the team personally. Please hold off on sending anything.".into(),None,None,"host",4).await?;
+    let correction = RequestId::new("changed")?;
+    log.offer_correction(
+        &id,
+        correction.clone(),
+        "The review is now on Friday.".into(),
+        policy.memory_page_items,
+        true,
+        policy.workspace_bytes.get(),
+    )
+    .await?;
+    log.record_correction(
+        &id,
+        &correction,
+        org_harness::conversation::CorrectionStatus::ModelInput,
+    )
+    .await?;
+    let pending = RequestId::new("pending")?;
+    log.offer_correction(
+        &id,
+        pending.clone(),
+        "UNDELIVERED".into(),
+        policy.memory_page_items,
+        true,
+        policy.workspace_bytes.get(),
+    )
+    .await?;
+    log.record_correction(
+        &id,
+        &pending,
+        org_harness::conversation::CorrectionStatus::Accepted,
+    )
+    .await?;
     log.finish(&id, Ok("Understood.".into())).await?;
     let p = json!({"attempts":1,"pages":2,"interval_ms":2000,"timeout_ms":5000,"page_items":5,"request_bytes":4200,"review_sessions":true,"recent_sessions":[session],"feeds":{"accounts":[{"account":"mail"},{"account":"tasks"}]}});
     call(
@@ -70,6 +102,13 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let prepare = async || prepare_with(p.clone()).await;
     let (work, input) = prepare().await?;
     let prompt: Value = serde_json::from_str(input["prompt"].as_str().unwrap())?;
+    assert!(
+        prompt["recent_sessions"]["entries"][0]["dialogue"][0]["human"]
+            .as_str()
+            .unwrap()
+            .ends_with("The review is now on Friday.")
+    );
+    assert!(!prompt.to_string().contains("UNDELIVERED"));
     assert_eq!(prompt["session_changes"], json!([session]));
     assert!(prompt.get("session_cursors").is_none() && prompt["changes"] == json!([]));
     assert_eq!(

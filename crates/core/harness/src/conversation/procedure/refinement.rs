@@ -132,7 +132,7 @@ impl ConversationLog {
         if usage.id != read.id
             || usage.revision != read.expected
             || usage.request != read.source.window.first
-            || (turns.len() == 1 && corrections(&turns[0]).next().is_none())
+            || (turns.len() == 1 && turns[0].received_corrections().next().is_none())
         {
             return Err(Error::InvalidRecord);
         }
@@ -236,7 +236,9 @@ impl State {
             let human: Vec<_> = case
                 .turns
                 .iter()
-                .flat_map(|t| std::iter::once(&t.prompt).chain(corrections(t).map(|c| &c.prompt)))
+                .flat_map(|t| {
+                    std::iter::once(&t.prompt).chain(t.received_corrections().map(|c| &c.prompt))
+                })
                 .map(|s| normalized(s))
                 .collect();
             if !seen.insert(human) {

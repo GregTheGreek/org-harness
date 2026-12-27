@@ -86,6 +86,34 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             7,
         )
         .await?;
+    let correction = RequestId::new("fix-time")?;
+    first
+        .offer_correction(
+            &wait,
+            correction.clone(),
+            "Time changed".into(),
+            policy.memory_page_items,
+            true,
+            policy.workspace_bytes.get(),
+        )
+        .await?;
+    first
+        .record_correction(
+            &wait,
+            &correction,
+            org_harness::conversation::CorrectionStatus::ModelInput,
+        )
+        .await?;
+    first
+        .offer_correction(
+            &wait,
+            RequestId::new("not-received")?,
+            "do not disclose".into(),
+            policy.memory_page_items,
+            false,
+            policy.workspace_bytes.get(),
+        )
+        .await?;
     first
         .finish_foreground(&wait, Ok("[waiting:human]\nWhich day?".into()))
         .await?;
@@ -104,7 +132,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert_eq!(older["receipt"]["interrupted"], 1);
     assert_eq!(
         older["excerpt"],
-        format!("{}\nb\nreviewed\nWhich day?", "a".repeat(97))
+        format!("{}\nb\nreviewed\nTime changed\nWhich day?", "a".repeat(97))
     );
     second
         .admit(id.clone(), "outside window".into(), None, None, "host", 8)

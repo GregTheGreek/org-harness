@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     RequestId,
     brain::BrainLimits,
-    conversation::{Conversation, ConversationLog, CorrectionStatus, TurnState},
+    conversation::{Conversation, ConversationLog, TurnState},
 };
 use nanocode_tool_host::{FunctionHandler, ToolContext, embedded::HostFuture};
 
@@ -374,10 +374,8 @@ fn search(
             continue;
         };
         let corrections = turn
-            .corrections
-            .iter()
+            .received_corrections()
             .rev()
-            .filter(|c| c.status == CorrectionStatus::ModelInput)
             .map(|c| ("human", c.prompt.as_str()));
         let texts = std::iter::once(("assistant", answer.as_str()))
             .chain(corrections)

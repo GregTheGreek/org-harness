@@ -103,6 +103,7 @@ impl Target {
         let mut at_ms = None;
         let mut interrupted = 0;
         let mut messages = Vec::new();
+        let mut exchanges = Vec::new();
         for turn in &conversation.turns {
             let response = match &turn.state {
                 TurnState::Completed { answer, .. } => answer,
@@ -117,10 +118,17 @@ impl Target {
                 continue;
             }
             at_ms = Some(turn.at_ms);
-            messages.extend([turn.prompt.as_str(), response.as_str()]);
+            let inputs = std::iter::once(turn.prompt.as_str())
+                .chain(turn.received_corrections().map(|c| c.prompt.as_str()));
+            if self.review == Some(true) {
+                exchanges.push((inputs.collect::<Vec<_>>().join("\n"), response.as_str()));
+            } else {
+                messages.extend(inputs);
+                messages.push(response.as_str());
+            }
         }
         let (excerpt, dialogue, clipped) = if self.review == Some(true) {
-            let (dialogue, clipped) = dialogue(&messages);
+            let (dialogue, clipped) = dialogue(&exchanges);
             (None, dialogue, clipped)
         } else {
             let (excerpt, clipped) = excerpt(messages);
@@ -156,14 +164,14 @@ fn tail(text: &str, count: usize) -> String {
         .to_owned()
 }
 
-fn dialogue(messages: &[&str]) -> (Vec<Exchange>, bool) {
+fn dialogue(exchanges: &[(String, &str)]) -> (Vec<Exchange>, bool) {
     let mut remaining = EXCERPT_CHARS;
     let mut entries = Vec::new();
     let mut units = 0;
     let mut clipped = false;
-    for pair in messages.rchunks_exact(2) {
-        let human = pair[0].trim();
-        let assistant = pair[1].trim();
+    for (human, assistant) in exchanges.iter().rev() {
+        let human = human.trim();
+        let assistant = assistant.trim();
         let h = human.chars().count();
         let a = assistant.chars().count();
         if h + a == 0 {

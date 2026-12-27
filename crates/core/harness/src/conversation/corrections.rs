@@ -39,6 +39,12 @@ impl Correction {
 }
 
 impl Turn {
+    pub fn received_corrections(&self) -> impl DoubleEndedIterator<Item = &Correction> {
+        self.corrections
+            .iter()
+            .filter(|c| c.status == CorrectionStatus::ModelInput)
+    }
+
     pub fn correction(&self, request: &RequestId) -> Option<&Correction> {
         self.corrections.iter().find(|c| &c.request == request)
     }

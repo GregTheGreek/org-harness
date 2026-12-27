@@ -201,12 +201,6 @@ impl Window {
     }
 }
 
-fn corrections(turn: &Turn) -> impl Iterator<Item = &super::Correction> {
-    turn.corrections
-        .iter()
-        .filter(|c| matches!(c.status, super::CorrectionStatus::ModelInput))
-}
-
 fn example_text(turn: &Turn) -> impl Iterator<Item = &str> {
     let reply = match &turn.state {
         TurnState::Completed { answer, .. } => answer.as_str(),
@@ -215,7 +209,7 @@ fn example_text(turn: &Turn) -> impl Iterator<Item = &str> {
     };
     [turn.prompt.as_str(), reply]
         .into_iter()
-        .chain(corrections(turn).map(|c| c.prompt.as_str()))
+        .chain(turn.received_corrections().map(|c| c.prompt.as_str()))
 }
 
 fn echoes(text: &str, turns: &[Turn]) -> bool {
@@ -272,7 +266,7 @@ impl Recipe {
                         .split(|c: char| !c.is_ascii_alphanumeric() && !"-._".contains(c))
                         .any(|word| {
                             word == t.request.as_str()
-                                || corrections(t).any(|c| word == c.request.as_str())
+                                || t.received_corrections().any(|c| word == c.request.as_str())
                         })
                 })
             {
@@ -298,7 +292,8 @@ impl Recipe {
 }
 
 fn history(t: &Turn) -> Value {
-    let corrections: Vec<_> = corrections(t)
+    let corrections: Vec<_> = t
+        .received_corrections()
         .map(|c| json!({"request":c.request,"correction":c.prompt}))
         .collect();
     json!({"request":t.request,"human":t.prompt,"received_corrections":corrections,"response":t.state})
@@ -467,7 +462,7 @@ impl State {
                     let mut known = BTreeSet::new();
                     for t in turns {
                         known.insert(&t.request);
-                        for c in corrections(t) {
+                        for c in t.received_corrections() {
                             known.insert(&c.request);
                             if !cited.contains(&c.request) {
                                 return Err(Error::InvalidRecord);
