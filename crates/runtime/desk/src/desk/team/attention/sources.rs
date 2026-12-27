@@ -11,6 +11,8 @@ use std::collections::BTreeSet;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Selection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub briefing: Option<bool>,
     accounts: Vec<Read>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     draft_limit: Option<NonZeroU32>,
@@ -94,7 +96,10 @@ impl Selection {
                 }
             }
         }
-        let route = digest(&(reader, &record.scope, &accounts, &self.links))?;
+        let mut route = digest(&(reader, &record.scope, &accounts, &self.links))?;
+        if self.briefing == Some(true) {
+            route = digest(&("briefing", route))?;
+        }
         let origins = accounts
             .values()
             .map(|(a, _)| (&a.id, &a.service, &a.configuration, &a.self_identity))

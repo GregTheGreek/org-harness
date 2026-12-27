@@ -91,6 +91,8 @@ Assert.equal(control({op:'read'}).conversation.turns[0].state.partial,'PUBLIC_DE
 const before=control({op:'read'}).conversation.revision
 events([result('browser_snapshot','failed'),result('ocr','cancelled'),result('view_image','completed',{isError:true}),result('org_sources_read','completed',{is_error:true}),result('browser_snapshot','completed',{},'foreign'),result('ocr','completed',{},'first','other'),result('exec')])
 Assert.deepEqual(control({op:'read'}).host.vision_grounding.observed,[])
+events([result('org_sources_read','completed','PRIVATE_TOOL')])
+Assert.deepEqual(control({op:'read'}).host.vision_grounding.observed,['document_context'])
 events([result('view_image'),result('browser_snapshot'),result('org_sources_read'),result('view_image')])
 const observation=control({op:'read'})
 Assert.deepEqual(observation.host.vision_grounding,{mode:'shadow',request:'first',trigger:'prompt',observed:['browser_visual','document_context','local_file_context']})

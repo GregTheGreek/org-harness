@@ -20,9 +20,10 @@ removes those clues and tests competing evidence during approval. Its
 [frozen rerun](#scope-and-effective-conditions) passed six of six handoffs.
 The scripted member omitted a prerequisite at publication, so correct
 timing in the colleague’s draft remains unproven.
-A separate [communication rerun](#communication-judgment) passed all eight
-frozen routing cases. Its grader does not measure the accuracy of a draft
-or whether a reminder helped a person.
+The latest [loop comparison](#loop-judgment) passed one of seven frozen
+cases with the harness and none with vanilla. Both arms had two errors.
+The separate [communication trial](#communication-judgment) tests routing,
+with a blinded review of what the drafts actually claimed.
 
 **Every capability has a decision.** The main tables list the contracts
 covered by automated checks. Gaps in the numbering point to
@@ -232,7 +233,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | C03 | Never replay dispatched or uncertain effects because a lease expired. | Action reconciliation, task worker attempt records | Checked | Production faults at every remote boundary |
 | C04 | Reply waits match exact messages, can cancel, and distinguish timeout. | [Exact reply watches](TASKS.md#direct-reply-watches) use the verified action, settled task, private host callback and nanocode inbox. | Checked | The owner arms or cancels one watch. A matching receipt or deadline resumes once. A live adapter must authenticate the observation. Expiry cannot prove silence. |
 | C05 | Human/browser waits are not inactivity failures. | [Private receipts and waits](CLOUDFLARE.md#private-receipts-and-waits) in Rust `ConversationLog`. Local HTTP and scripted workerd exercise human and browser waits, scoped paging, interruption, restart, stale reply and revocation. Attached tasks retain separate questions. | Checked | A handoff ends active execution and survives until an authorized next turn. [Hosted request limits](CLOUDFLARE.md#api-admission-and-recovery) block last-call tools and preserve saved drafts across explicit continuation. Active turns retain host deadlines. No browser control, automatic approval or suspended live provider request. |
-| C06 | Carry a handoff, recent work and account context into a fresh attention check. | [Rust judgment](../crates/runtime/desk/src/desk/team/attention/judgment.rs) compares changes, earlier conversations, inactive records, prior actions and [optional private excerpts](CLOUDFLARE.md#selected-private-sessions). | Checked | [Excerpt checks](../checks/attention-recent-contract.rs) and [joint decisions](../checks/attention-judgment-contract.rs). [Session review](../checks/attention-inbox-contract.rs) can notice an open decision with no changed feed. The [live trial](#communication-judgment) covers routing only. Human interruption quality remains open. |
+| C06 | Carry a handoff, recent work and account context into a fresh attention check. | [Rust judgment](../crates/runtime/desk/src/desk/team/attention/judgment.rs) compares changes, earlier conversations, inactive records, prior actions and [optional private excerpts](CLOUDFLARE.md#selected-private-sessions). [Owner briefings](CLOUDFLARE.md#owner-briefing) distinguish decisions, watches and informational findings. | Checked | [Excerpt checks](../checks/attention-recent-contract.rs) and [joint decisions](../checks/attention-judgment-contract.rs). [Session review](../checks/attention-inbox-contract.rs) can notice an open decision with no changed feed. The [live trial](#communication-judgment) covers routing only. Human interruption quality remains open. |
 | C07 | Advance sweep anchors only with truthful coverage and effect receipts. | [Import coverage](LOCAL-DESK.md#import-coverage), [issue sweeps](../crates/runtime/harness/src/evidence/github/sweep.rs) and [connected accounts](../crates/runtime/harness/src/evidence/feeds.rs) verify scoped pages. A second complete feed read precedes one SQL transaction for decisions, drafts, outbox events and a shared receipt. | Checked | [Coverage](../checks/attention-contract.rs) survives a failed sweep. [An injected outbox conflict](../checks/attention-judgment-contract.rs) rolls back both drafts and the decision checkpoint. An incomplete attempt preserves the last successful check time. A scan alone never proves an effect. |
 | C08 | Suppress unchanged backlog and reconsider changed evidence. | [Private planning](LOCAL-DESK.md#quiet-unchanged-work), exact replies, closures and cited evidence versions suppress duplicates. A complete reread of the same accounts can expire an untouched suggestion on changed or withdrawn supporting evidence. Edits and endorsements survive. The [owner inbox](CLOUDFLARE.md#selected-private-sessions) supports mute and restore. Repeated judgments preserve the original alert time. | Checked | [Planning](../checks/planning-contract.rs), [linked evidence](../checks/attention-multi-contract.rs) and [changed citations](../checks/attention-judgment-contract.rs). Meaning across unlinked conversations still depends on model judgment. |
 | C09 | Local learning and attention can pause independently across restart. | [Workflow controls](../crates/runtime/desk/src/workflows.rs) read the underlying stores. Local source learning and attention have separate persistent toggles. Hosted private review has its own pause. | Checked | [Connection learning](CLOUDFLARE.md#connection-learning) and [attention](CLOUDFLARE.md#scheduled-attention) each recheck the relevant switch. Re-enabling a switch never renews an old grant. |
@@ -353,7 +354,7 @@ workerd and `scripts/check-eval` for scripted model behavior.
 | C04 | [Portable reply checks](../checks/action-wait-contract.rs) exercise settled attempts, exact routes, stale watches, expiry, cancellation, generated prompts and replay. [Worker checks](../apps/cloudflare/checks/decision.ts) arm through authenticated HTTP, reject public observations and race two private deliveries across restarts. |
 | A01–A10, C03 | [Action authority and outcomes](../crates/org-harness/tests/actions.rs), [account pages](../checks/action-page-contract.rs), [Team commands](../checks/desk-contract.rs), `scripts/check-desk` and `scripts/check-team`. A dispatch ticket does not establish delivery. |
 | T01–T11, C05, C10 | [Organization listing](../checks/organization-work-contract.rs), [lifecycle](../crates/org-harness/tests/tasks.rs), [catalog refusals](../crates/org-harness/tests/task_catalog.rs), [attempts](../checks/task-attempts-contract.rs), [local worker](../apps/local/src/task_worker/checks.rs) and hosted task checks above. |
-| C06–C09, C11 | [Private decisions and suppression](../checks/attention-inbox-contract.rs), [joint review and rollback](../checks/attention-judgment-contract.rs), [local suppression and pause](../crates/org-harness/tests/desk.rs), [workflow controls](../crates/runtime/desk/src/workflows.rs), [shared alarm](../checks/desk-contract.rs), [connected coverage and recovery](../checks/attention-contract.rs), [paired evidence, timed follow-ups and draft ownership](../checks/attention-multi-contract.rs), [private session selection](../checks/attention-recent-contract.rs) and [Worker proposal through task review](../apps/cloudflare/checks/host.ts). |
+| C06–C09, C11 | [Briefing references and dismissal](../checks/attention-briefing-contract.rs), [record citations and approval fences](../checks/attention-evidence-contract.rs), [private decisions and suppression](../checks/attention-inbox-contract.rs), [joint review and rollback](../checks/attention-judgment-contract.rs), [local suppression and pause](../crates/org-harness/tests/desk.rs), [workflow controls](../crates/runtime/desk/src/workflows.rs), [shared alarm](../checks/desk-contract.rs), [connected coverage and recovery](../checks/attention-contract.rs), [paired evidence, timed follow-ups and draft ownership](../checks/attention-multi-contract.rs), [private session selection](../checks/attention-recent-contract.rs) and [Worker proposal through task review](../apps/cloudflare/checks/host.ts). |
 | B03, B07, B18, B20, W01–W13 | [Evidence](../crates/org-harness/tests/evidence.rs), [helper limits](../apps/local/src/crm/semantic/checks.rs), [media](../apps/local/src/crm/media_checks.rs), [dependency boundary](../scripts/check-foundation) and CRM parity above. |
 | B04 | [Portable issue contract](../checks/github-contract.rs) and [scripted Worker workflow](../apps/cloudflare/checks/github.ts) with [host controls](../apps/cloudflare/checks/host.ts). Exact identity and tool routing, empty and incomplete pages, stale rejection, refresh, artifact revision and release refusal after drift. |
 | H06 | [Portable recall contract](../checks/recall-contract.rs) on native and WASM. [Authenticated Worker](../apps/cloudflare/checks/host.ts) restart, two read paths, peer denial, shared storage and review isolation. |
@@ -418,6 +419,32 @@ and list prices cannot establish subscription charges. See the
 and the [comparison protocol](SDK.md#live-codex-comparison). The
 [later launch trial](#the-first-independent-trial) covers a different workload. The suites cannot establish a general quality advantage.
 
+### Loop judgment
+
+One fresh pair per task ran on [one clean build](https://github.com/odyslam/org-harness/commit/d4f37cac27cc1e746ceacfdf2a49a6fed74412bb)
+with the [original seven tasks](SDK.md#live-codex-comparison), the same
+nanocode forks and `gpt-6.3-astra`. Every attempt and all 68 metered calls
+are included. Cached tokens are part of input.
+
+| Arm | Passed | Failed | Errors | Calls | Input | Cached | Output | List equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vanilla | 0/7 | 5 | 2 | 38 | 343,166 | 312,716 | 1,051 | $0.4107264 |
+| Harness | 1/7 | 4 | 2 | 30 | 315,885 | 284,094 | 1,264 | $0.4185256 |
+
+The harness passed shared recall. Its procedure and task cases both
+timed out waiting for chat. Their durable outcomes are unknown. Two
+vanilla verifiers errored when no draft or task was present. A single
+run with uncontrolled caching cannot establish a cost or quality advantage.
+
+The [separate diagnostic](../checks/live-quality-v1.md) and receipt inspection
+leave the scores unchanged. The harness read the corrected note in three
+requests where the grader required two. A draft stayed pending for the right
+recipient with different wording. Both arms preserved the actual interrupted
+fragment, which differed from the scripted literal. Successful recovery of
+a fragment does not establish completion of the original job. Check
+time to first useful read, missing terminal receipts and continuation of
+unfinished work before expanding the comparison.
+
 ### Communication judgment
 
 Each synthetic live run used the same eight independent checks with two simulated
@@ -444,10 +471,30 @@ All eight calls were metered, with 57,269 input tokens including 5,504
 cached, 469 output tokens and a list-price estimate of $0.4350816. The
 similar-project response used `handled` this time. Replay still provides
 the direct evidence for the `no_reply` correction. Some replies stated
-secondhand information too confidently. The later attribution instruction,
-private reminder mode, draft search and follow-up changes have offline
-checks only. Neither live run used connected accounts, tools or sends.
+secondhand information too confidently. Neither live run used connected accounts, tools or sends.
 There was no vanilla arm or measurement of time saved.
+
+**Evidence and wording.** A fresh routing pass on [the starting build](https://github.com/odyslam/org-harness/commit/e81d5f581da4c6f8a8ae2e82df6cb78be002ef7a)
+and a complete pass on [the judgment build](https://github.com/odyslam/org-harness/commit/d4f37cac27cc1e746ceacfdf2a49a6fed74412bb)
+both passed 8/8. Two model reviewers independently applied a separate
+rubric fixed before dispatch to all 16 shuffled results without build IDs.
+They agreed on 7/8 and 8/8 respectively. One earlier draft implied access
+to a document described by the correspondent. This small sample offers
+no human verdict or evidence of a general improvement.
+
+| Build | Calls | Input | Cached | Output | List equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Starting | 8 | 58,138 | 0 | 532 | $0.486384 |
+| Judgment | 8 | 59,272 | 0 | 611 | $0.498616 |
+
+**Checked records.** A separate four-case diagnostic passed 3/4 on the
+judgment build. The model used the corrected time, distinguished similar
+requests and chose the effective agreement. With contradictory evidence
+it proposed an unstarted task with an organization-visible title instead
+of flagging a private decision. Nothing was sent. All four calls were
+metered at 29,467 input, zero cached and 379 output tokens ($0.250896
+list equivalent). Reviews containing independent observations now exclude
+task creation in the prompt and in Rust. The old failure remains counted.
 
 ## Hosted workspace checks and limits
 

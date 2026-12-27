@@ -19,10 +19,12 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     ]))?;
     catalog.capabilities.clear();
     f.pin = json!(store.replace(Some(1), catalog).await?.pin()?);
-    let actions = actions::ActionStore::open(sql)
+    let actions = actions::ActionStore::open(sql.clone())
         .await?
         .scoped(policy.scope.clone());
+    Box::pin(super::briefing::verify(&f)).await?;
     let msg = message("m", "peer", None);
+    let prior_requests = f.read().await?["requests"].clone();
     for (field, bad) in [
         ("account", "foreign"),
         ("thread", "elsewhere"),
@@ -38,7 +40,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         )
         .await?;
         assert_eq!(closed["status"], "incomplete");
-        assert_eq!(closed["requests"], 0);
+        assert_eq!(closed["requests"], prior_requests);
     }
     async fn read(f: &Fixture, id: &str) -> Result<Value> {
         collect(
@@ -73,6 +75,15 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         let work = &ready["work"];
         let mail = vec![message(id, "peer", None)];
         verify_again(&f, work, mail.clone(), vec![observation(id)]).await?;
+        assert!(
+            !work["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("decision\":\"propose")
+        );
+        let attempted = json!({"decision":"propose","source_id":input["changes"][0]["id"],
+            "details":{"title":"Private finding","rationale":"Issue","description":"Resolve privately"}});
+        assert!(f.run(14, finish(work, attempted)).await.is_err());
         for bad in [
             Value::Null,
             json!({"kind":"record","index":0}),
@@ -175,6 +186,31 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(pointer["kind"], "linked_record");
     assert_eq!(pointer["record"]["source_id"], "different");
     let prior: ActionId = serde_json::from_value(result["last"]["action"].clone())?;
+    let mut second = observation("choice");
+    second["id"] = json!("second");
+    second["summary"] = json!("Another reading");
+    let mail = vec![message("choice", "peer", None)];
+    let records = vec![observation("choice"), second];
+    let pass = collect(
+        &f,
+        &start(&f, true, false, 2).await?,
+        mail.clone(),
+        records.clone(),
+    )
+    .await?;
+    let work = &pass["work"];
+    verify_again(&f, work, mail, records).await?;
+    let private = f.run(15, finish(work,json!({"decision":"review","items":[{"kind":"attention","ref":1,"reason":"decision"}]}))).await?;
+    assert_eq!(private["last"]["outcome"], "needs_attention");
+    assert_eq!(private["inbox"].as_object().unwrap().len(), 1);
+    assert!(!private.to_string().contains("PRIVATE_OBSERVATION"));
+    assert!(
+        org_harness::tasks::ScopedTasks::open(sql, policy.scope.clone(), policy.workspace_bytes)
+            .await?
+            .list()
+            .await?
+            .is_empty()
+    );
     let mut report = message("report", "source", None);
     report["event"]["thread"] = json!("team");
     let pass = collect(

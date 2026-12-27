@@ -1557,14 +1557,19 @@ conversations, inactive records and relevant action statuses. Status
 lookups exclude draft bodies. A previous draft is evidence of a proposal.
 It cannot prove delivery or completion.
 
-Outside private session review, the model can propose one unstarted task, leaving other changes eligible,
-or return one `review` with a decision per change in priority order.
+A `review` records one decision per change in priority order. Ordinary
+checks without independent observations may instead propose one unstarted
+task, leaving other changes eligible. A review with supporting observations,
+private session review or an [owner briefing](#owner-briefing) can never
+propose a task. Rust checks the response type before creating work. This
+keeps private evidence out of newly shared task titles in these modes.
 `last.review` records the source key, reference, revision and decision.
 
 | Decision | Effect |
 | --- | --- |
 | `draft` | Prepare an answer or a due follow-up. Allow one per account and thread within the owner's limit. |
 | `covered` | Cite an exact draft, evidence of resolution, or supporting context. Reconsider if that evidence changes or disappears. |
+| `finding` | In briefing mode only, record a material update that needs no action. |
 | `attention` | Flag a personal decision, commitment or blocker in the owner’s inbox with its exact source reference. |
 | `quiet` | Record noise, handled work, ambiguity or no reply owed. |
 | `revisit` | Keep a specific future time. |
@@ -1608,6 +1613,40 @@ between reads. It cannot guarantee a simultaneous view of several services.
   Only a separately authorized writer can dispatch an action.
 - Old paired-provider schedules stop as incomplete. Review and enable a
   new selection explicitly. For a single legacy issue listing omit `feeds`.
+
+### Owner briefing
+
+Set `briefing: true` inside `policy.feeds` on the owner's attention grant.
+It is off by default. For a read-only briefing, leave `drafts` off on
+each account. Explicit draft permissions still require individual review.
+Changing mode resets the previous review baseline. A feed check that has
+nothing new can still finish without inference.
+
+The model returns `briefing` alongside `items`. Each line has `section`,
+`refs` and `text`. References name current numbered changes. Rust checks
+the decisions, rejects invented or repeated references, and prints up to
+1,000 UTF-16 units in section order. The limit includes headings. Oversize
+responses fail the review. Each line in `last.briefing.lines` gives
+the source keys for lookup in `last.review`.
+
+| Section | Admitted decisions |
+| --- | --- |
+| What's hot | A reply prepared for review or a personal decision, commitment or blocker |
+| Watching | A timed revisit |
+| Heads-up | One non-actionable finding per line |
+
+Empty sections disappear. A quiet review can use `[]`. An update without
+an action can produce `briefed` as the shared outcome. Only the owner can
+read the generated prose and `findings`, which are separate from requests
+in `inbox`. Treat the wording as a paraphrase to check against the cited
+records. The validator checks references and shape, not factual accuracy.
+
+Dismiss a finding with `{"op":"attention","control":{"op":"dismiss_finding","revision":7,"id":"source-key"}}`.
+It leaves the active list and stays suppressed while unchanged. A later
+complete check removes withdrawn findings and can reassess changed ones.
+The previous briefing is a point-in-time receipt. Its prose is withheld
+from the next model request. No finding starts a task, publishes memory,
+grants send authority or promises a future check.
 
 ### Selected private sessions
 

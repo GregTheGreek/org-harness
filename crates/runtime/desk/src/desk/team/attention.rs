@@ -1,3 +1,4 @@
+mod briefing;
 mod context;
 mod inbox;
 mod judgment;
@@ -47,6 +48,10 @@ pub enum Control {
         policy: Policy,
     },
     Mute {
+        revision: u64,
+        id: String,
+    },
+    DismissFinding {
         revision: u64,
         id: String,
     },
@@ -145,6 +150,8 @@ enum Stage {
 
 #[derive(Serialize, Deserialize)]
 struct Pending {
+    #[serde(default)]
+    private_records: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     targets: Vec<recent::Target>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -209,6 +216,8 @@ struct State {
     draft_checks: BTreeMap<String, judgment::DraftCheck>,
     #[serde(default)]
     inbox: inbox::Inbox,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    findings: BTreeMap<String, judgment::Finding>,
     #[serde(default)]
     last_completed_ms: Option<i64>,
     #[serde(default)]
@@ -248,7 +257,7 @@ impl State {
             "status":status, "revision":self.revision, "alarm_ms":alarm, "grant":grant,
             "attempts":self.attempts, "requests":self.requests, "current":self.occurrence(),
             "follow_ups":{"waiting":self.revisit.len(),"earliest_ms":self.revisit.values().min()},
-            "inbox":self.inbox.active, "muted":self.inbox.muted, "last_completed_ms":self.last_completed_ms,
+            "findings":self.findings, "inbox":self.inbox.active, "muted":self.inbox.muted, "last_completed_ms":self.last_completed_ms,
             "coverage":self.coverage, "last":self.last, "handoff":self.handoff
         })
     }
@@ -422,6 +431,14 @@ impl Team {
                 }
             }
             Command::Control {
+                control: Control::DismissFinding { revision, id },
+            } => {
+                if revision != state.revision || matches!(state.phase, Phase::Running { .. }) {
+                    return Err(Error::RevisionConflict.into());
+                }
+                state.findings.remove(&id).ok_or(Error::NotFound)?;
+            }
+            Command::Control {
                 control: Control::Pause { revision },
             } => {
                 if revision != state.revision {
@@ -467,6 +484,7 @@ impl Team {
                     state.last_completed_ms = None;
                     state.completed_digest = None;
                     state.coverage = None;
+                    state.findings.clear();
                     state.reviewed.clear();
                     state.covered.clear();
                     state.revisit.clear();

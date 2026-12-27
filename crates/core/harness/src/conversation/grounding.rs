@@ -12,13 +12,22 @@ const MARK: &str = "INSERT INTO org_vision_observations (session,request,family)
 struct Outcome {
     tool: String,
     status: ToolStatus,
-    structured_result: Option<Flags>,
+    #[serde(default)]
+    structured_result: Value,
 }
 
-#[derive(Deserialize)]
-struct Flags {
-    #[serde(alias = "isError")]
-    is_error: Option<bool>,
+fn completed_tool(event: &AgentEvent) -> Option<String> {
+    if event.kind != AgentEventKind::ToolResult {
+        return None;
+    }
+    let result = event.decode_payload::<Outcome>().ok()?;
+    if result.status != ToolStatus::Completed
+        || result.structured_result["isError"] == true
+        || result.structured_result["is_error"] == true
+    {
+        return None;
+    }
+    Some(result.tool.to_ascii_lowercase())
 }
 
 fn candidate(prompt: &str) -> bool {
@@ -81,20 +90,9 @@ impl ConversationLog {
         request: &RequestId,
         event: &AgentEvent,
     ) -> Result<(), Error> {
-        if event.kind != AgentEventKind::ToolResult {
-            return Ok(());
-        }
-        let Ok(result) = event.decode_payload::<Outcome>() else {
+        let Some(name) = completed_tool(event) else {
             return Ok(());
         };
-        if result.status != ToolStatus::Completed
-            || result
-                .structured_result
-                .is_some_and(|flags| flags.is_error == Some(true))
-        {
-            return Ok(());
-        }
-        let name = result.tool.to_ascii_lowercase();
         if name.starts_with("browser_") || name.contains("screenshot") {
             self.observe(request, "browser_visual").await?;
         }

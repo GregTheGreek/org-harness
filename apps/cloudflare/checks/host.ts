@@ -1260,6 +1260,29 @@ async function verify() {
       Assert.equal((await learn({ op: 'discard', revision: approved.revision })).status, 'idle')
       Assert.doesNotMatch(JSON.stringify(await api({ op: 'organization_work' }, member)), /Confirming cutoffs|mail:north|SAMPLE_REVIEW/)
       console.log('PASS selected account sample, consent, private citations, explicit personal approval, no procedure')
+      const brief = { ...grant, revision: withdrawn.revision, policy: { ...grant.policy, page_items: 12,
+        feeds: { accounts: [{ account: 'one' }], briefing: true } } }
+      await attention(brief)
+      const digest = await waitAttention()
+      Assert.equal(digest.last.outcome, 'briefed', JSON.stringify(digest))
+      Assert.equal(digest.last.briefing.markdown, '## Heads-up\n- An evening slot has been added.')
+      const [finding] = digest.last.briefing.lines[0].sources
+      Assert.equal(digest.findings[finding].reference, 'reference:material')
+      Assert.deepEqual(digest.inbox, {})
+      Assert.doesNotMatch(JSON.stringify(digest), /MATERIAL_CHANGE/)
+      const workView = await api({ op: 'organization_work' }, member)
+      Assert.equal(workView.attention[0].outcome, 'briefed')
+      Assert.doesNotMatch(JSON.stringify(workView), /MATERIAL_CHANGE|reference:material|evening slot/)
+      const clear = { op: 'dismiss_finding', id: finding, revision: digest.revision }
+      await api({ op: 'attention', control: clear }, member, 403)
+      const removed = await attention(clear)
+      Assert.deepEqual(removed.findings, {})
+      await attention({ ...brief, revision: removed.revision })
+      const repeat = await waitAttention()
+      Assert.equal(repeat.requests, digest.requests)
+      Assert.deepEqual(repeat.findings, {})
+      console.log('PASS private sourced briefing, distinct finding, organization sees only status, owner dismissal and suppression')
+
 
     }
     Assert.equal((await api({ op: 'settings_sign_out' })).account.signed_in, false)

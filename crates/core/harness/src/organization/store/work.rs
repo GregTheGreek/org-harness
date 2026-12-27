@@ -38,6 +38,7 @@ pub enum Outcome {
     Quiet,
     Drafted,
     NeedsAttention,
+    Briefed,
     Proposed,
     Deferred,
     PossibleDuplicate,

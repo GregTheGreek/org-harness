@@ -1,3 +1,5 @@
+#[path = "attention-briefing-contract.rs"]
+mod briefing;
 #[path = "attention-evidence-contract.rs"]
 mod evidence_contract;
 #[path = "attention-inbox-contract.rs"]

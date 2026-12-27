@@ -30,6 +30,7 @@ enum Decision {
         items: Vec<judgment::Item>,
         #[serde(default)]
         sessions: Vec<inbox::Review>,
+        briefing: Option<Vec<briefing::Line>>,
     },
     Quiet,
     Revisit {
@@ -128,6 +129,7 @@ impl Team {
         let actions = actions::ActionStore::open(self.sql.clone())
             .await?
             .scoped(pass.scope.clone());
+        let private_records = !observations.is_empty();
         let mut existing = if grant.policy.feeds.is_some() {
             actions.list(self.policy.workspace_bytes).await?
         } else {
@@ -155,6 +157,7 @@ impl Team {
         .await?
         .list()
         .await?;
+        state.findings.retain(|id, _| open.contains(id));
         state.deferred.retain(|id, blocked| {
             open.contains(id)
                 && tasks.iter().any(|task| {
@@ -227,6 +230,7 @@ impl Team {
             }
             let unchanged = state.reviewed.get(&record.id) == Some(&fingerprint);
             if !unchanged {
+                state.findings.remove(&record.id);
                 state.inbox.active.remove(&record.id);
                 state.revisit.remove(&record.id);
                 state.covered.remove(&record.id);
@@ -360,6 +364,7 @@ impl Team {
         for key in ["last", "handoff"] {
             if let Some(receipt) = prompt[key].as_object_mut() {
                 receipt.remove("recent_sessions");
+                receipt.remove("briefing");
             }
         }
         let targets = self
@@ -367,12 +372,15 @@ impl Team {
             .await?;
         let mut work = json!({"kind":"infer","attempt":pass.attempt,"deadline_ms":pass.deadline});
         let mut instructions = Vec::new();
+        let brief = grant.policy.briefing();
         if grant.policy.feeds.is_some() {
             instructions.push(judgment::INSTRUCTIONS);
-            if candidates.values().any(Candidate::has_records) {
+            if private_records {
                 instructions.push(judgment::RECORDS);
             }
-            if grant.policy.review_sessions != Some(true) {
+            if brief {
+                instructions.push(briefing::INSTRUCTIONS);
+            } else if !private_records && grant.policy.review_sessions != Some(true) {
                 instructions.push(judgment::PROPOSE);
             }
         } else {
@@ -381,7 +389,7 @@ impl Team {
         if !targets.is_empty() {
             work["targets"] = json!(targets);
             instructions.push(SESSIONS);
-            if grant.policy.review_sessions != Some(true) {
+            if !brief && !private_records && grant.policy.review_sessions != Some(true) {
                 instructions.push("A proposed task must still address one of the changed items.");
             }
         }
@@ -465,6 +473,7 @@ impl Team {
         work["prompt"] = json!(prompt.to_string());
         Ok(Some((
             Pending {
+                private_records,
                 targets,
                 recent: Vec::new(),
                 context: digest(&context)?,
@@ -496,12 +505,25 @@ impl Team {
         )?;
         let mut changes = pending.session_changes(state, &grant.policy);
         let mut raised = false;
+        let mut lines = None;
         let items = match decision {
-            Decision::Review { items, sessions } => {
+            Decision::Review {
+                items,
+                sessions,
+                briefing,
+            } => {
+                if grant.policy.briefing() != briefing.is_some() {
+                    return Err(Error::InvalidRecord.into());
+                }
+                lines = briefing;
                 raised = state.inbox.review(&mut changes, sessions, pass.now)?;
                 items
             }
-            _ if grant.policy.review_sessions == Some(true) => {
+            _ if grant.policy.briefing()
+                || grant.policy.review_sessions == Some(true)
+                || pending.private_records
+                || pending.candidates.values().any(Candidate::has_records) =>
+            {
                 return Err(Error::InvalidRecord.into());
             }
             Decision::Revisit { source_id, at_ms } => vec![judgment::Item::Revisit {
@@ -617,6 +639,16 @@ impl Team {
         let store = actions::ActionStore::open(self.sql.clone())
             .await?
             .scoped(pass.scope.clone());
-        pending.review(state, pass, grant, &store, items, raised)
+        pending.review(
+            state,
+            pass,
+            grant,
+            &store,
+            judgment::Batch {
+                items,
+                raised,
+                lines,
+            },
+        )
     }
 }

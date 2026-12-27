@@ -129,6 +129,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!url.endsWith('/page') || after !== null || snapshot !== null || account.self_identity !== 'me-' + account.id)
       throw new Error('Unbound read')
     if (limit === 6 && account.id === 'two') return new Response('Unavailable', { status: 503 })
+    if (limit === 12) {
+      if (account.id !== 'one') throw new Error('Briefing account')
+      return Response.json({ scope, account, after, snapshot: 'bulletin', total: 1, next: null,
+        items: [{ id: 'bulletin', reference: 'reference:material', revision: 'v2', at_ms: 2000,
+          summary: 'MATERIAL_CHANGE The schedule now includes an evening session. No response necessary.',
+          event: { kind: 'message', thread: 'event', author: 'broadcast' } }] })
+    }
     if (limit === 11) {
       if (account.id !== 'one') throw new Error('Sample account')
       return Response.json({ scope, account, after, snapshot: 'sample', total: 17, next: 'unread',
@@ -199,6 +206,12 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       throw new Error('Incorrect relay request')
     const body = await input.text()
     const payload = JSON.parse(body)
+    if (body.includes('MATERIAL_CHANGE')) {
+      if (payload.store !== false || payload.tools?.length || !body.includes('heads_up') ||
+          /PRIVATE_|SAMPLE_REVIEW|CONFIRM_SOURCE|organization-visible title/.test(body)) throw new Error('Briefing scope')
+      return Provider.response(null, 'codex', JSON.stringify({ decision: 'review', items: [{ kind: 'finding', ref: 1 }],
+        briefing: [{ section: 'heads_up', refs: [1], text: 'An evening slot has been added.' }] }))
+    }
     if (body.includes('SAMPLE_REVIEW')) {
       if (payload.store !== false || payload.tools?.length || !body.includes('SAMPLE_REVIEW north') ||
           !body.includes('SAMPLE_REVIEW south') || /PRIVATE_|REVIEW_MY_CHOICE|EARLY_CONTROL_|CONFIRM_SOURCE|actions_prepare|memory_read/.test(body))

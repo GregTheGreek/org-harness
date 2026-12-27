@@ -99,7 +99,9 @@ execution and optional GitHub evidence. With a [connected account reader](docs/C
 one check can connect duplicate requests across conversations, revisit a
 commitment and queue several independent replies for review. A reply can
 cite a separately read record tied to its message. A later check can
-expire an untouched draft if that record changes. Members can also
+expire an untouched draft if that record changes. An opt-in
+[briefing](docs/CLOUDFLARE.md#owner-briefing) separates decisions,
+future checks and material updates that need no action. Members can also
 [review a pattern](docs/CLOUDFLARE.md#connection-learning) from one
 account before saving it as personal memory. The owner can [select private conversations](docs/CLOUDFLARE.md#selected-private-sessions)
 to help the agent recognize work already handled. With explicit permission

@@ -12,7 +12,7 @@ Return only {"decision":"review","items":[...]} with one decision per changes en
 {"kind":"revisit","ref":4,"at_ms":123} for a specific future commitment. Use the evidence-backed Unix time in milliseconds. This does not authorize new checks.
 {"kind":"later","ref":5} leaves an independent request eligible for a later check when capacity is exhausted. Never label excess work handled."#;
 
-pub(super) const RECORDS: &str = r#"An observations array contains separate records read for that exact message. Inspect their scope, revision, time and meaning. When answering from one, set basis to {"kind":"record","index":1} with the index inside that message's observations. For evidence under linked.summary use {"kind":"linked_record","index":1} with its separate local index. A record is evidence only for what its summary actually covers. Do not reveal private references, and do not apply a record to a different request."#;
+pub(super) const RECORDS: &str = r#"This review contains private records. Keep unresolved decisions in the owner’s attention inbox. Never create shared work from this review. An observations array contains separate records read for that exact message. Inspect their scope, revision, time and meaning. When answering from one, set basis to {"kind":"record","index":1} with the index inside that message's observations. For evidence under linked.summary use {"kind":"linked_record","index":1} with its separate local index. A record is evidence only for what its summary actually covers. Do not reveal private references, and do not apply a record to a different request."#;
 
 pub(super) const PROPOSE: &str = r#"If the most useful next step requires investigation or a decision beyond a reply, instead return only {"decision":"propose","source_id":"exact change id","details":{"title":"...","rationale":"...","description":"..."}} for one unstarted task. Use an organization-visible title with no private text or recipients. Include the deliverable, its value, a verification step and blocker."#;
 
@@ -48,6 +48,9 @@ pub(super) enum Item {
         intent: sources::Intent,
         body: String,
     },
+    Finding {
+        r#ref: usize,
+    },
     Attention {
         r#ref: usize,
         reason: inbox::Need,
@@ -82,6 +85,7 @@ impl Item {
     fn index(&self) -> usize {
         match self {
             Self::Draft { r#ref, .. }
+            | Self::Finding { r#ref }
             | Self::Attention { r#ref, .. }
             | Self::Quiet { r#ref, .. }
             | Self::Covered { r#ref, .. }
@@ -89,6 +93,28 @@ impl Item {
             | Self::Later { r#ref } => *r#ref,
         }
     }
+}
+
+impl Policy {
+    pub(super) fn briefing(&self) -> bool {
+        self.feeds
+            .as_ref()
+            .is_some_and(|f| f.briefing == Some(true))
+    }
+}
+
+pub(super) struct Batch {
+    pub items: Vec<Item>,
+    pub raised: bool,
+    pub lines: Option<Vec<briefing::Line>>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Finding {
+    reference: String,
+    revision: String,
+    at_ms: i64,
+    text: String,
 }
 
 impl Candidate {
@@ -117,9 +143,13 @@ impl Pending {
         pass: &Pass<'_>,
         grant: Grant,
         store: &actions::ScopedActions,
-        items: Vec<Item>,
-        mut raised: bool,
+        batch: Batch,
     ) -> Result<Vec<actions::PendingInsert>> {
+        let Batch {
+            items,
+            mut raised,
+            lines,
+        } = batch;
         let limit = grant
             .policy
             .feeds
@@ -158,6 +188,9 @@ impl Pending {
             }
             let mut receipt =
                 json!({"source":key,"reference":candidate.url,"revision":candidate.updated});
+            if lines.is_some() {
+                receipt["ref"] = json!(index);
+            }
             if !matches!(item, Item::Later { .. }) {
                 state
                     .reviewed
@@ -245,6 +278,12 @@ impl Pending {
                     receipt["action"] = json!(id);
                     ids.push(id);
                 }
+                Item::Finding { .. } => {
+                    if lines.is_none() {
+                        return Err(Error::AccessDenied.into());
+                    }
+                    receipt["kind"] = json!("finding");
+                }
                 Item::Attention { reason, .. } => {
                     receipt["kind"] = json!("attention");
                     receipt["reason"] = json!(reason);
@@ -291,17 +330,39 @@ impl Pending {
         if later > 0 && inserts.len() != limit {
             return Err(Error::InvalidRecord.into());
         }
+        let brief = lines
+            .map(|lines| briefing::render(lines, &receipts))
+            .transpose()?;
+        if let Some(summary) = &brief {
+            for (key, text) in summary.findings() {
+                let candidate = self.candidates.get(key).ok_or(Error::InvalidRecord)?;
+                state.findings.insert(
+                    key.to_owned(),
+                    Finding {
+                        reference: candidate.url.clone(),
+                        revision: candidate.updated.clone(),
+                        at_ms: pass.now,
+                        text: text.to_owned(),
+                    },
+                );
+            }
+        }
         let outcome = if !ids.is_empty() {
             "drafted"
         } else if raised {
             "needs_attention"
         } else if receipts.iter().any(|r| r["kind"] == "revisit") {
             "deferred"
+        } else if receipts.iter().any(|r| r["kind"] == "finding") {
+            "briefed"
         } else {
             "quiet"
         };
         state.complete(grant, pass.now, outcome, None)?;
         let last = state.last.as_mut().ok_or(Error::InvalidRecord)?;
+        if let Some(brief) = brief {
+            last["briefing"] = json!(brief);
+        }
         last["review"] = json!(receipts);
         if let Some(first) = ids.first() {
             last["action"] = json!(first);
