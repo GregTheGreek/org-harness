@@ -379,6 +379,10 @@ inside a quote. The client builds DOM nodes, so raw HTML shows as text, links op
 only http(s) and mailto addresses, and images show as links instead of loading. A
 table wider than the message scrolls sideways. Mentions keep their colour, and a
 plain message renders as plain text with its line breaks.
+Buttons under the box write Markdown into it for bold, italic, code, bulleted and
+numbered lists and links. Each acts on the selection and removes its own mark when
+applied again. Multi-line code becomes a fenced block, and a selected address
+becomes a link waiting for its text.
 
 The client uses `snapshot`, `sessions`, `conversation`, `session_new`,
 `session_create`, `conversation_send` and `conversation_stop` for private chats,

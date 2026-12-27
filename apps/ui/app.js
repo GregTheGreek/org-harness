@@ -21,6 +21,12 @@ const ICONS = {
   clip: '<path d="m19.5 11.5-7.4 7.4a4.6 4.6 0 0 1-6.5-6.5l7.8-7.8a3.1 3.1 0 0 1 4.4 4.4l-7.8 7.8a1.5 1.5 0 0 1-2.2-2.2l7.1-7.1"/>',
   robot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5M9.5 13v1M14.5 13v1M9.5 16.5h5"/><circle cx="12" cy="4" r="1"/>',
   more: '<circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/>',
+  bold: '<path d="M7.5 5h5.25a3.25 3.25 0 0 1 0 6.5H7.5zM7.5 11.5h6a3.25 3.25 0 0 1 0 6.5h-6z"/>',
+  italic: '<path d="M10.5 5H18M6 19h7.5M14.25 5l-4.5 14"/>',
+  code: '<path d="m8.5 7.5-4.5 4.5 4.5 4.5M15.5 7.5l4.5 4.5-4.5 4.5"/>',
+  bullets: '<circle cx="5" cy="7" r="1" fill="currentColor"/><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="5" cy="17" r="1" fill="currentColor"/><path d="M9.5 7h10M9.5 12h10M9.5 17h10"/>',
+  numbers: '<path d="M10 7h9.5M10 12h9.5M10 17h9.5M4 5.5 5.5 4.5v5M3.8 14.3a1.3 1.3 0 1 1 2.2 1L3.8 18h2.6"/>',
+  link: '<path d="M10.5 13.5a3.75 3.75 0 0 0 5.3 0l2.9-2.9a3.75 3.75 0 0 0-5.3-5.3l-.9.9M13.5 10.5a3.75 3.75 0 0 0-5.3 0l-2.9 2.9a3.75 3.75 0 0 0 5.3 5.3l.9-.9"/>',
   people: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M16 14.2a4.5 4.5 0 0 1 4.5 4.8"/>',
 };
 const setIcon = (e, name) => { e.replaceChildren(); e.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`); return e; };
@@ -624,7 +630,7 @@ function attachFiles(files) {
 }
 function renderAttached(enabled) {
   const strip = $('#attached'), key = attached.map(i => i.preview).join(' ');
-  $('#attach').disabled = !enabled;
+  for (const control of [$('#attach'), ...$('#format').children]) control.disabled = !enabled;
   strip.hidden = !attached.length;
   if (strip.dataset.key === key) return;
   strip.dataset.key = key;
@@ -1238,6 +1244,50 @@ $('#composer').addEventListener('submit', e => {
   message.value = ''; attached = []; attachError = null; grow(); post(job);
 });
 $('#new-chat').addEventListener('click', () => openChat(null));
+// The format buttons write Markdown into the box, which messages render. Each one toggles: applied again, it removes itself.
+// Replacing through insertText keeps the box's own undo; a browser without it gets the text set directly.
+function replaceText(start, end, text, from, to) {
+  message.focus(); message.setSelectionRange(start, end);
+  if (!document.execCommand('insertText', false, text)) { message.setRangeText(text, start, end); message.dispatchEvent(new Event('input')); }
+  message.setSelectionRange(start + from, start + to);
+}
+function wrap(mark) {
+  const {value, selectionStart: a, selectionEnd: b} = message;
+  if (value.slice(a - mark.length, a) === mark && value.slice(b, b + mark.length) === mark) return replaceText(a - mark.length, b + mark.length, value.slice(a, b), 0, b - a);
+  const inner = value.slice(a, b);
+  if (inner.length > 2 * mark.length && inner.startsWith(mark) && inner.endsWith(mark)) return replaceText(a, b, inner.slice(mark.length, -mark.length), 0, inner.length - 2 * mark.length);
+  replaceText(a, b, mark + inner + mark, mark.length, mark.length + inner.length);
+}
+function formatCode() {
+  const {value, selectionStart: a, selectionEnd: b} = message, inner = value.slice(a, b);
+  if (!inner.includes('\n')) return wrap('`');
+  const fenced = inner.match(/^```[^\n]*\n([\s\S]*)\n```$/);
+  if (fenced) return replaceText(a, b, fenced[1], 0, fenced[1].length);
+  const before = a && value[a - 1] !== '\n' ? '\n' : '', after = b < value.length && value[b] !== '\n' ? '\n' : '';
+  const text = `${before}\`\`\`\n${inner}\n\`\`\`${after}`;
+  replaceText(a, b, text, 0, text.length);
+}
+// A list marks every line the selection touches, numbering from 1; when they all carry the mark, it comes off.
+function formatList(numbered) {
+  const {value, selectionStart: a, selectionEnd: b} = message;
+  const start = value.lastIndexOf('\n', a - 1) + 1, endAt = value.indexOf('\n', b), end = endAt < 0 ? value.length : endAt;
+  const lines = value.slice(start, end).split('\n'), mark = numbered ? /^\d+[.)] / : /^[-*+] /;
+  const text = lines.every(l => mark.test(l)) ? lines.map(l => l.replace(mark, '')).join('\n')
+    : lines.map((l, k) => `${numbered ? `${k + 1}.` : '-'} ${l.replace(/^(?:[-*+]|\d+[.)]) /, '')}`).join('\n');
+  replaceText(start, end, text, a === b ? text.length : 0, text.length);
+}
+// A selected address becomes the link and the caret waits for its text; other text becomes the link's text, with url selected.
+function formatLink() {
+  const {value, selectionStart: a, selectionEnd: b} = message, inner = value.slice(a, b);
+  if (/^https?:\/\/\S+$/i.test(inner)) return replaceText(a, b, `[](${inner})`, 1, 1);
+  replaceText(a, b, `[${inner}](url)`, inner.length + 3, inner.length + 6);
+}
+for (const [icon, label, act] of [['bold', 'Bold', () => wrap('**')], ['italic', 'Italic', () => wrap('_')], ['code', 'Code', formatCode],
+  ['bullets', 'Bulleted list', () => formatList(false)], ['numbers', 'Numbered list', () => formatList(true)], ['link', 'Link', formatLink]]) {
+  const control = iconButton(icon, label, act);
+  control.addEventListener('pointerdown', e => e.preventDefault()); // keeps the box's selection and the phone keyboard
+  $('#format').append(control);
+}
 // Images come from the picker, a paste into the box, or a drop anywhere on the chat.
 $('#attach').addEventListener('click', () => $('#picker').click());
 $('#picker').addEventListener('change', e => { attachFiles(e.target.files); e.target.value = ''; message.focus(); });
