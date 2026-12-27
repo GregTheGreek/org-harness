@@ -34,9 +34,9 @@ their original IDs.
 | --- | ---: | ---: | ---: | ---: |
 | Foundation | 88 | 3 | 13 | 104 |
 | Shared spaces | 7 | 0 | 1 | 8 |
-| Backend portability | 6 | 2 | 0 | 8 |
+| Backend portability | 6 | 2 | 1 | 9 |
 | Optional CRM | 13 | 0 | 0 | 13 |
-| All capabilities | 114 | 5 | 14 | 133 |
+| All capabilities | 114 | 5 | 15 | 134 |
 
 Use the [verification map](#verification-map) to find each check. The eight
 [research findings](#non-features-to-preserve) are separate from these counts.
@@ -99,7 +99,7 @@ account, source-day or business-destination requirement.
 | --- | --- | --- | --- | --- |
 | F01 | Deliver a work product with a verifiable revision and outstanding dependencies. | [Operating instructions](../packs), versioned [roles](../crates/runtime/desk/src/roles.rs) and the native operator. [B04](#current-evidence) checks a scripted brief revision. | Checked | The [launch trial](#the-first-independent-trial) checks whether a model revises a saved brief and pending draft in place. No human usefulness score was collected. |
 | F02 | Read the user's actual procedures rather than invent a new workflow. | Rust versioned `catalog`, `ProcedureRegistry`, `ContextSnapshot`; [bounded discovery](PROMPTS.md#session-continuity) and exact-revision reads in native loops | Checked | The [matched case](#live-codex-comparison) supplies a selected procedure. The [launch trial](#the-first-independent-trial) leaves a current guide unselected alongside a retired alternative. Assess discovery across more departments. |
-| F04 | General computation, file joins and scripts complement business tools. | [Rust staging](../crates/integrations/workbench/src/artifacts.rs) resolves exact private files and validates a single named output, then saves by revision with readback. Nanocode supplies scratch, shell and remote calls. | Checked | [Local](../apps/local/src/backend/checks.rs) and [hosted](../apps/cloudflare/checks/hand.ts) checks exercise direct tools and Code Mode, including restart on the Worker. Pi supports local computation only. No persistent terminal or automatic redispatch. |
+| F04 | General computation, file joins and scripts complement business tools. | [Rust staging](../crates/integrations/workbench/src/artifacts.rs) resolves exact private files and validates a single named output, then saves by revision with readback. Nanocode supplies scratch, shell and remote calls. | Checked | [Local](../apps/local/src/backend/checks.rs) and [hosted](../apps/cloudflare/checks/hand.ts) checks exercise direct tools and Code Mode, including restart on the Worker. Pi supports local computation only. The offline workbench has no persistent terminal and no automatic redispatch. Shell work runs on the [remote development machine](#remote-development-machine) as an unprivileged agent user; live attach needs the authorized smoke run. |
 | F05 | Inspect failures, repair arguments and continue useful work. | Nanocode returns unsupported calls. The [Rust issue adapter](../crates/runtime/harness/src/evidence/github.rs) gives argument and refresh guidance. [Scripted Worker recovery](../apps/cloudflare/checks/github.ts) continues with private readback after a denied read. | Checked | [Portable checks](../checks/github-contract.rs) reject malformed inputs. The installed adapter exercises stale IDs, changed issues, missing tools and denied access. Automatic retries and authority expansion are excluded. M05 covers independent judgment and P15 covers other adapters. |
 | F06 | Return useful files/URLs through a deliverable interface. | [Scoped artifacts](DELIVERABLES.md#opaque-binary-delivery) support bounded, opaque uploads, integrity inspection and exact private download. Both hosts use the same Rust Team operations. | Checked | [Local HTTP](../scripts/check-team) and [Worker HTTP](../apps/cloudflare/checks/host.ts) check private scope and restart. No external link is fetched or marked verified by delivery. No public URL or format viewer. |
 | F07 | Expose progress and preserve a reviewable handoff with evidence and blockers. | Role packs, public turn progress and task outcomes. The [brief check](#current-evidence) inspects the resulting document. | Checked | The [handoff](#first-acceptance-case) retains legal review and rollback requirements. Whether a teammate can act without re-explanation needs human evaluation. |
@@ -162,7 +162,7 @@ Shared organizational policy must not silently disappear when the backend change
 | G03 | Required hooks cannot silently downgrade | Required manifest hooks, SDK unsupported-backend rejection and WASM capability negotiation | Checked | Identical Rust commits and tree-bound WASM receipts required; stale artifact rejected. Native Codex/Pi guard request IDs and all four WASM backends checked, with unpatched native/WASM negative controls; exhaustive compatibility remains |
 | G06 | History, memory and tools retain the same scope across backends | All four local workerd native-loop fixtures, mixed-backend private recall, restarts, task input/follow-up, denied acceptance and mid-turn revocation; native/WASM guard results match | Checked | Live providers, the full mixed-backend matrix and exhaustive crash/compaction acceptance |
 | G07 | No fallback to a different backend or missing guards | Unavailable policy fails closed, rejected work stops, tool-boundary revocation prevents next model egress | Checked | Full recovery fault-injection sweep and deployment |
-| G08 | Bind hand attachment to an explicit resource grant. | Rust one-use lease and canonical tools-only catalog; authenticated desk issue/inspect/revoke through host-selected scope and policy, review CAS and explicit uncertainty; nanocode Remote/HandCore and dispatch/result authority rechecks | Checked | Production authentication integration and cloud deployment; hosted Pi attachment fails setup until its embedded execution path supports this contract |
+| G08 | Bind hand attachment to an explicit resource grant. | Rust one-use lease and canonical tools-only catalog; authenticated desk issue/inspect/revoke through host-selected scope and policy, review CAS and explicit uncertainty; nanocode Remote/HandCore and dispatch/result authority rechecks. On the boxd machine, a root-owned [start wrapper](../scripts/boxd-hand/start) reads the one-use grant file, deletes it and runs `hand-attach` as a separate hand user | Checked | Production authentication integration and cloud deployment; live boxd attach and release need the authorized [smoke run](../scripts/boxd-machine); hosted Pi attachment fails setup until its embedded execution path supports this contract |
 
 ## Private history
 
@@ -678,6 +678,38 @@ we chose to leave outside the harness. Both decisions are final for this scope.
 | B15 | Excluded | Presentation in the backend | Keep review state and approval decisions independent of presentation. | Clients present review controls. The Rust APIs retain canonical revisions, decisions and approval receipts. Hosts serve JSON. |
 | B16 | Excluded | Passive OS, screen and accessibility monitoring | Ambient suggestions are optional capture, not the foreground executor. | Use submitted input and explicitly enabled [source checks](CLOUDFLARE.md#scheduled-attention). Device observation requires its own consent, retention and privacy controls. |
 | B17 | Excluded | Whole-product migration | Migration must inventory assets and distinguish omitted state. | Keep [selected imports](PROMPTS.md#selected-documents), procedure versions, provenance and visible omissions. A bulk migrator would require a dry run, inventory and per-audience retention. Never import private history or preferences implicitly. |
+| G09 | Excluded | Hosting the development machine on Cloudflare | A development hand needs a persistent disk, a real shell and a warm build cache. | The [remote development machine](#remote-development-machine) runs on boxd, outside Cloudflare. It is the one exception to running everything on Cloudflare. Cloudflare Containers offer at most a 20 GB disk that does not persist, and one build tree uses about 20 GB. The host Worker stays the only deployment. It wakes, attaches and hibernates the machine, which dials out and holds no Cloudflare credential, model credential or organization memory. Live attach, build memory and cost need the authorized phase 0 and smoke runs. |
+
+### Remote development machine
+
+G09 puts the development hand on one boxd machine in Ubuntu 24.04. Root owns
+the reviewed hand checkout, its build and the wrappers in `/opt/harness/hand`.
+The hand runs as `harness-hand`, which may run commands only as `agent`. The
+`agent` user owns the working checkout in `/home/agent/work`, has no sudo and
+cannot write the hand or the shared Rust and Node toolchain. The grant waits
+in `/run/harness`, mode 0700, for one attach.
+
+1. Create the machine in the boxd console.
+2. Run `scripts/boxd-machine configure --install` from a laptop. boxd accepts
+   egress, auto-hibernate and idle settings only from outside the machine.
+3. Copy [scripts/boxd-setup](../scripts/boxd-setup) to the machine and run it
+   as `boxd` with a master commit and the bot's git name and email.
+4. Run `configure` again without `--install`. The machine then reaches only
+   the host origin, GitHub, the Rust and crates.io hosts and the npm registry.
+   It hibernates after 900 idle seconds, and outbound traffic still counts as
+   activity so a long build is not hibernated midway.
+5. Run [scripts/boxd-machine](../scripts/boxd-machine) `measure` for phase 0
+   and `smoke` for attach. Each needs its own `--authorize` phrase or
+   `--dry-run`. Results stay in the ignored `output/boxd-phase0/`.
+
+In phase 3 the agent fetches master, edits, runs `scripts/check` and also
+`scripts/check-cloudflare` for Cloudflare changes, rebases onto
+`origin/master` and pushes a fast-forward to master. It never force-pushes.
+The owner chose no branch, pull request or branch protection, so the release
+workflow deploys the push within 10 minutes. Commits are unsigned and use the
+machine's own GitHub identity. A boxd host-bound secret holds the token for
+`github.com` and `api.github.com`; the machine sees only a placeholder, and the
+git credential helper answers nothing until the secret exists.
 
 ## Credential diagnostic boundary
 
@@ -716,7 +748,7 @@ and [offline checks](#offline-evaluation-coverage) answer different questions.
 | B18, W02, W09 | Compare helper cost, disclosure, paraphrase fidelity and usefulness with an authorized foreground workflow. The optional reader needs independent live acceptance. |
 | T10, T11, C10 | Exercise cancellation, account withdrawal and missed alarms across a deployed host upgrade. Local process loss only establishes the tested recovery path. |
 | C01, C04 | Authenticate a real provider event and verify exact account, message identity and reconnection behavior. Test cancellation and a delayed receipt across a deployed restart. |
-| G08 | Verify hand grants, attachment and revocation with the deployed identity provider and transport. |
+| G08 | Verify hand grants, attachment and revocation with the deployed identity provider and transport, and run the boxd smoke: wake, attach, `cargo --version` as the agent, release, hibernated. |
 | G04, G05 | Qualify released Rust and wrapper revisions together before switching away from the matched forks. |
 
 ### Routing transfer trial

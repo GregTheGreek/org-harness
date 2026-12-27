@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs as root inside the harness-hand unit that `start` creates. It opens the
+# one-use grant as stdin, deletes the file, then runs hand-attach as the
+# harness-hand user. The grant never reaches arguments, environment or logs.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+grant=/run/harness/grant.json
+[ "$(id -u)" = 0 ] || { echo 'attach: must run as root' >&2; exit 2; }
+[ "$#" = 3 ] || { echo 'attach: usage: attach HAND_URL MAX_FRAME_BYTES TIMEOUT_MS' >&2; exit 2; }
+[ -f "$grant" ] && [ ! -L "$grant" ] || { echo "attach: no grant at $grant" >&2; exit 4; }
+exec <"$grant"
+rm -f "$grant"
+cd /
+exec env -i PATH="$PATH" HOME=/var/lib/harness-hand LANG=C.UTF-8 \
+  ORG_HARNESS_DEV_WRAPPER=/opt/harness/hand/as-agent \
+  setpriv --reuid=harness-hand --regid=harness-hand --init-groups \
+  /opt/harness/hand/org-harness-local hand-attach "$1" "$2" "$3"

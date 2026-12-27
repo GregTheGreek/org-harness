@@ -1,0 +1,194 @@
+#!/bin/sh
+# Operator steps for the remote development machine, run on a laptop with the
+# boxd CLI signed in. Each step needs its own authorization or --dry-run.
+#
+#   scripts/boxd-machine configure --machine NAME --host HOSTNAME [--install]
+#       Sets auto-hibernate to 900 s, keeps "ignore outbound traffic" off and
+#       replaces the egress allowlist. --install adds the Ubuntu and Node
+#       download hosts that scripts/boxd-setup needs; run without it afterwards.
+#       Authorization: --authorize configure-boxd-machine
+#   scripts/boxd-machine smoke --machine NAME --hand-url wss://HOST/hand/SESSION --grant FILE
+#       Wake, attach with a grant the host issued, cargo --version as the
+#       agent, release, confirm hibernated. Authorization: --authorize live-boxd-smoke
+#   scripts/boxd-machine measure --machine NAME [--check check|check-cloudflare|both]
+#       Phase 0: peak memory, wall time, disk written and credits for each
+#       check, saved under output/boxd-phase0/. Authorization: --authorize boxd-phase0-measure
+#
+# Order for a new machine, created by hand in the console: configure --install,
+# copy and run scripts/boxd-setup inside it, then configure without --install.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+usage() { sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+[ "$#" -gt 0 ] || usage
+action=$1; shift
+machine='' host='' install='' hand_url='' grant='' frame=2097152 timeout=30000 checks=both dry='' authorize=''
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --machine) machine=${2:?}; shift 2 ;;
+    --host) host=${2:?}; shift 2 ;;
+    --install) install=1; shift ;;
+    --hand-url) hand_url=${2:?}; shift 2 ;;
+    --grant) grant=${2:?}; shift 2 ;;
+    --max-frame-bytes) frame=${2:?}; shift 2 ;;
+    --timeout-ms) timeout=${2:?}; shift 2 ;;
+    --check) checks=${2:?}; shift 2 ;;
+    --dry-run) dry=1; shift ;;
+    --authorize) authorize=${2:?}; shift 2 ;;
+    *) usage ;;
+  esac
+done
+case "$action" in
+  configure) phrase=configure-boxd-machine ;;
+  smoke) phrase=live-boxd-smoke ;;
+  measure) phrase=boxd-phase0-measure ;;
+  *) usage ;;
+esac
+case "$machine" in ''|-*|*[!A-Za-z0-9._-]*) echo '--machine NAME is required' >&2; exit 2 ;; esac
+[ -n "$dry" ] || [ "$authorize" = "$phrase" ] || {
+  echo "$action calls boxd and can spend credits. Pass --dry-run, or --authorize $phrase." >&2; exit 1; }
+[ -n "$dry" ] || command -v boxd >/dev/null || { echo 'boxd CLI not found' >&2; exit 1; }
+[ -n "$dry" ] || command -v jq >/dev/null || { echo 'jq not found' >&2; exit 1; }
+
+# bx ARGS...: a boxd call that changes or reads the machine; printed in a dry run.
+bx() { if [ -n "$dry" ]; then printf '+ boxd %s\n' "$*" >&2; else boxd "$@"; fi; }
+# on CMD: one shell command line inside the machine, as the boxd user.
+on() { bx machine exec "$machine" -- "$1"; }
+# state: the machine status from the API (running, hibernated, ...).
+state() {
+  if [ -n "$dry" ]; then printf '+ boxd machine get %s --json | jq -r .status\n' "$machine" >&2; echo "${1:-running}"; return; fi
+  boxd machine get "$machine" --json | jq -r '.status // "unknown"' 2>/dev/null || echo unknown
+}
+# await STATUS SECONDS: poll the status until it matches.
+await() {
+  i=0
+  while [ "$(state "$1")" != "$1" ]; do
+    i=$((i + 1)); [ "$i" -le "$2" ] || { echo "machine did not reach $1" >&2; return 1; }
+    sleep 1
+  done
+}
+# hibernate: one hibernate call. After a failed or lost reply, read the status
+# and never repeat the call.
+hibernate() {
+  bx machine hibernate "$machine" || echo 'hibernate returned an error; reading status instead of retrying' >&2
+  await hibernated 120 && echo "status: $(state hibernated)"
+}
+quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+configure() {
+  case "$host" in ''|*[!A-Za-z0-9.-]*|.*|*.|*..*) echo '--host must be the bare host origin, such as harness.example.com' >&2; exit 2 ;; esac
+  case "$host" in *.*) ;; *) echo '--host must be a fully qualified hostname' >&2; exit 2 ;; esac
+  list=$host,github.com,api.github.com,codeload.github.com,objects.githubusercontent.com
+  list=$list,static.rust-lang.org,crates.io,index.crates.io,static.crates.io,registry.npmjs.org
+  [ -z "$install" ] || list=$list,archive.ubuntu.com,security.ubuntu.com,ports.ubuntu.com,nodejs.org
+  bx machine config set "$machine" auto-hibernate.timeout 900
+  bx machine config set "$machine" idle.ignore-outbound off
+  bx machine egress "$machine" "$list"
+  if [ -z "$dry" ]; then
+    [ "$(boxd machine config get "$machine" auto-hibernate.timeout)" = 900 ] || { echo 'auto-hibernate did not read back as 900' >&2; exit 1; }
+    [ "$(boxd machine config get "$machine" idle.ignore-outbound)" = off ] || { echo 'ignore outbound did not read back as off' >&2; exit 1; }
+    got=$(boxd machine get "$machine" --json | jq -r '.egressAllow // .egress_allow // [] | sort | join(",")')
+    want=$(printf '%s' "$list" | tr ',' '\n' | sort | paste -sd, -)
+    [ "$got" = "$want" ] || { echo "egress reads back as: $got" >&2; exit 1; }
+  fi
+  echo "Configured $machine: auto-hibernate 900 s, ignore outbound off, egress $list"
+  [ -z "$install" ] || echo 'Install hosts are open. Run configure again without --install after scripts/boxd-setup.'
+  cat <<'EOF'
+Not done here, and only after Greg approves a GitHub token: bind it to GitHub so
+the machine holds only a placeholder, then rerun scripts/boxd-setup if the
+variable name differs from GH_TOKEN.
+  boxd env set GH_TOKEN <token> --secret --domains github.com,api.github.com --replace-in headers
+EOF
+}
+
+released=''
+release() {
+  [ -z "$released" ] || return 0
+  released=1
+  echo '== Release: stop the hand, hibernate, read status'
+  on 'sudo -n /opt/harness/hand/stop' || echo 'stop failed' >&2
+  [ "$(on 'sudo -n /opt/harness/hand/status' || true)" = inactive ] || [ -n "$dry" ] || echo 'hand is not inactive' >&2
+  hibernate
+}
+
+smoke() {
+  case "$hand_url" in wss://*/hand/?*) ;; *) echo '--hand-url wss://HOST/hand/SESSION is required' >&2; exit 2 ;; esac
+  case "$hand_url" in *[!A-Za-z0-9.:/_~%-]*) echo '--hand-url has characters the start wrapper refuses' >&2; exit 2 ;; esac
+  [ -n "$grant" ] || { echo '--grant FILE is required: a fresh grant the host issued for this session' >&2; exit 2; }
+  if [ -z "$dry" ]; then
+    jq -e '(.token | type == "string") and (.expires_at_ms | type == "number")' "$grant" >/dev/null 2>&1 || {
+      echo "$grant is not a hand grant" >&2; exit 2; }
+    [ "$(jq -r .expires_at_ms "$grant")" -gt "$(($(date +%s) * 1000))" ] || { echo 'the grant has expired' >&2; exit 2; }
+  fi
+  echo "== Wake (was $(state hibernated))"
+  bx machine wake "$machine"
+  trap 'release' EXIT
+  trap 'exit 130' INT TERM
+  await running 30
+  [ "$(on 'sudo -n /opt/harness/hand/status' || true)" = inactive ] || [ -n "$dry" ] || { echo 'a hand is already running' >&2; exit 1; }
+  echo '== Attach'
+  bx machine cp "$grant" "$machine:/run/harness/grant.json"
+  on 'chmod 600 /run/harness/grant.json'
+  on "sudo -n /opt/harness/hand/start $(quote "$hand_url") $frame $timeout"
+  sleep 5
+  [ "$(on 'sudo -n /opt/harness/hand/status' || true)" = active ] || [ -n "$dry" ] || {
+    on 'sudo -n journalctl -u harness-hand -n 40 --no-pager' || true; echo 'the hand did not stay attached' >&2; exit 1; }
+  on 'test ! -e /run/harness/grant.json'
+  echo '== cargo --version as agent, through the wrapper the hand uses'
+  on "sudo -n -u harness-hand sh -c 'cd /home/agent/work && exec /opt/harness/hand/as-agent bash -lc \"cargo --version\"'"
+  release
+  trap - EXIT
+  [ -z "$dry" ] || { echo 'Dry run: nothing ran.'; return; }
+  echo 'Smoke passed: attached, ran cargo as agent, released and hibernated.'
+}
+
+measure() {
+  case "$checks" in both) checks='check check-cloudflare' ;; check|check-cloudflare) ;; *) usage ;; esac
+  out=$root/output/boxd-phase0/$(date -u +%Y%m%dT%H%M%SZ)
+  [ -n "$dry" ] || mkdir -p "$out"
+  save() { if [ -n "$dry" ]; then cat >/dev/null; else cat >"$out/$1"; fi; }
+  since=$(date -u +%Y-%m-%dT%H:%MZ)
+  bx manage billing --json | save billing-before.json
+  echo "== Wake (was $(state hibernated))"
+  bx machine wake "$machine"
+  trap 'hibernate' EXIT
+  trap 'exit 130' INT TERM
+  await running 30
+  disk='df -B1 --output=used / | tail -1; d=$(basename "$(findmnt -no SOURCE /)"); awk -v d="$d" '"'"'$3 == d { print $10 * 512 }'"'"' /proc/diskstats'
+  on "$disk" | save disk-before.txt
+  for check in $checks; do
+    echo "== scripts/$check"
+    # The summary of systemd-run --wait gives runtime, CPU time, the cgroup
+    # memory peak (page cache included) and bytes written. --pipe streams the
+    # output, so the exec connection carries traffic and the idle clock stays reset.
+    start=$(date +%s)
+    log=/dev/null
+    [ -n "$dry" ] || log=$out/$check.log
+    { on "sudo -n systemd-run --wait --pipe --collect --unit=harness-measure -p User=agent -p WorkingDirectory=/home/agent/work/org-harness -p MemoryAccounting=yes -p IOAccounting=yes -p CPUAccounting=yes /bin/bash -lc 'scripts/$check'" 2>&1 \
+      && echo 'boxd-machine: exit 0' || echo "boxd-machine: exit $?"; } | tee "$log"
+    echo "$(($(date +%s) - start)) s wall" | save "$check.wall"
+  done
+  on "$disk" | save disk-after.txt
+  on 'sudo -n du -sb /home/agent/work/org-harness/target /home/agent/work/org-harness/.deps /home/agent/work/org-harness/output /home/agent/.cargo /home/agent/.npm 2>/dev/null' | save sizes.txt || true
+  hibernate
+  trap - EXIT
+  bx manage billing --json | save billing-after.json
+  bx machine usage "$machine" --since "$since" --json | save usage.json || true
+  [ -z "$dry" ] || { echo 'Dry run: nothing measured.'; return; }
+  {
+    echo "# Phase 0 measurement for $machine, from $since"
+    for check in $checks; do
+      echo; echo "## scripts/$check"; cat "$out/$check.wall"
+      grep -E 'boxd-machine: exit|Service runtime|CPU time consumed|Memory peak|IO bytes written|Finished with result' "$out/$check.log" || echo 'no systemd-run summary'
+    done
+    echo; echo '## Disk (used bytes, bytes written to the root device)'
+    paste "$out/disk-before.txt" "$out/disk-after.txt"
+    echo; echo '## Sizes'; cat "$out/sizes.txt"
+    echo; echo '## Credits'
+    echo "Balance before and after: $out/billing-before.json, $out/billing-after.json."
+    echo "boxd meters usage with up to 25 minutes of delay. Read the final cost later with:"
+    echo "  boxd machine usage $machine --since $since"
+  } | tee "$out/report.md"
+}
+
+"$action"

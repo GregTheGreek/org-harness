@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stops the harness-hand unit. Systemd kills its whole control group, which
+# holds every shell session the hand started as the agent user. A grant that
+# was written but never used is deleted too.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+[ "$(id -u)" = 0 ] || { echo 'stop: run through sudo -n' >&2; exit 2; }
+systemctl stop harness-hand 2>/dev/null || true
+rm -f /run/harness/grant.json
+[ "$(/opt/harness/hand/status)" = inactive ] || { echo 'stop: harness-hand is still active' >&2; exit 1; }

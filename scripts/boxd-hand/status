@@ -1,0 +1,8 @@
+#!/bin/sh
+# Prints exactly "active" or "inactive" for the harness-hand unit.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case "$(systemctl is-active harness-hand 2>/dev/null || true)" in
+  active|activating|deactivating|reloading|refreshing) echo active ;;
+  *) echo inactive ;;
+esac

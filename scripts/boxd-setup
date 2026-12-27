@@ -1,0 +1,185 @@
+#!/bin/sh
+# Provisions the remote development machine. Runs inside a plain Ubuntu 24.04
+# boxd machine as the boxd user, who has passwordless sudo. Rerun it to move
+# the hand to a newer reviewed master commit or to change the git identity.
+#
+#   scripts/boxd-setup --rev SHA [--git-name NAME --git-email EMAIL]
+#                      [--token-var GH_TOKEN] [--no-warm] (--dry-run | --authorize provision-this-machine)
+#
+# It never touches the boxd API: egress, auto-hibernate and the idle clock are
+# set from outside the machine with scripts/boxd-configure, because boxd
+# refuses egress changes from inside a machine.
+set -eu
+
+repo=https://github.com/odyslam/org-harness
+rust=1.97.1
+node=26.15.1
+hand=/opt/harness/hand
+build=/opt/harness/build
+rev='' git_name='' git_email='' token_var=GH_TOKEN warm=1 dry='' authorize=''
+
+usage() { sed -n '6,7p' "$0" | sed 's/^# //' >&2; exit 2; }
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --rev) rev=${2:?}; shift 2 ;;
+    --git-name) git_name=${2:?}; shift 2 ;;
+    --git-email) git_email=${2:?}; shift 2 ;;
+    --token-var) token_var=${2:?}; shift 2 ;;
+    --no-warm) warm=''; shift ;;
+    --dry-run) dry=1; shift ;;
+    --authorize) authorize=${2:?}; shift 2 ;;
+    *) usage ;;
+  esac
+done
+case "$rev" in *[!0-9a-f]*|'') echo '--rev must be a full master commit SHA' >&2; exit 2 ;; esac
+[ "${#rev}" = 40 ] || { echo '--rev must be a full master commit SHA' >&2; exit 2; }
+case "$token_var" in [0-9]*|*[!A-Za-z0-9_]*|'') echo '--token-var must be an environment variable name' >&2; exit 2 ;; esac
+if [ -n "$git_name$git_email" ] && { [ -z "$git_name" ] || [ -z "$git_email" ]; }; then
+  echo '--git-name and --git-email go together' >&2; exit 2
+fi
+[ -n "$dry" ] || [ "$authorize" = provision-this-machine ] || {
+  echo 'Provisioning changes this machine. Pass --dry-run, or --authorize provision-this-machine.' >&2; exit 1; }
+
+# run CMD...: print in dry-run mode, otherwise run as root.
+run() { if [ -n "$dry" ]; then printf '+ sudo %s\n' "$*"; else sudo -n "$@"; fi; }
+# as USER CMD...: run as another user with a login shell environment.
+as() { user=$1; shift; if [ -n "$dry" ]; then printf '+ [%s] %s\n' "$user" "$*"; else sudo -n -u "$user" -H "$@"; fi; }
+# write PATH MODE OWNER: install stdin as a root-managed file.
+write() {
+  if [ -n "$dry" ]; then printf '+ write %s (%s %s)\n' "$1" "$2" "$3"; sed 's/^/|   /'; return; fi
+  tmp=$(mktemp); cat >"$tmp"
+  case "$1" in /etc/sudoers.d/*) sudo -n visudo -cqf "$tmp" || { rm -f "$tmp"; exit 1; } ;; esac
+  sudo -n install -m "$2" -o "${3%:*}" -g "${3#*:}" "$tmp" "$1"; rm -f "$tmp"
+}
+step() { printf '\n== %s\n' "$*"; }
+
+step 'Check the machine'
+cd /
+need() { if [ -n "$dry" ]; then echo "note: $1 (ignored in a dry run)"; else echo "$1" >&2; exit 1; fi; }
+. /etc/os-release
+[ "$ID:$VERSION_ID" = ubuntu:24.04 ] || need "expected Ubuntu 24.04, found $PRETTY_NAME"
+[ "$(id -un)" = boxd ] || need 'run as the boxd user'
+[ -n "$dry" ] || sudo -n true
+case "$(uname -m)" in
+  x86_64) rust_arch=x86_64-unknown-linux-gnu node_arch=x64 ;;
+  aarch64) rust_arch=aarch64-unknown-linux-gnu node_arch=arm64 ;;
+  *) echo "unsupported architecture $(uname -m)" >&2; exit 1 ;;
+esac
+
+step 'Install system packages'
+run env DEBIAN_FRONTEND=noninteractive apt-get update -q
+run env DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+  build-essential pkg-config libssl-dev git curl ca-certificates xz-utils python3 jq util-linux sudo
+
+step 'Create the agent and harness-hand users'
+# agent runs every shell command and has no sudo. harness-hand runs the hand
+# and may run commands as agent only; membership in the agent group lets it
+# enter the agent's working directories.
+if ! id agent >/dev/null 2>&1; then run useradd --create-home --shell /bin/bash agent; fi
+if ! id harness-hand >/dev/null 2>&1; then
+  run useradd --system --create-home --home-dir /var/lib/harness-hand --shell /usr/sbin/nologin harness-hand
+fi
+for group in sudo admin wheel docker lxd adm; do
+  if id -nG agent 2>/dev/null | tr ' ' '\n' | grep -qx "$group"; then run gpasswd -d agent "$group"; fi
+  if id -nG harness-hand 2>/dev/null | tr ' ' '\n' | grep -qx "$group"; then run gpasswd -d harness-hand "$group"; fi
+done
+run usermod -aG agent harness-hand
+run chmod 0750 /home/agent
+run chmod 0700 /var/lib/harness-hand
+write /etc/sudoers.d/harness-hand 0440 root:root <<'EOF'
+# The hand runs development commands as the agent user and nothing else.
+harness-hand ALL=(agent) NOPASSWD: ALL
+EOF
+
+step 'Create /run/harness through tmpfiles'
+# boxd fs.write creates missing parents with mode 0755, so the directory must
+# exist first. boxd file calls run as the boxd user, which owns the grant.
+write /etc/tmpfiles.d/harness.conf 0644 root:root <<'EOF'
+d /run/harness 0700 boxd boxd -
+EOF
+run systemd-tmpfiles --create /etc/tmpfiles.d/harness.conf
+
+step "Install Rust $rust with wasm32 and Node $node, root-owned"
+# One shared toolchain that no unprivileged user can change, because the hand
+# binary is built with it. A toolchain change needs a rerun of this script.
+if [ -n "$dry" ] || ! /opt/rust/cargo/bin/rustup toolchain list 2>/dev/null | grep -q "^$rust-"; then
+  rustup_url=https://static.rust-lang.org/rustup/dist/$rust_arch/rustup-init
+  run sh -c "set -eu; d=\$(mktemp -d); cd \"\$d\"
+    curl -fsSLo rustup-init '$rustup_url'
+    echo \"\$(curl -fsSL '$rustup_url.sha256' | cut -d' ' -f1)  rustup-init\" | sha256sum -c -
+    chmod +x rustup-init
+    RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo ./rustup-init -y --no-modify-path \
+      --profile minimal --default-toolchain $rust -c rustfmt,clippy -t wasm32-unknown-unknown
+    rm -rf \"\$d\""
+fi
+run env RUSTUP_HOME=/opt/rust/rustup /opt/rust/cargo/bin/rustup component add --toolchain "$rust" rustfmt clippy
+run env RUSTUP_HOME=/opt/rust/rustup /opt/rust/cargo/bin/rustup target add --toolchain "$rust" wasm32-unknown-unknown
+if [ -n "$dry" ] || [ "$(/opt/node/bin/node --version 2>/dev/null || true)" != "v$node" ]; then
+  tarball=node-v$node-linux-$node_arch.tar.xz
+  run sh -c "set -eu; d=\$(mktemp -d); cd \"\$d\"
+    curl -fsSLO 'https://nodejs.org/dist/v$node/$tarball'
+    curl -fsSL 'https://nodejs.org/dist/v$node/SHASUMS256.txt' | grep ' $tarball\$' | sha256sum -c -
+    mkdir -p /opt/node-v$node && tar -xJf '$tarball' -C /opt/node-v$node --strip-components=1
+    ln -sfn /opt/node-v$node /opt/node
+    rm -rf \"\$d\""
+fi
+write /etc/profile.d/harness-toolchain.sh 0644 root:root <<'EOF'
+export RUSTUP_HOME=/opt/rust/rustup
+case ":$PATH:" in *:/opt/rust/cargo/bin:*) ;; *) PATH=/opt/rust/cargo/bin:/opt/node/bin:$PATH ;; esac
+export PATH
+EOF
+toolchain='RUSTUP_HOME=/opt/rust/rustup PATH=/opt/rust/cargo/bin:/opt/node/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+
+step "Build the hand from reviewed master $rev"
+# Root owns the checkout, the build cache and the binary, so a change in the
+# agent's working tree cannot alter the running hand.
+run install -d -m 0755 -o root -g root /opt/harness "$hand"
+run install -d -m 0700 -o root -g root "$build"
+if [ -n "$dry" ] || [ ! -d "$hand/src/.git" ]; then run git clone --no-checkout "$repo" "$hand/src"; fi
+run git -C "$hand/src" fetch --no-tags origin master
+run git -C "$hand/src" merge-base --is-ancestor "$rev" origin/master
+run git -C "$hand/src" checkout --force --detach "$rev"
+[ -n "$dry" ] || sudo -n test -f "$hand/src/scripts/boxd-hand/start" || {
+  echo "$rev predates scripts/boxd-hand; pass a newer master commit" >&2; exit 1; }
+run env $toolchain CARGO_HOME="$build/cargo" CARGO_TARGET_DIR="$build/target" sh -c \
+  "cd '$hand/src' && scripts/bootstrap && cargo build --locked --offline --release -p org-harness-local"
+run install -m 0755 -o root -g root "$build/target/release/org-harness-local" "$hand/org-harness-local"
+for file in start attach status stop as-agent git-credential; do
+  run install -m 0755 -o root -g root "$hand/src/scripts/boxd-hand/$file" "$hand/$file"
+done
+run chown -R root:root "$hand"
+run chmod -R go-w "$hand"
+
+step 'Prepare the agent workspace'
+as agent mkdir -p /home/agent/work /home/agent/scratch
+as agent git config --global commit.gpgsign false
+as agent git config --global pull.rebase true
+as agent git config --global credential.https://github.com.helper "$hand/git-credential $token_var"
+if [ -n "$git_name" ]; then
+  as agent git config --global user.name "$git_name"
+  as agent git config --global user.email "$git_email"
+else
+  echo 'No --git-name/--git-email: the agent cannot commit until a rerun sets them.'
+fi
+if [ -n "$dry" ] || [ ! -d /home/agent/work/org-harness/.git ]; then
+  as agent git clone "$repo" /home/agent/work/org-harness
+fi
+if [ -n "$warm" ]; then
+  # Warm the cargo and npm caches so the offline checks can run.
+  as agent bash -lc 'cd ~/work/org-harness && scripts/bootstrap && scripts/bootstrap-cloudflare'
+fi
+
+step 'Verify'
+if [ -n "$dry" ]; then echo 'Dry run: nothing changed.'; exit 0; fi
+fail() { echo "verify: $*" >&2; exit 1; }
+[ "$(stat -c '%a %U %G' /run/harness)" = '700 boxd boxd' ] || fail '/run/harness must be 0700 boxd:boxd'
+[ "$(stat -c '%U' "$hand" "$hand/org-harness-local" "$hand/start" | sort -u)" = root ] || fail "$hand must be root-owned"
+! sudo -n -u agent test -w "$hand" || fail "agent can write $hand"
+! sudo -n -u harness-hand test -w "$hand" || fail "harness-hand can write $hand"
+! sudo -n -u agent sudo -n true 2>/dev/null || fail 'agent has sudo'
+! sudo -n -u harness-hand sudo -n true 2>/dev/null || fail 'harness-hand can act as root'
+[ "$(sudo -n /opt/harness/hand/status)" = inactive ] || fail 'harness-hand is already running'
+# The same path the hand uses for every command: harness-hand, as-agent, bash -lc.
+sudo -n -u harness-hand sh -c "cd /home/agent/work && exec $hand/as-agent bash -lc 'id -un; pwd; cargo --version; rustup target list --installed; node --version'"
+echo "Machine ready: hand built from $(sudo -n git -C "$hand/src" rev-parse HEAD)."
+echo 'Next, from a laptop: scripts/boxd-configure --machine NAME --host HOSTNAME --authorize configure-boxd-machine'

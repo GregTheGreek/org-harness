@@ -1,0 +1,46 @@
+#!/bin/sh
+# Starts the remote hand once: sudo -n /opt/harness/hand/start HAND_URL MAX_FRAME_BYTES TIMEOUT_MS
+# Exit codes: 0 started, 2 bad arguments, 3 already running, 4 no grant file.
+# It returns at once. systemd runs `attach` as the transient unit harness-hand.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+grant=/run/harness/grant.json
+unit=harness-hand
+
+bad() { echo "start: $1" >&2; exit 2; }
+[ "$(id -u)" = 0 ] || bad 'run through sudo -n'
+[ "$#" = 3 ] || bad 'usage: start HAND_URL MAX_FRAME_BYTES TIMEOUT_MS'
+url=$1 frame=$2 timeout=$3
+
+# wss://<host>[:port]/hand/<session>, without userinfo, query or fragment.
+case "$url" in
+  wss://*/hand/*) ;;
+  *) bad 'HAND_URL must be wss://<host>/hand/<session>' ;;
+esac
+rest=${url#wss://}
+host=${rest%%/*}
+session=${rest#"$host"/hand/}
+case "$host" in ''|*[!A-Za-z0-9.:-]*|.*|*.|:*) bad 'invalid host in HAND_URL' ;; esac
+case "$session" in ''|*[!A-Za-z0-9._~%-]*) bad 'invalid session in HAND_URL' ;; esac
+[ "${#url}" -le 2048 ] || bad 'HAND_URL is too long'
+for number in "$frame" "$timeout"; do
+  case "$number" in ''|0*|*[!0-9]*) bad 'MAX_FRAME_BYTES and TIMEOUT_MS must be positive integers' ;; esac
+  [ "${#number}" -le 10 ] || bad 'MAX_FRAME_BYTES and TIMEOUT_MS are too large'
+done
+
+running() {
+  case "$(systemctl is-active "$unit" 2>/dev/null || true)" in
+    active|activating|deactivating|reloading|refreshing) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+running && { echo 'start: the hand is already running' >&2; exit 3; }
+[ -f "$grant" ] && [ ! -L "$grant" ] || { echo "start: no grant at $grant" >&2; exit 4; }
+
+if ! systemd-run --unit="$unit" --collect --quiet \
+    --property=KillMode=control-group --property=TimeoutStopSec=10 \
+    /opt/harness/hand/attach "$url" "$frame" "$timeout"; then
+  running && { echo 'start: the hand is already running' >&2; exit 3; }
+  echo 'start: systemd-run failed' >&2
+  exit 1
+fi
