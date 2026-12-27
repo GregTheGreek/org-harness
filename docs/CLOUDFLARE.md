@@ -685,88 +685,33 @@ one executor request, preserved history and the pending draft on both plans.
 
 #### Isolated classification experiment
 
-[Classification remains open](IDEAS.md#model-classification). The following
-describes the low-level test fixture, including how to reproduce earlier
-experiments. Only the fixture passes a routing configuration directly to
-`Chat.create`. The deployed host passes `routing: 'configured'`. Clients
-cannot submit a model, routing policy or reasoning setting with a turn.
+[Classification remains open](IDEAS.md#model-classification). Only the test
+fixture passes a routing configuration to `Chat.create`; the deployed host passes
+`routing: 'configured'`, and clients cannot choose a model, routing policy or
+reasoning setting per turn.
 
-1. [Rust](../crates/core/harness/src/routing.rs) checks the current prompt
-   and up to 23 prior entries, plus compactions and token pressure. User and
-   assistant messages, calls and results count separately. A failed tool
-   blocks selection on the next turn. Later in the window, a failure
-   combined with browser, authentication or financial activity still
-   keeps the base model. A subsequent successful call does not erase it.
-   Rust skips classification for slash commands,
-   attachments, tasks, spaces, exact catalog pins, hands, recovery, unsafe
-   or incomplete context, and turns with just one request available.
-   For an image turn the wrapper passes only the attachment count to
-   routing. With per-turn routing this skips the selector and uses the
-   base executor. The executor receives the images through nanocode.
-2. An eligible turn gets one isolated nanocode request to the alternate,
-   with no organizational tools, hand, memory injection or approval authority.
-   The Rust classifier instructions occupy the system prompt. The input
-   contains the current request once, up to seven preceding entries and
-   aggregate signals. Tool arguments and result bodies stay out.
-   `signals.history_limited` flags compaction or entries omitted from the
-   local scan’s summary, including private commentary and prior images.
-   The router remembers only the most recent inline attachment’s request
-   ID within the scan window. Older sessions have no such marker until
-   another attachment arrives. Oversized requests use the base model.
-   The selector has its own session ID in the same private SQL store.
-   The selector shares the turn's request count, byte limit and deadline.
-   `timeout_ms` must be shorter than the turn deadline. A charged attempt
-   counts even on failure.
+- **Eligibility.** [Rust](../crates/core/harness/src/routing.rs) scans the prompt
+  and up to 23 prior entries. It skips classification for slash commands,
+  attachments and images, tasks, spaces, catalog pins, hands, recovery, a recent
+  failed tool call, unsafe or incomplete context and turns with one request left.
+- **Selector.** An eligible turn makes one isolated request to the alternate model
+  with no tools, memory or authority, the Rust classifier instructions as system
+  prompt and the current request plus up to seven earlier entries (no tool bodies).
+  It shares the turn's request, byte and deadline budget. Only a valid
+  `{"difficulty":"easy"}` selects the light setting; anything else keeps the base.
+- **Per turn.** With `per_turn: true` each eligible turn starts from the base and
+  nanocode switches executors only between settled turns, keeping the session,
+  message roles, tool results and pending approvals. Omitting it pins the opening model.
+- **Recovery.** After an interruption, acknowledge the request explicitly; recovery
+  skips classification and never replays the old request.
+- **Readback.** `host.routing` on the latest turn records the model, reason, request
+  ID, whether the selector was charged and `previous_model`. The
+  [routing history](../apps/cloudflare/bridge/src/chat/routing/history.rs) stores
+  tool names and flags only, never transcript text.
 
-   The selector judges the hardest operation in the entire next turn,
-   including unfinished work. It should reserve `easy` for low-risk
-   transformations of visible material. Deriving a conclusion, checking a
-   rule or using a tool calls for at least `medium`. Unclear requirements
-   call for `needs_info`. Only a valid `{"difficulty":"easy"}` selects the
-   light setting. All other answers and selector failures keep the base
-   setting. Withdrawal or cancellation stops the turn. If stopped
-   during opening classification, an explicitly acknowledged follow-up
-   can start the executor on the base model without replaying the selector.
-3. With `per_turn: true`, each eligible turn starts from the configured
-   base. A light opening can lead to a harder follow-up on the base and
-   back to the alternate. Nanocode changes the executor only between
-   settled turns. It retains the session ID, native message roles, tool
-   results, memory hooks and pending approvals. No transcript is resubmitted
-   as a new instruction. All tool rounds in the turn use the same choice.
-4. After an interruption, inspect the receipts and explicitly acknowledge the
-   interrupted request. Recovery skips classification and checks the model
-   restored by nanocode before submitting the new prompt. A choice recorded
-   before an outage can differ from the last model that actually ran.
-   An unexpected session or model blocks submission. Acknowledgment grants
-   no approval and the host never retries the old request automatically.
-
-The [routing history](../apps/cloudflare/bridge/src/chat/routing/history.rs)
-uses the conversation already in SQL. It adds tool names, call fingerprints
-and outcome or activity flags to the session record. It does not copy
-transcript text, raw tool payloads or commentary into those flags. They
-cannot grant authority, change shared memory or approve a draft. Older
-sessions can supply only the last tool observations saved before upgrade.
-Earlier tool events are unavailable. An explicitly truncated tool preview
-keeps the base model while it remains in the window. The [measured
-results](IDEAS.md#routing-under-uncertainty) separate
-selection costs from the quality of the routing decisions.
-
-Omitting `per_turn` keeps the opening model pinned. With an effort pair
-the selector can still change reasoning on that model. Keep a single
-routing policy per session. A host-supplied `escalate` policy conflicts
-with per-turn routing.
-
-Read `host.routing` on the latest turn for the selected model, reason,
-request ID, whether the selector was charged and optional thinking level.
-`previous_model` records a change of selection. An interrupted turn's
-selection alone cannot establish dispatch or completion.
-Existing fixed sessions stay fixed. If a routed session's configuration
-changes, reads and stops remain available. Restore its exact configuration
-or use a fresh session for new work. Use a separate hand session when
-the alternate is pinned. [Worker checks](../apps/cloudflare/checks/routing.ts)
-inspect the outgoing model, effective effort and isolation across restarts.
-[Switch checks](../apps/cloudflare/checks/escalation.ts) exercise both
-providers with a draft revision and failures before and after dispatch.
+Checks: [routing](../apps/cloudflare/checks/routing.ts) and
+[switching](../apps/cloudflare/checks/escalation.ts). Results:
+[routing under uncertainty](IDEAS.md#routing-under-uncertainty).
 
 ### Private receipts and waits
 
@@ -2603,37 +2548,16 @@ becomes terminal or the configured backend no longer supports hands. Host creden
 revocation is enforced by the authenticator on every control request; it does not
 itself cancel an already-issued hand lease. Explicitly revoke that lease when needed.
 
-The local API exposes the same Rust host controls:
-
-1. `hand_host_connect` connects to a reviewed HTTPS session-control endpoint with
-   a host-issued credential, not a model key or Cloudflare account token.
-2. `hand_host_command` with `issue` requires the exact current binding, policy and expiry review;
-   it issues once and connects the native hand. The one-use bearer is not returned.
-3. `hand_host_command` with `inspect` rereads the canonical lease and distinguishes its limits from
-   policy for the next grant. Policy changes do not retrofit existing leases.
-4. `hand_host_command` with `revoke` rejects stale revisions and invalidates the reviewed lease.
-   It does not accept a task, publish memory or approve external actions.
-5. Lost responses remain uncertain. Inspect state before explicit revoke/reissue;
-   an issued-but-lost one-use bearer cannot be recovered or automatically replayed.
-
-The native desk keeps the host credential only in process memory, scoped to the
-local member. It is absent from SQL, snapshots, exports and logs.
-Restart, membership changes, access-link reissue and `hand_host_forget` discard it. Forgetting does not revoke a cloud lease or
-stop an attached hand. Credential recovery/sign-in remains a host responsibility.
-
-The native HTTP client requires HTTPS except for loopback development, rejects URL
-credentials/query/fragment, follows no redirects, bounds responses and applies the
-desk's request deadline. The returned hand endpoint must have the same origin.
-Issuance refuses limits exceeding desk policy instead of silently reducing them;
-inspection and revocation remain available for an existing larger lease.
-
-The review fingerprint covers the immutable binding, grant revision and host-selected
-policy. It is a stale-review check, not an authentication credential. Rust changes the
-lease transactionally before closing transport. An already-dispatched computation
-may have completed; revocation does not undo it or authorize replay. Private transcripts,
-organizational memory and business-action approvals retain their existing boundaries.
-No deployment, production sign-in or real-credential verification is implied by the
-loopback checks.
+The local desk exposes the same controls: `hand_host_connect` to a reviewed HTTPS
+control endpoint with a host-issued credential, then `hand_host_command` with
+`issue` (exact binding, policy and expiry review; the one-use bearer is never
+returned), `inspect` or `revoke` (stale revisions fail). `hand_host_forget` drops
+the credential, which lives only in process memory, without revoking a cloud lease.
+The client requires HTTPS outside loopback, follows no redirects, rejects
+credential-bearing URLs and refuses limits above desk policy. Lost responses stay
+uncertain: inspect before revoking or reissuing, and never replay. Revocation
+cannot undo a computation already dispatched. Loopback checks
+imply no deployment or production sign-in.
 
 Protect and remove the grant file according to your credential-retention policy.
 The last two arguments are maximum frame bytes and connection timeout milliseconds.
@@ -2911,78 +2835,20 @@ To turn pushes on:
 
 ## Verification boundary
 
-`check:chat-policy` exercises portable Rust admission, exact identity, backend selection,
-dispatch budgets, stop, public-event filtering and missing-state refusal. By default
-it runs the WASM trace. [The check](../apps/cloudflare/checks/chat-policy.ts)
-also compares its trace when `CHAT_POLICY_NATIVE` points to a compatible
-native command executable supplied by the host. Check the printed mode
-before claiming a direct comparison. `check:chat` runs the actual hosted
-HTTP desk and native WASM loop for all four backends, including partial output before
-completion, cancellation, explicit continuation, pending-review drafts, timeout, durable
-budgets, member revocation and a SIGKILL/restart without replay. Organization SQL is
-inspected for leaked chat text. The fixtures use no outbound network service.
+What the scripted Cloudflare checks cover, all in local workerd with scripted
+providers and no outbound network:
 
-`check:hand-policy` exercises Rust lease, binding, catalog, frame, authenticated identity
-and reviewed control decisions.
-`check:hand` connects the real native CLI to local workerd, computes and reads back
-an exact file body, verifies fresh scratch, token/session/expiry/catalog failures,
-process restart, unsupported-backend rejection, attached-task start/Stop/handoff
-and authorization before dispatch and after polling. It also drives the authenticated local desk HTTP controls through connection, computation,
-cancellation during handshake, stale disconnect, member isolation, local revocation/link
-reissue, bad catalog, expiry and process restart. It checks that bearer tokens are not
-stored in plaintext. Authenticated HTTP checks cover stale reviews, policy drift,
-unused/connected/terminal-task revocation, credential isolation, redirect refusal and
-lost-response reconciliation without retry. They also check that implicit hand state/results do not enter either the
-organization store or the local desk stores.
+| Check | Covers |
+| --- | --- |
+| `check:chat-policy` | Rust admission, identity, backend selection, budgets, stop and event filtering (WASM; native comparison only when `CHAT_POLICY_NATIVE` is set). |
+| `check:chat` | The hosted HTTP desk and native loop on all four backends: partial output, cancellation, continuation, drafts, timeout, budgets, revocation and SIGKILL restart without replay. Organization SQL is inspected for leaked chat text. |
+| `check:hand-policy`, `check:hand` | Hand lease, binding, catalog and grant rules; the real native CLI against workerd, including expiry, reuse, restart, revocation and that bearer tokens are never stored in plaintext. |
+| `checks/machine.ts` (in `check:host`) | The development machine against a local boxd stub running the real `hand-attach`: settings off, member refusal, attach, one-use grants, release, lost calls without replay. |
+| `check-cloudflare` inference | Native inference: shared and private memory, questions, restart, answers, outcomes, membership revocation between submit and dispatch, and history isolation. Evidence under `output/inference-check-*`. |
+| [Compaction](../apps/cloudflare/checks/compaction.ts) | Three automatic compactions per backend across restarts, preserving a scripted decision and selected guidance. See [session continuity](PROMPTS.md#session-continuity). |
 
-`checks/machine.ts`, part of `check:host`, drives the development machine
-through the host Worker against a local grpc-web stub of boxd that runs the
-real `hand-attach` client. It covers settings-off inertness, member refusal,
-the route before sign-in, attach, a workbench turn through the hand, one
-attachment, one-use grants, release, and lost or refused calls without replay.
-It calls no boxd service.
-
-`check-cloudflare` runs the original organization checks and actual native inference
-inside workerd. Both use private local Durable Objects and a scripted provider, with
-no outbound network service. The inference check verifies fresh shared memory,
-private-memory isolation, provenance, blocked unstarted tasks, native Stop continuation,
-persisted questions, process restart, human answers, reviewable outcomes, blocked
-acceptance and membership revocation between submit and tool dispatch. Evidence stays
-under `output/inference-check-*`. History checks exercise retained user/assistant
-turns across objects and restart, scoped discovery, invalid caller/root/subagent,
-wrong target, unavailable store, mutation denial, explicit truncation and revocation
-between read and release. They also inspect organization tables for private text
-and confirm no native gate-log table exists there.
-
-The [session continuity check](PROMPTS.md#session-continuity) drives the SDK's
-automatic compaction with a scripted high-usage tool response. It observes
-[three compactions](../apps/cloudflare/checks/compaction.ts) on each
-backend, the following input and two process restarts. Claude suppresses
-one rapid pressure event before the third compaction. All four preserve
-a scripted unresolved decision and selected guidance. Only Pi carries
-the entire dynamic turn context unchanged in the immediate continuation
-in these fixtures. The next turn refreshes the scoped references. A
-summary cannot establish that the original messages remain retrievable.
-All four backend fixtures inspect the first provider request for current file
-and task references and then read the corresponding records through real tools.
-The same checks use the Team API to import a private document, review its
-[session selection](LOCAL-DESK.md#select-private-documents) and read it after
-restart. They inspect selected server guidance after compaction and reject
-changed content. Removing the import produces a missing reference. The
-authenticated host check also exercises cross-member denial and a stale
-review before creation. These paths require no new public upload endpoint.
-The Pi fixture includes a long user turn to move prior work outside the SDK's
-20,000-token recent history window. The Antigravity fixture reports the
-Gemini profile's compaction threshold. Codex and Claude use the SDK window
-setting. No production threshold changes.
-
-The [Rust bridge](../apps/cloudflare/bridge/src/chat.rs) carries the task
-event into authorization. Rust checks the binding, brain, current event, task
-state and reservation. [Chat](../apps/cloudflare/src/Chat.ts) checks authority
-at the guard and tool boundaries. The [session host](../apps/cloudflare/host/SessionObject.ts)
-and [plan transport](../apps/cloudflare/host/PlanTransport.ts) recheck before
-provider egress. An interrupted dispatch cannot acquire authority to replay.
-
-Remaining gates include cancellation and process loss across those boundaries,
-broader compaction, production identity, aggregate execution limits and
-provider-specific event transports. Scripted turns establish no live-model effectiveness.
+Authority is rechecked in the [Rust bridge](../apps/cloudflare/bridge/src/chat.rs),
+[Chat](../apps/cloudflare/src/Chat.ts) and the [session host](../apps/cloudflare/host/SessionObject.ts)
+before provider egress, so an interrupted dispatch cannot replay. Not covered:
+production identity, aggregate execution limits, provider-specific event transports
+and live-model effectiveness.
