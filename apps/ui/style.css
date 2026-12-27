@@ -108,6 +108,8 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .msg-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg .copy { position: absolute; top: 2px; right: 6px; width: 24px; height: 24px; border: 0; border-radius: 6px; background: var(--bg); box-shadow: var(--ring); color: var(--muted); visibility: hidden; }
 .msg .copy svg { width: 14px; height: 14px; } .msg:hover .copy, .msg:focus-within .copy { visibility: visible; }
+/* The copy button shows over the right edge, so the robot steps to its left meanwhile. */
+.msg:not(.own):hover .copy ~ .seen, .msg:not(.own):focus-within .copy ~ .seen { right: 36px; }
 .msg .reply p, .msg .reply ul, .msg .reply ol, .msg .reply pre { margin-bottom: 6px; } .msg .reply li { margin: 2px 0; } .msg .reply h3 { margin: 10px 0 4px; }
 .msg .reply > :last-child { margin-bottom: 0; }
 .msg .status { margin: 2px 0 0; }

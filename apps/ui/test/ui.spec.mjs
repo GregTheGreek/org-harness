@@ -86,6 +86,16 @@ test('in a space, people talk and @agent answers', async ({ page, open }) => {
   // A robot marks the messages the agent has taken up, including the waiting mention, and not people's chatter.
   await expect(thread(page).locator('.msg', { hasText: '@agent draft the support macros' }).locator('.seen')).toHaveCount(1)
   await expect(thread(page).locator('.msg', { hasText: 'Morning @maya' }).locator('.seen')).toHaveCount(0)
+  // The copy button shows on hover at the same edge; the robot moves beside it instead of under it.
+  const marked = thread(page).locator('.msg', { hasText: '@agent draft the support macros' })
+  await marked.hover()
+  await expect(marked.locator('.copy')).toBeVisible()
+  await expect(async () => {
+    const [copy, seen] = [await marked.locator('.copy').boundingBox(), await marked.locator('.seen').boundingBox()]
+    // Side by side, so they cannot meet on a one-line row either.
+    expect(seen.x + seen.width <= copy.x, `robot ${JSON.stringify(seen)} under copy ${JSON.stringify(copy)}`).toBe(true)
+  }).toPass()
+  await marked.screenshot({ path: `${shots}space-seen-hover.png` })
   // The mention list offers the agent and the other members.
   await page.locator('#message').fill('@')
   await expect(page.locator('#mentions .mention .name')).toHaveText(['Agent', 'Maya', 'Sam'])
