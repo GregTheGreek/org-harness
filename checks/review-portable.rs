@@ -87,8 +87,8 @@ mod wasm {
     #[unsafe(no_mangle)]
     pub extern "C" fn execute() -> *const u8 {
         nanocode::platform::install(Rc::new(Platform)).expect("platform");
-        let future = super::contract::verify(Arc::new(HostSql));
-        let Poll::Ready(result) = std::pin::pin!(future)
+        let mut future = Box::pin(super::contract::verify(Arc::new(HostSql)));
+        let Poll::Ready(result) = future
             .as_mut()
             .poll(&mut Context::from_waker(Waker::noop()))
         else {

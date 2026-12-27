@@ -103,20 +103,14 @@ pub(super) async fn signals(
         .entries
         .into_iter()
         .filter(|m| {
-            let Some((request, _)) = m.content.human() else {
+            let Some((request, _)) = m.content.receipt() else {
                 return false;
             };
             log.turns.iter().any(|t| {
                 !t.programmatic()
-                    && matches!(&t.state,TurnState::Completed{answer,..} if !answer.trim().is_empty())
+                    && matches!(&t.state, TurnState::Completed { answer, .. } if !answer.trim().is_empty())
                     && (t.request.as_str() == request
-                        || t.corrections.iter().any(|c| {
-                            c.request.as_str() == request
-                                && matches!(
-                                    c.status,
-                                    crate::conversation::CorrectionStatus::ModelInput
-                                )
-                        }))
+                        || t.received_corrections().any(|c| c.request.as_str() == request))
             })
         })
         .collect();

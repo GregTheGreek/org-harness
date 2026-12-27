@@ -518,3 +518,145 @@ pub async fn verify(
         json!({"generated":kinds,"corrections":entries,"gaps":omissions,"overlap":cut,"tail":window["through"],"compaction":compacted["compacted_before"]}),
     )
 }
+
+pub async fn patterns(
+    sql: &Arc<dyn Sql + Send + Sync>,
+    mut binding: Value,
+    policy: &Value,
+) -> Result {
+    use org_harness::conversation::{CorrectionStatus, StopReason};
+    use std::num::{NonZeroU32, NonZeroUsize};
+    let session = "pattern-source";
+    binding["session"] = json!(session);
+    binding["context"]["task"] = json!(session);
+    let identity = json!({"scope":binding["context"]["scope"],"session":session});
+    let source = serde_json::from_value(binding.clone())?;
+    org_harness::SessionRegistry::open(sql.clone())
+        .await?
+        .prepare(&source)
+        .await?;
+    let log = ConversationLog::open(
+        sql.clone(),
+        source,
+        NonZeroUsize::new(super::BYTES).unwrap(),
+    )
+    .await?;
+    let mut writer = gates::GateSession::open(
+        Arc::new(SqlGates::sole(sql.clone()).await?),
+        Session::new(session),
+        gates::Policy {
+            codec: Codec::Plain,
+            at_risk: AtRisk::DISABLED,
+            seen: gates::Window::Turns(10),
+            thinking: ThinkingRetention::Session,
+        },
+    )
+    .await?;
+    let mut previous = None;
+    for (id, edit, text) in [
+        ("first", "edit-a", "Prefer references"),
+        ("second", "edit-b", "INTERRUPTED"),
+    ] {
+        let request = RequestId::new(id)?;
+        log.admit(
+            request.clone(),
+            text.into(),
+            previous.as_ref(),
+            None,
+            "fixture",
+            1,
+        )
+        .await?;
+        input(
+            &mut writer,
+            InputClass::Prompt,
+            id,
+            id,
+            Value::Null,
+            json!("SUPERSEDED"),
+        )?;
+        input(
+            &mut writer,
+            InputClass::Edit,
+            id,
+            edit,
+            Value::Null,
+            json!(text),
+        )?;
+        if previous.is_none() {
+            let steering = RequestId::new("clarify")?;
+            let receipt = log
+                .offer_correction(
+                    &request,
+                    steering.clone(),
+                    "Use links".into(),
+                    NonZeroU32::MIN,
+                    true,
+                    super::BYTES,
+                )
+                .await?;
+            log.record_correction(&request, &steering, CorrectionStatus::Accepted)
+                .await?;
+            log.record_correction(&request, &steering, CorrectionStatus::ModelInput)
+                .await?;
+            input(
+                &mut writer,
+                InputClass::Steer,
+                id,
+                steering.as_str(),
+                Value::Null,
+                json!(receipt.input()),
+            )?;
+            log.finish(&request, Ok("Done".into())).await?;
+        } else {
+            log.finish(&request, Err(StopReason::Cancelled)).await?;
+        }
+        close(&mut writer).await?;
+        previous = Some(request);
+    }
+    sql.transaction(
+        "fixture.new_review_object",
+        &[nanocode_durability_core::SqlStatement {
+            sql: "DELETE FROM org_review_host WHERE id=1",
+            params: vec![],
+        }],
+    )
+    .await?;
+    command(sql, json!({"op":"bind","binding":binding})).await?;
+    command(sql,json!({"op":"control","identity":identity,"command":{"op":"enable","revision":0,"policy":policy}})).await?;
+    let run = command(sql, json!({"op":"alarm","process":"fixture"})).await?["dispatch"].clone();
+    let attempt = &run["attempt"];
+    let tool = |name: &str, input: Value| json!({"op":"tool","process":"fixture","attempt":attempt,"session":run["session"],"name":name,"input":input});
+    command(sql, tool("org_review_source", json!({}))).await?;
+    command(
+        sql,
+        json!({"op":"source_done","process":"fixture","attempt":attempt,"index":[]}),
+    )
+    .await?;
+    command(
+        sql,
+        json!({"op":"memory_done","process":"fixture","attempt":attempt}),
+    )
+    .await?;
+    command(
+        sql,
+        tool("org_review_finish", json!({"result":"no_durable_signal"})),
+    )
+    .await?;
+    let finished=command(sql,json!({"op":"finish","process":"fixture","attempt":attempt,"report":{"request_id":attempt,"status":"completed"}})).await?;
+    let read = json!({"op":"evidence","read":{"coordinator":"other","session":session,"scope":identity["scope"],"account":binding["context"]["read_account"],"patterns":true}});
+    assert!(command(sql, read.clone()).await.is_err());
+    command(sql,json!({"op":"control","identity":identity,"command":{"op":"link","revision":finished["state"]["revision"],"coordinator":"other","patterns":true}})).await?;
+    let signals = command(sql, read).await?;
+    let human = signals["signals"]["human"].as_array().unwrap();
+    assert_eq!(human.len(), 2);
+    assert_eq!(
+        human[0]["content"],
+        json!({"role":"edit","request":"edit-a","parent":"first","text":"Prefer references"})
+    );
+    assert_eq!(
+        human[1]["content"],
+        json!({"role":"steer","request":"clarify","parent":"first","text":"Use links"})
+    );
+    Ok(())
+}
