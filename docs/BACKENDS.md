@@ -22,7 +22,7 @@ one for a session. Routed children inherit the guard and remain subject to its r
 | Where the model runs | What the host can install | Start here |
 | --- | --- | --- |
 | Local Rust application | Claude, Codex, Antigravity or Pi with an explicit route | [Local setup](#local-setup) and [per-run consent](#per-run-consent) |
-| Example Worker | Claude directly or Codex through the plan relay | [Configure a plan](CLOUDFLARE.md#configure-a-plan) |
+| Host Worker | Claude directly or Codex through the plan relay | [Configure a plan](CLOUDFLARE.md#configure-a-plan) |
 | Custom Cloudflare adapter | Four guarded backends with a matching WASM module and host transport | [Session binding](CLOUDFLARE.md#connect-native-inference) and [hand limits](WORKBENCH.md#deployment-boundary) |
 | Local evaluation | Scripted Codex and Claude by default. A separate live command uses a local ChatGPT plan. | [Nanoeval](SDK.md#offline-nanoeval) |
 
@@ -46,7 +46,7 @@ execution, tool dispatch and the next model round, including after tools return.
 
 ## Verified integration
 
-This table covers adapters. The [example Worker](CLOUDFLARE.md#worker-and-adapter-coverage)
+This table covers adapters. The [host Worker](CLOUDFLARE.md#worker-and-adapter-coverage)
 enables Claude and Codex, with [private history](CLOUDFLARE.md#private-history)
 in foreground chat. The Worker restart check uses scripted Codex. Eligible tasks can use an optional
 [development machine](CLOUDFLARE.md#development-machine). Chat and space

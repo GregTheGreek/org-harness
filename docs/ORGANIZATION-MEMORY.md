@@ -145,7 +145,9 @@ a second member’s read-only answer and a separate draft revision.
 
 Start with the turn index. If the likely guide is missing or filed under
 another name, call `memory_search` with the relevant space and distinctive
-terms. The same tools run in the foreground and in opt-in review.
+terms. The same tools run in the foreground and during review. Check the
+[hosted defaults](CLOUDFLARE.md#private-scheduled-memory-review) or the
+[local opt-in](LOCAL-DESK.md#optional-periodic-reviewer) for the active host.
 
 ```json
 {"space":{"visibility":"organization","organization":"example"},"query":"returns Lisbon refunds","related":true}
@@ -382,16 +384,19 @@ tool guard. The guard also matches the exact host request ID. A finished request
 cannot borrow the next turn's sender. Catalog and additional host checks compose.
 Already-dispatched work and already-disclosed text cannot be recalled.
 
-A brain without explicit space request binding fails closed. The local desk
-binds a sender and the space's own session for each admitted
-[mention](LOCAL-DESK.md#the-agent-in-a-space). A second mention cannot steer
-an active turn. Cloudflare allows attributed Team messages but refuses model
-execution under a space identity. Its private history catalog stays scope-bound.
+A brain without explicit space request binding fails closed. Both hosts
+bind admitted [mentions](LOCAL-DESK.md#the-agent-in-a-space) to the space's
+session and the contributor who posted. The Worker also screens eligible
+ordinary posts. A second mention cannot steer an active reply. See
+[sender admission](BRAIN.md#shared-space-transport-admission) for the guard
+and [private history](CLOUDFLARE.md#private-history) for recall limits.
 
 ## Review and retention
 
-The [hosted schedule](CLOUDFLARE.md#private-scheduled-memory-review) starts
-paused and covers one private foreground session. If a correction says
+The Worker arms [private review](CLOUDFLARE.md#private-scheduled-memory-review)
+on the first private message unless explicit controls replaced the default.
+Each schedule covers one foreground session. A space reply never enables
+private review. If a correction says
 “that team” just after a page break, the reviewer can use
 [opt-in adjacent context](CLOUDFLARE.md#context-at-review-boundaries) to
 recover the subject. A following turn can reveal that a request was
@@ -529,9 +534,9 @@ native-runtime checks.
 
 The deterministic source sweep extracts Markdown sections and explicit
 tasks. Optional native review and [one-time connection learning](CLOUDFLARE.md#connection-learning)
-can propose personal changes. The connection path samples assigned GitHub
-issues under separate consent. Saving personal memory and installing a
-versioned guide each require their own edit and approval. Contact resolution,
+can propose personal changes. A first eligible read can sample assignments once.
+A generic account sample needs explicit retention consent. Saving personal
+memory and installing a versioned guide each require their own edit and approval. Contact resolution,
 writing-style inference and the quality of suggestions need separate evidence.
 
 Shared spaces are core organizational composition. The

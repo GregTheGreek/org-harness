@@ -1,6 +1,6 @@
 # Drafts, approval and external effects
 
-The [local desk](LOCAL-DESK.md) and [example Worker](CLOUDFLARE.md#worker-and-adapter-coverage)
+The [local desk](LOCAL-DESK.md) and [host Worker](CLOUDFLARE.md#worker-and-adapter-coverage)
 let people inspect, edit, endorse and dismiss message drafts. Neither ships
 a general message sender. A host with a writer can use the Rust contract below.
 The optional [CRM writer](CRM.md#recovery) has its own plan and receipt.
@@ -95,7 +95,7 @@ requires a `reply.v2` preview on the source account configuration and
 host must recheck the provider parent and current grant, resolve the pinned
 attachment bytes and verify actual recipients and content on readback.
 A provider that silently adds participants cannot honor this contract.
-The example Worker supplies no general sender.
+The host Worker supplies no general sender.
 
 ## Find earlier work
 

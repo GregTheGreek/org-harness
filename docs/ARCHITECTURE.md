@@ -48,7 +48,8 @@ contracts with SQLite and local I/O. It has different admission and scheduling.
 | Question | Source of the decision | Inspect next |
 | --- | --- | --- |
 | Who can act here? | [Worker admission](../apps/cloudflare/host/Worker.ts) maps a verified identity. [Organization](../crates/core/harness/src/organization) and [space turns](../crates/runtime/harness/src/spaces.rs) recheck current grants and contributor identity. | [Visibility, task summaries and exceptions](ACCESS.md). An agent role is guidance. |
-| What is pinned? | [Session review](../crates/runtime/desk/src/desk/sessions.rs) and [registry](../crates/core/harness/src/session.rs) bind the reviewed context. [Model](../apps/cloudflare/host/Model.ts) resolves configured roles. The [task provisioner](../apps/cloudflare/host/DirectoryObject.ts) keeps the host model when a hand attaches. | [Rebinding](LOCAL-DESK.md#session-identity-and-recovery) and [effective catalog](CATALOG.md#compose-and-refresh). Reopening cannot silently switch a model or account. |
+| Can a read start work? | [Worker](../apps/cloudflare/host/Worker.ts) handles defaults and polling. [Directory](../apps/cloudflare/host/DirectoryObject.ts) coordinates account learning. | Check [read side effects](CLOUDFLARE.md#reads-that-can-start-work) before probing a configured host. Reproduce with fixtures first. |
+| What is pinned? | [Session review](../crates/runtime/desk/src/desk/sessions.rs) and [registry](../crates/core/harness/src/session.rs) bind the reviewed context. [Model](../apps/cloudflare/host/Model.ts) resolves configured roles. The [task provisioner](../apps/cloudflare/host/DirectoryObject.ts) keeps the host model when a hand attaches. | [Rebinding](LOCAL-DESK.md#session-identity-and-recovery), [task inheritance](TASKS.md#attached-tasks) and [effective catalog](CATALOG.md#compose-and-refresh). Reopening cannot silently switch a model or account. |
 | What does the model see? | [Brain](../crates/runtime/harness/src/brain.rs) loads current authorized context. [HarnessPolicy](../crates/runtime/harness/src/prompt/policy.rs) implements [LoopGuard](../vendor/nanocode/crates/core/agent/src/loop_guard.rs). | [Prompt lifetimes](PROMPTS.md#lifetimes), [packs](../packs) and [final request checks](CATALOG.md#checking-what-the-model-sees). |
 | Did a correction reach the model? | [Steering bridge](../apps/cloudflare/bridge/src/chat/steering.rs) and [input receipts](../crates/core/harness/src/conversation/corrections.rs) distinguish queued, dispatched and observed input. | [Correction delivery](CLOUDFLARE.md#correct-a-running-conversation). Check the request and observed input before learning. |
 | Is the answer final? | [Conversation state](../crates/core/harness/src/conversation.rs) and [chat bridge](../apps/cloudflare/bridge/src/chat.rs) settle the native report. A task stop also checks its durable state. | [Stop conditions](PROMPTS.md#when-a-turn-ends). Text, a tool result and a terminal receipt have different meanings. |
@@ -168,8 +169,10 @@ restart paths as well as success. Keep the decision in its owning guide.
 
 Run `scripts/check-ledger` from the repository root. It compares the module
 index with source roots, crate arrows with manifests and this diagram index
-with the sections that contain Mermaid. It also checks ledger coverage and
-local links. It cannot tell whether an arrow describes the right operation.
+with the sections that contain Mermaid. It checks ledger coverage, local
+links and JSON syntax in fenced examples and inline objects. Exercise
+operations on isolated hosts. A valid example can still use the wrong
+revision or have a side effect.
 Trace changes back to the caller and render the affected guide with Mermaid
 CLI. For example, to review every view together, run the following locally.
 

@@ -1,13 +1,18 @@
 # Attached tasks
 
-Tasks keep work attached to one organizational scope, account, session and pinned
-operating policy. A new task pins one [stored role revision](LOCAL-DESK.md#roles).
-Tasks created from a stored-role binding inherit its exact role revision.
-Catalog-bound children retain the parent context, including procedures and
-personal preference pins. Legacy bindings without a catalog select their role's
-latest revision for new children; existing `task-v1` and catalog-bound `desk-v3`
-tasks keep their original compiled policy. They use the same authorized memory and imported-source tools
-as the foreground operator. Task execution runs through nanocode's native inbox.
+A task binds one scope, account, session and operating policy. It runs
+through nanocode's native inbox. Determine which path created it before
+changing role inheritance.
+
+| Creation path | What the new task pins |
+| --- | --- |
+| [Independent desk command](../crates/runtime/desk/src/task.rs) | The selected [stored role revision](LOCAL-DESK.md#roles) at creation. |
+| [Hosted model tool](../apps/cloudflare/bridge/src/service.rs) | The factory copies the parent context with a new task ID. The child gets a separate session. |
+| [Local operator](../apps/local/src/operator.rs) with a catalog or space | The same context-copy rule, including selected procedures and preference pins. |
+| Local operator without a catalog or space | [`for_tasks`](../crates/runtime/desk/src/roles.rs) preserves a stored role pin. A legacy compiled binding resolves the latest saved revision of that role for a new child. |
+
+Existing tasks retain their original bindings. Editing a role cannot rewrite
+an active task. See [legacy bindings](LOCAL-DESK.md#roles).
 
 ## Organization work
 
@@ -205,11 +210,19 @@ queued continuation and exits. No automatic worker runs after the desk process e
 
 ## Tracking work from an operator turn
 
-Foreground and attached-task operators expose `list_tasks`, `read_task`,
-`create_task`, `follow_up_task`, `propose_followup`, `update_task` and
-`dismiss_task`. A host without automatic start has no `follow_up_task`. These tools operate on the current
-member/project's canonical tasks across sessions. They do not expose another
-member's private work, even when both members share organizational memory.
+[`TaskCatalog`](../crates/runtime/harness/src/tasks/catalog.rs) installs
+`list_tasks`, `read_task`, `create_task`, `update_task` and `dismiss_task`.
+Check the installed definitions before assuming an optional tool exists.
+
+| Optional tool | Required configuration |
+| --- | --- |
+| `follow_up_task` | Host supplies start and sender support through `with_start`. |
+| `propose_followup` | Private scope with a source store for grounded suggestions. |
+| `task_groups` | Private scope. |
+| `organization_work` | Private scope and a membership directory. Returns [summaries](#organization-work) only. |
+
+The catalog works across sessions within the current scope. Organization
+visibility does not grant control over someone else's tasks.
 
 List before creating so a different request ID does not duplicate existing intent.
 `list_tasks` returns a host-sized page and explicit `next` cursor; pass it as
@@ -235,9 +248,9 @@ work. The page limit cannot exceed the host limit. Use `read_task` for details.
 The host supplies scope, account, department policy and a new attached session.
 The request ID is stable within the originating session: identical retries return
 the same canonical task, including after reopening the operator. Changed task
-details conflict instead of overwriting. Different sessions or request IDs are
-not semantic deduplication; list and reconcile first. New tasks use the current
-version-2 role pack, including when recorded by a legacy foreground session.
+details conflict instead of overwriting. Different sessions or request IDs can
+duplicate work. List and reconcile first. Use the [creation path](#attached-tasks)
+to determine which role revision the task will use.
 The task records the calling session as its origin in the same transaction, so
 the desk's `activity` read can show which chat or task started it. Tasks created
 another way have no origin.
@@ -262,12 +275,13 @@ The automatic memory reviewer has no task catalog.
 
 `update_task` replaces the complete details at an exact revision while keeping
 the same task/session identity. `dismiss_task` requires a reason and exact revision.
-Both are restricted to unstarted tasks. Active, waiting and terminal work uses
-human follow-up/cancel controls; the catalog cannot supersede native work in flight.
+Both are restricted to unstarted tasks. For active work, [follow up](#follow-ups-from-chat)
+where the current state permits it. A newer event can invalidate an earlier
+attempt. Already dispatched operations still need reconciliation.
 Explicit abandonment or authorized supersession is a prompt requirement, not a
 semantic intent verifier. A catalog dismissal cannot undo an external operation.
-The API/CLI also supports `change` with `{"command":"edit","details":{...}}`
-for unstarted tasks. No task or native durability format changes are required.
+For unstarted tasks, the API and CLI also support `change` with command
+`edit` and a complete `details` object (`title`, `rationale`, `description`).
 
 The portable catalog lives in `org_harness::tasks::TaskCatalog`; its host-supplied
 `TaskBindingFactory` must return the requested task/session IDs in the caller's

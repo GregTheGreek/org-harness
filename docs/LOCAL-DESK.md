@@ -460,9 +460,9 @@ the caller manages, `candidates` lists the active members not in it yet, and the
 space's members dialog offers them with an Add button. Adding someone who is not an
 active member answers 409 with that reason.
 
-Messages are people talking to each other: an ordinary post starts no agent turn.
-On the host Worker a post without a mention gets a cheap [first pass](#the-agent-in-a-space)
-that may start one. Each post records its sender and rechecks current space and organization
+An ordinary post starts no agent turn on the local desk. On the Worker an
+eligible post can start a [first pass](#the-agent-in-a-space) and then a reply.
+Each post records its sender and rechecks current space and organization
 membership, so removed or revoked members lose the history at once. A retry with
 the same `request` and text returns the recorded message. A refused space operation
 answers 409 without saying whether the space exists; only lost sign-in answers 401.
@@ -590,8 +590,8 @@ grant, impersonated principal or send command.
    command to inspect existing space drafts and their states.
 2. Use `{"op":"preview","id":"notice","revision":1}` to see the connected
    writer, exact destination, account, body, digest and grant expiry.
-3. After human review, submit `{"op":"approve","preview":…,"expires_at_ms":…}`
-   with the complete preview unchanged and an expiry no later than the grant's.
+3. After human review, use the inner command `approve` with the unchanged
+   `preview` and an `expires_at_ms` no later than the grant’s expiry.
    The stored decision identifies the contributor. The response reports
    `dispatched: false`. The desk has no space delivery endpoint.
 4. To edit, use `revise` with `id`, `revision`, `destination` and `body`.
@@ -665,21 +665,22 @@ runs the same turn in the space session's own object, and opens it after
 `starting` until the reply opens. An
 interrupted reply stays visible and the next mention continues without replaying it.
 
-It needs foreground chat enabled (`DESK_CHAT_AUTHORIZE` and a model) and shares
-that process's turn budget. A picked suggestion sends `after` with the `seq` of the
+The local desk needs foreground chat enabled (`DESK_CHAT_AUTHORIZE` and a model)
+and shares that process's turn budget. A picked suggestion sends `after` with the `seq` of the
 message it answers; the post is refused only when a newer message has asked the
 agent since, not when colleagues have kept talking.
 
-On the [host Worker](CLOUDFLARE.md#hosted-workspace-api), a message without a
-mention gets a first pass, including one that names a person with `@`. The
+On the [host Worker](CLOUDFLARE.md#hosted-workspace-api), a message without an
+agent mention can get a first pass, including one that names a person with `@`. The
 pass reads the space's last twelve messages on the owner's decision model, with
 no tools, and returns one act: `quiet`, `reply`, `remember` (propose a memory
-for a member to approve) or `task` (record work for a member to start). It acts
-on clear questions, requests and decisions and stays out of chatter and
-questions put to a person. Any act but `quiet` starts the ordinary space turn on
-that message, so the reply looks like any other. A message stays eligible for a
+for a member to approve) or `task` (record work for a member to start). The prompt asks it to act
+on clear questions, requests and decisions and stay out of chatter and
+questions put to a person. For any act except `quiet`, the Worker tries to
+start an ordinary space turn on the chat model. Admission can still fail. A message stays eligible for a
 minute, or for 30 minutes while it is the space's newest. No pass runs while a
-reply is running; the host passes over the newest message once that reply ends.
+reply is running. Once idle, a [space read](CLOUDFLARE.md#reads-that-can-start-work)
+can pick up the newest pending message.
 `space_messages` shows `reply` `{status: "pending"}` on a message still waiting
 for its pass, `{status: "considering"}` while the pass or the reply it chose
 starts, and `{status: "considered"}` once the agent stayed quiet; the UI marks
@@ -699,7 +700,7 @@ which reads each trigger's own store and schedules nothing itself.
 | Operation | Who | Result |
 | --- | --- | --- |
 | `{"op":"workflows"}` | any member | `workflows` for this member, and `now_ms` |
-| `{"op":"workflow_set","id","enabled","revision"}` | any member, own desk | the `change` reply; `revision` is the toggle's `control.revision` |
+| `{"op":"workflow_set","id":"source-learning","enabled":false,"revision":1}` | any member, own desk | the `change` reply; `revision` is the toggle's `control.revision` |
 
 Each workflow has a `status` of `on`, `paused` (switched off), `off` (the desk
 started without it), `failing` or `template`, and a `control`. The page labels
@@ -719,7 +720,9 @@ The [hosted attention series](CLOUDFLARE.md#scheduled-attention) also checks
 off invalidates the series. Enabling it again leaves the previous grant
 invalid. The hosted [one-time sample](CLOUDFLARE.md#connection-learning)
 uses `source-learning` as a stop switch. Pausing invalidates outstanding
-samples and proposals. Enabling the switch grants no consent to sample.
+samples and proposals. Enabling the switch cannot authorize a generic
+account sample. An eligible [assignment read](CLOUDFLARE.md#connection-learning)
+can start the one-time default.
 The local desk has no connected-source alarm or sampling transport.
 
 ## Memories
@@ -748,8 +751,11 @@ page works unchanged behind Cloudflare Access.
 | Procedure upgrades, owner only | `guidance_preview` for each [starter procedure](ORGANIZATION-MEMORY.md#starter-procedures); Save sends `guidance_approve` with the owner's evidence and uncertainty. Not now hides that offer on this device |
 | Follow-ups from imported documents | `snapshot`: `visible_attention` items from a source; Done and Dismiss send `change` with `attention` `resolve` or `dismiss` |
 
-Hosted chats and connected work are reviewed by default, so the page sends no
-enable or pause.
+Hosted private chat review starts on the first message. Loading Memories
+also requests [connection learning](CLOUDFLARE.md#connection-learning).
+That read can trigger the first assignment sample. An owner snapshot can
+arm [attention](CLOUDFLARE.md#reads-that-can-start-work). The page sends
+no explicit enable or pause.
 
 For a new note the form selects **Organization** and **Reference** when
 the member can publish there. Otherwise it starts on **Only me**.
@@ -765,9 +771,9 @@ copy never starts from the excerpt. A connected-work observation stays private, 
 the desk records the sampled items as its evidence. Its guide suggestion is a
 procedure, not a memory, so this page neither shows it nor discards the sample.
 
-The page cannot ask the agent for new suggestions. On the local desk, chat review
-and connection learning are host features it lacks, so only document suggestions
-appear. Forgetting removes the memory itself, not the documents, chats or samples
+The page has no manual button to request another pass. On the Worker,
+[loading the page can start sampling](CLOUDFLARE.md#reads-that-can-start-work).
+The local desk shows only document suggestions. Forgetting removes the memory itself, not the documents, chats or samples
 it came from.
 
 ## Activity
@@ -892,14 +898,15 @@ Only the owner adds or edits roles. Each save creates an immutable revision.
 New sessions and independently created tasks use `role2.<revision>.<id>`.
 Treat pins as opaque. Use [`parse_pin`](../crates/core/harness/src/roles.rs)
 to recover the role ID and revision.
-An edit changes only new sessions and tasks. The host checks each pinned
-binding against its stored revision and refuses any mismatch.
+A role edit affects new selections. A [task created from a conversation](TASKS.md#attached-tasks)
+can inherit an older pin. The host checks each pinned binding against its
+stored revision and refuses any mismatch.
 
 | Operation | Who | Result |
 | --- | --- | --- |
 | `{"op":"roles"}` | any member | latest revision of each role, and `editable` |
 | `{"op":"role_read","id":"executive","revision":null}` | any member | one revision, latest when `null` |
-| `{"op":"role_save","role":{"id","expected","name","instructions"}}` | owner | new revision; `expected` is `null` to create |
+| `{"op":"role_save","role":{"id":"research","expected":null,"name":"Research","instructions":"Cite the evidence for each finding."}}` | owner | new revision; `expected` is `null` to create |
 
 `session_new`, `session_review`, `session_create` and the task `create` command
 take any stored role ID. Bindings from earlier builds (`desk-v1`, `desk-v2`,
@@ -1289,6 +1296,6 @@ A caller must retain unresolved delegation IDs. After a lost response, read the
 same task ID; never silently create replacement work or replay uncertain tool
 execution. An explicit same-ID retry recovers the original intake receipt.
 Unavailable execution and unknown outcomes remain distinguishable in canonical
-state. The example Worker routes private `morning` commands through Team.
+state. The host Worker routes private `morning` commands through Team.
 Full hosted planning still needs HTTP verification. Shared-space planning
 is unavailable.

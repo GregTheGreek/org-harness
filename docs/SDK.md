@@ -211,7 +211,7 @@ file. Only build a capability here when these foundations cannot express it.
 | [libkrun `abe0a0f`](https://github.com/nanocodexyz/libkrun/tree/abe0a0f69a980d693327fbb1ea17d60912d30cc6) | Optional native microVM hand isolation, with platform-specific host security requirements. Not a WASM brain or organizational permission system. |
 | [nanocode-swift `df06855`](https://github.com/nanocodexyz/nanocode-swift/tree/df06855f74f97ec8f7545a76462ae18962f787ca) | Future Apple client: Rust runtime, thin native wrapper, separately optional presentation. No current backend dependency. |
 | [libnanocode `e52214e`](https://github.com/nanocodexyz/libnanocode/tree/e52214ed27ef9a6b65a7ee5bf115c2807b4aeffe) | Future C/JSON client boundary. Rust consumers should not add this extra serialization layer. |
-| [nds `c63623f`](https://github.com/nanocodexyz/nds/tree/c63623f3a51ed4d1119e4f3424733589cf3a4d79) | Existing future presentation foundation; deliberately outside this headless repository's dependency graph. |
+| [nds `c63623f`](https://github.com/nanocodexyz/nds/tree/c63623f3a51ed4d1119e4f3424733589cf3a4d79) | Optional presentation library. The client in `apps/ui` does not depend on it. |
 | [harnesslang `4032b5d`](https://github.com/nanocodexyz/harnesslang/tree/4032b5daff7105055ea47777c3a1aaac6c377fa3) | Explicit-effect/state-machine and simulator design reference. No replacement DSL inference loop is needed. |
 | [nanograde `a84da24`](https://github.com/nanocodexyz/nanograde/tree/a84da24025b935e28480199fce6d6cab439d12b2) | Log-fold/effect reference. Do not add a second actor, memory or agent runtime; it is unpublished and pins a different SDK. |
 | [nanoeval `e6180b8`](https://github.com/nanocodexyz/nanoeval/tree/e6180b8ab86b78a77760545524cea34925d9c53a) | Pinned development dependency for [offline evaluations](#offline-nanoeval). Reuse authored tasks, checksums, SQLite attempt ledger, verifier and result classification. The existing local Cloudflare test host supplies the session. |
@@ -229,8 +229,8 @@ file. Only build a capability here when these foundations cannot express it.
   accept the same guard in the pinned fork. Their standard session object owns
   its alarm and recovery. `Objects.create` delegates to that same composition.
   Replacing the private object with it would introduce a second recovery owner.
-  The harness needs atomic updates of task acknowledgments, opt-in review
-  deadlines and the physical alarm in the same private store. Keep that
+  The harness coordinates task acknowledgments, private review and reply
+  deadlines with the physical alarm in the same private store. Keep that
   transaction in the host until a higher-level API can preserve it. The SDK
   workspace is a virtual filesystem. Organization membership and access to
   shared knowledge stay in Rust.
@@ -242,7 +242,7 @@ file. Only build a capability here when these foundations cannot express it.
   advance a pending sign-in in some providers; do not label it a non-mutating
   diagnostic without checking the selected API. One 401 refresh retry can mean
   two physical requests: budgets, revocation and cancellation cover both. The
-  [example host](CLOUDFLARE.md#host-worker) uses `Plans.serves`, `Pool.endpointFor`,
+  [host Worker](CLOUDFLARE.md#host-worker) uses `Plans.serves`, `Pool.endpointFor`,
   `Cloudflare.durable`, `PlanVault` and `Egress.send`. ChatGPT adds the SDK
   `Cloudflare.relay` and Node relay. The higher-level binding caches injections
   and can retry on 401. `Egress.send(account, request, options)` accepts an optional
@@ -302,7 +302,8 @@ file. Only build a capability here when these foundations cannot express it.
 - **[Connection learning](CLOUDFLARE.md#connection-learning)** reuses
   [the source transport](../apps/cloudflare/host/SourceTurn.ts) and the SDK's
   `Session.run` in a separate private directory object per member and project.
-  It has no alarm. The Rust Team command checks consent and evidence and
+  It has no alarm. The first eligible read can start an assignment sample.
+  The Rust Team command checks the applicable grant and evidence and
   writes through the existing memory publication and catalog stores. Keep
   the entire command in the organization object's SQL transaction so the
   approval receipt and reviewed revision advance together.

@@ -1,35 +1,30 @@
 # Organizational harness
 
-Start at the [decision map](docs/ARCHITECTURE.md#decision-map). Follow one
-row to the source and owning guide. For a restart or missing result, trace
-[the original request](docs/ARCHITECTURE.md#trace-a-wake-or-a-restart)
-before changing recovery. Use the [module index](crates/README.md#module-index)
-for file locations and [principles](docs/FOUNDATION.md#engineering-principles)
-for placement. Before adding a primitive, check the [SDK reuse map](docs/SDK.md),
-installed pin, license and an actual consumer.
+Start with **one decision**. Read its implementation and the caller that
+actually installs it. Use the linked section of a guide.
 
-## Find the guide
+| Need | Start here |
+| --- | --- |
+| Change behavior | [Decision map](docs/ARCHITECTURE.md#decision-map) → [module owners](crates/README.md#module-index) → [affected checks](docs/ARCHITECTURE.md#find-the-right-check) |
+| Investigate a missing result | [Trace the original request](docs/ARCHITECTURE.md#trace-a-wake-or-a-restart). Check [read side effects](docs/CLOUDFLARE.md#reads-that-can-start-work) before polling. |
+| Change visibility or authority | [Access](docs/ACCESS.md) and [state ownership](docs/ARCHITECTURE.md#state-and-ownership) |
+| Find a contract | [Capability ID](docs/IDEAS.md#navigate-the-ledger) → [verification map](docs/IDEAS.md#verification-map). Read historical trials only for routing, adapters or evaluated behavior. |
+| Add a component | [Placement](docs/FOUNDATION.md#engineering-principles), [SDK reuse](docs/SDK.md), installed pin, license and one actual consumer |
 
-Open only what the change needs. The [README map](README.md#how-it-works)
-names the owning guide for each kind of change; [access control](docs/ACCESS.md)
-summarizes who can see and do what. Guides are long: read the linked section,
-not the whole file. The evaluation write-ups in the [ledger](docs/IDEAS.md#live-codex-comparison)
-and [acceptance evidence](docs/IDEAS.md#acceptance-beyond-local-checks) matter
-only when you change routing, adapters or evaluated behavior.
+`rg -n '^\| M09 ' docs/IDEAS.md` finds connection learning
+and its checks. Use the [guide index](README.md#how-it-works) for other topics.
 
 ## Place the change
 
 - Reuse nanocode for inference, durability, hands, credentials and hosting.
-  Put missing generic primitives upstream. Keep one inference loop.
+  Extend the tracked SDK only for a missing generic primitive. Keep one loop.
 - Keep memory, context, learning, tasks and approvals in portable Rust.
   TypeScript authenticates, routes and marshals. Keep the Rust desk handler
   headless. `apps/ui` is a separate client of authenticated commands and receipts.
-- Everything runs on Cloudflare. The host Worker is the only deployment and the
-  only host for `apps/ui`. The local desk runs the same Rust handler for
-  development and credential-free checks, not as a second product. The one
-  exception is the [remote development machine](docs/IDEAS.md#remote-development-machine)
-  on boxd: it dials out to the host Worker and holds no Cloudflare credential,
-  model credential or organization memory.
+- The Cloudflare Worker hosts the product and `apps/ui`. The local desk and
+  UI preview are development tools. The [remote development machine](docs/CLOUDFLARE.md#development-machine)
+  on boxd dials out to the Worker. Keep Cloudflare and model credentials
+  and organization memory off that machine.
 - Preserve APIs, native prompts, tool shapes, existing work and pinned sessions.
   Use explicit lifecycle states, caller bounds and SDK ownership primitives.
   Never silently change accounts or models, widen scope, truncate evidence
@@ -74,12 +69,11 @@ distinct.
 - Commit only your work on master, rebase before pushing, never force-push and
   leave a clean tree with nothing ahead of origin. Record why and verification in
   conventional commit messages. Do not publish private research or history.
-- The same rule binds the remote development hand: it pushes fast-forwards to
-  master with the GitHub account of the member who asked, with no branch or
-  pull request. GitHub records each pushed commit as signed by the Remorse
-  Harness bot with that member as co-author. Master releases automatically, so
-  run the affected checks before every push. Set the machine's `user.name` and
-  `user.email` if they are empty, or `git commit` fails.
+- Master releases automatically. Run affected checks before every push.
+  On the [remote hand](docs/CLOUDFLARE.md#github-pushes), set missing
+  `user.name` and `user.email`. Work on master without a PR. The host
+  manages a temporary signing branch, then fast-forwards master as the
+  requesting member. The bot signs and credits that member as co-author.
 
 SDK source lives in the tracked `vendor/nanocode` and `vendor/nanocode-ts`
 subtrees. Edit and commit it in Remorse; do not create nested repositories or

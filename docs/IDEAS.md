@@ -24,7 +24,7 @@ for proposed business targets.
 Read the [transfer assessment](#what-the-evidence-supports) for the difference
 between an installed contract, a model choosing it successfully and a useful
 outcome for a colleague. [The SDK guide](SDK.md#why-the-current-pins-use-forks)
-identifies which primitives still require matched forks.
+identifies the fork changes retained in the tracked SDK subtrees.
 
 **Open** identifies work that still needs a decision or implementation.
 Each open row states what would close it. A passing check on an adjacent
@@ -149,7 +149,7 @@ account, source-day or business-destination requirement.
 | M07 | Turn a discovered contradiction into a reviewed correction of the existing concept. Verify the index and saved revision. | [Foreground issue evidence](CLOUDFLARE.md#source-corrections), [imported evidence](../crates/runtime/harness/src/desk/tools.rs) and [verified human statements](../crates/runtime/harness/src/memory/hosted.rs) have distinct proposal paths. Each requires review. [Comparison](../crates/core/harness/src/memory/comparison.rs) flags possible disagreements between different IDs in one audience. | Checked | [Source checks](../checks/correction-contract.rs) cover read-only rechecks, changed detail, switched viewer, denied access, pause and revision conflicts. The [Worker](../apps/cloudflare/checks/decision.ts) checks private receipt recovery and a colleague updating an older checklist from the approved correction. The [routing trial](#routing-transfer-trial) adds independent choices with a synthetic connector and a standardized review copy. |
 | M08 | Allow abstention, require proposal evidence and separate publication approval. | [Reviewer guidance](../crates/core/harness/src/memory/review.md), `org_learning_propose`, candidate review. Identical private retries return the same pending ID. A [remember request](ORGANIZATION-MEMORY.md#remember-requests) cites the member's current message. | Checked | [Review checks](../apps/cloudflare/checks/review.ts) cover private skip reasons, clarification, unchanged replacements and explicit publication. [Worker checks](../apps/cloudflare/checks/host.ts) cover a remember request in a private chat and in a space, through approval. [Single-turn cases](#semantic-memory-review) and [returning colleagues](#memory-across-handoffs) exercise judgment. [Scope and timing](#scope-and-effective-conditions) still need independent human labels. |
 | M09 | Learn narrowly on connection from the exact account. | [Connection learning](CLOUDFLARE.md#connection-learning) samples one page of open assignments or selected account summaries. The default covers one assignment sample per member. Generic accounts require explicit retention consent. Each observation and private workflow draft needs independent citations. | Checked | [Feed checks](../checks/learning-contract.rs) cover duplicate threads, up to seven separately approved personal observations and up to three review-only drafts that can stand alone. No guide installation or timer follows. [Host checks](../apps/cloudflare/checks/host-tasks.mjs) cover the once-only default and explicit opt-out. A pause invalidates prior grants. Model quality remains unmeasured. |
-| M10 | Learning and heartbeat run by default within fixed limits; an explicit pause stays paused. | Independent local controls. The hosted Worker arms [`memory_review`](CLOUDFLARE.md#private-scheduled-memory-review) at each private chat's first message and grants [attention](CLOUDFLARE.md#scheduled-attention) bound to the switch generation and catalog pin once a source is configured. | Checked | [Portable checks](../checks/attention-contract.rs) change the account, reopen SQL and toggle attention off and on with learning disabled. [Host checks](../apps/cloudflare/checks/host-tasks.mjs) cover the defaults, hourly renewal and explicit pause. Each review and check spends model requests within its policy. |
+| M10 | Learning and heartbeat run by default within fixed limits; an explicit pause stays paused. | Independent local controls. The Worker arms [`memory_review`](CLOUDFLARE.md#private-scheduled-memory-review) on first private input. With a configured source, an [owner snapshot](CLOUDFLARE.md#reads-that-can-start-work) can arm attention against the switch generation and catalog pin. | Checked | [Portable checks](../checks/attention-contract.rs) change the account, reopen SQL and toggle attention off and on with learning disabled. [Host checks](../apps/cloudflare/checks/host-tasks.mjs) cover the defaults, hourly renewal and explicit pause. Each review and check spends model requests within its policy. |
 | M11 | Periodic review consolidates corrections with a lock and incremental cursor. | [Rust coordination](../crates/runtime/harness/src/memory/hosted/consolidation.rs) compares pending corrections for one member, project and account. [Linked sessions](CLOUDFLARE.md#joint-correction-review) keep their own cursors. One coordinator checks current notes and source revisions on its review schedule. [Adjacent context](CLOUDFLARE.md#context-at-review-boundaries) is opt-in and confined to the same session. | Checked | [Worker checks](../apps/cloudflare/checks/review.ts) cover exclusive ownership, interruption, competing and stale proposals, pause before release and reviewed readback. [Portable checks](../checks/review-contract.rs) compare renamed equivalents, conflicting fields and already matching proposals. A new turn in the originating conversation requires another edit before approval. Each target keeps separate approval. [Concurrent approvals](../crates/org-harness/tests/memory.rs) of identical new reviewed notes produce one active note and one receipt per audience. Distinct wording still needs judgment. |
 | M12 | Interrupted review is incomplete, not successfully empty. | A dispatched review needs source, memory, finish and completion receipts. A complete window with no eligible human input advances without a model attempt. Incomplete or unverified input cannot advance. | Checked | [Review checks](../checks/intent-contract.rs) cover generated-only and unverifiable windows, bounded context, edits and compaction. [Worker checks](../apps/cloudflare/checks/review.ts) cover interruption, timeout, pause and revocation. The checks cover neither deployed faults nor monetary reconciliation. |
 | M13 | Semantic memory types describe concepts, not the connected app. | Local and [hosted](CLOUDFLARE.md#hosted-proposal-review-api) review use `LearningTarget`. A hosted correction needs a read of the exact space, note, revision and kind, a human excerpt and a conflict explanation. | Checked | [Native/WASM contract](../checks/review-contract.rs) rejects unread, changed, forgotten and mismatched targets. The host rereads before staging. A private suggestion grants no publication authority. Human assessment of the match remains under M08. |
@@ -165,8 +165,8 @@ account, source-day or business-destination requirement.
 ## Backend portability
 
 A backend must supply the required native guards before the host can enable it.
-[G04 and G05](#scope-decisions) cover SDK ownership and release qualification. The pinned
-forks already expose the hooks. G08 covers the supported hand paths and
+[G04 and G05](#scope-decisions) cover SDK ownership and release qualification. The tracked
+SDK sources already expose the hooks. G08 covers the supported hand paths and
 setup refusal, with production authentication still outstanding.
 Provider-native prompts, tool shapes and execution loops stay with their selected backend.
 Shared organizational policy must not silently disappear when the backend changes.
@@ -174,7 +174,7 @@ Shared organizational policy must not silently disappear when the backend change
 | ID | Requirement | Existing implementation | State | Evidence and limits |
 | --- | --- | --- | --- | --- |
 | G01 | One Rust organizational policy for every backend | `HarnessPolicy` implements nanocode `LoopGuard`; Claude compatibility API remains | Checked | Live business acceptance |
-| G02 | Use the backend the instance enables. | `Session.connect`, the local operator, task worker and reviewer cover four backends. The example Worker enables Claude and Codex. The Codex fixture exercises device sign-in, the sealed vault, tools and private session isolation with synthetic upstream responses. | Checked | Synthetic owner task turns run in workerd. Verify deployed relay, subscription limits and live task behavior separately. Other host transports need separate qualification. |
+| G02 | Use the backend the instance enables. | `Session.connect`, the local operator, task worker and reviewer cover four backends. The host Worker enables Claude and Codex. The Codex fixture exercises device sign-in, the sealed vault, tools and private session isolation with synthetic upstream responses. | Checked | Synthetic owner task turns run in workerd. Verify deployed relay, subscription limits and live task behavior separately. Other host transports need separate qualification. |
 | G03 | Required hooks cannot silently downgrade | Required manifest hooks, SDK unsupported-backend rejection and WASM capability negotiation | Checked | One shared Rust source tree and tree-bound WASM receipts required; stale artifact rejected. Native Codex/Pi guard request IDs and all four WASM backends checked, with unpatched native/WASM negative controls; exhaustive compatibility remains |
 | G06 | History, memory and tools retain the same scope across backends | All four local workerd native-loop fixtures, mixed-backend private recall, restarts, task input/follow-up, denied acceptance and mid-turn revocation; native/WASM guard results match | Checked | Live providers, the full mixed-backend matrix and exhaustive crash/compaction acceptance |
 | G07 | No fallback to a different backend or missing guards | Unavailable policy fails closed, rejected work stops, tool-boundary revocation prevents next model egress | Checked | Full recovery fault-injection sweep and deployment |
@@ -201,8 +201,9 @@ Shared organizational policy must not silently disappear when the backend change
 
 A space has its own goal, members, notes and account binding. Rust checks
 membership and records decisions. The host authenticates senders and owns
-connected-account grants. The local desk can run a space mention. The
-Worker accepts attributed posts but refuses agent execution in spaces.
+connected-account grants. Both hosts run [contributor mentions](LOCAL-DESK.md#the-agent-in-a-space)
+in the space session (S08). The Worker also considers eligible ordinary
+posts (S09). A new post cannot steer an active space reply.
 
 | ID | Capability | Owner / existing implementation | State | Evidence and limits |
 | --- | --- | --- | --- | --- |
@@ -213,7 +214,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | S05 | Isolate space memory and list space foreground sessions for current members. | `MemoryAccess::shared` and `member_history_tool`. The [Team catalog](LOCAL-DESK.md#space-history) pages exact space/account foreground IDs on both hosts. [Desk checks](../checks/desk-contract.rs) cover stale cursors, archive access and background exclusion. | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover an empty space catalog, member removal and the agent session a hosted mention creates. Local mentions check real reply linkage. |
 | S06 | A space never uses a member's private connected account. | [Space writer controls](LOCAL-DESK.md#space-writers) require one exact host grant for connected review. [Native/WASM](../checks/desk-contract.rs), [local HTTP](../scripts/check-team) and [Worker](../apps/cloudflare/checks/host.ts) cover account, scope, expiry, revocation, connection changes and attributed approval. | Checked | Host-configured authority only. No provider probe or dispatch. Execution requires fresh checks against the live connection and reviewer at claim time. |
 | S08 | Members can post attributed messages and ask the agent with an explicit mention. | `spaces::SpaceMessages`; desk `space_create`/`space_member`/`space_messages`/`space_send`/`space_stop` in the shared `Team` handler; both hosts run mentions through `SpaceTurns` and `Brain::for_space_turn` in the space's own session and record why an unanswered mention was refused | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover a scripted reply, busy, stop, provider failure, recovery and refusal reasons. A second mention cannot steer a running reply. |
-| S09 | On the host Worker, the agent considers every message without a mention and replies, proposes a memory or task, or stays quiet. | Rust `spaces::SpaceTriage` and desk `consider`/`decide` build a tool-free first pass from the space's recent messages, record one decision per message and cap passes and acts per space per day; `SpaceAgent.consider` runs it on the decision model, then starts the ordinary space turn | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover a message naming a person and chatter staying quiet but marked considered, a marked reply on the decision model, a memory proposal waiting in the space's queue and a message sent during a reply passed after it ends. The local desk answers mentions only. Model judgment on real conversations is unmeasured. |
+| S09 | Consider eligible space messages without an agent mention. Reply, propose a memory or task, or stay quiet. | Rust `spaces::SpaceTriage` and desk `consider`/`decide` build a tool-free first pass from the space's recent messages, record one decision per message and cap passes and acts per space per day; [`SpaceAgent.consider`](../apps/cloudflare/host/SpaceAgent.ts) uses the decision model. A non-quiet decision requests a separate [space turn](LOCAL-DESK.md#the-agent-in-a-space) on the chat model. | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover a message naming a person and chatter staying quiet but marked considered, a decision-model pass followed by a chat-model reply, a memory proposal waiting in the space's queue and a message sent during a reply passed after it ends. The local desk answers mentions only. Model judgment on real conversations is unmeasured. |
 
 ## Actions and review
 
@@ -584,7 +585,7 @@ The [portable contract](../checks/hosted-desk-contract.rs) checks reviewed sessi
 creation, receipt recovery, drift, replacement, private scope and space membership.
 [Chat checks](../apps/cloudflare/checks/chat.ts) use real Rust loops with scripted
 transports. See the [route matrix](CLOUDFLARE.md#worker-and-adapter-coverage)
-before relying on a library capability in the example Worker.
+before relying on a library capability in the host Worker.
 
 ## Catalog checks and limits
 
@@ -1005,6 +1006,8 @@ a conditional rule only when it holds is still unmeasured.
 [Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#scope-and-effective-conditions).
 
 ### Next evaluation
+
+This proposed experiment is separate from the transfer review. Live calls require fresh authorization.
 
 **Will a colleague use a conditional rule only when it applies?** Have a
 member label which names refer to one group and which have distinct duties.

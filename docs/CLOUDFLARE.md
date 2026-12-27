@@ -9,6 +9,7 @@ Start with the route you actually intend to call.
 | Goal | Entry points |
 | --- | --- |
 | Verify without deployment | [Build](#build-and-verify), [release exercise](#release-decision-check), [verification boundary](#verification-boundary) |
+| Check a live read before issuing it | [Reads that can start work](#reads-that-can-start-work) |
 | Understand the installation | [Object topology](#object-topology), [ownership](#ownership), [plan configuration](#configure-a-plan) |
 | Embed a backend | [Organization RPC](#compose-a-private-object), [native inference](#connect-native-inference), [Workspace](#hosted-workspace-api), [Team](#full-desk-handler), [chat](#hosted-conversation-api) |
 | Resume private work | [Receipts and waits](#private-receipts-and-waits), [budget and interruption](#api-admission-and-recovery), [history](#private-history), [task recovery](TASKS.md#hosted-execution) |
@@ -27,7 +28,7 @@ task and approval decisions. The host supplies identity and transport.
 | --- | --- | --- |
 | [Team](../crates/runtime/desk/src/desk/team.rs) through private `Organization.desk` RPC | `sessions`, `session_new`, `session_review`, `session_create`, `session_files` for retained imports, `roles`, `role_read` and owner `role_save` | [Worker checks](../apps/cloudflare/checks/host.ts) use synthetic Access identities and exercise private file selection, member isolation and stale review. Catalog and role contracts also run natively and in WASM. |
 | [GitHub Issues](#github-issues) | `github_catalog` previews the configured account and tools. `catalog_read` and `catalog_replace` manage the member's catalog. | Private foreground chat and explicitly enabled task reads with synthetic GitHub responses. |
-| [Connection learning](#connection-learning) | `connection_learning` with one-time consent, private review, independent edits and approvals, and discard. | Scripted assignments and Codex. A selected guide appears in a fresh reviewed session. Reconnecting grants no sampling authority. |
+| [Connection learning](#connection-learning) | `connection_learning` can start one assignment sample on first eligible read. Explicit controls replace that default. Review, edits, approvals and discard are separate. | Scripted assignments and Codex. A selected guide appears in a fresh reviewed session. Reconnecting grants no sampling authority. |
 | [Scheduled attention](#scheduled-attention) | Owner-only `attention` with `read`, `enable` or `pause`. | Local workerd and scripted Codex. Multiple accounts, pending reply, edited copy, dismissal, separate task start, selected chat and stale result refusal. |
 | Team `tasks` | Record, start or explicitly delegate, [wait for a signal](TASKS.md#one-shot-event-waits), [resume on readback](#verified-writer-results), [watch a direct reply](TASKS.md#direct-reply-watches), answer the exact question, inspect outcomes and accept. Hosted callers cannot run `admit` or `tick`. The owner coordinates eligible member and space work. See [scheduler admission](TASKS.md#hosted-execution). | Scripted Codex traverses the authenticated route, Rust loop and workerd alarms. The optional [`TASK_QUOTA` binding](TASKS.md#hosted-task-quota) meters that work across the organization. Source-specific webhook verification and deployed recovery remain open. |
 | [Team operations](../crates/runtime/desk/src/desk/backend.rs) | `snapshot`, `draft`, `copy_preview`, `revise`, `revise_reply`, `endorse`, `dismiss_action`, [private artifact inspection and downloads](DELIVERABLES.md#opaque-binary-delivery), `morning` planning, attributed space messages, [shared proposal review](LOCAL-DESK.md#space-learning), [space documents](DELIVERABLES.md#space-documents) and [task decisions](TASKS.md#space-task-decisions) | [Desk checks](../checks/desk-contract.rs) reject peer and stale endorsements and verify `send_authorized: false`. The [Worker HTTP check](../apps/cloudflare/checks/host.ts) edits, endorses, restarts and dismisses a draft. A member can [suppress and restore](LOCAL-DESK.md#quiet-unchanged-work) a proposal through Worker HTTP. Other planning controls have portable checks. [Space agent replies](#hosted-workspace-api) run on the host Worker. |
@@ -46,6 +47,24 @@ eligible tasks when configured. Chat and space replies have no shell.
 Pi rejects the hosted Code Mode hand at setup. See [backend coverage](BACKENDS.md#verified-integration)
 before selecting a transport. Local workerd checks establish no deployed service
 or real plan entitlement.
+
+### Reads that can start work
+
+Use [isolated fixtures](#build-and-verify) without credentials. To check
+the recorded catalog on an authorized host, use [`host_health`](CATALOG.md#host-diagnostics).
+It reads the saved pin without starting discovery. Opening a page can
+issue several of the following commands. Confirm authority for the data
+and model use first.
+
+| Request | What can happen | Where to check |
+| --- | --- | --- |
+| Owner `snapshot` | With a source configured, the [Worker](../apps/cloudflare/host/Worker.ts) checks whether to start or renew a finite attention series. This may populate an empty catalog. Explicit enable or pause replaces the default. | [Attention defaults](../apps/cloudflare/host/Attention.ts) and [grant limits](#scheduled-attention) |
+| `connection_learning` with `control.op=read` | When idle with no prior default or explicit control, the [directory](../apps/cloudflare/host/DirectoryObject.ts) can populate the owner's catalog, select its first available account and attempt one assignment sample. The [Memories client](../apps/ui/memories.js) issues this request. | [Connection learning](#connection-learning) and [default checks](../apps/cloudflare/checks/host-tasks.mjs) |
+| `space_messages` | Settle an existing reply. When idle, use the newest queued mention in the returned page, otherwise consider its last post if pending. The Worker checks the original sender's authority. | [Space handling](../apps/cloudflare/host/SpaceAgent.ts) and [message states](LOCAL-DESK.md#the-agent-in-a-space) |
+| Private conversation polling after restart | An eligible saved handoff can resume the same request under the original limits. A duplicate does not grant a fresh turn. | [Admission and recovery](#api-admission-and-recovery) |
+| `memory_review` with `command.op=read` | Reconcile alarm deadlines. An older pending task missing from the schedule can become due immediately. Existing retry times survive. | [Alarm adapter](../apps/cloudflare/src/Alarm.ts) and [session recovery](#one-alarm-per-private-session) |
+| Owner `attention_catalog` | Calls the configured reader's `/catalog` endpoint for a preview. Treat discovery as an external read. | [Worker](../apps/cloudflare/host/Worker.ts) and [reader contract](#connected-account-reader) |
+| Owner `settings` | A provider status check may advance pending sign-in. It does not grant model or business-action approval. | [Plan control](../apps/cloudflare/host/Settings.ts) and [configuration](#configure-a-plan) |
 
 ## Object topology
 
@@ -219,7 +238,7 @@ and source transports. The [driver](../apps/cloudflare/checks/decision.ts)
 uses the Worker's normal `POST /api` commands for business operations.
 The fixture's separate inspection endpoint checks for selected markers
 in model requests. Positive controls confirm the intended text reached
-the scripted transport. No inspection route ships in the example Worker.
+the scripted transport. No inspection route ships in the host Worker.
 
 | Actor | Inputs and authority | Observable result |
 | --- | --- | --- |
@@ -452,8 +471,9 @@ The reply can [ask its sender one question](TASKS.md#tool-questions), which
 only that contributor answers with `space_question`.
 When the agent cannot answer, the message records why: no signed-in or
 unconfirmed plan, a running reply, an oversized conversation, a spent reply
-budget or a start failure. Every other message gets a [first
-pass](LOCAL-DESK.md#the-agent-in-a-space) after the post returns. Rust builds
+budget or a start failure. Eligible posts without an agent mention can get a [first
+pass](LOCAL-DESK.md#the-agent-in-a-space) after the post returns. A busy
+space can defer that decision until a later read. Rust builds
 it and records its decision, and the Worker runs it as one tool-free request
 to the decision model in a separate directory object. The owner picks the
 model for each role with `model_roles {roles: {chat, decision, hand}}`, from
@@ -741,7 +761,7 @@ The receipt omits submitted text, partial output and process identity.
 The hosted desk can read it after a host model change. Sending on the old
 binding keeps the original model while the plan serves it.
 
-On the local desk or example Worker, post
+On the local desk or host Worker, post
 `{"op":"conversation_page","session":"…","window":{"limit":5}}`.
 On the private session adapter use `{"op":"page","window":{"limit":5}}`
 and read `conversation`. Pass the returned `next` as `window.cursor` until
@@ -786,8 +806,9 @@ run that conversation with `Chat.create` in a private session object.
 
 This is a private RPC over the same Rust handler, not a public authenticated route.
 [The host Worker](#host-worker) supplies verified principal mapping and JSON routing.
-No presentation is bundled. The generic workspace API remains the narrower path
-for host-configured account/backend choices and space management.
+The Rust handler is headless. The Worker bundles [the client](../apps/cloudflare/host/ui.mjs).
+The generic workspace API is a separate adapter for host-configured
+account and backend choices and space management.
 
 ### Host integration
 
@@ -1283,7 +1304,7 @@ silently replay writes or treat HTTP success as model or business success.
 
 The embeddable [`Desk.create`](../apps/cloudflare/src/Desk.ts) adapter requires
 HTTPS outside loopback development. Its API accepts same-origin JSON bearer
-POSTs with bounded bodies and no cookies. The [example Worker](#host-worker)
+POSTs with bounded bodies and no cookies. The [host Worker](#host-worker)
 instead verifies the Access assertion. A local desktop bearer cannot authenticate
 a Worker request.
 The desk adapter rejects foreign origins, query parameters and client-supplied authority fields.
@@ -1364,8 +1385,9 @@ The total session limit, deadlines and attached task permit still apply.
 uses cooperative native cancellation, not a CPU-preemption guarantee.
 
 Memory injection and tool decisions still run through the same Rust `HarnessPolicy`.
-A draft remains pending review; this transport neither sends business messages nor approves
-or publishes memory. Foreground transcripts are not automatically learning sources.
+Drafts stay pending. The chat transport cannot send business messages or
+publish memory. The Worker separately enables [private review](#private-scheduled-memory-review)
+by default on first input. A custom host must install its own schedule.
 The organization object receives authorized tool intents, never the chat receipt store.
 
 The conversation API opens an already-provisioned private session. Workspace
@@ -1584,8 +1606,8 @@ memory reviews receive no issue tools.
    the exact account and tool schemas. This checks scope and configuration
    shape. GitHub verifies the actual identity on reads. Inspect
    `{"op":"catalog_read"}` before applying changes. For a first catalog,
-   send `{"op":"catalog_replace","expected":null,"catalog":C}` with `C`
-   replaced by the preview. For an existing catalog, preserve its other
+   send `catalog_replace` with `expected: null` and the exact preview as
+   `catalog`. For an existing catalog, preserve its other
    entries, procedures and selections, maintain sorted IDs and use its
    current revision as `expected`. Review and create a new private session.
 4. Ask the agent to verify a decision against the current issue. It can
@@ -1731,16 +1753,23 @@ The connected member can request **one sample**. The default reader uses
 recent open assignments in the reviewed repository. A generic
 [account reader](#connected-account-reader) can instead supply a page of
 summaries. The automatic first `read` applies to the assignment source only.
-It attempts one sample per member on the first available account of the owner's catalog.
+It can populate the owner's catalog if unconfigured, then attempts one
+sample per member on the first available account.
 The default allows up to 10 items and one model request. A refused start is not
 retried. Any other control replaces the default.
-Change `configuration` on rebind and review the new catalog. To sample by hand:
+Change `configuration` on rebind and review the new catalog.
+
+**Check authorization before the first read.** Opening Memories or requesting
+`connection_learning` status can trigger the default above. Use
+[local fixtures](#build-and-verify) for inspection without live access.
+For an authorized manual sample, follow these steps.
 
 1. Check `host_health.catalog.pin`, the account, configuration and
    `source-learning` switch in [workflows](LOCAL-DESK.md#workflows).
-   Send `{"op":"connection_learning","control":{"op":"read"}}` to `POST /api`.
-2. After consent to read assignments and send titles to the chosen model,
-   use that revision and the exact reviewed pin. This example permits one
+   Confirm consent for the eligible account and model before requesting
+   `{"op":"connection_learning","control":{"op":"read"}}` at `POST /api`.
+   If a sample already ran, inspect that result before requesting another.
+2. For an explicit start use the current learning revision and reviewed pin. This example permits one
    page of ten issues and one model request within a minute.
 
 ```json
@@ -1845,13 +1874,14 @@ authorize work or settle a new question.
 The owner can authorize a finite series of private checks. Choose a
 [connected account reader](#connected-account-reader) or the existing
 [issue listing](#github-issues). Once either is configured, attention runs
-by default. The owner's next visit records the source's catalog if none is
-recorded, then grants a series pinned to it: a check every 4 hours, 6 checks
+by default. An [owner snapshot](#reads-that-can-start-work) can install
+the source catalog if missing and grant a series pinned to it. The limits
+are one check every 4 hours, 6 checks
 a grant, up to 4 pages of 25 items and one model request a check. An
 account reader's series includes the [owner briefing](#owner-briefing). When a
 series ends, the owner's next visit grants a new one, at most once an hour. An
 explicit `enable` or `pause` replaces the default. Each grant pins
-the reviewed catalog, host model and source route. It permits bounded
+the recorded catalog, host model and source route. It permits bounded
 reads and a summary for the selected model. Reply drafting requires
 per-account opt-in. The series grants no task starts, memory writes,
 business actions or recurring delegation.
@@ -2032,7 +2062,7 @@ request and check the current member, account and upstream access on each
 read. Increment `configuration` on reconnection, identity or permission
 changes. Fail a read if the source is incomplete or unavailable.
 
-- `/catalog` receives `{"scope":...}`. Return that exact scope and an
+- `/catalog` receives a JSON object with a `scope` field. Return that exact scope and an
   `accounts` array with one [account](../crates/core/harness/src/catalog/mod.rs)
   per connection. Only healthy, explicitly selected accounts can be read.
 - `/page` receives `scope`, the complete reviewed `account`, `limit`,
@@ -2355,7 +2385,7 @@ withdraw a request already sent. Chat activity never creates a grant or alarm.
 
 ## Private history
 
-The example Worker installs three history tools in authenticated private foreground
+The host Worker installs three history tools in authenticated private foreground
 chat. They use the existing conversation route and private session RPC.
 They add no public history endpoint, scheduled review access, task access
 or space access.
@@ -2463,7 +2493,7 @@ row and performs the SDK's normal schema initialization when opening the gate st
 Model SQL passes through nanocode's read-only projection, never directly to SQLite.
 A missing native log is an error, not an empty successful search.
 
-The example Worker allows up to 50 session IDs, SQL result rows or gates per
+The host Worker allows up to 50 session IDs, SQL result rows or gates per
 request. Discovery reads an indexed page plus one ID for continuation. SQL
 requires the entire retained log to fit the gate budget even with `LIMIT 1`.
 Rust checks the gate range, decoded payload and declared chunk lengths before
@@ -2694,15 +2724,16 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
   the member who started it or last followed it up (see
   [Tasks](TASKS.md#follow-ups-from-chat)). `follow_up_task` works like a person
   steering the task: it records a follow-up, or answers the task's pending
-  question, and the task's next turn reads it. Members of a space can follow
+  question, and the task's next turn reads it. Space contributors can follow
   up a task another member started. Up to `max_machines` task turns run at
   once, each in its own session.
 - **Request:** owner-only desk operation `development_hand` on `/api`.
-  `{"action":"enable","session":ID}` attaches an open task's own machine to
-  that task's session and holds it until revoke. A chat session gets 403.
-  `{"action":"inspect"}` returns every machine with the task session it
+  `{"op":"development_hand","action":"enable","session":"<task-session>"}` requires an
+  open task with an already provisioned session. It attaches that task's
+  own machine. A chat session gets 403.
+  `{"op":"development_hand","action":"inspect"}` returns every machine with the task session it
   belongs to, a summary and the summary session's lease view.
-  `{"action":"revoke"}` puts every machine to sleep, and each stays with its
+  `{"op":"development_hand","action":"revoke"}` puts every machine to sleep, and each stays with its
   task. Members get 403. No reply carries the grant.
 - **Attach:** the host records `Waking`, wakes the machine, records
   `Attaching`, issues the grant through the reviewed `Hand.control` path

@@ -25,89 +25,17 @@ the customer message stays pending until someone separately authorizes it.
 | Continuity | Existing tasks, questions, drafts and versioned deliverables | Repeating the briefing is not a team-building exercise. |
 | Approval | Separate decisions for publication, task acceptance and external actions | Preparing a draft does not grant permission to send it. A recurring disappointment. |
 
-Active members can find [new task titles, progress and attention results](docs/TASKS.md#organization-work)
-with `organization_work`. New [reviewed knowledge](docs/ORGANIZATION-MEMORY.md#what-crosses-a-boundary)
-defaults to the organization. Personal preferences, private conversations and drafts stay with their owners.
-The model can [browse opening excerpts](docs/ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes)
-when titles are vague, [find later follow-ups](docs/TASKS.md#scheduled-task-checks)
-and [check sources at local times](docs/CLOUDFLARE.md#scheduled-attention).
+**One model loop. The committee declined a second.** Nanocode runs inference and
+recovery. Rust handles organizational decisions. The hosted desk uses the
+[configured model](docs/CLOUDFLARE.md#adaptive-model-routing).
+[Automatic model classification](docs/IDEAS.md#model-classification) remains open.
 
-**One model loop. The committee declined a second.** Nanocode runs inference and durable recovery.
-Portable Rust adds organizational memory, context, learning, task continuity and approval boundaries.
-Hosts authenticate members and supply resources. Conversations use the
-[configured model](docs/CLOUDFLARE.md#adaptive-model-routing) without a
-selector call. [Automatic model classification](docs/IDEAS.md#model-classification)
-remains open. Experiments run separately from the hosted desk.
+New reviewed knowledge defaults to the organization. Active members can
+see [new task summaries and attention results](docs/TASKS.md#organization-work).
+Personal preferences, private conversations and drafts stay with their owners.
 
-A [task sweep](docs/CLOUDFLARE.md#task-sweeps) can turn changes across
-selected accounts into a short private briefing and proposals for review.
-You can take over a proposal without starting it. For upcoming work,
-[prepare a private briefing](docs/TASKS.md#preparing-for-upcoming-work)
-from selected messages and reviewed notes. [Confirm your time zone](docs/PROMPTS.md#confirmed-member-time)
-to interpret local deadlines.
-
-Check the [receipt for one request](docs/CLOUDFLARE.md#private-receipts-and-waits)
-to see whether it needs a reply. A [managed host](docs/CLOUDFLARE.md#api-admission-and-recovery)
-can resume the same request after a restart with a matching handoff.
-Without one, the partial reply stays available for review.
-If the model may have missed your [correction](docs/CLOUDFLARE.md#private-receipts-and-waits),
-the host leaves the turn interrupted for review. If a request is too large, review a
-[clean continuation](docs/LOCAL-DESK.md#clean-continuation-after-an-oversized-request)
-before sending a new instruction.
-
-[Recording a task](docs/TASKS.md#tracking-work-from-an-operator-turn) leaves it
-unstarted by default. Use `start:true` on creation only when the person asks for
-immediate work. Sending or publishing still requires separate approval.
-
-**Repository:** `odyslam/remorse`, formerly `odyslam/org-harness`.
-Crates, Rust imports, commands, state directories and deployment identifiers retain their
-`org-harness` names. No API or storage migration is required. Existing checkouts can update their remote:
-
-```sh
-git remote set-url origin https://github.com/odyslam/remorse.git
-```
-
-Use your existing remote's name if it is not `origin`. The folder itself need not move.
-
-[Architecture diagrams](docs/ARCHITECTURE.md#diagram-index) · [Principles](docs/FOUNDATION.md#engineering-principles) · [Access control](docs/ACCESS.md) · [Crate map](crates/README.md) ·
-[Capability ledger](docs/IDEAS.md) · [Contributor guide](AGENTS.md)
-
-In a private chat, start with [`/procedure-id`](docs/CATALOG.md#invoking-a-procedure)
-to apply a reviewed workflow for one turn. [Draft outcomes](docs/ACTIONS.md#private-action-updates)
-return to the originating chat. An attached task can [ask for a browser step](docs/TASKS.md#browser-help)
-and wait for the owner without asking for credentials. It can also recover
-[earlier decisions](docs/TASKS.md#earlier-task-instructions) after a restart
-and [schedule up to three checks](docs/TASKS.md#scheduled-task-checks) that wake one at a time.
-
-On the hosted desk, [correct an active turn or send next](docs/CLOUDFLARE.md#correct-a-running-conversation).
-[Verified results](docs/CLOUDFLARE.md#automatic-status-updates) can resume an idle
-private chat. To teach a successful method, [extract a procedure](docs/CATALOG.md#learn-from-a-private-conversation),
-rehearse it on new inputs and approve the reviewed copy. When a correction
-recurs across chats, [review a revision](docs/CATALOG.md#revise-a-procedure-after-repeated-use)
-against the existing method. Two fresh rehearsals and explicit approval
-are required before a new session can use the revised instructions.
-
-To find an earlier decision, [search private chats](docs/CLOUDFLARE.md#find-a-conversation)
-by distinctive words. Check the original speaker before acting. A tool can
-[ask for a missing fact](docs/TASKS.md#tool-questions) and wait for
-a reply. Answers leave approval requirements in place. For a message,
-[inspect recipients and attachments](docs/ACTIONS.md#addressed-replies)
-before approving the exact copy.
-
-Keep an assignment’s history manageable with [reversible archiving](docs/TASKS.md#generated-run-retention).
-After a configuration change, [check affected sessions](docs/CATALOG.md#review-a-capability-change)
-and inspect the declarations in the next private turn receipt.
-To share a method, [transfer one reviewed procedure](docs/CATALOG.md#transfer-one-procedure).
-The receiving member sees the destination tools and approves the copy.
-
-A private chat can [watch for a reply](docs/ACTIONS.md#private-conversation-reply-watches)
-or [branch from an earlier answer](docs/CLOUDFLARE.md#branch-at-an-earlier-answer).
-For recurring work, [review the schedule and pinned procedure](docs/TASKS.md#standing-assignments)
-and [choose when to interrupt](docs/CLOUDFLARE.md#reviewed-interruption-priorities).
-Scheduled account reads [check the current connections](docs/CLOUDFLARE.md#unattended-account-checks)
-before collecting evidence.
-A reviewer can also [look for repeated corrections](docs/CLOUDFLARE.md#repeated-corrections-across-private-chats)
-that each chat missed in isolation. These are headless controls.
+[Contributor guide](AGENTS.md) · [Architecture diagrams](docs/ARCHITECTURE.md#diagram-index) ·
+[Capability ledger](docs/IDEAS.md) · [Why the crates still use `org-harness`](docs/BRAND.md#repository-identity)
 
 ## Try it without credentials
 
@@ -206,33 +134,20 @@ one change through those boundaries.
 
 ## Hosted backend
 
-The [host Worker](docs/CLOUDFLARE.md#worker-and-adapter-coverage) serves
-the signed-in client and authenticates Cloudflare Access requests to `POST /api`. Its plan routes are Claude and
-Codex. It supports private foreground recall, scheduled review, [member and space
-task execution](docs/TASKS.md#hosted-execution) and optional GitHub evidence. With a [connected account reader](docs/CLOUDFLARE.md#connected-account-reader),
-one check can connect duplicate requests across conversations, revisit a
-commitment and queue several independent replies for review. A reply can
-cite a separately read record tied to its message. A later check can
-expire an untouched draft if that record changes. An opt-in
-[briefing](docs/CLOUDFLARE.md#owner-briefing) separates decisions,
-future checks and material updates that need no action. Members can also
-[review a pattern](docs/CLOUDFLARE.md#connection-learning) from one
-account before saving it as personal memory. The owner can [select private conversations](docs/CLOUDFLARE.md#selected-private-sessions)
-to help the agent recognize work already handled. With explicit permission
-a scheduled check also surfaces new personal decisions in those chats,
-even on a quiet day. Only the owner sees the reminders and their sources.
-The agent can [find an existing draft](docs/PROMPTS.md#draft-awareness)
-by destination and leave a [private handoff](docs/TASKS.md#lifecycle)
-for a scheduled follow-up. Hosted spaces support people,
-shared documents, proposal review and task decisions. The hosted agent
-answers mentions and screens other messages with a cheap first pass. In
-hosted chats and spaces, members can [attach images](docs/CLOUDFLARE.md#host-worker)
-to a message, and the model receives them as images. A chat or space hands
-code work to a task. With the hand configured, the owner's private tasks
-and eligible space tasks can each use a dedicated [development machine](docs/CLOUDFLARE.md#development-machine)
-on boxd, deleted when the task ends. Its shell runs as an unprivileged user
-and pushes to master as the member who asked. Without its settings the hand
-stays off.
+The [host Worker](docs/CLOUDFLARE.md#worker-and-adapter-coverage) serves the
+signed-in client and authenticates Cloudflare Access requests to `POST /api`.
+Its plan routes are Claude and Codex. **Check [which reads can start work](docs/CLOUDFLARE.md#reads-that-can-start-work)
+before using a configured host for diagnostics.** Some controls are
+[API-only](docs/UI-GAPS.md).
+
+| Goal | Start here |
+| --- | --- |
+| Recover a conversation | [Find the original](docs/CLOUDFLARE.md#find-a-conversation), [check the receipt](docs/CLOUDFLARE.md#private-receipts-and-waits) and [correct a running turn](docs/CLOUDFLARE.md#correct-a-running-conversation). An uncertain correction needs review. |
+| Track work | [Recording a task](docs/TASKS.md#tracking-work-from-an-operator-turn) leaves it unstarted by default. Set `start:true` on creation only for an explicit request to start now. See [hosted execution](docs/TASKS.md#hosted-execution). |
+| Reuse a method | [Extract](docs/CATALOG.md#learn-from-a-private-conversation), rehearse and approve a procedure. [Invoke it](docs/CATALOG.md#invoking-a-procedure), [revise it after corrections](docs/CATALOG.md#revise-a-procedure-after-repeated-use) or [transfer a reviewed copy](docs/CATALOG.md#transfer-one-procedure). |
+| Monitor work | [Confirm local time](docs/PROMPTS.md#confirmed-member-time), [select accounts](docs/CLOUDFLARE.md#connected-account-reader) and review [sweeps](docs/CLOUDFLARE.md#task-sweeps), [interruption priorities](docs/CLOUDFLARE.md#reviewed-interruption-priorities) and [recurring assignments](docs/TASKS.md#standing-assignments). |
+| Respond to a request | [Check existing drafts](docs/PROMPTS.md#draft-awareness), approve the [exact message and recipients](docs/ACTIONS.md#addressed-replies) separately and [watch for a reply](docs/ACTIONS.md#private-conversation-reply-watches). |
+| Change a binding | [Review affected sessions](docs/CATALOG.md#review-a-capability-change) and inspect the declarations in the next receipt. [Existing task pins](docs/TASKS.md#attached-tasks) remain in place. |
 
 Try the [five-person release exercise](docs/CLOUDFLARE.md#release-decision-check)
 to see a changed date, a concurrent rollback requirement, a legal hold
@@ -246,7 +161,7 @@ uses the network. The checks use local fixtures.
 
 | Scope | Acquire once | Check |
 | --- | --- | --- |
-| Documentation, module coverage, diagram index and ledger | Python 3.11+ | `scripts/check-ledger` and [render changed diagrams](docs/ARCHITECTURE.md#check-the-map) |
+| Documentation, module coverage, diagram index and ledger | Python 3.11+ and Mermaid CLI (`mmdc`) for rendering | `scripts/check-ledger` and [render changed diagrams](docs/ARCHITECTURE.md#check-the-map) |
 | [Chat UI against a mock desk](docs/LOCAL-DESK.md#test-the-ui-without-rust), no Rust | Node 22+ | `scripts/check-ui` |
 | Subtree imports, merges and artifact integrity | Git with `git subtree`, Python 3.11+ | `scripts/check-sdk-subtrees` |
 | Native, portable Rust and local API | `scripts/bootstrap` | `scripts/check` |
@@ -255,8 +170,9 @@ uses the network. The checks use local fixtures.
 | Seven frozen scenarios on scripted Codex and Claude | `scripts/bootstrap-eval` after the Worker build | `scripts/check-eval` |
 | Four separate [two-turn workflows](checks/workflows-v1.md) on both providers | Same setup | `scripts/check-eval workflows-v1` |
 
-In an Amp orb, [`.agents/setup`](.agents/setup) installs every prerequisite above
-and prebuilds the Rust workspace and SDK. The project snapshot then starts warm.
+In an Amp orb, [`.agents/setup`](.agents/setup) prepares the build and test
+dependencies and prebuilds the Rust workspace and SDK. Supply Mermaid CLI
+separately for diagram rendering.
 `scripts/check-cloudflare` runs its Worker checks in parallel. Set `CHECK_JOBS`
 to change how many run at once.
 

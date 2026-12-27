@@ -1,9 +1,9 @@
 # Access control
 
-This guide summarizes who can see and do what in a hosted Remorse
-organization today. It links to the detailed guides rather than repeating
-them. There is no general role-to-permission matrix: each boundary is checked
-where it is used, in Rust, against current membership.
+The [Worker](../apps/cloudflare/host/Worker.ts) authenticates requests and
+gates host controls. Rust checks current membership, scope and grants on
+organization records. Each operation enforces its own boundary. Before
+inspecting a live account, check [which reads can start work](CLOUDFLARE.md#reads-that-can-start-work).
 
 ## Layers
 
@@ -30,9 +30,10 @@ flowchart TD
    settings maps other emails to a principal and a project; every other email
    is refused. A member the owner revoked stays revoked.
 3. **Scope.** Every command runs in a scope of organization, principal and
-   project. The host chooses it from the verified identity; client commands
-   cannot supply scope, account, policy, model or catalog. See
-   [Hosted workspace API](CLOUDFLARE.md#hosted-workspace-api).
+   project. The host derives identity from sign-in. A turn uses its reviewed
+   binding. Dedicated controls such as `model_roles` and `catalog_replace`
+   configure future selections. Distinguish the [installed Worker routes](CLOUDFLARE.md#worker-and-adapter-coverage)
+   from the [workspace adapter](CLOUDFLARE.md#hosted-workspace-api).
 
 ## Roles
 
@@ -42,7 +43,7 @@ flowchart TD
 | Member | Their own scope | Private chats, personal memory, their project memory, read access to organization memory, and creating spaces. A member the Worker admits from `members` gets project write and organization read; the owner changes grants with `team_set`. |
 | Space owner | One space | The member who created it, always a contributor and never removable. Adds and removes people, archives, reopens and deletes the space. |
 | Space contributor | One space | Posts, mentions `@agent`, stops a reply, approves the space's drafts, starts, follows up, answers, edits, accepts or cancels its tasks and publishes reviewed copies under their own grant. |
-| Space viewer | One space | Reads messages, sessions and documents. Cannot post, start a reply or manage. |
+| Space viewer | One space | Reads messages, sessions and documents. Cannot post, direct a reply or manage. Reading can wake work for a contributor. |
 
 Agent role instructions (`executive`, `business-development`) are a
 separate concept: they set how the agent operates, not what a person may do.
@@ -83,9 +84,10 @@ silently turned into a shared one.
   memory and the space's notes. It never reads any member's personal
   memory, preferences, private transcripts or connectors, because every
   space member can read its transcript.
-- Only contributors start a reply. Before every model request and tool
-  call, the harness rechecks that the sender is still an active member and
-  a contributor of the open space.
+- A [space read](CLOUDFLARE.md#reads-that-can-start-work) can pick up a
+  queued mention or pending post. The original contributor remains the
+  sender. Before each model request and tool call in the reply, the harness
+  rechecks that sender's membership and contributor access to the open space.
 - Space work cannot use a member's private connected account to approve or
   send. Draft approval needs a host grant to the space's scope.
 - A space task runs in its own admitted session. The scheduler rechecks
@@ -95,7 +97,8 @@ silently turned into a shared one.
 ## Development machine
 
 - The owner controls attach, inspect and revoke (`development_hand`).
-  Members get 403. Attach takes an open task's session, never a chat's.
+  Other members get 403. Attach requires an open task whose session the
+  host has already provisioned. Chat sessions are ineligible.
 - Each attached machine is dedicated to one task. A chat
   or space holds none: its agent starts or follows up a task instead.
 - Machines go to the owner's private tasks and to tasks in any space. In a
@@ -123,9 +126,9 @@ silently turned into a shared one.
 - The owner connects one Claude or ChatGPT plan. Member, space and task
   turns use it. The SDK vault seals it.
 - Connected accounts come from a trusted read-only reader the operator
-  configures. The owner reviews and pins the catalog. A catalog entry grants
-  no authority to read or send. See
-  [Connected account reader](CLOUDFLARE.md#connected-account-reader).
+  configures. The owner can review and pin the catalog. [Default reads](CLOUDFLARE.md#reads-that-can-start-work)
+  for attention or connection learning can populate an empty catalog. A catalog entry
+  alone grants no authority to read or send. See the [reader contract](CLOUDFLARE.md#connected-account-reader).
 
 ## Known limits
 

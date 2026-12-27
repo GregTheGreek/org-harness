@@ -185,7 +185,8 @@ locations = {((architecture.parent / path).resolve() if path else architecture, 
              for path, anchor in re.findall(r"\]\(([^#)]*)#([\w-]+)\)", cell)}
 diagrams = Counter()
 links = 0
-for file in [readme, root / "AGENTS.md", layout, *guides]:
+example_count = 0
+for file in [readme, root / "AGENTS.md", layout, *guides, *sorted(root.glob("checks/*.md"))]:
     source = file.read_text()
     heading = ""
     for line in source.splitlines():
@@ -193,7 +194,10 @@ for file in [readme, root / "AGENTS.md", layout, *guides]:
             heading = slug(line.lstrip("#"))
         if line == "```mermaid":
             diagrams[(file, heading)] += 1
-    for example in re.findall(r"^ *```json\n(.*?)^ *```$", source, re.M | re.S):
+    examples = re.findall(r"^ *```json\n(.*?)^ *```$", source, re.M | re.S)
+    examples.extend(re.findall(r'`(\{[ \t]*"[^`\n]*)`', source))
+    example_count += len(examples)
+    for example in examples:
         try:
             json.loads(example)
         except json.JSONDecodeError as error:
@@ -213,6 +217,7 @@ for file in [readme, root / "AGENTS.md", layout, *guides]:
 missing_views = sorted(f"{file.relative_to(root)}#{heading}" for file, heading in set(diagrams) ^ locations)
 require(not missing_views, f"diagram index mismatch: {missing_views}")
 totals = counts["All capabilities"]
-print(f"PASS ledger: {len(ids)} IDs, {len(evidence)} evidence families, {len(mapped)} Checked IDs mapped, "
+print(f"PASS ledger: {totals.total()} capabilities, {len(ids) - totals.total()} research findings, "
+      f"{len(evidence)} evidence families, {len(mapped)} Checked IDs mapped, "
       f"{totals['SDK']} SDK decisions, {totals['Excluded']} exclusions, {totals['Open']} open, totals and {links} local links, "
-      f"{len(guides)} guides, {len(modules)} modules, {diagrams.total()} diagrams, {len(packages)} packages and {len(edges)} dependency arrows")
+      f"{len(guides)} guides, {example_count} JSON examples, {len(modules)} modules, {diagrams.total()} diagrams, {len(packages)} packages and {len(edges)} dependency arrows")
