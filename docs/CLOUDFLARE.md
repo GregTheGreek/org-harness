@@ -426,7 +426,7 @@ to `MODEL`, decision to the plan's cheapest model (or `MODEL`) and hand to
 `MODEL`. A session keeps the model it started with, so a new chat model applies
 to new private chats and starts a space's next reply in a new session. Tasks
 and attention keep `MODEL`. A client cannot choose a member's private account.
-Steering a running reply and space worker execution remain unavailable.
+Steering a running space reply and executing space tasks remain unavailable; private chats support [correction and queued messages](#correct-a-running-conversation).
 `delete_session` and `delete_space` run in Rust first; the Worker then erases
 each returned session's object (transcript, memory review, hand grant and
 lease, and alarm) and
