@@ -1161,11 +1161,12 @@ phone.addEventListener('change', placeRail);
 $('.rail').addEventListener('click', e => { if (phone.matches && e.target.closest('#view-workflows, #view-memories, #view-activity')) showSidebar(false); }, true);
 // The dimmed strip beside the open drawer closes it.
 $('#sidebar').addEventListener('click', e => { if (phone.matches && e.clientX > $('#sidebar').getBoundingClientRect().right) showSidebar(false); });
-// On a phone a swipe right from the left edge opens the drawer, and a swipe left on it or its strip closes it. The drawer
-// follows the finger and settles by speed, else by distance. Only the first 24px open it, so Safari's back swipe, which
-// takes the outermost pixels, keeps the rest, and a touch on anything that scrolls sideways stays with that element.
+// On a phone a swipe right on the page opens the drawer, and a swipe left on it or its strip closes it. The drawer
+// follows the finger and settles by speed, else by distance. The outermost 32px belong to Safari's back swipe, which
+// slides in its own picture of the last page, so a swipe from there is left to it rather than drawing a second drawer.
+// Text fields and anything that scrolls sideways keep their touches too.
 {
-  const side = $('#sidebar'), EDGE = 24;
+  const side = $('#sidebar'), EDGE = 32;
   let drag = null;
   const sideways = node => { for (let e = node; e && e !== document.body; e = e.parentElement) { const x = getComputedStyle(e).overflowX; if ((x === 'auto' || x === 'scroll') && e.scrollWidth > e.clientWidth) return true; } return false; };
   const place = shift => { side.style.setProperty('--shift', `${shift}px`); side.style.setProperty('--shade', String(1 + shift / drag.width)); };
@@ -1173,7 +1174,7 @@ $('#sidebar').addEventListener('click', e => { if (phone.matches && e.clientX > 
     drag = null;
     if (!phone.matches || e.touches.length !== 1 || $('#dialog').open || side.classList.contains('settling')) return;
     const t = e.touches[0], open = !side.hidden;
-    if (open ? !side.contains(e.target) : t.clientX > EDGE || sideways(e.target)) return;
+    if (open ? !side.contains(e.target) : t.clientX < EDGE || e.target.closest('input, textarea, select, [contenteditable]') || sideways(e.target)) return;
     drag = {open, x: t.clientX, y: t.clientY, axis: null, samples: [[t.clientX, e.timeStamp]]};
   }, {passive: true});
   addEventListener('touchmove', e => {
