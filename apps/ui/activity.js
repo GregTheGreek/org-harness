@@ -112,10 +112,59 @@
   $('#pin').before(here);
   for (const selector of ['#chats', '#new-chat']) $(selector).addEventListener('click', e => { if (open && e.target.closest('.row-link, #new-chat')) hide(); }, true);
 
+  // Beside the chat, as in Amp's right rail: the work this chat or space started, by state. It shows titles and
+  // states only and opens a task in Activity. Hidden below 1100px and whenever another page replaces the chat.
+  const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; } };
+  const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* display state only */ } };
+  let detailsOpen = stored('details-open', true), closedGroups = stored('details-closed', []);
+  const details = node('aside', 'details'); details.id = 'details'; details.setAttribute('aria-label', 'Work here');
+  view.after(details);
+  const toggle = button('icon details-toggle', () => { detailsOpen = !detailsOpen; store('details-open', detailsOpen); renderHere(); }, icon('panel', ''));
+  toggle.id = 'details-toggle';
+  $('#pin').after(toggle);
+  const GROUPS = [['Running', ['run']], ['Waiting', ['needs', 'review', 'wait', 'idle']], ['Done', ['done', 'off']]];
+  function workHere(where) {
+    if (where.space) { const place = data?.places.find(p => p.space === where.space); return place ? {place, tasks: place.tasks} : null; }
+    const place = data?.places.find(p => p.kind === 'private');
+    if (!place || !where.session) return null;
+    const tree = treeOf(place), roots = tree.groups.find(g => g.session === where.session)?.tasks || [];
+    return {place, tasks: roots.flatMap(t => [t, ...descendants(place, t, tree)])};
+  }
+  function renderDetails(where) {
+    const chat = app.chats().find(c => c.session === where.session), shown = app.signedIn() && !!chat && !!data;
+    toggle.hidden = !shown; details.hidden = !shown || !detailsOpen;
+    toggle.title = detailsOpen ? 'Hide details' : 'Show details'; toggle.setAttribute('aria-label', toggle.title); toggle.setAttribute('aria-expanded', String(detailsOpen && shown));
+    if (details.hidden) return;
+    const work = workHere(where), tasks = work?.tasks || [], head = node('div', 'details-head');
+    const go = button('icon', () => show(where.space ? {filter: where.space} : {filter: 'private', focus: where.session}), icon('arrow', ''));
+    go.title = 'Open in Activity'; go.setAttribute('aria-label', go.title);
+    head.append(node('h2', undefined, where.space ? work?.place.name || app.titleOf(chat) : app.titleOf(chat)), go);
+    const body = node('div', 'details-body');
+    for (const [title, tones] of GROUPS) {
+      const items = tasks.filter(t => tones.includes(statusOf(t)[0])).sort((a, b) => rank(a) - rank(b));
+      if (!items.length) continue;
+      const opened = !closedGroups.includes(title), section = node('div', `details-group${opened ? '' : ' closed'}`);
+      const header = button('details-group-head', () => { closedGroups = opened ? [...closedGroups, title] : closedGroups.filter(g => g !== title); store('details-closed', closedGroups); renderHere(); });
+      header.setAttribute('aria-expanded', String(opened));
+      header.append(node('span', undefined, title), icon('arrow', 'act-icon chev'), node('span', 'line'), node('span', 'count', String(items.length)));
+      section.append(header);
+      if (opened) for (const task of items) {
+        const [tone, label] = statusOf(task), text = node('span', 'act-task-text');
+        text.append(node('span', 'name', task.details.title), node('span', `detail ${tone}`, failed(task) ? 'Run failed' : label));
+        const item = button('details-item', () => show({filter: placeKey(work.place), focus: work.place.kind === 'private' ? where.session : null, selected: task.id}));
+        item.append(tone === 'run' ? node('span', 'spin') : node('span', `details-dot ${tone}`), text);
+        section.append(item);
+      }
+      body.append(section);
+    }
+    if (!tasks.length) body.append(node('div', 'none', 'No work yet'));
+    details.replaceChildren(head, body);
+  }
+
   function show(options = {}) {
     // Only one page replaces the chat at a time: leave Workflows or Memories the way All chats does.
     if (document.body.dataset.page) $('#view-all').click();
-    filter = options.filter || 'all'; focus = options.focus || null; selected = null; open = true;
+    filter = options.filter || 'all'; focus = options.focus || null; selected = options.selected || null; open = true;
     $('main.chat').hidden = true; view.hidden = false; render(); load();
   }
   // Workflows and Memories hide the chat themselves, so closing here must not show it again.
@@ -253,6 +302,7 @@
     here.hidden = !app.signedIn() || open || !(where.space || where.session);
     count.textContent = n ? String(n) : ''; here.title = label; here.setAttribute('aria-label', `${label}${n ? `: ${n}` : ''}`);
     here.classList.toggle('live', !!n);
+    renderDetails(where);
   }
 
   // Keep counts current, and follow running work closely while the view is open.

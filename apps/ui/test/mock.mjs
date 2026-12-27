@@ -181,7 +181,7 @@ const handlers = {
   },
   workflows: () => ({ now_ms: Date.now(), workflows: state.workflows }),
   activity: (p) => ({ places: [{ kind: 'private', tasks: state.tasks[p] || [] },
-    ...state.spaces.filter(s => s.members.some(m => m.principal === p)).map(s => ({ kind: 'space', name: s.name, role: roleIn(s, p), space: s.id, state: s.state, tasks: [] }))] }),
+    ...state.spaces.filter(s => s.members.some(m => m.principal === p)).map(s => ({ kind: 'space', name: s.name, role: roleIn(s, p), space: s.id, state: s.state, tasks: state.spaceTasks[s.id] || [] }))] }),
   memory_search: (p, { audience = 'personal' }) => ({ entries: memoryList(p, audience).map(({ document, ...e }) => e), next: null, space: memorySpace(p, audience) }),
   memory_read: (p, { audience = 'personal', id }) => {
     const e = memoryList(p, audience).find(e => e.id === id) || refuse('record not found in the authorized scope')

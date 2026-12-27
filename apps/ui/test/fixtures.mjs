@@ -124,6 +124,15 @@ export function scenario(now) {
     ],
   }
 
+  // Work the Launch space's agent recorded, shown in Activity and in the panel beside that space's chat.
+  const spaceTasks = {
+    'launch-7f3a21': [
+      task('support-macros', 'Draft the support macros', '01900000-0000-7000-8000-0000000000b1', { status: 'reviewable', summary: 'Drafted six macros for the launch week' }),
+      task('press-list', 'Check the press list with Maya', '01900000-0000-7000-8000-0000000000b2', { status: 'waiting_for_input', request: 'q2', question: 'Should trade press get the embargoed copy?' }),
+      task('venue', 'Book the launch venue', '01900000-0000-7000-8000-0000000000b3', { status: 'completed', summary: 'Booked the loft for April 14' }),
+    ],
+  }
+
   // An open to-do line the desk found in an imported document (desk `attention`), shown under Follow-ups.
   const attention = {
     'att-budget': { id: 'att-budget', title: 'Send the board the revised budget', origin: { kind: 'source', source: 'handbook', revision: 1, line: 4 },
@@ -154,5 +163,5 @@ export function scenario(now) {
       document: '# Prepare a follow-up\n\nCheck the source, then the destination, then draft for review with an independent readback.' },
     approval: { id: 'prepare-followup', change: { action: 'install' }, digest: 'g'.repeat(64) } } }
 
-  return { chats, spaces, workflows, memories, candidates, sources, tasks, attention, reviews, learning, guidance, roles: { chat: MODEL, decision: 'claude-haiku-5-5', hand: MODEL }, names: {}, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
+  return { chats, spaces, workflows, memories, candidates, sources, tasks, spaceTasks, attention, reviews, learning, guidance, roles: { chat: MODEL, decision: 'claude-haiku-5-5', hand: MODEL }, names: {}, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
 }
