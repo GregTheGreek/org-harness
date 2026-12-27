@@ -665,15 +665,46 @@ fn desk_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 .with_preference_profile(vec![], policy.request_bytes)
                 .is_err()
         );
+        // Archive and delete reach only the member's own chat. A deleted chat's ID is never bound again.
+        let archive = |archived| Operation::ArchiveSession {
+            session: session.clone(),
+            archived,
+        };
+        assert!(team.handle(&foreign, archive(true)).await.is_err());
+        let delete_new = || Operation::DeleteSession {
+            session: new_id.clone(),
+        };
+        assert!(team.handle(&foreign, delete_new()).await.is_err());
+        team.handle(owner, archive(true)).await?;
+        let listed = |rows: serde_json::Value| -> Vec<(String, bool)> {
+            rows["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        row["session"].as_str().unwrap().to_owned(),
+                        row["archived"] == true,
+                    )
+                })
+                .collect()
+        };
+        let rows = listed(team.handle(owner, Operation::Sessions {}).await?);
+        assert!(rows.contains(&(session.as_str().to_owned(), true)));
+        assert!(rows.contains(&(new_id.as_str().to_owned(), false)));
+        team.handle(owner, delete_new()).await?;
+        // A repeat succeeds, so a host can finish erasing the transcript after a lost reply.
+        team.handle(owner, delete_new()).await?;
+        assert!(team.handle(&foreign, delete_new()).await.is_err());
+        assert!(registry.load(&policy.scope, &new_id).await.is_err());
+        assert!(registry.register(&replacement).await.is_err());
         drop(team);
         let mut team = team::Team::open(sql, policy.clone(), "new-token".into()).await?;
         assert_eq!(
-            team.handle(owner, Operation::Sessions {}).await?["entries"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
+            listed(team.handle(owner, Operation::Sessions {}).await?),
+            vec![(session.as_str().to_owned(), true)]
         );
+        team.handle(owner, archive(false)).await?;
         Ok(())
     })
 }

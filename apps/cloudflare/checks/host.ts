@@ -482,8 +482,23 @@ async function verify() {
     Assert.equal(resumed.state.answer, 'Fresh request', JSON.stringify(resumed))
     Assert.deepEqual(await api({ op: 'conversation_receipt', session, request: 'size' }), refused)
     console.log('PASS hosted oversized recovery, owner review, fresh request and original receipt retained')
+    // Delete: only the chat's member and the space's owner. Rust removes the records, the Worker erases the session
+    // objects, a repeat succeeds so a failed erase can finish, and a deleted chat's ID is never bound again.
+    const deleteChat = { op: 'delete_session', session: own.session }
+    await api(deleteChat, member, 409)
+    Assert.deepEqual(await api(deleteChat), { deleted: true, sessions: [own.session] })
+    Assert.deepEqual(await api(deleteChat), { deleted: true, sessions: [own.session] })
+    await api({ op: 'conversation', session: own.session }, owner, 409)
+    await api({ op: 'session_create', session: own.session, role: 'executive', digest: own.digest }, owner, 409)
+    Assert.equal(((await api({ op: 'sessions' })).entries as { session: string }[]).some(e => e.session === own.session), false)
+    const deleteRoom = { op: 'delete_space', id: room, revision: ((await api({ op: 'snapshot' })).spaces as { id: string; revision: number }[]).find(s => s.id === room)!.revision }
+    await api(deleteRoom, member, 409)
+    const deleted = await api(deleteRoom) as { sessions: string[] }
+    Assert.equal(deleted.sessions.length, 1)
+    Assert.deepEqual(await api(deleteRoom), deleted)
+    Assert.equal(((await api({ op: 'snapshot' }, member)).spaces as { id: string }[]).some(s => s.id === room), false)
     await configure({ claude: { state: 'signed_out' } })
-    console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, private chat kept out of the space, a reply still starting reads as starting')
+    console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, private chat kept out of the space, a reply still starting reads as starting, then both deleted by their owner only')
   }
   for (const op of ['settings', 'settings_sign_in', 'settings_sign_out', 'settings_complete']) await api({ op, ...(op === 'settings_complete' ? { code: 'synthetic' } : {}) }, member, 403)
   const malformed = await fetch(base + '/api', { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': owner }, body: '{' })

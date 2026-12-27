@@ -930,15 +930,19 @@ async fn document_contract(
     let list=json!({"op":"space_history","space":space});
     assert_eq!(call(team,peer,list).await?,json!({"sessions":["space-a","space-b"],"next":null}));
     call(team,owner,json!({"op":"archive_space","id":space,"revision":saved["revision"],"archived":false})).await?;
-    let mut org=directory.load().await?;
-    let scope=org.delete_space(owner,&space)?;
-    let deleted=directory.save(&org).await?;
+    // Only the space's owner deletes it; a repeat after a lost reply finishes with the same sessions.
+    let delete=json!({"op":"delete_space","id":space,"revision":directory.load().await?.revision});
+    assert!(call(team,peer,delete.clone()).await.is_err());
+    let deleted=call(team,owner,delete.clone()).await?;
+    assert_eq!(deleted["sessions"].as_array().map(Vec::len),Some(4));
+    assert_eq!(call(team,owner,delete).await?["sessions"],deleted["sessions"]);
+    let org=directory.load().await?;
+    let scope=Scope::space(org.organization.clone(),&space);
     let max=Policy::local()?.workspace_bytes;
-    let ids=Box::pin(spaces::purge(sql.clone(),&deleted,&scope,max)).await?;
-    assert_eq!(ids.len(),4);
     let reopened=SessionRegistry::open(sql).await?;
-    assert_eq!(reopened.retired_space_sessions(&deleted,&scope,max).await?,ids);
+    assert_eq!(json!(reopened.retired_space_sessions(&org,&scope,max).await?),deleted["sessions"]);
     assert!(reopened.sessions(&scope,max).await?.is_empty());
+    assert!(call(team,peer,json!({"op":"space_history","space":space})).await.is_err());
     Ok(())
 }
 

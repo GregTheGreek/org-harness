@@ -415,8 +415,12 @@ reads the space. Any contributor can stop the running reply with `space_stop`.
 When the agent cannot answer, the message records why: no signed-in or
 unconfirmed plan, a running reply, an oversized conversation, a spent reply
 budget or a start failure. A client cannot choose a member's private account.
-Steering a running reply, space worker execution and native-transcript
-deletion remain unavailable. For [shared proposal
+Steering a running reply and space worker execution remain unavailable.
+`delete_session` and `delete_space` run in Rust first; the Worker then erases
+each returned session's object (transcript, memory review, hand grant and
+lease, and alarm) and
+answers 409 if any erase fails, so a repeat finishes it. See [archive and
+delete a chat](LOCAL-DESK.md#archive-and-delete-a-chat). For [shared proposal
 review](LOCAL-DESK.md#space-learning), the Team route accepts `space_learning`.
 The Worker passes the authenticated principal and command to Rust.
 An open-space contributor can nominate one existing post. An organization

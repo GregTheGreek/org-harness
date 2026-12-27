@@ -6,7 +6,11 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_harness_sessions (session_id TEXT PRIMARY KEY, binding TEXT NOT NULL)";
+/// Session IDs that can never be bound again: a deleted space's sessions, and since
+/// private chats became deletable, a deleted chat's session too. The name predates that.
 const RETIRED: &str = "CREATE TABLE IF NOT EXISTS org_retired_space_sessions (session_id TEXT PRIMARY KEY, scope TEXT NOT NULL)";
+const ARCHIVED: &str =
+    "CREATE TABLE IF NOT EXISTS org_archived_sessions (session_id TEXT PRIMARY KEY)";
 const INSERT: &str = "INSERT INTO org_harness_sessions (session_id, binding) SELECT $1,$2 WHERE NOT EXISTS (SELECT 1 FROM org_retired_space_sessions WHERE session_id=$1) ON CONFLICT (session_id) DO NOTHING";
 const SELECT: &str = "SELECT binding FROM org_harness_sessions WHERE session_id = $1";
 const LIST: &str = "SELECT binding FROM org_harness_sessions ORDER BY session_id";
@@ -181,6 +185,110 @@ impl SessionRegistry {
         Ok(sessions)
     }
 
+    /// Whether a session in `scope` is archived. Archiving only moves a chat out of
+    /// the main list; it keeps the binding, history and everything the chat started.
+    pub async fn archived(&self, scope: &Scope, session: &SessionId) -> Result<bool, Error> {
+        self.load(scope, session).await?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "org_session_archived",
+                &[SqlStatement {
+                    sql: "SELECT 1 FROM org_archived_sessions WHERE session_id = $1",
+                    params: vec![session.as_str()],
+                }],
+            )
+            .await?;
+        Ok(!rows.first().ok_or(Error::InvalidRecord)?.is_empty())
+    }
+
+    pub async fn set_archived(
+        &self,
+        scope: &Scope,
+        session: &SessionId,
+        archived: bool,
+    ) -> Result<(), Error> {
+        self.load(scope, session).await?;
+        let sql = if archived {
+            "INSERT INTO org_archived_sessions (session_id) VALUES ($1) ON CONFLICT(session_id) DO NOTHING"
+        } else {
+            "DELETE FROM org_archived_sessions WHERE session_id = $1"
+        };
+        self.sql
+            .transaction(
+                "org_session_archive",
+                &[SqlStatement {
+                    sql,
+                    params: vec![session.as_str()],
+                }],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Deletes a session of `scope` for good: retires its ID so it is never bound
+    /// again, then removes its binding, start, recall entry, archive mark and the
+    /// conversation log kept in this SQL, in one transaction. A host that keeps the
+    /// native transcript elsewhere erases it after this returns. Repeating the call
+    /// for an already deleted session of the same scope succeeds, so a host can
+    /// finish its own erasure after a lost response.
+    pub async fn delete(&self, scope: &Scope, session: &SessionId) -> Result<(), Error> {
+        let encoded = serde_json::to_string(scope)?;
+        match self.load(scope, session).await {
+            Ok(_) => {}
+            Err(Error::NotFound) => {
+                let rows = self
+                    .sql
+                    .run(
+                        SqlAccess::Read,
+                        "org_session_retired",
+                        &[SqlStatement {
+                            sql: "SELECT 1 FROM org_retired_space_sessions WHERE session_id = $1 AND scope = $2",
+                            params: vec![session.as_str(), &encoded],
+                        }],
+                    )
+                    .await?;
+                return if rows.first().ok_or(Error::InvalidRecord)?.is_empty() {
+                    Err(Error::NotFound)
+                } else {
+                    Ok(())
+                };
+            }
+            Err(error) => return Err(error),
+        }
+        self.sql
+            .run(
+                SqlAccess::Schema,
+                "conversation_schema",
+                &[SqlStatement {
+                    sql: crate::conversation::SCHEMA,
+                    params: vec![],
+                }],
+            )
+            .await?;
+        let mut statements = vec![SqlStatement {
+            sql: "INSERT INTO org_retired_space_sessions (session_id,scope) VALUES ($1,$2) ON CONFLICT(session_id) DO NOTHING",
+            params: vec![session.as_str(), &encoded],
+        }];
+        for sql in [
+            "DELETE FROM org_session_starts WHERE session_id = $1",
+            "DELETE FROM org_session_recall WHERE session_id = $1",
+            "DELETE FROM org_archived_sessions WHERE session_id = $1",
+            "DELETE FROM org_conversations WHERE session = $1",
+            "DELETE FROM org_harness_sessions WHERE session_id = $1",
+        ] {
+            statements.push(SqlStatement {
+                sql,
+                params: vec![session.as_str()],
+            });
+        }
+        self.sql
+            .transaction("org_session_delete", &statements)
+            .await?;
+        Ok(())
+    }
+
     pub async fn sessions(
         &self,
         scope: &Scope,
@@ -222,6 +330,7 @@ impl SessionRegistry {
             SCHEMA,
             RETIRED,
             RECOVERY,
+            ARCHIVED,
             "CREATE TABLE IF NOT EXISTS org_session_starts (session_id TEXT PRIMARY KEY, state TEXT NOT NULL)",
             recall::INDEX,
             recall::PROGRESS,

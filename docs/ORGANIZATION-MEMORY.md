@@ -289,8 +289,8 @@ A space is a shared place for a team to work with the model on one idea, like a
 chat channel: it has a name, a goal, its own members and its own notes, and it
 belongs to the organization, not to any member or project. Any active member can
 create one and becomes its owner. Archive a space when the work is done.
-Deletion requires host cleanup of native transcripts and remains unavailable
-through the hosted controls. Private sessions keep working next to spaces.
+Its owner, or the organization owner, can also [delete it](LOCAL-DESK.md#archive-and-reopen)
+for everyone. Private sessions keep working next to spaces.
 
 `Organization::create_space` returns the space's scope, `Scope::space(organization,
 space)`. Reserved space-prefixed IDs fill its principal and project, so the existing
@@ -333,7 +333,8 @@ notes (its project memory). Space IDs never reuse a member or project ID.
   directory, then call `spaces::purge`, which removes the space's sessions,
   senders, drafts, tasks, documents, imports, learning queue and notes in one
   transaction and returns the session IDs whose native transcripts the host must
-  delete from its session stores.
+  delete from its session stores. The Team's `delete_space` does both and
+  returns those IDs; the hosted Worker erases each session object.
 
 A space uses reserved `space:` principal/project identifiers. These could not name
 legacy private scopes; new member/project assignments cannot claim that namespace.

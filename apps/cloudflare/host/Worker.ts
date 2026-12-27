@@ -221,6 +221,14 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     if (target && await admit(target, { organization, policy })) reply = await desk(control)
   }
   if (!('ok' in reply)) return json(reply.denied ? 401 : 409, { error: reply.error })
+  // The organization deleted the records first; each session object still holds that chat's transcript and review.
+  // Repeating the delete returns the same sessions, so a failed erase can finish later.
+  if (op === 'delete_session' || op === 'delete_space') {
+    const results = await Promise.allSettled((reply.ok as { sessions: string[] }).sessions.map(id => Host.session(env, id).erase()))
+    const failed = results.filter(result => result.status === 'rejected')
+    for (const { reason } of failed) console.error('session erase failed:', reason instanceof Error ? reason.message.slice(0, 300) : 'error')
+    if (failed.length) return json(409, { error: 'Deleted, but some messages are not erased yet. Delete again to finish.' })
+  }
   if (op === 'space_send' && typeof space === 'string') {
     const posted = reply.ok as { request: string; seq: number; mention?: boolean }
     if (posted.mention) await SpaceAgent.start(env, who, space, posted)

@@ -79,8 +79,17 @@ try {
     const review = await api(token, { op: 'session_new', role: 'executive', previous: null })
     await api(token, { op: 'session_create', session: review.session, role: 'executive', previous: null, digest: review.digest })
     await api(token, { op: 'conversation', session: review.session })
+    await api(token, { op: 'archive_session', session: review.session, archived: true })
     await api(token, { op: 'sessions' })
   }
+  // Archive and delete: a private chat, and a space its owner archives, reopens and deletes.
+  const doomed = await api(owner, { op: 'session_new', role: 'executive', previous: null }, { record: false })
+  await api(owner, { op: 'session_create', session: doomed.session, role: 'executive', previous: null, digest: doomed.digest }, { record: false })
+  await api(owner, { op: 'delete_session', session: doomed.session })
+  const scratch = await api(owner, { op: 'space_create', name: 'Scratch', goal: 'Deleted' }, { record: false })
+  const archived = await api(owner, { op: 'archive_space', id: scratch.id, revision: scratch.revision, archived: true })
+  const reopened = await api(owner, { op: 'archive_space', id: scratch.id, revision: archived.revision, archived: false })
+  await api(owner, { op: 'delete_space', id: scratch.id, revision: reopened.revision })
 
   // Private tasks in several lifecycle states, for Activity.
   const task = (token, command) => api(token, { op: 'tasks', command }, { record: false })

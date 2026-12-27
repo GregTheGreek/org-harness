@@ -49,7 +49,7 @@ pub async fn list(
             continue;
         }
         let pinned = binding.context().preference_profile();
-        entries.push(json!({"session":session,"role":roles::for_binding(&role_store, &binding).await?.id,"digest":binding.context_digest()?,"preference_drift":pinned.map(|p| p != current),"catalog_drift":binding.context().catalog() != current_catalog.as_ref(),"preference_count":binding.context().memories().len(),"start":registry.start_state(&scope, &session).await?,"prompt_revision":binding.context().revision()}));
+        entries.push(json!({"session":session,"role":roles::for_binding(&role_store, &binding).await?.id,"digest":binding.context_digest()?,"preference_drift":pinned.map(|p| p != current),"catalog_drift":binding.context().catalog() != current_catalog.as_ref(),"preference_count":binding.context().memories().len(),"start":registry.start_state(&scope, &session).await?,"archived":registry.archived(&scope, &session).await?,"prompt_revision":binding.context().revision()}));
     }
     bounded(
         json!({"entries":entries,"preferences":records,"profile":current}),

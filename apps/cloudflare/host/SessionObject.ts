@@ -196,6 +196,18 @@ export class SessionObject extends DurableObject<Env> {
       && state.requests < policy.requests && state.pending.length < policy.proposals)
       await reviewer.control(identity, { op: 'retry', revision: state.revision, acknowledge: state.phase.attempt, policy })
   }
+  /** Erases everything this object stores: transcript, memory review, hand grant and lease, and alarm. The Worker calls it only after the organization deleted the session. */
+  async erase(): Promise<void> {
+    this.#active?.abort.abort()
+    const chat = this.#chat
+    this.#chat = undefined
+    this.#review = undefined
+    this.#hand = undefined
+    this.#handLive = false
+    await chat?.then(open => open.dispose(), () => {})
+    await this.ctx.storage.deleteAlarm()
+    await this.ctx.storage.deleteAll()
+  }
   /** Accepts one admitted task turn. A task keeps its session, so each new task event arrives here. */
   async startTask(run: Admitted): Promise<void> {
     const setup = await this.#setup()

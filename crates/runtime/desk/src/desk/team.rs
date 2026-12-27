@@ -727,6 +727,53 @@ impl Team {
                 )
                 .await
             }
+            Operation::ArchiveSession { session, archived } => {
+                self.foreground_binding(principal, &session).await?;
+                SessionRegistry::open(self.sql.clone())
+                    .await?
+                    .set_archived(org.access(principal)?.scope(), &session, archived)
+                    .await?;
+                Ok(json!({"session":session,"archived":archived}))
+            }
+            Operation::DeleteSession { session } => {
+                let scope = org.access(principal)?.scope().clone();
+                let registry = SessionRegistry::open(self.sql.clone()).await?;
+                // Only a member's own chat; task sessions belong to their task.
+                // A deleted chat passes again, so the host can finish erasing it.
+                match self.foreground_binding(principal, &session).await {
+                    Ok(_) => {}
+                    Err(error) if registry.load(&scope, &session).await.is_ok() => {
+                        return Err(error);
+                    }
+                    Err(_) => {}
+                }
+                // Suggestions captured from the chat's own messages go with it.
+                let desk = self.desk(principal, &org).await?;
+                let mut state = desk.desk.load().await?;
+                let captured: Vec<_> = state
+                    .sources
+                    .values()
+                    .filter(|source| {
+                        matches!(&source.origin,
+                            Some(org_harness_runtime::desk::SourceOrigin::UserTurn { session: from, .. }
+                                | org_harness_runtime::desk::SourceOrigin::HistoricalUserTurn { session: from, .. })
+                                if from == &session)
+                    })
+                    .map(|source| source.id.clone())
+                    .collect();
+                if !captured.is_empty() || state.history.contains_key(&session) {
+                    for id in captured {
+                        state.apply(
+                            org_harness_runtime::desk::Command::RemoveSource { id },
+                            super::now()?,
+                        )?;
+                    }
+                    state.history.remove(&session);
+                    desk.desk.save(&state).await?;
+                }
+                registry.delete(&scope, &session).await?;
+                Ok(json!({"deleted":true,"sessions":[session]}))
+            }
             Operation::Tasks { command } => {
                 if matches!(self.admission, Admission::Hosted)
                     && matches!(
@@ -910,6 +957,35 @@ impl Team {
                     .map_err(super::spaces::refused)?;
                 let saved = self.directory.save(&org).await?;
                 Ok(json!({"revision":saved.revision}))
+            }
+            Operation::DeleteSpace { id, revision } => {
+                let deleted = org
+                    .spaces
+                    .get(&id)
+                    .map(|space| (space.state == SpaceState::Deleted, space.owner.clone()));
+                match deleted {
+                    // A tombstone keeps its owner, so they can finish a purge a lost reply hid.
+                    Some((true, space_owner)) if &space_owner == principal || owner => {}
+                    Some((true, _)) | None => {
+                        return Err(super::spaces::refused(Error::NotFound).into());
+                    }
+                    Some((false, _)) => {
+                        if org.revision != revision {
+                            return Err(Error::RevisionConflict.into());
+                        }
+                        org.delete_space(principal, &id)
+                            .map_err(super::spaces::refused)?;
+                        org = self.directory.save(&org).await?;
+                    }
+                }
+                let scope = Scope::space(org.organization.clone(), &id);
+                let bytes = self.policy.workspace_bytes;
+                org_harness_runtime::spaces::purge(self.sql.clone(), &org, &scope, bytes).await?;
+                let sessions = SessionRegistry::open(self.sql.clone())
+                    .await?
+                    .retired_space_sessions(&org, &scope, bytes)
+                    .await?;
+                Ok(json!({"deleted":true,"revision":org.revision,"sessions":sessions}))
             }
             Operation::SpaceWriter { space, command } => {
                 Box::pin(super::spaces::writer(

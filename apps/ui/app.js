@@ -20,6 +20,7 @@ const ICONS = {
   close: '<path d="M7 7l10 10M17 7 7 17"/>',
   gear: '<path d="M12.22 2.75h-.44a1.75 1.75 0 0 0-1.75 1.75v.16a1.75 1.75 0 0 1-.88 1.51l-.38.22a1.75 1.75 0 0 1-1.75 0l-.13-.07a1.75 1.75 0 0 0-2.39.64l-.22.38a1.75 1.75 0 0 0 .64 2.39l.13.08a1.75 1.75 0 0 1 .88 1.51v.45a1.75 1.75 0 0 1-.88 1.52l-.13.08a1.75 1.75 0 0 0-.64 2.39l.22.38a1.75 1.75 0 0 0 2.39.64l.13-.07a1.75 1.75 0 0 1 1.75 0l.38.22a1.75 1.75 0 0 1 .88 1.51v.16a1.75 1.75 0 0 0 1.75 1.75h.44a1.75 1.75 0 0 0 1.75-1.75v-.16a1.75 1.75 0 0 1 .88-1.51l.38-.22a1.75 1.75 0 0 1 1.75 0l.13.07a1.75 1.75 0 0 0 2.39-.64l.22-.38a1.75 1.75 0 0 0-.64-2.39l-.13-.08a1.75 1.75 0 0 1-.88-1.52v-.45a1.75 1.75 0 0 1 .88-1.51l.13-.08a1.75 1.75 0 0 0 .64-2.39l-.22-.38a1.75 1.75 0 0 0-2.39-.64l-.13.07a1.75 1.75 0 0 1-1.75 0l-.38-.22a1.75 1.75 0 0 1-.88-1.51V4.5a1.75 1.75 0 0 0-1.75-1.75z"/><circle cx="12" cy="12" r="2.75"/>',
   robot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5M9.5 13v1M14.5 13v1M9.5 16.5h5"/><circle cx="12" cy="4" r="1"/>',
+  more: '<circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/>',
   people: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M16 14.2a4.5 4.5 0 0 1 4.5 4.8"/>',
 };
 const setIcon = (e, name) => { e.replaceChildren(); e.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`); return e; };
@@ -32,7 +33,7 @@ token = token || sessionStorage.getItem('desk-token');
 // Edge session: a host that signs the browser in at its edge (for example Cloudflare Access) marks the page. No desk token exists then.
 if (document.documentElement?.dataset.session === 'edge') token = 'edge';
 
-let chats = [];           // {session, space, parent, origin, kind, title, turns}, most recent first. A space's chat has kind 'space' and holds people's messages; a chat with a parent is a thread its agent started.
+let chats = [];           // {session, space, parent, origin, kind, title, archived, turns}, most recent first. A space's chat has kind 'space' and holds people's messages; a chat with a parent is a thread its agent started.
 let spaces = [];          // {id, name, goal, state, role, can_manage, members} for spaces this member belongs to
 let current = null;       // selected session ID; null is an unsaved new chat
 let host = {enabled: false};
@@ -104,6 +105,8 @@ const currentSpace = () => spaceOf(chatOf(current)?.space);
 // A space's chat is people talking to each other. Only a message that mentions @agent asks the agent; its reply rides on that message.
 const spaceKey = id => `space:${id}`;
 const isSpaceChat = chat => chat?.kind === 'space';
+// Archived chats and spaces leave the sidebar and list under Archived on their list page.
+const isArchived = chat => isSpaceChat(chat) ? spaceOf(chat.space)?.state === 'archived' : !!chat?.archived;
 // Reads a space's messages after the ones already shown, page by page, again from the first reply still starting or running.
 async function spaceTurns(id, known = []) {
   const live = known.findIndex(isLive), turns = live < 0 ? [...known] : known.slice(0, live);
@@ -131,7 +134,7 @@ async function loadChats(quiet = false) {
     // Only the owner may read or change the model plan; other members never send `settings`.
     if (owner && !plan) await loadPlan();
     // One unreadable chat must not hide the others.
-    const loaded = await Promise.all(page.entries.map(({session, space, parent, origin, kind, title}) => api({op: 'conversation', session}).then(r => r.conversation.turns, () => []).then(turns => ({session, space, parent, origin, kind, title, turns}))));
+    const loaded = await Promise.all(page.entries.map(({session, space, parent, origin, kind, title, archived}) => api({op: 'conversation', session}).then(r => r.conversation.turns, () => []).then(turns => ({session, space, parent, origin, kind, title, archived, turns}))));
     // A space the member just lost drops out of the list instead of failing the others.
     const shared = await Promise.all((snapshot.spaces || []).map(s => spaceTurns(s.id, chatOf(spaceKey(s.id))?.turns).then(turns => ({session: spaceKey(s.id), space: s.id, kind: 'space', turns}), () => null)));
     if (!token) return;
@@ -427,16 +430,16 @@ function appLink(a, href) {
 function section(title, action) { const head = node('div', 'section'); head.append(node('span', undefined, title), node('span', 'line')); if (action) head.append(action); return head; }
 
 function renderAll(list) {
-  const roots = chats.filter(c => !c.parent), pinned = roots.filter(c => pins.includes(c.session)), rest = roots.filter(c => !pins.includes(c.session));
-  const alone = rest.filter(c => !spaceOf(c.space));
+  const roots = chats.filter(c => !c.parent && !isArchived(c)), pinned = roots.filter(c => pins.includes(c.session)), rest = roots.filter(c => !pins.includes(c.session));
+  const alone = rest.filter(c => !spaceOf(c.space)), open = spaces.filter(s => s.state !== 'archived');
   if (pinned.length) list.append(section('Pinned'), ...pinned.flatMap(c => row(c)));
   if (spacesEnabled) {
     list.append(section('Spaces', iconButton('plus', 'New space', newSpace)));
-    for (const space of spaces) {
+    for (const space of open) {
       const main = roots.find(c => c.space === space.id);
       if (main && !pinned.includes(main)) list.append(...row(main));
     }
-    if (!spaces.length) list.append(node('div', 'none', 'No spaces yet'));
+    if (!open.length) list.append(node('div', 'none', 'No spaces yet'));
   }
   const start = iconButton('plus', 'New chat', () => openChat(null)); start.disabled = !token || !!pending;
   list.append(section(spacesEnabled ? 'Independent chats' : 'Chats', start), ...alone.flatMap(c => row(c)));
@@ -517,7 +520,7 @@ function showSettings() {
   openDialog('Settings', form); input.focus();
 }
 function newSpace() {
-  openDialog('New space', node('p', 'hint', 'A shared chat for colleagues, like a channel. Members see its whole history. Mention @agent to ask the agent; it answers for everyone. Your private chats stay private.'),
+  openDialog('New space',
     dialogForm([['name', 'Name', 'Bridge round'], ['goal', 'Goal', 'What are we trying to get done?']], 'Create space', async ({name, goal}) => {
       const made = await api({op: 'space_create', name, goal});
       await loadChats(); $('#dialog').close(); openChat(spaceKey(made.id));
@@ -531,20 +534,56 @@ function showSpace(space) {
   for (const {principal, role} of space.members)
     people.append(person(principal, principal === space.owner ? 'owner' : role, space.can_manage && principal !== space.owner ? act('Remove', principal, null) : null));
   const sharing = space.can_manage && space.state === 'open';
-  const content = [node('p', 'hint', space.goal), node('p', 'hint', 'Only people in this space can see it and its history.'), node('h3', undefined, `In this space (${space.members.length})`), people];
+  const content = [node('p', 'hint', space.goal), node('h3', undefined, `In this space (${space.members.length})`), people];
   if (sharing) {
     // Everyone this person may add is listed as soon as Share opens; nothing to type or expand first.
     const candidates = space.candidates || [];
     content.push(node('h3', undefined, `Can add (${candidates.length})`));
     if (candidates.length) { const more = node('div', 'people'); for (const principal of candidates) more.append(person(principal, 'not in this space', act('Add', principal, 'contributor'))); content.push(more); }
-    else content.push(node('p', 'hint', 'Everyone on the team is already in this space. The organization owner adds new teammates to the team.'));
+    else content.push(node('p', 'hint', 'Everyone on the team is already in this space.'));
     content.push(problem, dialogForm([['principal', token === 'edge' ? 'Or add by member name or sign-in email' : 'Or add by member name', token === 'edge' ? 'odyslam or name@example.com' : 'odyslam']], 'Add to space', ({principal}) => {
       // The hosted Worker maps a sign-in email to its teammate; a local desk knows only member names.
       if (token !== 'edge' && !/^[A-Za-z0-9._-]+$/.test(principal)) throw new Error(`"${principal}" is not a member name. Pick a teammate above, or enter a name such as odyslam.`);
       return change(principal, 'contributor');
     }));
-  } else content.push(node('p', 'hint', space.state === 'open' ? 'Only the space owner or the organization owner can add people.' : 'This space is archived, so nobody can be added.'), problem);
+  } else content.push(problem);
   openDialog(sharing ? `Share ${space.name}` : space.name, ...content);
+}
+
+// Archive and delete: a member's own private chat, or a space its owner or the organization owner manages.
+// Archiving is undone from the same menu or the chat's notice; delete asks first.
+const manageable = chat => !!chat && !chat.parent && (isSpaceChat(chat) ? !!spaceOf(chat.space)?.can_manage : !spaceOf(chat.space));
+const chatMenu = $('#chat-menu');
+function showMenu(open) {
+  if (chatMenu.hidden === !open) return;
+  chatMenu.hidden = !open; $('#more').setAttribute('aria-expanded', String(open));
+  if (!open) { chatMenu.replaceChildren(); return; }
+  const chat = chatOf(current), archived = isArchived(chat);
+  const item = (label, action, className) => { const b = button(label, () => { showMenu(false); action(); }); b.setAttribute('role', 'menuitem'); if (className) b.className = className; return b; };
+  chatMenu.append(item(archived ? 'Unarchive' : 'Archive', () => setArchived(chat, !archived)), item('Delete', () => confirmDelete(chat), 'danger-text'));
+  chatMenu.firstChild.focus();
+}
+async function setArchived(chat, archived) {
+  const space = isSpaceChat(chat) && spaceOf(chat.space);
+  try { await api(space ? {op: 'archive_space', id: space.id, revision: space.revision, archived} : {op: 'archive_session', session: chat.session, archived}); problem = null; await loadChats(true); }
+  catch (error) { problem = error.message; }
+  render();
+}
+function confirmDelete(chat) {
+  const space = isSpaceChat(chat) && spaceOf(chat.space), error = node('div', 'status error confirm-error'), actions = node('div', 'confirm-actions');
+  const cancel = button('Cancel', () => $('#dialog').close()), remove = button('Delete', async () => {
+    remove.disabled = true; error.textContent = '';
+    try {
+      await api(space ? {op: 'delete_space', id: space.id, revision: space.revision} : {op: 'delete_session', session: chat.session});
+      const shown = current === chat.session;
+      pins = pins.filter(id => id !== chat.session); store('chat-pins', pins);
+      $('#dialog').close(); await loadChats(true);
+      if (shown) navigate(listLink(space ? 'spaces' : 'chats')); else render();
+    } catch (failure) { error.textContent = failure.message; remove.disabled = false; }
+  });
+  error.setAttribute('role', 'alert'); cancel.className = 'secondary'; remove.className = 'danger'; actions.append(cancel, remove);
+  openDialog(space ? 'Delete space?' : 'Delete chat?', node('p', undefined, `“${space ? space.name : titleOf(chat)}” will be deleted ${space ? 'for everyone' : 'for good'}.`), error, actions);
+  cancel.focus();
 }
 
 // Model plan: the owner-only `settings`, `settings_sign_in`, `settings_complete` and `settings_sign_out` commands.
@@ -672,7 +711,8 @@ function render(jump = false) {
   else model.textContent = host.enabled && !space ? host.model || '' : '';
   $('#new-chat').disabled = !token || !!pending;
   const pin = $('#pin'), isPinned = pins.includes(current);
-  pin.hidden = !chat || !!parent; pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
+  pin.hidden = !chat || !!parent || isArchived(chat); pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
+  $('#more').hidden = !manageable(chat); if ($('#more').hidden) showMenu(false);
 
   const thread = $('#thread'); thread.replaceChildren();
   // Compact rows: one header per run of messages from the same sender within five minutes; later rows show their time on hover.
@@ -719,8 +759,10 @@ function render(jump = false) {
     const top = node('div', 'list-top'), add = button(spaced ? 'New space' : 'New chat', () => spaced ? newSpace() : openChat(null)); add.className = 'secondary';
     top.append(node('p', 'hint', spaced ? 'Shared chats with colleagues. Members see the whole history.' : 'Your own chats with the agent. Only you see them.'));
     if (!spaced || spacesEnabled) top.append(add);
-    const cards = node('div', 'thread-cards'); cards.append(...items.map(threadCard));
-    if (ready) thread.append(top, items.length ? cards : node('div', 'none', spaced ? (spacesEnabled ? 'No spaces yet' : 'This desk has no spaces.') : 'No private chats yet'));
+    const active = items.filter(c => !isArchived(c)), archived = items.filter(isArchived);
+    const cards = node('div', 'thread-cards'); cards.append(...active.map(threadCard));
+    if (ready) thread.append(top, active.length ? cards : node('div', 'none', spaced ? (spacesEnabled ? 'No spaces yet' : 'This desk has no spaces.') : 'No private chats yet'));
+    if (ready && archived.length) { const old = node('div', 'thread-cards'); old.append(...archived.map(threadCard)); thread.append(node('h3', 'list-head', 'Archived'), old); }
   } else if (missing && ready) {
     // One message whether the chat was deleted or is someone else's, so a link reveals nothing about it.
     const kind = missing.startsWith('space:') ? 'space' : 'chat', lost = node('div', 'welcome', `This ${kind} is not available`);
@@ -742,7 +784,8 @@ function render(jump = false) {
   else if (problem) tell(problem, ...(token ? [['Reload', () => loadChats()]] : []));
   else if (missing || listing) { /* the thread says it is opening or unavailable, or lists chats; nothing can be sent */ }
   else if (space?.role === 'viewer') tell('You can read this space, but not write in it.');
-  else if (space && space.state !== 'open') tell('This space is archived. You can read it, but not write in it.');
+  else if (space && space.state !== 'open') tell('This space is archived.', ...(space.can_manage ? [['Unarchive', () => setArchived(chat, false)]] : []));
+  else if (isArchived(chat)) tell('This chat is archived.', ['Unarchive', () => setArchived(chat, false)]);
   else if (!ready || (running && !space) || sending) { /* the thread already shows progress */ }
   else if (space) blocked = false;
   else if (!host.enabled || (owner && plan?.chat_waiting)) tell('No model is connected, so messages cannot be sent yet.', ...(owner ? [['Connect model', showPlan]] : []));
@@ -874,6 +917,17 @@ $('#view-all').addEventListener('click', () => { query = $('#search').value = ''
 $('#model').addEventListener('click', showPlan);
 $('#members').addEventListener('click', () => { const space = currentSpace(); if (space) showSpace(space); });
 $('#share').addEventListener('click', () => { const space = currentSpace(); if (space) showSpace(space); });
+$('#more').addEventListener('click', () => showMenu(chatMenu.hidden));
+// The menu closes on a press elsewhere, on Escape, and when focus leaves it; arrow keys move between its items.
+addEventListener('pointerdown', e => { if (!e.target.closest('#chat-menu, #more')) showMenu(false); });
+chatMenu.addEventListener('focusout', e => { if (e.relatedTarget && !chatMenu.contains(e.relatedTarget) && e.relatedTarget !== $('#more')) showMenu(false); });
+chatMenu.addEventListener('keydown', e => {
+  const items = [...chatMenu.children], at = items.indexOf(document.activeElement);
+  if (e.key === 'Escape') { showMenu(false); $('#more').focus(); }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus();
+  else return;
+  e.preventDefault();
+});
 $('#pin').addEventListener('click', () => { pins = pins.includes(current) ? pins.filter(id => id !== current) : [...pins, current]; store('chat-pins', pins); render(); });
 const search = $('#search');
 search.addEventListener('input', () => { query = search.value; renderSidebar(); });

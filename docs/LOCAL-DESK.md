@@ -192,6 +192,37 @@ without any recovery excerpts.
    reads. Task sessions, spaces and another recovery from this destination
    are ineligible.
 
+### Archive and delete a chat
+
+A member archives or deletes only their own private chat; task sessions
+belong to their task and are refused. `archive_session` marks the chat
+archived, or not, and `sessions` reports `archived` on each entry. It keeps
+the chat whole and still writable through the API; the client shows it
+read-only until it is unarchived.
+
+```json
+{"op":"archive_session","session":"01900000-0000-7000-8000-000000000001","archived":true}
+```
+
+```json
+{"op":"delete_session","session":"01900000-0000-7000-8000-000000000001"}
+```
+
+`delete_session` removes, in one transaction, the chat's binding, start,
+recall entry, archive mark and any conversation log in organization SQL, and
+retires the ID so it can never be bound again. First it removes the sources
+the local desk captured from the chat's messages, with their unsaved memory
+suggestions and attention items; a source with a memory write in progress
+refuses the delete until that write finishes. It returns the session ID. The
+hosted Worker then erases that session's object: its transcript, memory
+review and pending proposals, hand grant and lease, and alarm. An attached
+hand can no longer act, because each use rechecks the deleted binding. A
+repeat returns the same ID, so a failed erase finishes on retry. Memories
+already saved, tasks and drafts the chat started and documents it saved
+stay, each in its own view. A deleted recovery chat still counts as its
+source turn's one [clean continuation](#clean-continuation-after-an-oversized-request).
+The local desk keeps its native gate files under `operator-runtime`.
+
 ## Standalone operator
 
 1. Initialize the desk, import approved documents and stop the desk.
@@ -313,6 +344,13 @@ Spaces (`?view=spaces`) or Private (`?view=chats`). The two list pages show thos
 chats as link cards. A plain click navigates in place; a modified or middle click
 opens a new tab.
 
+The header's More menu archives or deletes the open private chat, and the open
+space for its owner or the organization owner. Archive acts at once; archived
+items leave the sidebar and list under Archived on their list page, where they
+open read-only with an Unarchive option. Delete asks first in a dialog with a
+red Delete button. See [archive and delete a chat](#archive-and-delete-a-chat)
+and [archive and reopen](#archive-and-reopen).
+
 Turns carry only reply text, so when a completed reply ends with a question and a
 numbered list of two to six options, the client shows them as a dismissible card
 above the box. In a private chat its owner answers; in a space any contributor
@@ -426,13 +464,20 @@ Members can still read messages, session IDs and documents. Contributors
 retain read access to the draft list. Membership changes, new messages,
 task decisions, edits and approvals are blocked while archived.
 
-The Team API has no delete command. When a host uses the lower-level Rust
-deletion and purge APIs, a new tombstone clears the name, goal and members.
-The purge transaction retires session IDs before removing their bindings.
-`SessionRegistry::retired_space_sessions` recovers the IDs for a deleted
-space even after a lost purge response. These IDs cannot be rebound. They
-identify native records requiring host cleanup and provide no proof of
-transcript deletion. Earlier purges cannot be reconstructed from this index.
+The same managers delete a space with `delete_space` at the current
+revision. A tombstone clears the name, goal and members, so the ID is never
+reused, and `spaces::purge` then removes the space's sessions, senders,
+messages, drafts, tasks, documents, imports, learning queue and notes in one
+transaction, retiring its session IDs first. The reply lists those IDs, and
+the hosted Worker erases each one's session object. A repeat on the
+tombstone skips the revision check and returns the same IDs from
+`SessionRegistry::retired_space_sessions`, so a lost reply or failed erase
+finishes on retry. Members other than the managers are refused, and revoked
+members stay refused.
+
+```json
+{"op":"delete_space","id":"planning","revision":5}
+```
 
 ### Space learning
 

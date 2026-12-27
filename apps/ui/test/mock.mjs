@@ -25,6 +25,12 @@ const spaceOf = (id, principal) => {
   const space = state.spaces.find(s => s.id === id && s.members.some(m => m.principal === principal))
   return space || refuse('record not found in the authorized scope')
 }
+const managed = (principal, id, revision) => {
+  const space = spaceOf(id, principal)
+  if (space.owner !== principal && !MEMBERS[principal].owner) refuse('invalid input: no such space, or you cannot do that in it; ask its owner')
+  if (space.revision !== revision) refuse('revision conflict')
+  return space
+}
 const roleIn = (space, principal) => space.members.find(m => m.principal === principal)?.role
 const later = fn => setTimeout(fn, REPLY_MS)
 const answerFor = prompt => /option|choose|which/i.test(prompt)
@@ -69,7 +75,9 @@ const chatOf = (principal, session) => state.chats[principal].find(c => c.sessio
 
 const handlers = {
   snapshot: (p) => snapshot(p),
-  sessions: (p) => ({ profile: 'p1', preferences: [], entries: state.chats[p].map(c => ({ session: c.session, role: 'executive', digest: 'd'.repeat(64), prompt_revision: 'role2.1.executive', start: 'started', preference_count: 0, preference_drift: false, catalog_drift: false })) }),
+  sessions: (p) => ({ profile: 'p1', preferences: [], entries: state.chats[p].map(c => ({ session: c.session, role: 'executive', digest: 'd'.repeat(64), prompt_revision: 'role2.1.executive', start: 'started', archived: !!c.archived, preference_count: 0, preference_drift: false, catalog_drift: false })) }),
+  archive_session: (p, { session, archived }) => { chatOf(p, session).archived = archived; return { session, archived } },
+  delete_session: (p, { session }) => { const chat = chatOf(p, session); state.chats[p].splice(state.chats[p].indexOf(chat), 1); return { deleted: true, sessions: [session] } },
   conversation: (p, { session }) => {
     const chat = chatOf(p, session)
     return { conversation: { binding: binding(p, session), revision: chat.turns.length, turns: chat.turns },
@@ -132,6 +140,17 @@ const handlers = {
     if (role) s.members.push({ principal, role })
     s.members.sort((a, b) => a.principal.localeCompare(b.principal))
     return { ok: true, revision: ++s.revision }
+  },
+  // As Organization::archive_space and delete_space: the space owner or the organization owner, at the current revision.
+  archive_space: (p, { id, revision, archived }) => {
+    const s = managed(p, id, revision)
+    s.state = archived ? 'archived' : 'open'
+    return { revision: ++s.revision }
+  },
+  delete_space: (p, { id, revision }) => {
+    managed(p, id, revision)
+    state.spaces = state.spaces.filter(s => s.id !== id)
+    return { deleted: true, revision: revision + 1, sessions: [] }
   },
   // As Organization::set_name: whitespace collapses, empty clears, at most 64 characters.
   profile_set: (p, { name }) => {

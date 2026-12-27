@@ -35,6 +35,9 @@ export function scenario(now) {
       { session: '01900000-0000-7000-8000-000000000005', turns: [
         turn('o5-1', 'Check the supplier portal', now - 28 * HOUR, { status: 'waiting', kind: 'browser', question: 'Sign in to the portal in your browser, then let me know.' }),
       ] },
+      { session: '01900000-0000-7000-8000-000000000006', archived: true, turns: [
+        turn('o6-1', 'Plan the team offsite', now - 90 * HOUR, done('Here is a two-day plan with one workshop each morning.')),
+      ] },
     ],
     maya: [
       { session: '01900000-0000-7000-8000-000000000011', turns: [

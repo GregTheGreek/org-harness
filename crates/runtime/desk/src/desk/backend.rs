@@ -200,6 +200,15 @@ pub enum Operation {
         previous: Option<SessionId>,
         digest: String,
     },
+    /// Moves one of the caller's own private chats out of the main list, or back.
+    ArchiveSession {
+        session: SessionId,
+        archived: bool,
+    },
+    /// Deletes one of the caller's own private chats for good. See `sessions::delete`.
+    DeleteSession {
+        session: SessionId,
+    },
     HandHostConnect {
         endpoint: String,
         credential: String,
@@ -283,6 +292,12 @@ pub enum Operation {
         id: SpaceId,
         revision: u64,
         archived: bool,
+    },
+    /// Deletes a space for everyone and purges its stored work. Only its owner or
+    /// the organization owner can. Repeating it finishes a purge a lost reply hid.
+    DeleteSpace {
+        id: SpaceId,
+        revision: u64,
     },
     SpaceWriter {
         space: SpaceId,
@@ -552,6 +567,8 @@ impl Backend {
             | Operation::SessionFiles { .. }
             | Operation::SessionReview { .. }
             | Operation::SessionCreate { .. }
+            | Operation::ArchiveSession { .. }
+            | Operation::DeleteSession { .. }
             | Operation::HandHostConnect { .. }
             | Operation::HandHostCommand { .. }
             | Operation::HandHostForget { .. }
@@ -570,6 +587,7 @@ impl Backend {
             | Operation::SpaceCreate { .. }
             | Operation::SpaceMember { .. }
             | Operation::ArchiveSpace { .. }
+            | Operation::DeleteSpace { .. }
             | Operation::SpaceWriter { .. }
             | Operation::SpaceHistory { .. }
             | Operation::SpaceLearning { .. }
