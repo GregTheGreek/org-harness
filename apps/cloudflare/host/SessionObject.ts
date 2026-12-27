@@ -213,6 +213,11 @@ export class SessionObject extends DurableObject<Env> {
     await check()
     return result.conversation
   }
+  /** The stored turns of this session, read without a process: a running task turn keeps running. */
+  async transcript() {
+    await this.#setup()
+    return this.#storedChat().execute({ op: 'transcript' }) as { turns: unknown[] }
+  }
   async learnProcedure(binding: Setup['binding'], command: unknown) {
     const setup = await this.#setup()
     if (JSON.stringify(setup.binding) !== JSON.stringify(binding)) throw new Error('Session binding changed')

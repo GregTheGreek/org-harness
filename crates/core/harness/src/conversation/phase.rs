@@ -41,6 +41,62 @@ impl ConversationLog {
         Ok(())
     }
 
+    /// Keeps the tool names a turn called once it settles, so a transcript still shows its work. Task and space
+    /// turns record no other observation, so this row needs no admission.
+    pub(super) async fn keep_steps(
+        &self,
+        request: &RequestId,
+        steps: &[String],
+    ) -> Result<(), Error> {
+        if steps.is_empty() {
+            return Ok(());
+        }
+        let item = serde_json::to_string(steps)?;
+        self.sql
+            .transaction(
+                "conversation.steps",
+                &[SqlStatement {
+                    sql: "INSERT INTO org_turn_observations (session,request,signal,item) VALUES ($1,$2,'steps',$3)
+                        ON CONFLICT(session,request,signal,item) DO NOTHING",
+                    params: vec![self.binding.session().as_str(), request.as_str(), &item],
+                }],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The turns, each settled turn with the tool names it called under `steps`. A running turn has them in its state.
+    pub async fn transcript(&self) -> Result<Value, Error> {
+        let conversation = self.load().await?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "conversation.transcript",
+                &[SqlStatement {
+                    sql: "SELECT request, item FROM org_turn_observations WHERE session=$1 AND signal='steps'",
+                    params: vec![self.binding.session().as_str()],
+                }],
+            )
+            .await?;
+        let mut steps = BTreeMap::new();
+        for row in rows.first().ok_or(Error::InvalidRecord)? {
+            let [Some(request), Some(item)] = row.as_slice() else {
+                return Err(Error::InvalidRecord);
+            };
+            steps.insert(request.clone(), serde_json::from_str::<Vec<String>>(item)?);
+        }
+        let mut turns = Vec::with_capacity(conversation.turns.len());
+        for turn in &conversation.turns {
+            let mut value = serde_json::to_value(turn)?;
+            if let Some(names) = steps.get(turn.request.as_str()) {
+                value["steps"] = json!(names);
+            }
+            turns.push(value);
+        }
+        Ok(json!({ "turns": turns }))
+    }
+
     pub async fn observe_deadline(&self, request: &RequestId) -> Result<(), Error> {
         self.mark(request, "deadline", "").await
     }

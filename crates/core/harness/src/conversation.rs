@@ -555,9 +555,10 @@ impl ConversationLog {
         let old = self.load().await?;
         let mut next = old.clone();
         let turn = Self::active(&mut next, request)?;
-        let TurnState::Running { partial, .. } = &turn.state else {
+        let TurnState::Running { partial, steps, .. } = &turn.state else {
             return Err(Error::RevisionConflict);
         };
+        self.keep_steps(request, steps).await?;
         let missing = match &outcome {
             Ok(TurnState::Completed { answer, .. }) => !has_content(answer),
             Ok(TurnState::Waiting { question, .. }) => question.trim().is_empty(),

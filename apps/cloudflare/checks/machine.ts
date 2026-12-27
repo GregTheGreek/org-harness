@@ -477,6 +477,12 @@ try {
   Assert.equal(more.state.status, 'completed', JSON.stringify(more.state))
   const second = await task(ui, first.revision)
   Assert.deepEqual([second.session, second.state.status, second.attempt!.state.status], [first.session, 'reviewable', 'finished'])
+  // The task's thread reads back both turns, each with the tools it called; a member outside the private chat reads nothing.
+  const thread = (await api({ op: 'task_conversation', session: first.session })).turns as { prompt: string; state: { status: string }; steps?: string[] }[]
+  Assert.equal(thread.length, 2, JSON.stringify(thread))
+  Assert.ok(thread.every(turn => turn.state.status !== 'running' && turn.steps?.includes('exec')), JSON.stringify(thread))
+  Assert.match(thread[1]!.prompt, /cancel button grey/)
+  await api({ op: 'task_conversation', session: first.session }, 404, member)
   const moreRun = await requests()
   Assert.equal(moreRun.unused, 0)
   // The task already has its machine, so no decision pass runs and no copy is made.
@@ -494,7 +500,7 @@ try {
   Assert.deepEqual((await held()).map(([id, owned]) => [id, owned]), [[machineId, first.session], ['vm-fork-1', other.session]])
   // The chat's own sessions never held a machine.
   Assert.ok((await held()).every(([, owned]) => owned !== chat))
-  console.log('PASS a follow-up joins its open task on the same machine; separate work gets its own task and machine; the chat holds none')
+  console.log('PASS a follow-up joins its open task on the same machine and its thread reads back with tools; separate work gets its own task and machine; the chat holds none')
 
   const released = await api(hand_('revoke'))
   Assert.equal(released.machine.state, 'Hibernated')
@@ -620,7 +626,9 @@ try {
   Assert.equal(steeredTask.session, spaceTask.session)
   Assert.equal(steeredTask.attempt!.state.status, 'finished', JSON.stringify(steeredTask))
   Assert.ok(!forkCalls().includes('CreateVmFromSnapshot'))
-  console.log('PASS in a space, a contributor\'s request starts a task on its own machine, and another contributor\'s follow-up joins it on that machine')
+  // A space member reads the space task's thread through the same op.
+  Assert.equal(((await api({ op: 'task_conversation', session: spaceTask.session }, 200, member)).turns as unknown[]).length, 2)
+  console.log('PASS in a space, a contributor\'s request starts a task on its own machine, another contributor\'s follow-up joins it on that machine, and members read its thread')
 
   // At most three machines are awake. Held ones are never put to sleep, so a fourth task runs without a machine.
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')

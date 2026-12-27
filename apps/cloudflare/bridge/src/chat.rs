@@ -117,6 +117,8 @@ pub enum Command {
         body: Value,
     },
     QuestionTools {},
+    /// The stored turns with the tools each called, read without a process, so a running turn keeps running.
+    Transcript {},
     QuestionTool {
         process: String,
         request: RequestId,
@@ -443,6 +445,7 @@ pub async fn execute(
             unreachable!()
         }
         Command::QuestionTools {} => Ok(questions::tools(&state.binding)),
+        Command::Transcript {} => log.transcript().await,
         Command::QuestionTool {
             process,
             request,

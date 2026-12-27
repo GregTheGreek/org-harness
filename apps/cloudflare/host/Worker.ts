@@ -218,6 +218,16 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     }
     if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_question' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_steer' || op === 'conversation_promote_now' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk, url })
     if (op === 'development_hand') return await developmentHand(operation as { op: string }, options)
+    // A task's turns, for a member whose activity lists the task. The read takes no process, so a running turn keeps running.
+    if (op === 'task_conversation') {
+      const { session } = operation as { session?: unknown }
+      if (typeof session !== 'string' || Object.keys(operation).length !== 2) return json(400, { error: 'Task session required' })
+      const listed = await desk({ kind: 'operation', operation: { op: 'activity' } })
+      const places = 'ok' in listed ? (listed.ok as { places: { tasks: { session: string }[] }[] }).places : []
+      if (!places.some(place => place.tasks.some(task => task.session === session))) return json(404, { error: 'Task not found' })
+      const stub = Host.session(env, session)
+      return json(200, await stub.provisioned() ? await stub.transcript() : { turns: [] })
+    }
     if (op === 'model_roles') {
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner picks models.' })
       const { roles } = operation as { roles?: Record<string, unknown> }

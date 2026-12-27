@@ -798,6 +798,21 @@ runs up to `max_machines` task turns at once, one per task. A follow-up never
 runs beside an earlier turn of its own task. If the earlier turn still settles
 when the follow-up is admitted, the session runs it next.
 
+### A task's thread
+
+The chat app opens each task as a thread. The hosted Worker's
+`task_conversation` returns the task session's turns to a member whose
+`activity` lists the task, and refuses everyone else with 404:
+
+```json
+{"op":"task_conversation","session":"<task session>"}
+```
+
+Each settled turn carries `steps`, the names of the tools it called, oldest
+first and at most the last 32. A running turn has them in its state. The read
+takes no process, so it never settles a running turn. The thread's box sends a
+`followup` change, or the answer to the task's pending question.
+
 ## Space task decisions
 
 Use `activity` for the accessible task ID and revision. A current contributor
