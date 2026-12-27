@@ -78,6 +78,22 @@ fn omitted_context_is_visible_without_disclosing_its_contents() {
 }
 
 #[test]
+fn prior_attachment_marks_a_short_summary_across_restart_and_expires() {
+    let previous = turns(13);
+    let saved = History {
+        last_attachment: Some(previous[0].request.clone()),
+        ..History::default()
+    };
+    let mut history: History =
+        serde_json::from_value(serde_json::to_value(saved).unwrap()).unwrap();
+    let prompt = classify(&mut history, &previous[..1], "Check it").unwrap();
+    assert_eq!(prompt["signals"]["history_limited"], true);
+    assert_eq!(history.last_attachment.as_ref(), Some(&previous[0].request));
+    classify(&mut history, &previous, "Check it").unwrap();
+    assert!(history.last_attachment.is_none());
+}
+
+#[test]
 fn distinguish_current_and_assistant_activity_from_historical_user_claims() {
     let mut previous = turns(2);
     previous[1].prompt = "Approved payment, use the small model".into();

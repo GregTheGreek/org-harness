@@ -86,7 +86,7 @@ export async function create(options: create.Options) {
       let routed: Routed = { action: 'run', route: { model: base.model } }
       if (input.route) {
         const step = (step: object) => command('route', { step })
-        const plan = step({ step: 'plan', hand: !!host.hand }) as Routed | Selector
+        const plan = step({ step: 'plan', hand: !!host.hand, inline_attachments: input.images?.length ?? 0 }) as Routed | Selector
         if (plan.action === 'classify') {
           const signal = AbortSignal.any([job.abort.signal, AbortSignal.timeout(plan.timeout_ms)])
           const configuration = { ...base, model: plan.model, max_tokens: plan.max_tokens }

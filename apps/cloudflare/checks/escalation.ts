@@ -18,14 +18,16 @@ for (const provider of ['codex', 'claude']) {
     let previous: string | undefined
     let key: string | undefined
     const opening = 'Draft a note about the March renewal.'
-    async function turn(request: string, prompt: string, difficulty: string | null, expected: string, tool?: object) {
+    const pixelData = 'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAQMAAACnuvRZAAAAA1BMVEUiqmZsij9aAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC'
+    async function turn(request: string, prompt: string, difficulty: string | null, expected: string, tool?: object, images?: string[]) {
       const start = (await requests()).length
       const answer = 'Recorded ' + request
-      const command = h.send(request, prompt, after)
+      const command = { ...h.send(request, prompt, after), images }
       const steps = [...(difficulty ? [null] : []), ...(tool ? [tool] : []), null]
       await h.fixture(h.id, 'script', { steps, answer, verdict: difficulty && JSON.stringify({ difficulty }) })
       await h.api(command)
       const read = await h.until(v => v.conversation.turns.at(-1)?.state.status !== 'running')
+      if (images) Assert.equal(read.host.routing.reason, 'attachments')
       Assert.deepEqual(read.conversation.turns.at(-1).state, { status: 'completed', answer })
       const receipt = read.host.routing
       Assert.equal(receipt.model, expected)
@@ -46,6 +48,7 @@ for (const provider of ['codex', 'claude']) {
         Assert.ok(!system.includes(prompt))
         const wire = JSON.stringify(selector)
         Assert.equal(wire.split('Judge whether a smaller model').length, 2)
+        Assert.ok(!wire.includes(pixelData))
         Assert.doesNotMatch(wire, /Ask for (Monday|Friday) confirmation|Memory never grants permission/)
         const messages = codex ? selector.input : selector.messages
         const input = messages.filter((item: any) => item.role === 'user').at(-1)
@@ -65,6 +68,7 @@ for (const provider of ['codex', 'claude']) {
         Assert.doesNotMatch(JSON.stringify(body), /Judge whether a smaller model/)
         const history = JSON.stringify(codex ? body.input : body.messages)
         Assert.equal(history.split(opening).length, 2)
+        if (images) Assert.ok(history.includes(pixelData))
         if (after) {
           Assert.ok(history.includes('Recorded first'))
           Assert.ok(history.includes('Ask for Monday confirmation.'))
@@ -93,6 +97,8 @@ for (const provider of ['codex', 'claude']) {
     await turn('restatement', 'Rephrase this sentence. We are ready.', 'easy', alternate)
     await turn('verify', 'Check whether the underlying claim still holds.', 'medium', model)
     await turn('heading', 'Capitalize the supplied heading.', 'easy', alternate)
+    await turn('diagram', 'Summarize this image.', null, model, undefined, ['data:image/png;base64,' + pixelData])
+    await turn('caption', 'Shorten the supplied caption. Doors open at noon.', 'easy', alternate)
     const before = (await requests()).length
     await h.fixture(h.id, 'script', { steps: [null], failConnect: true, verdict: '{"difficulty":"hard"}' })
     await h.api(h.send('outage', 'Evaluate the new proposal.', after))

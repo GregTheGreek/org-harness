@@ -214,6 +214,7 @@ impl Router {
         history: &org_harness::conversation::Conversation,
         run: &Execution,
         hand: bool,
+        inline_attachments: usize,
     ) -> Result<Plan, Error> {
         let (current, previous) = history.turns.split_last().ok_or(Error::InvalidRecord)?;
         let context = history.binding.context();
@@ -227,13 +228,21 @@ impl Router {
         }
         let mut turn = Turn {
             text: current.prompt.clone(),
-            attachments: context.attachments().len(),
+            attachments: context
+                .attachments()
+                .len()
+                .checked_add(inline_attachments)
+                .ok_or(Error::InvalidRecord)?,
             compactions: self.compactions,
             usage: self.usage,
             incomplete: !previous.is_empty() && self.usage.input == 0,
             ..Turn::default()
         };
-        let flow = self.history().collect(previous, &mut turn);
+        let signals = self.history();
+        let flow = signals.collect(previous, &mut turn);
+        if inline_attachments != 0 {
+            signals.last_attachment = Some(current.request.clone());
+        }
         if run.event.is_some() || context.scope().principal().as_str().starts_with("space:") {
             return Ok(Plan::Base {
                 reason: Reason::Automation,
@@ -337,6 +346,8 @@ impl Router {
 pub enum Step {
     Plan {
         hand: bool,
+        #[serde(default)]
+        inline_attachments: usize,
     },
     Charge {
         bytes: u64,
@@ -376,8 +387,11 @@ pub(super) async fn advance(
             run.route = Phase::Ready { charged: false };
             Ok(json!({"authorized":true}))
         }
-        Step::Plan { hand } if matches!(run.route, Phase::Pending) => {
-            match router.plan(&log.load().await?, run, hand)? {
+        Step::Plan {
+            hand,
+            inline_attachments,
+        } if matches!(run.route, Phase::Pending) => {
+            match router.plan(&log.load().await?, run, hand, inline_attachments)? {
                 Plan::Base { reason } => router.settle(
                     &state.selection,
                     run,

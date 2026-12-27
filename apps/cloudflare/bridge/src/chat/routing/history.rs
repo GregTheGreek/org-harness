@@ -7,6 +7,8 @@ pub(super) struct History {
     rows: VecDeque<(RequestId, Signal)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_response: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) last_attachment: Option<RequestId>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -180,12 +182,17 @@ impl History {
     pub(super) fn collect(&mut self, previous: &[RecordedTurn], turn: &mut Turn) -> Flow {
         self.tool_response = None;
         let mut flow = Flow::default();
+        let mut attachment = self.last_attachment.take();
         let mut rows = self.rows.iter().rev().peekable();
         let mut used = 0;
         let mut left = routing::PRIOR;
         for (index, old) in previous.iter().rev().enumerate() {
             if left == 0 {
                 break;
+            }
+            if attachment.as_ref() == Some(&old.request) {
+                flow.mark_history_limited();
+                self.last_attachment = attachment.take();
             }
             left -= 1;
             if let TurnState::Completed { answer } = &old.state {
