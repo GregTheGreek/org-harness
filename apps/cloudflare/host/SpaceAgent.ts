@@ -37,9 +37,8 @@ export async function start(env: Env, who: Member, space: string, message: { req
     const opened = ok(await agent({ op: 'start', request: message.request, seq: message.seq, ...(fresh ? { fresh } : {}) })) as { binding?: Setup['binding']; prompt?: string; text?: string }
     if (!opened.binding || opened.prompt === undefined) return
     const { stub, identity } = await session(env, opened.binding, chat)
-    // The development machine joins any contributor's reply in any space; the organization admits only contributors here.
-    // The turn itself decides whether to wake the machine, so a slow decision or wake never delays the reply's start.
-    const hand = !!Host.devMachine(env)
+    // A space holds no development machine: its agent hands shell work to tasks, which each get their own and reach it through
+    // the host's origin.
     const turns = await read(stub, identity)
     const last = turns.at(-1)
     // The reply sees the images posted since the last reply received any, with the messages its prompt carries.
@@ -47,7 +46,7 @@ export async function start(env: Env, who: Member, space: string, message: { req
     const images = await store.undeliveredImages(message.seq, Host.imagePolicy.images)
     await stub.converse(identity, { op: 'send', request: message.request, prompt: opened.prompt, images: images.map(Images.dataUrl),
       after: last?.request ?? null, acknowledge: last?.state.status === 'interrupted' ? last.request : null },
-      { ...(hand ? { machine: Host.handUrl(opened.binding.session, url), wake: opened.text ?? opened.prompt } : {}), sender: who.principal })
+      { sender: who.principal, origin: url.origin })
     if (images.length) await store.imagesDelivered(images.map(({ seq, ord, id }) => ({ seq, ord, id })))
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)

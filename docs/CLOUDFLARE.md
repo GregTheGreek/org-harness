@@ -2637,8 +2637,10 @@ reconnect and external business connectors are not supplied here.
 
 ### Development machine
 
-The host Worker attaches remote machines, each restored from one template
-snapshot, to the owner's private sessions and to spaces. Each machine runs the same `hand-attach` client as above and offers
+The host Worker gives each task its own remote machine, restored from one
+template snapshot. A chat or space never holds a machine: its agent hands
+shell work to a task, as Amp hands work to a thread with its own orb.
+Each machine runs the same `hand-attach` client as above and offers
 `workbench_run` plus the [development shell](WORKBENCH.md#development-shell):
 the host policy grants root `/home/agent`, 4 sessions, 64 KiB of output per
 call and a 30 s yield. The hand stays off,
@@ -2652,15 +2654,30 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
 | --- | --- |
 | [Machine.ts](../apps/cloudflare/host/Machine.ts) | The five machine calls and the attachment's lifecycle state |
 | [MachineBoxd.ts](../apps/cloudflare/host/MachineBoxd.ts) | The boxd implementation, on `@boxd-sh/sdk/web` |
-| [DirectoryObject.ts](../apps/cloudflare/host/DirectoryObject.ts) | Keeps the state in the `machine/<organization>` object's storage |
-| [SessionObject.ts](../apps/cloudflare/host/SessionObject.ts) | Owns `Hand`, issues and revokes the grant, and passes the hand to chat and task turns while it is ready |
+| [DirectoryObject.ts](../apps/cloudflare/host/DirectoryObject.ts) | Keeps each machine and the task session it belongs to in the `machine/<organization>` object's storage |
+| [SessionObject.ts](../apps/cloudflare/host/SessionObject.ts) | Owns `Hand`, issues and revokes the grant, and passes the hand to task turns while it is ready |
 
+- **Routing:** a chat or space reply has no machine, shell or push tool.
+  Its instructions say that shell work, code changes, builds, tests, git and
+  pushes run inside a task. The agent calls `list_tasks`, then either sends
+  the request into an open task that ships with it (`follow_up_task`) or
+  starts a new task (`create_task` with `start: true`). It ends the reply in a sentence or two
+  that names the task and says whether it is new. The reply stays short, so
+  the next message in the chat or space never waits behind shell work.
+- **Tasks:** each task runs in its own session, with its own transcript, as
+  the member who started it or last followed it up (see
+  [Tasks](TASKS.md#follow-ups-from-chat)). `follow_up_task` works like a person
+  steering the task: it records a follow-up, or answers the task's pending
+  question, and the task's next turn reads it. Members of a space can follow
+  up a task another member started. Up to `max_machines` task turns run at
+  once, each in its own session.
 - **Request:** owner-only desk operation `development_hand` on `/api`.
-  `{"action":"enable","session":ID}` attaches a machine from the pool to that
-  private session and holds it until revoke, `{"action":"inspect"}` returns
-  every machine with a summary and the summary session's lease view, and
-  `{"action":"revoke"}` releases every machine. Members get 403. No reply
-  carries the grant.
+  `{"action":"enable","session":ID}` attaches an open task's own machine to
+  that task's session and holds it until revoke. A chat session gets 403.
+  `{"action":"inspect"}` returns every machine with the task session it
+  belongs to, a summary and the summary session's lease view.
+  `{"action":"revoke"}` puts every machine to sleep, and each stays with its
+  task. Members get 403. No reply carries the grant.
 - **Attach:** the host records `Waking`, wakes the machine, records
   `Attaching`, issues the grant through the reviewed `Hand.control` path
   (owner identity, provider check, lease at most one hour), writes it to
@@ -2673,55 +2690,55 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
   the hand sends only its grant as a bearer. Access bypasses `/hand/*`. The
   route answers 404 unless the machine is attaching or attached to that exact
   session, and the one-use grant then authenticates the connection.
-- **Who:** the owner's messages in their private chats, the owner's private
-  task turns (see [Tasks](#github-pushes) below), and every contributor's
-  messages in any space. Viewers cannot start a space reply.
-  The organization admits hand commands in a space scope only between turns
-  or during an admitted contributor's turn. Every machine bills the owner's
-  boxd account.
-- **Automatic attach:** before each of those messages, the
-  decision model answers YES or NO to whether the reply needs the machine (a
-  shell, a repository, a build, tests or git). Messages in the session that
-  already holds the machine skip this pass. The pass runs at the start of the
-  turn, after the send has returned, so a slow decision or wake never holds
-  the message box. On YES the session attaches the machine before the turn
-  reads its tools, so the turn waits for the wake (about 20 to 40 seconds). An automatic attachment moves to another session only
-  while its own session runs no turn. An explicit `enable` holds the machine
-  until `revoke` and never moves or sleeps by itself. A failed attach leaves
-  the turn to run without the hand.
-- **Agent attach:** while no hand is attached, those turns offer the
-  `dev_machine_attach` tool and tell the agent the machine exists, so it
-  wakes the machine itself instead of refusing. A hand cannot join a running
-  turn: in a private chat the host continues the request in a new turn that
-  has the shell; a space reply instead gets `dev_machine_exec`, which runs one
-  bash command as the agent user (default directory `~/work/remorse`, five
-  minutes per call, output tail of 50,000 characters with the omitted length
-  stated) on the machine it just attached, and the next message gets the full
-  hand. A failed call is reported, never run again. The attached
-  hand is named `workbench`, and its instructions say that it is the boxd
-  machine and that reports of shell work name the machine and full paths.
-- **Pool:** like Amp gives a thread an orb, each conversation that needs a
-  machine gets one. A session keeps the machine it holds, and a dropped or
-  failed attachment of it is settled and started again. Otherwise it reuses a
-  free machine, then an idle automatic attachment of a session that runs no
-  turn, and while the pool is under `max_machines` (default 5) it restores a
-  fresh machine from the `template` snapshot (default `org-harness-template`). The agent's
-  `dev_machine_attach({fresh: true})` forks first, for work that should not
-  share a machine. Fresh machines are named after the person they serve and
-  the conversation, such as `greg-1a2b3c`, labelled `user=greg` and
-  `harness=fork`, and isolated. Before its first attach each one gets a boxd
-  sign-in on its web address, SSH off and boxd auto-hibernate after 600 s,
-  which a snapshot does not carry; outbound internet stays open, and a copy
-  that cannot be locked down is deleted. boxd deletes each one by
-  itself `keep_hours` (default 24) after its last attach; a deleted one leaves
-  the pool at the next attempt to use it. `inspect` lists every machine.
-- **Idle sleep:** each automatic attachment is released after `idle_seconds` (in
-  `machine`, default 300) with no running turn in its session. The
-  `machine/<organization>` object's alarm runs the release; a failed release
-  waits another idle period and never resends a lost call.
-- **Turns:** while the hand is ready, the session's chat and task turns get
-  the hand tools and Code Mode cells. Other sessions, and the same session
-  after release, run without them.
+- **Who:** task turns that run as the owner in their private chats, and task
+  turns that run as any contributor in any space. Viewers cannot start a
+  space reply. The organization admits hand commands in a space scope only
+  between turns or during an admitted contributor's turn. Every machine
+  bills the owner's boxd account.
+- **Automatic attach:** before a task turn, a task without a machine asks
+  the decision model YES or NO: does the turn need a shell, a repository, a
+  build, tests or git? On YES the host makes the task's machine and attaches
+  it before the turn reads its tools (about 20 to 40 seconds). A task that
+  already has its machine, awake or asleep, skips the pass and wakes it. A
+  failed attach leaves the turn to run without the hand.
+- **Agent attach:** while no hand is attached, a task turn offers
+  `dev_machine_attach` and tells the agent the machine exists, so it attaches
+  the machine itself instead of refusing. A hand cannot join a running turn,
+  so the turn also gets `dev_machine_exec`, which runs one bash command as
+  the agent user (default directory `~/work/remorse`, five minutes per call,
+  output tail of 50,000 characters with the omitted length stated). The
+  task's next turn gets the full hand. A failed call is reported, never run
+  again. The attached hand is named `workbench`, and its instructions say
+  that it is the boxd machine and that reports of shell work name the
+  machine and full paths.
+- **Pool:** each task that needs a machine gets a fresh copy of the
+  `template` snapshot (default `org-harness-template`) and keeps it until the
+  task ends. No other task or chat uses it. A dropped or failed attachment is
+  settled and started again on the same machine. At most `max_machines`
+  (default 5) machines are awake at once. To make room, an idle automatic
+  attachment of another task goes to sleep and keeps its disk. When every
+  awake machine is busy or held, the turn runs without one and says so.
+  Machines asleep do not count toward the cap. Each machine is named after the
+  person it serves and its task session, such as `greg-1a2b3c`, labelled
+  `harness=fork`, `user=greg` and `session=ID`, and isolated. Before its
+  first attach each one gets a boxd sign-in on its web address, SSH off and
+  boxd auto-hibernate after 600 s, which a snapshot does not carry. Outbound
+  internet stays open, and a copy that cannot be locked down is deleted.
+- **End:** when a task completes, is cancelled or is archived, alone or with
+  its chat or space, the host deletes its machine rather than putting it to
+  sleep. The Worker sweeps after each task change and archive, a task
+  session sweeps after each turn settles, and the idle alarm sweeps too. A
+  machine whose task the organization no longer lists as open is deleted.
+  A failed delete stays in the pool for the next sweep. boxd also deletes each
+  machine by itself `keep_hours` (default 24) after its last attach, and a
+  deleted one leaves the pool at the next attempt to use it.
+- **Idle sleep:** each automatic attachment sleeps after `idle_seconds` (in
+  `machine`, default 300) with no running turn in its task. The machine stays
+  with its task, and the next turn wakes it. The `machine/<organization>`
+  object's alarm runs the release. A failed release waits another idle
+  period and never resends a lost call.
+- **Turns:** while the hand is ready, the task's turns get the hand tools and
+  Code Mode cells. Chat and space turns never get them.
 - **Release:** revoke the grant, run `sudo -n /opt/harness/hand/stop`,
   hibernate, then read the status and record `Hibernated`. Hibernation keeps
   processes, so when `stop` fails the machine stays awake, the state becomes

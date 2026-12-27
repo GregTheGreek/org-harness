@@ -60,9 +60,11 @@ export type Admitted = { binding: Setup['binding'] & { context: { task: string }
 export type DeskReply = { ok: unknown } | { error: string; denied: boolean }
 export type DeskHost = Session.Organization & { desk(command: unknown): Promise<DeskReply> }
 
-// The member whose desk tasks run here with no client. One task turn runs at a time.
+// The member whose desk tasks run here with no client. Task turns run at once up to `taskParallel`, each in its own session.
 export const taskMember = 'owner'
 export const taskStaleMs = 20 * 60_000
+/** How many task turns run at once: one per development machine the host may wake, or one without machines. */
+export const taskParallel = (env: Env) => devMachine(env)?.maxMachines ?? 1
 export const taskUnconfirmed = 'Task turn did not confirm cleanly. Inspect the task, its drafts and native history before a new follow-up; dispatched effects may already exist.'
 export const taskRetryMs = 60_000
 export const sqlValueBytes = Sql.valueLimitBytes
@@ -186,7 +188,7 @@ export function learning(env: Env, who: Member) {
   return env.DIRECTORY.get(env.DIRECTORY.idFromName(name)) as unknown as DirectoryObject
 }
 
-/** The organization's one development machine and its lifecycle state. */
+/** The organization's development machines, one per task, and their lifecycle state. */
 export function machine(env: Env) {
   return env.DIRECTORY.get(env.DIRECTORY.idFromName('machine/' + env.ORGANIZATION)) as unknown as DirectoryObject
 }
@@ -225,19 +227,21 @@ export function handUrl(session: string, url: URL) {
   return hand.toString()
 }
 
-const handDecision = `You route one chat message. A remote Linux development machine with a shell, git and the organization's code repository can be attached for the reply.
+const handDecision = `You route one task message. A remote Linux development machine with a shell, git and the organization's code repository can be attached for the task's turn.
 Answer YES when the reply needs it: running commands, reading or changing code in a repository, downloading or cloning, building, testing, installing packages or using git, or when the message asks to use the dev machine, a hand, boxd or a shell.
 Answer NO for anything else, including questions answered from knowledge, memory or the conversation. Answer with one word: YES or NO.`
 
 /**
- * At the start of an owner's turn, in a private chat or a space they own, wakes the development machine when the turn needs it. The decision
- * model reads the owner's message, unless a machine already holds this session. A failure leaves the turn to run without the hand.
+ * At the start of a task turn, wakes the task's own development machine when the turn needs it, or makes one for a task that has
+ * none. The decision model reads the task's message, unless the task already has a machine. A failure leaves the turn to run
+ * without the hand.
  */
 export async function autoHand(env: Env, session: string, hand: string, prompt: string) {
   try {
     const stub = machine(env)
     const { machines } = await stub.machineView()
-    if (!machines.some(held => held.state === 'Attached' && held.session === session)) {
+    // A task that already has its machine, awake or asleep, uses it without a decision pass.
+    if (!machines.some(held => held.task_session === session)) {
       const answer = await decisions(env).decide({ prompt: prompt.slice(0, 8000), instructions: handDecision, model: (await roles(env)).decision })
       if (!/^\W*yes\b/i.test(answer)) return
     }

@@ -1,4 +1,5 @@
 // The development hand through the real host Worker, against a local grpc-web stub of boxd that runs the real hand client.
+// Chats and spaces hand shell work to tasks; each task runs in its own session on its own machine, deleted when the task ends.
 // No boxd service, machine or credential is used.
 import * as Assert from 'node:assert/strict'
 import * as ChildProcess from 'node:child_process'
@@ -33,6 +34,8 @@ const stub = {
   child: undefined as ChildProcess.ChildProcess | undefined, logs: [] as Buffer[],
   /** Fresh machines restored from the template, their calls in order, and the ones boxd deleted. */
   locked: new Map<string, { auth?: string; ssh?: boolean; hibernate?: number }>(), created: false, forks: new Map<string, Vm>(), forkCalls: [] as string[], gone: new Set<string>(), lastFork: undefined as ChildProcess.ChildProcess | undefined,
+  /** The task session each copy was made for, from its `session` label, and the copies the host deleted. */
+  sessions: new Map<string, string>(), destroyed: [] as string[],
   /** One call to answer by dropping the connection after its effect, or before it when `before` is set. */
   drop: undefined as { call: string; before?: boolean } | undefined,
   startExit: undefined as number | undefined,
@@ -109,15 +112,18 @@ async function answer(name: string, request: Record<string, any>[]): Promise<unk
   if (name === 'CreateVmFromSnapshot') {
     Assert.equal(request[0]!.snapshot, 'org-harness-template')
     Assert.equal(request[0]!.isolated, true)
-    // Named and labelled for the owner (owner@example.test), so the boxd dashboard shows whom each machine serves.
+    // Named and labelled for the owner (owner@example.test) and the task, so the boxd dashboard shows whom each machine serves.
     Assert.match(request[0]!.name, /^owner-[0-9a-f]{6}$/)
-    Assert.deepEqual(request[0]!.labels, { harness: 'fork', user: 'owner' })
+    const { session, ...labels } = request[0]!.labels as Record<string, string>
+    Assert.deepEqual(labels, { harness: 'fork', user: 'owner' })
+    Assert.ok(session && request[0]!.name.endsWith(session.replace(/-/g, '').slice(-6)), JSON.stringify(request[0]!.labels))
     // The first copy is `stub` itself, whose calls the earlier cases count in stub.calls.
     const first = !stub.created
     stub.created = true
     const id = first ? machineId : `vm-fork-${stub.forks.size + 1}`
     if (first) stub.status = 'running'
     else stub.forks.set(id, { status: 'running', files: new Map(), child: undefined })
+    stub.sessions.set(id, session!)
     return [{ machine: { vmId: id, name: request[0]!.name, status: 'running', os: 'linux', deleteAtMs: Date.now() + request[0]!.deleteAfterSecs * 1000, deleteAfterCron: '' } }]
   }
   // After a not-found answer the SDK asks whether the machine is in another region; it is nowhere.
@@ -136,6 +142,12 @@ async function answer(name: string, request: Record<string, any>[]): Promise<unk
   const vm: Vm = id === machineId ? stub : stub.forks.get(id)!
   Assert.ok(vm, `${name} on unknown machine ${id}`)
   if (name === 'GetVm') return [{ vmId: id, name: 'fixture', status: vm.status, os: 'linux' }]
+  if (name === 'DestroyVm') {
+    vm.child?.kill('SIGKILL')
+    stub.gone.add(id)
+    stub.destroyed.push(id)
+    return [{}]
+  }
   if (name === 'SetDeleteAfter') return [{ deleteAtMs: Date.now() + request[0]!.deleteAfterSecs * 1000 }]
   if (name === 'WakeVm') { vm.status = 'running'; return [{}] }
   if (name === 'HibernateVm') { vm.status = 'hibernated'; return [{}] }
@@ -358,18 +370,17 @@ async function upgrade(path: string, bearer: string) {
 const handRoute = (session: string, bearer: string) => upgrade('/hand/' + session, bearer)
 async function turn(session: string, request: string, steps: unknown[], after: string | null = null) {
   await fetch(base + '/__fixture/script', { method: 'POST', body: JSON.stringify(steps) })
-  await api({ op: 'conversation_send', session, request, prompt: 'Use the attached hand if there is one.', after })
+  await api({ op: 'conversation_send', session, request, prompt: 'Change the code on the development machine.', after })
   const deadline = Date.now() + 30_000
   for (;;) {
     const state = (await api({ op: 'conversation', session })).conversation.turns.find((turn: { request: string }) => turn.request === request)?.state
-    if (state?.status === 'completed' || state?.status === 'interrupted') {
-      const metrics = await (await fetch(base + '/__fixture/requests')).json() as { requests: string[]; unused: number; blocked: number }
-      return { state, ...metrics }
-    }
+    if (state?.status === 'completed' || state?.status === 'interrupted') return { state, ...await requests() }
     Assert.ok(Date.now() < deadline, 'turn timeout')
     await new Promise(resolve => setTimeout(resolve, 50))
   }
 }
+/** Every model request since the script was set, and how many scripted answers are left. */
+const requests = async () => await (await fetch(base + '/__fixture/requests')).json() as { requests: string[]; unused: number; blocked: number }
 const calls = () => stub.calls.splice(0)
 /** The machine's calls without status reads and delete-timer renewals, which every attach of a copy makes. */
 const ops = () => calls().filter(call => call !== 'GetVm' && call !== 'SetDeleteAfter')
@@ -377,22 +388,33 @@ const handExited = async () => {
   for (const child of [stub.child, ...[...stub.forks.values()].map(vm => vm.child)]) if (child && alive(child)) await once(child, 'exit')
 }
 const forkCalls = () => stub.forkCalls.splice(0)
-/** The turn the host starts by itself after `after`, once it settles. */
-async function continuation(session: string, after: string) {
-  const deadline = Date.now() + 30_000
-  for (;;) {
-    const turns = (await api({ op: 'conversation', session })).conversation.turns as { request: string; state: { status: string } }[]
-    const last = turns.at(-1)!
-    if (last.request !== after && (last.state.status === 'completed' || last.state.status === 'interrupted')) return last
-    Assert.ok(Date.now() < deadline, 'no continuation turn')
-    await new Promise(resolve => setTimeout(resolve, 50))
-  }
-}
 const newSession = async () => {
   const created = await api({ op: 'session_new', role: 'executive' })
   await api({ op: 'session_create', session: created.session, role: 'executive', digest: created.digest })
   return created.session as string
 }
+type Task = { id: string; session: string; revision: number; details: { title: string }; state: { status: string; cause?: Record<string, unknown> }; attempt?: { revision: number; state: { status: string } }; archived: boolean }
+/** The task titled `title` once a turn for a revision after `revision` settled, as `identity` reads it in Activity. */
+async function task(title: string, revision = 0, identity = owner): Promise<Task> {
+  const deadline = Date.now() + 60_000
+  for (;;) {
+    const found = ((await api({ op: 'activity' }, 200, identity)).places as { tasks: Task[] }[]).flatMap(place => place.tasks).find(t => t.details.title === title)
+    if (found && found.attempt && found.attempt.revision > revision && ['finished', 'failed'].includes(found.attempt.state.status)) return found
+    Assert.ok(Date.now() < deadline, `task ${title} did not settle: ${JSON.stringify(found)}`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+}
+const details = (title: string) => ({ title, rationale: 'Someone asked for it.', description: `${title}. Make the change on the development machine and report what the commands printed.` })
+const create = (title: string, request: string) => ({ name: 'create_task', input: { request_id: request, details: details(title), start: true } })
+/** A task turn ends with its reviewable outcome at `revision`, through Code Mode while a hand is attached. */
+const done = (revision: number, hand = true) => hand ? { name: 'exec', input: { code: `text(await tools.current_task_outcome(${JSON.stringify({ revision, summary: 'Done.' })}))` } }
+  : { name: 'current_task_outcome', input: { revision, summary: 'Done.' } }
+/** Whether any model request since the script was set carries `pattern`, such as a command's output in its tool result. */
+const seen = async (pattern: RegExp) => (await requests()).requests.some(request => pattern.test(request))
+const tools = (request: string) => (JSON.parse(request).tools as { name: string }[]).map(tool => tool.name)
+const held = async () => ((await api(hand_('inspect'))).machines as { id: string; task_session: string | null; state: string }[]).map(machine => [machine.id, machine.task_session, machine.state])
+const shell = { name: 'exec', input: { code: "text(await tools.dev_exec_command({hand:'workbench',cmd:'echo auto-$((4*4))',workdir:'/usr'}))" } }
+const forkShell = { name: 'exec', input: { code: "text(await tools.dev_exec_command({hand:'workbench',cmd:'echo fork-$((3*3))',workdir:'/usr'}))" } }
 
 try {
   // Without the vendor key the operation and the route are off, and nothing reaches the vendor.
@@ -403,19 +425,35 @@ try {
   Assert.deepEqual(calls(), [])
   console.log('PASS development hand stays off without its settings and refuses members and malformed requests')
 
-  const session = await newSession(), other = await newSession()
+  const chat = await newSession()
   // The hand route skips Access sign-in, so it answers only for the session that is attaching or attached.
-  Assert.equal(await handRoute(session, 'forged'), 404)
+  Assert.equal(await handRoute(chat, 'forged'), 404)
   const idle = await api(hand_('inspect'))
   Assert.equal(idle.machine.state, 'Hibernated')
-  Assert.equal(idle.hand, null)
+  Assert.deepEqual(idle.machines, [])
+  // A chat holds no machine, so the console cannot attach one to it.
+  Assert.match((await attach(chat, 403)).error, /open task/)
 
-  const attached = await attach(session)
-  Assert.equal(attached.machine.state, 'Attached', JSON.stringify(attached) + Buffer.concat(stub.logs))
-  Assert.equal(attached.machine.session, session)
-  // The pool starts empty: the first attach restores a copy of the template, named for the owner.
-  Assert.match(attached.machine.name, /^owner-[0-9a-f]{6}$/)
+  // A chat's reply hands the work to a new task and ends; the task runs in its own session and gets a fresh machine.
+  const ui = 'Make the save button green'
+  const started = await turn(chat, 'ui', [create(ui, 'ui'), `Started a new task, "${ui}".`, 'YES', shell, done(2), null])
+  Assert.equal(started.state.status, 'completed', JSON.stringify(started.state))
+  Assert.ok(!['dev_machine_attach', 'dev_machine_exec', 'github_push', 'exec'].some(name => tools(started.requests[0]!).includes(name)), tools(started.requests[0]!).join())
+  Assert.ok(['list_tasks', 'create_task', 'follow_up_task'].every(name => tools(started.requests[0]!).includes(name)))
+  Assert.match(started.requests[0]!, /never runs shell work itself/)
+  const first = await task(ui)
+  Assert.equal(first.attempt!.state.status, 'finished', JSON.stringify(first) + Buffer.concat(stub.logs))
+  Assert.notEqual(first.session, chat)
+  const firstRun = await requests()
+  Assert.equal(firstRun.unused, 0)
+  Assert.match(firstRun.requests[2]!, /YES or NO/)
+  // The task's turn has its machine's shell: an attached hand switches the turn to Code Mode.
+  Assert.deepEqual(tools(firstRun.requests[3]!), ['exec', 'wait'])
+  Assert.match(firstRun.requests[3]!, /This `workbench` hand is the organization's remote development machine/)
+  Assert.match(firstRun.requests[4]!, /auto-16/)
+  Assert.equal(first.state.status, 'reviewable')
   Assert.deepEqual(ops(), ['CreateVmFromSnapshot', 'WakeVm', 'FsWrite', 'Exec start'])
+  Assert.equal(stub.sessions.get(machineId), first.session)
   Assert.deepEqual(stub.locked.get(machineId), { auth: 'on', ssh: false, hibernate: 600 })
   const [grant] = granted
   Assert.equal(granted.length, 1)
@@ -423,72 +461,57 @@ try {
   Assert.equal(grant!.mode, 0o600)
   const parsed = JSON.parse(grant!.text)
   Assert.deepEqual(Object.keys(parsed).sort(), ['binding', 'development', 'expires_at_ms', 'token', 'workbench'])
-  Assert.equal(parsed.binding.session, session)
+  Assert.equal(parsed.binding.session, first.session)
   Assert.ok(parsed.expires_at_ms > Date.now() && parsed.expires_at_ms <= Date.now() + 10 * 60_000)
   Assert.ok(!stub.files.has('/run/harness/grant.json'), 'the start consumes the grant file')
-  const view = await api(hand_('inspect'))
-  Assert.equal(view.machine.state, 'Attached')
-  Assert.equal(view.hand.lease.phase, 'ready')
-  Assert.equal(view.hand.binding.session, session)
+  Assert.deepEqual((await held()).map(([id, owned]) => [id, owned]), [[machineId, first.session]])
   // The one-use grant cannot connect again.
-  const replay = ChildProcess.spawn(hand, ['hand-attach', base.replace('http:', 'ws:') + '/hand/' + session, String(2 ** 21), '30000'], { stdio: ['pipe', 'ignore', 'ignore'] })
+  const replay = ChildProcess.spawn(hand, ['hand-attach', base.replace('http:', 'ws:') + '/hand/' + first.session, String(2 ** 21), '30000'], { stdio: ['pipe', 'ignore', 'ignore'] })
   replay.stdin!.end(grant!.text)
   Assert.notEqual((await once(replay, 'exit'))[0], 0)
-  Assert.deepEqual(calls(), [])
-  console.log('PASS owner attaches the machine: wake, grant file 0600, detached start, catalog accepted, grant used once')
+  Assert.equal(firstRun.blocked, 0)
+  console.log('PASS a chat reply hands the work to a new task and ends; the task gets a fresh locked-down machine: wake, grant file 0600, detached start, grant used once')
 
-  // A turn in the attached session runs the workbench on the machine; another session's turn has no hand.
-  const sum = `text(await tools.workbench_run(${JSON.stringify({ hand: 'workbench', script: "jq '[.[]] | add' input.json > sum.txt", files: [{ path: 'input.json', body: '[2,3,5]' }], outputs: ['sum.txt'] })})); text(await tools.workbench_run({hand:'workbench',script:'cat sum.txt',files:[],outputs:[]})); text(await tools.dev_exec_command({hand:'workbench',cmd:'echo dev-$((6*7))',workdir:'/usr'}))`
-  const computed = await turn(session, 'compute', [{ name: 'exec', input: { code: sum } }, null])
-  Assert.equal(computed.state.status, 'completed', JSON.stringify(computed.state))
-  Assert.equal(computed.unused, 0)
-  // An attached hand switches the turn to Code Mode: its tools reach the model only through `exec` cells.
-  const tools = (request: string) => (JSON.parse(request).tools as { name: string }[]).map(tool => tool.name)
-  Assert.deepEqual(tools(computed.requests[0]!), ['exec', 'wait'])
-  Assert.match(computed.requests[0]!, /An authenticated offline workbench is attached/)
-  const result = JSON.parse(computed.requests[1]!).messages.flatMap((message: { content: unknown }) => Array.isArray(message.content) ? message.content : [])
-    .filter((part: { type: string }) => part.type === 'tool_result').at(-1)
-  const flat = typeof result.content === 'string' ? result.content : result.content.map((part: { text?: string }) => part.text ?? '').join('\n')
-  const records = flat.split('\n').filter((line: string) => line.startsWith('{')).map((line: string) => JSON.parse(line))
-  Assert.match(flat, /dev-42/)
-  Assert.deepEqual(records[0].files.map(({ path, body }: { path: string; body: string }) => ({ path, body })), [{ path: 'sum.txt', body: '10\n' }])
-  // The hand outlives the turn: a second turn in the same session reaches it again.
-  const again = await turn(session, 'again', [{ name: 'exec', input: { code: "text(await tools.dev_exec_command({hand:'workbench',cmd:'echo again-$((2+3))',workdir:'/usr'}))" } }, null], 'compute')
-  Assert.equal(again.state.status, 'completed', JSON.stringify(again.state))
-  Assert.match(again.requests[1]!, /again-5/)
-  // The other session's message goes through the decision pass first; an explicit attach is never moved, even on YES.
-  // While the warm machine is held, another conversation that needs a machine gets a fresh one restored from the template.
-  const forkShell = { name: 'exec', input: { code: "text(await tools.dev_exec_command({hand:'workbench',cmd:'echo fork-$((3*3))',workdir:'/usr'}))" } }
-  const plain = await turn(other, 'plain', ['YES', forkShell, null])
-  Assert.equal(plain.state.status, 'completed', JSON.stringify(plain.state) + Buffer.concat(stub.logs))
-  Assert.match(plain.requests[0]!, /YES or NO/)
-  Assert.match(plain.requests[2]!, /fork-9/)
-  const pooled = await api(hand_('inspect'))
-  Assert.equal(pooled.machine.session, session)
-  Assert.deepEqual(pooled.machines.map((held: { id: string; session: string }) => [held.id, held.session]), [[machineId, session], ['vm-fork-1', other]])
-  Assert.deepEqual(ops(), [])
+  // A follow-up that ships with the open task joins it: the chat steers the task, which runs on the same machine.
+  const more = await turn(chat, 'ui-more', [{ name: 'follow_up_task', input: { id: first.id, message: 'Also make the cancel button grey.' } }, `Added this to the open task "${ui}".`, shell, done(first.revision + 1), null], 'ui')
+  Assert.equal(more.state.status, 'completed', JSON.stringify(more.state))
+  const second = await task(ui, first.revision)
+  Assert.deepEqual([second.session, second.state.status, second.attempt!.state.status], [first.session, 'reviewable', 'finished'])
+  const moreRun = await requests()
+  Assert.equal(moreRun.unused, 0)
+  // The task already has its machine, so no decision pass runs and no copy is made.
+  Assert.ok(!moreRun.requests.some(request => /YES or NO/.test(request)))
+  Assert.ok(await seen(/auto-16/))
+  Assert.ok(!ops().includes('CreateVmFromSnapshot'))
+  // Separate work gets its own task, session and fresh machine.
+  const auth = 'Change the auth scheme'
+  const separate = await turn(chat, 'auth', [create(auth, 'auth'), `Started a new task, "${auth}".`, 'YES', forkShell, done(2), null], 'ui-more')
+  Assert.equal(separate.state.status, 'completed', JSON.stringify(separate.state))
+  const other = await task(auth)
+  Assert.ok(other.session !== first.session && other.session !== chat)
+  Assert.match((await requests()).requests[4]!, /fork-9/)
   Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['CreateVmFromSnapshot', 'SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
-  Assert.equal(computed.blocked + plain.blocked, 0)
-  console.log('PASS chat turns in the attached session run workbench_run and the development shell on the machine, across turns; a second conversation gets a fresh machine from the template')
+  Assert.deepEqual((await held()).map(([id, owned]) => [id, owned]), [[machineId, first.session], ['vm-fork-1', other.session]])
+  // The chat's own sessions never held a machine.
+  Assert.ok((await held()).every(([, owned]) => owned !== chat))
+  console.log('PASS a follow-up joins its open task on the same machine; separate work gets its own task and machine; the chat holds none')
 
   const released = await api(hand_('revoke'))
   Assert.equal(released.machine.state, 'Hibernated')
-  Assert.deepEqual(ops(), ['Exec stop', 'HibernateVm'])
+  Assert.ok(calls().includes('HibernateVm'))
+  forkCalls()
   Assert.equal(stub.status, 'hibernated')
   await handExited()
-  Assert.equal(await handRoute(session, parsed.token), 404)
-  const after = await turn(session, 'after', ['NO', null], 'again')
-  Assert.equal(after.state.status, 'completed', JSON.stringify(after.state))
-  Assert.ok(!tools(after.requests[1]!).includes('exec') && tools(after.requests[1]!).includes('memory_search'))
-  Assert.deepEqual(calls(), [], 'a NO from the decision model touches no machine')
-  console.log('PASS release revokes, stops the hand, hibernates, reads status; later turns have no hand')
+  Assert.equal(await handRoute(first.session, parsed.token), 404)
+  // Machines asleep stay with their tasks.
+  Assert.deepEqual((await held()).map(([id, owned, state]) => [id, owned, state]), [[machineId, first.session, 'Hibernated'], ['vm-fork-1', other.session, 'Hibernated']])
 
   // A lost reply to the start is never sent again: the state is Uncertain until a status read.
   stub.drop = { call: 'Exec start' }
-  Assert.match((await attach(session, 409)).error, /outcome is unknown/)
+  Assert.match((await attach(first.session, 409)).error, /outcome is unknown/)
   Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start'])
   Assert.equal((await api(hand_('inspect'))).machine.state, 'Uncertain')
-  Assert.match((await attach(session, 409)).error, /Uncertain/)
+  Assert.match((await attach(first.session, 409)).error, /Uncertain/)
   Assert.deepEqual(calls(), [])
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   const recovery = calls()
@@ -499,7 +522,7 @@ try {
 
   // A lost wake that never took effect: the status read finds the machine asleep and nothing else is sent.
   stub.drop = { call: 'WakeVm', before: true }
-  await attach(session, 409)
+  await attach(first.session, 409)
   // Before the wake, a copy's attach reads that boxd still has it and renews its delete timer.
   Assert.deepEqual(calls(), ['GetVm', 'SetDeleteAfter', 'WakeVm'])
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
@@ -507,7 +530,7 @@ try {
 
   // A start the machine refuses leaves Failed; release reads status, stops and hibernates.
   stub.startExit = 3
-  Assert.match((await attach(session, 409)).error, /already running/)
+  Assert.match((await attach(first.session, 409)).error, /already running/)
   stub.startExit = undefined
   Assert.equal((await api(hand_('inspect'))).machine.state, 'Failed')
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
@@ -515,7 +538,7 @@ try {
   Assert.equal(stub.status, 'hibernated')
 
   // A hand that does not stop keeps the machine awake: hibernation would keep the process.
-  await attach(session)
+  await attach(first.session)
   calls()
   stub.stopExit = 1
   Assert.match((await api(hand_('revoke'), 409)).error, /did not stop/)
@@ -527,162 +550,119 @@ try {
   await handExited()
   console.log('PASS lost replies are not replayed: Uncertain or Failed until a status read, then release; a hand that will not stop is not hibernated')
 
-  // Automatic attach: a YES from the decision model wakes the machine before the turn, which then has the hand.
-  const shell = { name: 'exec', input: { code: "text(await tools.dev_exec_command({hand:'workbench',cmd:'echo auto-$((4*4))',workdir:'/usr'}))" } }
-  const auto = await turn(session, 'auto', ['YES', shell, null], 'after')
-  Assert.equal(auto.state.status, 'completed', JSON.stringify(auto.state) + Buffer.concat(stub.logs))
-  Assert.match(auto.requests[0]!, /YES or NO/)
-  Assert.deepEqual(tools(auto.requests[1]!), ['exec', 'wait'])
-  Assert.match(auto.requests[2]!, /auto-16/)
+  // A follow-up wakes the task's sleeping machine; a hand that dropped, as when a release restarts the host, reconnects at the next turn.
+  const woke = await turn(chat, 'ui-wake', [{ name: 'follow_up_task', input: { id: first.id, message: 'Run the checks again.' } }, 'Added it.', shell, done(second.revision + 1), null], 'auth')
+  Assert.equal(woke.state.status, 'completed', JSON.stringify(woke.state))
+  const third = await task(ui, second.revision)
+  Assert.ok(await seen(/auto-16/))
   Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start'])
-  // The next message in the same session skips the decision pass and reuses the attachment.
-  const reuse = await turn(session, 'reuse', [shell, null], 'auto')
-  Assert.equal(reuse.state.status, 'completed', JSON.stringify(reuse.state))
-  Assert.match(reuse.requests[1]!, /auto-16/)
-  Assert.deepEqual(ops(), [])
-  // Another session that needs it takes over an idle automatic attachment, though its chat opened without a hand.
-  // Another session takes a free machine before it moves an idle attachment: here the fresh one it used before.
-  forkCalls()
-  const moved = await turn(other, 'moved', ['YES', shell, null], 'plain')
-  Assert.equal(moved.state.status, 'completed', JSON.stringify(moved.state) + Buffer.concat(stub.logs))
-  Assert.match(moved.requests[2]!, /auto-16/)
-  Assert.deepEqual(ops(), [])
-  Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
-  Assert.equal((await api(hand_('inspect'))).machine.session, session)
-  // With no turn for the idle period (5 s here, 5 minutes by default), the machine goes back to sleep by itself.
+  stub.child!.kill('SIGKILL')
+  await handExited()
+  await turn(chat, 'ui-drop', [{ name: 'follow_up_task', input: { id: first.id, message: 'And once more.' } }, 'Added it.', shell, done(third.revision + 1), null], 'ui-wake')
+  const fourth = await task(ui, third.revision)
+  Assert.equal(fourth.attempt!.state.status, 'finished', JSON.stringify(fourth) + Buffer.concat(stub.logs))
+  Assert.ok(await seen(/auto-16/))
+  Assert.deepEqual(ops(), ['Exec stop', 'HibernateVm', 'WakeVm', 'FsWrite', 'Exec start'])
+  // With no turn for the idle period (5 s here, 5 minutes by default), the machine sleeps by itself and stays with its task.
   const deadline = Date.now() + 20_000
-  while ((await api(hand_('inspect'))).machine.state !== 'Hibernated') {
+  while ((await held())[0]![2] !== 'Hibernated') {
     Assert.ok(Date.now() < deadline, 'the idle machine did not hibernate')
     await new Promise(resolve => setTimeout(resolve, 250))
   }
   Assert.deepEqual(ops(), ['Exec stop', 'HibernateVm'])
-  Assert.equal(stub.status, 'hibernated')
+  Assert.deepEqual((await held())[0]!.slice(0, 2), [machineId, first.session])
   await handExited()
-  console.log('PASS a YES from the decision model attaches the machine before the turn, an idle automatic attachment moves to the session that needs it, and it hibernates after the idle period')
+  console.log('PASS a follow-up wakes the task\'s own machine, a dropped hand reconnects at the next turn, and an idle machine sleeps and stays with its task')
 
-  // Spaces: any contributor's message can wake a machine and use it.
+  // A task's agent attaches its machine mid-turn and runs commands in that same turn.
+  const build = 'Run the build'
+  await turn(chat, 'build', [create(build, 'build'), 'Started.', 'NO', { name: 'dev_machine_attach', input: {} }, { name: 'dev_machine_exec', input: { cmd: 'echo task-$((5*5)) && pwd && exit 3', workdir: '/usr' } }, done(2, false), null], 'ui-drop')
+  const built = await task(build)
+  Assert.equal(built.attempt!.state.status, 'finished', JSON.stringify(built))
+  const buildRun = await requests()
+  Assert.equal(buildRun.unused, 0)
+  Assert.ok(['dev_machine_attach', 'dev_machine_exec'].every(name => tools(buildRun.requests[3]!).includes(name)))
+  Assert.match(buildRun.requests[4]!, /This task's development machine owner-[0-9a-f]{6} is attached[^"]*dev_machine_exec/)
+  Assert.match(buildRun.requests[5]!, /exit 3\\ntask-25\\n\/usr/)
+  Assert.equal(stub.sessions.get('vm-fork-2'), built.session)
+  Assert.equal(pushes.length, 0)
+  console.log('PASS a task attaches its own machine mid-turn and runs commands in that turn')
+
+  // Spaces: a contributor's request starts a task with its own machine; another contributor's follow-up joins it and runs as them.
   async function said(room: string, request: string, steps: unknown[], identity = owner) {
     await fetch(base + '/__fixture/script', { method: 'POST', body: JSON.stringify(steps) })
-    Assert.equal((await api({ op: 'space_send', space: room, request, text: '@agent run the command on the dev machine' }, 200, identity)).mention, true)
+    Assert.equal((await api({ op: 'space_send', space: room, request, text: '@agent change the API routes' }, 200, identity)).mention, true)
     const deadline = Date.now() + 30_000
     for (;;) {
       const reply = ((await api({ op: 'space_messages', space: room })).messages as { request: string; reply?: { status: string } }[]).find(m => m.request === request)?.reply
-      if (reply && reply.status !== 'running') {
-        const metrics = await (await fetch(base + '/__fixture/requests')).json() as { requests: string[]; unused: number }
-        return { reply, ...metrics }
-      }
+      if (reply && reply.status !== 'running') return { reply, ...await requests() }
       Assert.ok(Date.now() < deadline, 'space reply timeout')
       await new Promise(resolve => setTimeout(resolve, 50))
     }
   }
-  const room = (await api({ op: 'space_create', name: 'Dev room', goal: 'Ship the fix' })).id as string
+  forkCalls()
+  const room = (await api({ op: 'space_create', name: 'Dev room', goal: 'Ship the API' })).id as string
   await api({ op: 'space_member', space: room, principal: 'member', role: 'contributor' })
-  const mine = await said(room, 'm1', ['YES', shell, null])
-  Assert.equal(mine.reply.status, 'completed', JSON.stringify(mine.reply) + Buffer.concat(stub.logs))
-  Assert.match(mine.requests[0]!, /YES or NO/)
-  Assert.match(mine.requests[2]!, /auto-16/)
-  Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start'])
-  const roomSession = (await api(hand_('inspect'))).machine.session as string
-  Assert.ok(roomSession !== session && roomSession !== other)
-  // A contributor's mention in the same space uses the attached machine, without a decision pass.
-  const theirs = await said(room, 'm2', [shell, null], member)
-  Assert.equal(theirs.reply.status, 'completed', JSON.stringify(theirs.reply))
-  Assert.deepEqual(tools(theirs.requests[0]!), ['exec', 'wait'])
-  Assert.match(theirs.requests[1]!, /auto-16/)
-  Assert.deepEqual(ops(), [])
-  // The owner's next message reuses the attachment without a decision pass.
-  const again2 = await said(room, 'm3', [shell, null])
-  Assert.equal(again2.reply.status, 'completed', JSON.stringify(again2.reply))
-  Assert.match(again2.requests[1]!, /auto-16/)
-  Assert.equal((await api(hand_('inspect'))).machine.session, roomSession)
-  // A space the owner does not own: a contributor's message that needs a machine gets another one from the pool.
-  const theirRoom = (await api({ op: 'space_create', name: 'Member room', goal: 'Plan' }, 200, member)).id as string
-  await api({ op: 'space_member', space: theirRoom, principal: 'owner', role: 'contributor' }, 200, member)
-  const guest = await said(theirRoom, 'g1', ['YES', shell, null])
-  Assert.equal(guest.reply.status, 'completed', JSON.stringify(guest.reply))
-  Assert.match(guest.requests[0]!, /YES or NO/)
-  Assert.match(guest.requests[2]!, /auto-16/)
-  const sessions = (await api(hand_('inspect'))).machines.map((held: { session: string | null }) => held.session).filter(Boolean)
-  Assert.equal(sessions.length, 2)
-  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
-  await handExited()
-  // A machine the agent attaches during a space reply runs commands in that same reply.
-  const shellRoom = (await api({ op: 'space_create', name: 'Shell room', goal: 'Build' })).id as string
-  const sameReply = await said(shellRoom, 's1', ['NO', { name: 'dev_machine_attach', input: {} }, { name: 'dev_machine_exec', input: { cmd: 'echo space-$((5*5)) && pwd && exit 3', workdir: '/usr' } }, null])
-  Assert.equal(sameReply.reply.status, 'completed', JSON.stringify(sameReply.reply) + Buffer.concat(stub.logs))
-  Assert.ok(['dev_machine_attach', 'dev_machine_exec'].every(name => tools(sameReply.requests[1]!).includes(name)))
-  Assert.match(sameReply.requests[2]!, /attached as the `workbench` hand[^"]*dev_machine_exec/)
-  Assert.match(sameReply.requests[3]!, /exit 3\\nspace-25\\n\/usr/)
-  Assert.equal(sameReply.unused, 0)
-  Assert.equal(pushes.length, 0)
-  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
-  await handExited()
-  calls(); forkCalls()
-  console.log('PASS in any space, every contributor\'s message can wake and use a machine, and a machine attached mid-reply runs commands in that reply')
-
-  // The agent wakes the machine itself when the decision said NO; the host continues in a new turn that has the shell.
-  calls()
-  const asked = await turn(session, 'asked', ['NO', { name: 'dev_machine_attach', input: {} }, 'Attaching the machine.', shell, null], 'reuse')
-  Assert.equal(asked.state.status, 'completed', JSON.stringify(asked.state) + Buffer.concat(stub.logs))
-  Assert.ok(tools(asked.requests[1]!).includes('dev_machine_attach'))
-  // This chat already had many turns: tools and instructions are composed again at every message.
-  Assert.match(asked.requests[1]!, /remote development machine \(boxd\)/)
-  Assert.match(asked.requests[1]!, /never tell anyone to start a new chat/)
-  Assert.match(asked.requests[2]!, /The development machine owner-[0-9a-f]{6} is attached/)
-  const continued = await continuation(session, 'asked')
-  Assert.equal(continued.state.status, 'completed', JSON.stringify(continued.state))
-  const after2 = await (await fetch(base + '/__fixture/requests')).json() as { requests: string[]; unused: number }
-  Assert.equal(after2.unused, 0)
-  Assert.deepEqual(tools(after2.requests[3]!), ['exec', 'wait'])
-  Assert.match(after2.requests[3]!, /This `workbench` hand is the organization's remote development machine/)
-  Assert.match(after2.requests[4]!, /auto-16/)
-  Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start'])
-  // A hand that dropped, as when a release restarts the host, reconnects at the owner's next message.
-  stub.child!.kill('SIGKILL')
-  await handExited()
-  const dropped = await turn(session, 'dropped', [shell, null], continued.request)
-  Assert.equal(dropped.state.status, 'completed', JSON.stringify(dropped.state) + Buffer.concat(stub.logs))
-  Assert.match(dropped.requests[1]!, /auto-16/)
-  Assert.deepEqual(ops(), ['Exec stop', 'HibernateVm', 'WakeVm', 'FsWrite', 'Exec start'])
-  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
-  await handExited()
-  console.log('PASS a dropped hand reconnects at the next message')
-
-  // The pool: the agent asks for a fresh machine, the cap of three stops more, and a machine boxd deleted leaves the pool.
-  calls(); forkCalls()
-  const third = await newSession()
-  const freshTurn = await turn(third, 'fresh', ['NO', { name: 'dev_machine_attach', input: { fresh: true } }, 'Forking a machine.', forkShell, null])
-  Assert.equal(freshTurn.state.status, 'completed', JSON.stringify(freshTurn.state))
-  Assert.match(freshTurn.requests[2]!, /The development machine owner-[0-9a-f]{6} is attached/)
-  Assert.equal((await continuation(third, 'fresh')).state.status, 'completed')
-  Assert.match((await (await fetch(base + '/__fixture/requests')).json() as { requests: string[] }).requests[4]!, /fork-9/)
+  const routes = 'Add the projects API route'
+  const asked = await said(room, 'm1', [create(routes, 'routes'), `Started a new task, "${routes}".`, 'YES', shell, done(2), null], member)
+  Assert.equal(asked.reply.status, 'completed', JSON.stringify(asked.reply))
+  Assert.ok(!['dev_machine_attach', 'dev_machine_exec', 'exec'].some(name => tools(asked.requests[0]!).includes(name)))
+  Assert.match(asked.requests[0]!, /never runs shell work itself/)
+  const spaceTask = await task(routes, 0, member)
+  Assert.equal(spaceTask.attempt!.state.status, 'finished', JSON.stringify(spaceTask) + Buffer.concat(stub.logs))
+  Assert.equal(spaceTask.state.status, 'reviewable')
+  Assert.ok(await seen(/auto-16/))
   Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['CreateVmFromSnapshot', 'SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
-  Assert.equal((await api(hand_('inspect'))).machines.length, 3)
-  const fourth = await newSession()
-  await turn(fourth, 'capped', ['NO', { name: 'dev_machine_attach', input: { fresh: true } }, 'Forking a machine.', shell, null])
-  Assert.equal((await continuation(fourth, 'capped')).state.status, 'completed')
-  Assert.ok(!forkCalls().includes('CreateVmFromSnapshot'), 'the cap stops a fourth machine')
-  Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start'])
+  Assert.equal(stub.sessions.get('vm-fork-3'), spaceTask.session)
+  const steered = await said(room, 'm2', [{ name: 'follow_up_task', input: { id: spaceTask.id, message: 'Also change the parameters of the xyz route.' } }, `Added this to the open task "${routes}".`, shell, done(spaceTask.revision + 1), null])
+  Assert.equal(steered.reply.status, 'completed', JSON.stringify(steered.reply))
+  const steeredTask = await task(routes, spaceTask.revision, member)
+  Assert.equal(steeredTask.session, spaceTask.session)
+  Assert.equal(steeredTask.attempt!.state.status, 'finished', JSON.stringify(steeredTask))
+  Assert.ok(!forkCalls().includes('CreateVmFromSnapshot'))
+  console.log('PASS in a space, a contributor\'s request starts a task on its own machine, and another contributor\'s follow-up joins it on that machine')
+
+  // At most three machines are awake. Held ones are never put to sleep, so a fourth task runs without a machine.
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  await handExited()
+  for (const session of [first.session, other.session, built.session]) Assert.equal((await attach(session)).machine.state, 'Attached')
+  calls(); forkCalls()
+  const capped = 'Profile the build'
+  await turn(chat, 'capped', [create(capped, 'capped'), 'Started.', 'YES', done(2, false), null], 'build')
+  const cappedTask = await task(capped)
+  Assert.ok(!tools((await requests()).requests.at(-1)!).includes('exec'))
+  Assert.equal(cappedTask.attempt!.state.status, 'finished', JSON.stringify(cappedTask))
+  Assert.ok(!forkCalls().includes('CreateVmFromSnapshot'), 'the cap stops a fourth awake machine')
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   await handExited()
   calls(); forkCalls()
-  stub.gone.add('vm-fork-1'); stub.gone.add('vm-fork-2')
-  await attach(fourth)
-  calls()
-  const fifth = await newSession()
-  const regrown = await turn(fifth, 'regrown', ['YES', forkShell, null])
-  Assert.equal(regrown.state.status, 'completed', JSON.stringify(regrown.state))
-  Assert.match(regrown.requests[2]!, /fork-9/)
-  Assert.deepEqual((await api(hand_('inspect'))).machines.map((held: { id: string }) => held.id), [machineId, 'vm-fork-3'])
+  // A machine boxd deleted by its own timer leaves the pool, and its task gets a fresh one at its next turn.
+  stub.gone.add('vm-fork-2')
+  await turn(chat, 'rebuild', [{ name: 'follow_up_task', input: { id: built.id, message: 'Build again.' } }, 'Added it.', forkShell, done(built.revision + 1), null], 'capped')
+  const rebuilt = await task(build, built.revision)
+  Assert.equal(rebuilt.attempt!.state.status, 'finished', JSON.stringify(rebuilt))
+  Assert.ok(await seen(/fork-9/))
   Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['CreateVmFromSnapshot', 'SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
-  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
-  await handExited()
-  // Every copy was locked down before its first attach.
-  Assert.deepEqual([...stub.forks.keys()].map(id => stub.locked.get(id)), [...stub.forks.keys()].map(() => ({ auth: 'on', ssh: false, hibernate: 600 })))
-  console.log('PASS the agent forks a fresh machine on request, at most three machines run, and a machine boxd deleted leaves the pool')
-  console.log('PASS the agent wakes the machine itself with dev_machine_attach, and the private chat continues in a turn with its shell')
+  Assert.equal(stub.sessions.get('vm-fork-4'), built.session)
+  Assert.ok(!(await held()).some(([id]) => id === 'vm-fork-2'))
+  console.log('PASS at most three machines are awake, and a machine boxd deleted leaves the pool for a fresh one')
 
-  // GitHub pushes: the member connects their own account, and a push uses it through the one-push forwarder.
+  // A task that is cancelled, archived or completed gives up its machine: the host deletes it, it does not sleep.
+  await api({ op: 'tasks', command: { command: 'change', id: other.id, revision: other.revision, change: { command: 'cancel', reason: 'Not needed after all.' } } })
+  const cancelled = ((await api({ op: 'activity' })).places as { tasks: Task[] }[]).flatMap(place => place.tasks).find(t => t.id === other.id)
+  Assert.equal(cancelled?.state.status, 'cancelled', JSON.stringify(cancelled))
+  Assert.ok(stub.destroyed.includes('vm-fork-1'), stub.destroyed.join())
+  await api({ op: 'archive_task', id: first.id, archived: true })
+  Assert.ok(stub.destroyed.includes(machineId), stub.destroyed.join())
+  const ended = await held()
+  Assert.ok(!ended.some(([, owned]) => owned === other.session || owned === first.session), JSON.stringify(ended))
+  // An open task keeps its machine, and the task without one has none to delete.
+  Assert.ok(ended.some(([, owned]) => owned === built.session) && ended.some(([, owned]) => owned === spaceTask.session))
+  Assert.ok(!ended.some(([, owned]) => owned === cappedTask.session))
+  await handExited()
+  console.log('PASS a cancelled or archived task\'s machine is deleted; open tasks keep theirs')
+
+  // GitHub pushes: the member connects their own account, and a push from a task uses it through the one-push forwarder.
   const signIn = async (identity: string, code: string, status = 302) => {
     const started = await fetch(base + '/github/connect', { headers: { 'cf-access-jwt-assertion': identity }, redirect: 'manual' })
     Assert.equal(started.status, 302)
@@ -708,8 +688,6 @@ try {
   Assert.deepEqual(await api({ op: 'github' }, 200, member), { available: true, login: null })
   Assert.equal((await api({ op: 'github', extra: 1 }, 400)).error, 'Invalid operation or fields')
 
-  const pushSession = await newSession()
-  Assert.equal((await attach(pushSession)).machine.state, 'Attached')
   await Fs.writeFile(Path.join(checkout, 'notes.md'), 'machine\n')
   git('add notes.md', checkout)
   git('commit -q -m "machine work"', checkout)
@@ -718,13 +696,18 @@ try {
   const trees = git('log -2 --format=%T HEAD', checkout)
   calls(); forkCalls()
   const push = { name: 'exec', input: { code: 'text(await tools.github_push({}))' } }
-  const pushed = await turn(pushSession, 'push', [push, null])
-  Assert.equal(pushed.state.status, 'completed', JSON.stringify(pushed.state))
-  Assert.match(pushed.requests[0]!, /github_push/)
-  // The instructions say how pushing works and that the sender is connected, so the agent can answer without pushing.
-  Assert.match(pushed.requests[0]!, /never use gh auth/)
-  Assert.match(pushed.requests[0]!, /connected to GitHub as @owner-gh\. Call github_push/)
-  Assert.match(pushed.requests[1]!, /Pushed to odyslam\/remorse master by @owner-gh, authored by the Remorse agent with @owner-gh as co-author, signed by GitHub/)
+  const ship = 'Ship the notes'
+  const asking = await turn(chat, 'push', [create(ship, 'push'), `Started a new task, "${ship}".`, 'YES', push, done(2), null], 'rebuild')
+  // The chat's instructions say how pushing works and that the sender is connected, and that pushes happen inside a task.
+  Assert.match(asking.requests[0]!, /never use gh auth/)
+  Assert.match(asking.requests[0]!, /connected to GitHub as @owner-gh\. Pushes happen inside a task/)
+  Assert.ok(!tools(asking.requests[0]!).includes('github_push'))
+  const shipped = await task(ship)
+  Assert.equal(shipped.attempt!.state.status, 'finished', JSON.stringify(shipped))
+  const pushed = await requests()
+  Assert.match(pushed.requests[3]!, /github_push/)
+  Assert.match(pushed.requests[3]!, /connected to GitHub as @owner-gh\. Call github_push/)
+  Assert.match(pushed.requests[4]!, /Pushed to odyslam\/remorse master by @owner-gh, authored by the Remorse agent with @owner-gh as co-author, signed by GitHub/)
   // The forwarder refused every other update with the live grant, and those refusals did not use the grant up.
   Assert.deepEqual(refusals.map(([, status]) => status), [403, 403, 403, 403, 403, 403, 404], JSON.stringify(refusals))
   // GitHub made each commit again as the App's bot with the member as co-author and the same tree; the member moved master and the branch is gone.
@@ -756,14 +739,23 @@ try {
   const revoked = await (await fetch(base + '/__fixture/github')).json() as { revoked: string[]; exchanges: string[] }
   Assert.deepEqual(revoked.revoked, ['ghu_owner_1'])
   git('commit -q --allow-empty -m "machine again"', checkout)
-  const refused = await turn(pushSession, 'push-refused', [push, null], 'push')
-  Assert.match(refused.requests[0]!, /has not connected GitHub\. When they ask to push or whether GitHub is connected, tell them to click Connect next to GitHub in Settings/)
-  Assert.match(refused.requests[1]!, /has not connected GitHub/)
+  await turn(chat, 'push-refused', [{ name: 'follow_up_task', input: { id: shipped.id, message: 'Push the new commit.' } }, 'Added it.', push, done(shipped.revision + 1), null], 'push')
+  const reshipped = await task(ship, shipped.revision)
+  const refused = await requests()
+  Assert.match(refused.requests[2]!, /has not connected GitHub\. When they ask to push or whether GitHub is connected, tell them to click Connect next to GitHub in Settings/)
+  Assert.match(refused.requests[3]!, /has not connected GitHub/)
   Assert.equal(pushes.length, 1)
   Assert.equal(git('rev-parse master', upstream), pushedHead)
+  // Accepting the task completes it, and its machine is deleted.
+  const shipMachine = (await held()).find(([, owned]) => owned === shipped.session)![0] as string
+  await api({ op: 'tasks', command: { command: 'change', id: shipped.id, revision: reshipped.revision, change: { command: 'accept' } } })
+  Assert.ok(stub.destroyed.includes(shipMachine), stub.destroyed.join())
+  Assert.ok(!(await held()).some(([, owned]) => owned === shipped.session))
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   await handExited()
-  console.log('PASS a push goes out through a one-use grant for its own branch; GitHub signs each commit as the App bot with the member as co-author, and the member moves master; the machine and the model never see a token')
+  // Every copy was locked down before its first attach.
+  Assert.deepEqual([...stub.forks.keys()].map(id => stub.locked.get(id)), [...stub.forks.keys()].map(() => ({ auth: 'on', ssh: false, hibernate: 600 })))
+  console.log('PASS a task pushes through a one-use grant for its own branch as the member who asked; GitHub signs each commit as the App bot with the member as co-author, and the member moves master; the machine and the model never see a token; accepting the task deletes its machine')
 } catch (error) {
   console.error(Buffer.concat(logs).toString().slice(-4000))
   console.error(Buffer.concat(stub.logs).toString().slice(-2000))

@@ -20,10 +20,12 @@ type DirectoryTask = { task: Admitted; session: string; started_ms: number } & (
 /** An attach still in progress. One older than two minutes was cut off, and release settles it. */
 const attaching = (record: Machine.Record) => (record.state === 'Waking' || record.state === 'Attaching') && Date.now() - record.changed_at_ms < 120_000
 
-/** boxd's own hibernate backstop on every copy, behind the host's idle release (5 minutes by default). */
+/** boxd's own hibernate backstop on every copy, behind the host's idle sleep (5 minutes by default). */
 const lockdownIdleSeconds = 600
 
-type Pooled = { key: string; id: string; name: string }
+/** One machine of the pool and the task session it belongs to. A machine from before tasks owned machines has none, and the next sweep deletes it. */
+type Fork = { id: string; name: string; session?: string }
+type Pooled = Fork & { key: string }
 type Assigned = { name: string | null; record: Machine.Record }
 const asleep: Machine.Record = { state: 'Hibernated', session: null, changed_at_ms: 0, expires_at_ms: null, reason: null }
 function summary<T extends Machine.Record>(records: T[]): Machine.Record {
@@ -96,7 +98,7 @@ export class DirectoryObject extends DurableObject<Env> {
       await Host.session(this.env, legacy.task.binding.session).settleTask(legacy.task, legacy.error)
       return retry
     }
-    const pass = await this.#desk({ kind: 'task_pass', stale_ms: Host.taskStaleMs, quota: this.env.TASK_QUOTA }) as TaskPass
+    const pass = await this.#desk({ kind: 'task_pass', stale_ms: Host.taskStaleMs, quota: this.env.TASK_QUOTA, parallel: Host.taskParallel(this.env) }) as TaskPass
     if (pass.state === 'idle' || pass.state === 'waiting') return pass.next_due_ms
     const task = pass.task, stub = Host.session(this.env, task.binding.session)
     if (pass.state === 'settle') {
@@ -111,7 +113,8 @@ export class DirectoryObject extends DurableObject<Env> {
       await organization.execute({ op: 'attach_task', scope: task.binding.context.scope, task: task.binding.context.task })
       await stub.provision({ binding: task.binding, provider: this.env.MODEL_PROVIDER, model: this.env.MODEL })
       await stub.startTask(task, await this.ctx.storage.get<string>('hostOrigin'))
-      return pass.next_due_ms
+      // Another task may start beside this one at once, on its own session and machine.
+      return Date.now()
     } catch {
       await stub.settleTask(task, Host.taskUnconfirmed)
       return retry
@@ -161,21 +164,22 @@ export class DirectoryObject extends DurableObject<Env> {
     return Attention.control(this.ctx.storage, this.env, control)
   }
   // The development machines. Only the `machine/<organization>` object holds their state: each one is a copy restored from the
-  // template snapshot, stored under `machine:<id>` and listed in `machineForks`.
-  // `machineIdle` maps the key of each automatic attachment to the time its idle release is due; an explicit enable has none.
+  // template snapshot for one task's session, stored under `machine:<id>` and listed in `machineForks` with that session.
+  // `machineIdle` maps the key of each automatic attachment to the time its idle sleep is due; an explicit enable has none.
   #settings() {
     const settings = Host.devMachine(this.env)
     if (!settings) throw new Error('The development hand is not configured.')
     return settings
   }
   async #pool(): Promise<Pooled[]> {
-    const forks = await this.ctx.storage.get<{ id: string; name: string }[]>('machineForks') ?? []
+    const forks = await this.ctx.storage.get<Fork[]>('machineForks') ?? []
     return forks.map(fork => ({ key: `machine:${fork.id}`, ...fork }))
   }
   #where() {
     const { apiKey, region, endpoint } = this.#settings()
     return { apiKey, timeoutMs: Host.handPolicy.machine_timeout_ms, ...(region ? { region } : {}), ...(endpoint ? { endpoint } : {}) }
   }
+  #fleet() { return MachineBoxd.fleet({ ...this.#where(), idleSeconds: lockdownIdleSeconds }) }
   #lifecycle(entry: Pooled) {
     const where = this.#where()
     return Machine.create({ storage: this.ctx.storage, key: entry.key, machine: MachineBoxd.create({ ...where, id: entry.id, wakeMs: where.timeoutMs }) })
@@ -189,7 +193,7 @@ export class DirectoryObject extends DurableObject<Env> {
   }
   async #idleMap(): Promise<Record<string, number>> {
     const stored = await this.ctx.storage.get<Record<string, number>>('machineIdle') ?? {}
-    // Only machines still in the pool: the single machine before the pool and deleted copies drop out.
+    // Only machines still in the pool: deleted machines drop out.
     const keys = new Set((await this.#pool()).map(entry => entry.key))
     return Object.fromEntries(Object.entries(stored).filter(([key, until]) => keys.has(key) && typeof until === 'number'))
   }
@@ -208,8 +212,9 @@ export class DirectoryObject extends DurableObject<Env> {
       maxFrameBytes: Host.limits.state_bytes, timeoutMs: Host.handPolicy.timeout_ms, waitMs: Host.handPolicy.attach_wait_ms })
   }
   /**
-   * The owner's explicit attach from the console. It holds a machine until revoke, so it clears any idle release. A machine the
-   * session holds in another state, such as Uncertain after a lost reply, is refused until the owner releases it.
+   * The owner's explicit attach from the console, to one of their task sessions. It holds the task's machine until revoke, so it
+   * clears any idle sleep. A machine the session holds in another state, such as Uncertain after a lost reply, is refused until
+   * the owner releases it.
    */
   async machineAttach(session: string, url: string) {
     const held = (await this.#records()).find(({ record }) => record.session === session && record.state !== 'Hibernated')
@@ -221,14 +226,14 @@ export class DirectoryObject extends DurableObject<Env> {
     if (record.session !== session) throw new Error(record.reason ?? `The development machine ${name} is ${record.state}.`)
     return { name, ...record }
   }
-  /** Every machine of the pool, and a summary for the console: the first machine that is not asleep, else the first one. */
+  /** Every machine of the pool with the task session it belongs to, and a summary for the console: the first machine that is not asleep, else the first one. */
   async machineView() {
     const records = await this.#records()
     const machines = await Promise.all(records.map(async ({ entry, record }) =>
-      ({ id: entry.id, name: entry.name, ...await this.#lifecycle(entry).view(record.session ? this.#hand(record.session) : undefined) })))
+      ({ id: entry.id, name: entry.name, task_session: entry.session ?? null, ...await this.#lifecycle(entry).view(record.session ? this.#hand(record.session) : undefined) })))
     return { ...summary(machines), machines }
   }
-  /** Releases every machine that is not asleep, and returns the summary. */
+  /** Puts every machine that is not asleep to sleep, and returns the summary. Each machine stays with its task. */
   async machineRelease() {
     const released: Machine.Record[] = []
     for (const { entry, record } of await this.#records()) {
@@ -239,82 +244,110 @@ export class DirectoryObject extends DurableObject<Env> {
     return summary(released)
   }
   /**
-   * Gives `session` a machine for a turn that needs one, as Amp gives a thread an orb. The session keeps the machine it holds,
-   * and a dropped or failed attachment of it is settled and started again. Otherwise it reuses a free machine, then an idle
-   * automatic attachment of a session that runs no turn, and forks a fresh machine from the template while the pool is under
-   * its cap. `fresh` forks first, for work that should not share a machine. Every automatic attachment sleeps after the idle period.
+   * Gives the task session `session` its own machine for a turn that needs one, as Amp gives a thread an orb. A task keeps the
+   * machine it was given until the task ends; no other session ever uses it. A dropped or failed attachment is settled and
+   * started again on the same machine. A task without a machine gets a fresh copy of the template. At most `maxMachines` are
+   * awake at once: to make room, an idle machine of another task goes to sleep, keeping its disk for that task.
    */
-  async machineAuto(session: string, url: string, fresh = false): Promise<Assigned> {
+  async machineAuto(session: string, url: string): Promise<Assigned> {
     const settings = this.#settings()
-    const idle = await this.#idleMap()
     const records = await this.#records()
-    const held = records.find(({ record }) => record.session === session)
-    if (held && !fresh) {
-      if (held.record.state === 'Attached' && await this.#hand(session).ready().catch(() => false)) {
+    const owned = records.find(({ entry }) => entry.session === session)
+    if (owned) {
+      if (owned.record.state === 'Attached' && owned.record.session === session && await this.#hand(session).ready().catch(() => false)) {
         await this.machineTouch(session)
-        return { name: held.entry.name, record: held.record }
+        return { name: owned.entry.name, record: owned.record }
       }
-      if (attaching(held.record)) return { name: held.entry.name, record: held.record }
-    }
-    if (held) {
-      const released = await this.#lifecycle(held.entry).release(this.#hand(session))
-      if (released.state !== 'Hibernated') return { name: held.entry.name, record: released }
-      held.record = released
-      if (!fresh) return await this.#take(held.entry, session, url) ?? { name: held.entry.name, record: released }
-    }
-    const free = records.filter(({ record }) => record.state === 'Hibernated')
-    const movable: typeof records = []
-    for (const candidate of records) {
-      const { record, entry } = candidate
-      if (record.state === 'Hibernated' || record.session === session || attaching(record)) continue
-      // An explicit enable holds its machine until the owner revokes it.
-      if (record.state === 'Attached' && (!(entry.key in idle) || await Host.session(this.env, record.session!).handBusy())) continue
-      movable.push(candidate)
-    }
-    const fork = async () => {
-      // Counted again: a fresh machine boxd deleted left the pool above.
-      if ((await this.#pool()).length >= settings.maxMachines) return null
-      try {
-        // boxd names are host names, so the owner's email gives a lowercase name; the conversation's ID tells machines apart.
-        const user = this.env.OWNER_EMAIL.toLowerCase().split('@')[0]!.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'owner'
-        const made = await MachineBoxd.fleet({ ...this.#where(), idleSeconds: lockdownIdleSeconds }).fork(settings.template, settings.keepSeconds, { name: `${user}-${session.replace(/-/g, '').slice(-6)}`, user })
-        const forks = await this.ctx.storage.get<{ id: string; name: string }[]>('machineForks') ?? []
-        await this.ctx.storage.put('machineForks', [...forks, made])
-        return this.#take({ key: `machine:${made.id}`, ...made }, session, url)
-      } catch (error) {
-        console.error('fresh development machine not made:', error instanceof Error ? error.message.slice(0, 300) : 'error')
-        return null
+      if (attaching(owned.record)) return { name: owned.entry.name, record: owned.record }
+      if (owned.record.state !== 'Hibernated') {
+        const released = await this.#lifecycle(owned.entry).release(owned.record.session ? this.#hand(owned.record.session) : null)
+        if (released.state !== 'Hibernated') return { name: owned.entry.name, record: released }
       }
-    }
-    if (fresh) { const made = await fork(); if (made) return made }
-    for (const { entry } of free) { const taken = await this.#take(entry, session, url); if (taken) return taken }
-    for (const { entry, record } of movable) {
-      const released = await this.#lifecycle(entry).release(record.session ? this.#hand(record.session) : null).catch(() => null)
-      if (released?.state !== 'Hibernated') continue
-      const taken = await this.#take(entry, session, url)
+      const taken = await this.#take(owned.entry, session, url)
       if (taken) return taken
     }
-    if (!fresh) { const made = await fork(); if (made) return made }
-    return { name: null, record: { state: 'Failed', session: null, changed_at_ms: Date.now(), expires_at_ms: null,
-      reason: `All ${records.length} of at most ${settings.maxMachines} development machines are busy in other conversations.` } }
+    if (!await this.#room(records.filter(({ entry }) => entry.session !== session), settings.maxMachines))
+      return { name: null, record: { state: 'Failed', session: null, changed_at_ms: Date.now(), expires_at_ms: null,
+        reason: `All ${settings.maxMachines} development machines are busy with other tasks. Try again when one finishes.` } }
+    try {
+      // boxd names are host names, so the owner's email gives a lowercase name; the task session's ID tells machines apart.
+      const user = this.env.OWNER_EMAIL.toLowerCase().split('@')[0]!.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'owner'
+      const made = await this.#fleet().fork(settings.template, settings.keepSeconds, { name: `${user}-${session.replace(/-/g, '').slice(-6)}`, user, session })
+      const forks = await this.ctx.storage.get<Fork[]>('machineForks') ?? []
+      await this.ctx.storage.put('machineForks', [...forks, { ...made, session }])
+      const taken = await this.#take({ key: `machine:${made.id}`, ...made, session }, session, url)
+      if (taken) return taken
+    } catch (error) {
+      console.error('fresh development machine not made:', error instanceof Error ? error.message.slice(0, 300) : 'error')
+    }
+    return { name: null, record: { state: 'Failed', session: null, changed_at_ms: Date.now(), expires_at_ms: null, reason: 'A fresh development machine could not be made.' } }
   }
-  /** Attaches one machine automatically, or returns null when a fresh machine is gone and leaves the pool. */
+  /**
+   * Whether one more machine may wake. Machines asleep cost no CPU or memory, so only awake ones count. When `others` hold the
+   * cap, their idle automatic attachments go to sleep, oldest idle period first, until one fits.
+   */
+  async #room(others: { entry: Pooled; record: Machine.Record }[], max: number) {
+    const idle = await this.#idleMap()
+    const awake = others.filter(({ record }) => record.state !== 'Hibernated')
+    let count = awake.length
+    const movable = awake.filter(({ entry }) => entry.key in idle).sort((a, b) => idle[a.entry.key]! - idle[b.entry.key]!)
+    for (const { entry, record } of movable) {
+      if (count < max) break
+      if (attaching(record) || record.state === 'Attached' && record.session && await Host.session(this.env, record.session).handBusy()) continue
+      const released = await this.#lifecycle(entry).release(record.session ? this.#hand(record.session) : null).catch(() => null)
+      if (released?.state !== 'Hibernated') continue
+      await this.#setIdle(entry.key, null)
+      count--
+    }
+    return count < max
+  }
+  /** Attaches one machine automatically, or returns null when boxd deleted it, which drops it from the pool. */
   async #take(entry: Pooled, session: string, url: string): Promise<Assigned | null> {
     const { keepSeconds, idleMs } = this.#settings()
-    {
-      const fleet = MachineBoxd.fleet({ ...this.#where(), idleSeconds: lockdownIdleSeconds })
-      if (!await fleet.exists(entry.id)) {
-        const forks = await this.ctx.storage.get<{ id: string; name: string }[]>('machineForks') ?? []
-        await this.ctx.storage.put('machineForks', forks.filter(fork => fork.id !== entry.id))
-        await this.ctx.storage.delete(entry.key)
-        await this.#setIdle(entry.key, null)
-        return null
-      }
-      // boxd deletes a fresh machine by itself once it goes unused this long.
-      await fleet.keep(entry.id, keepSeconds).catch(error => console.error('fresh machine keep not renewed:', error instanceof Error ? error.message.slice(0, 200) : 'error'))
+    const fleet = this.#fleet()
+    if (!await fleet.exists(entry.id)) {
+      await this.#forget(entry)
+      return null
     }
+    // boxd deletes a machine by itself once it goes unused this long, behind the delete when its task ends.
+    await fleet.keep(entry.id, keepSeconds).catch(error => console.error('machine keep not renewed:', error instanceof Error ? error.message.slice(0, 200) : 'error'))
     await this.#setIdle(entry.key, Date.now() + idleMs)
     return { name: entry.name, record: await this.#attach(entry, session, url) }
+  }
+  async #forget(entry: Pooled) {
+    const forks = await this.ctx.storage.get<Fork[]>('machineForks') ?? []
+    await this.ctx.storage.put('machineForks', forks.filter(fork => fork.id !== entry.id))
+    await this.ctx.storage.delete(entry.key)
+    await this.#setIdle(entry.key, null)
+  }
+  /**
+   * Deletes the machine of every task that ended: completed, cancelled, archived or gone. A machine never waits asleep for an
+   * ended task. A failed read of the tasks deletes nothing; a failed delete stays in the pool and is tried again at the next sweep.
+   */
+  async machineSweep(): Promise<void> {
+    if (!Host.devMachine(this.env)) return
+    const pool = await this.#pool()
+    if (!pool.length) return
+    const sessions = [...new Set(pool.flatMap(entry => entry.session ? [entry.session] : []))]
+    const open = new Set(sessions.length ? await this.#openTasks(sessions) : [])
+    for (const entry of pool) {
+      if (entry.session && open.has(entry.session)) continue
+      try {
+        const record = await this.#lifecycle(entry).read()
+        if (record.session) await this.#hand(record.session).revoke().catch(error =>
+          console.error('hand revoke before delete failed:', error instanceof Error ? error.message.slice(0, 200) : 'error'))
+        await this.#fleet().delete(entry.id)
+        await this.#forget(entry)
+      } catch (error) {
+        console.error('development machine not deleted:', error instanceof Error ? error.message.slice(0, 200) : 'error')
+      }
+    }
+  }
+  async #openTasks(sessions: string[]): Promise<string[]> {
+    const reply = await Host.organization(this.env).desk({ policy: Host.deskPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
+      request: { kind: 'task_open', sessions } })
+    if (!('ok' in reply)) throw new Error('Open tasks unavailable')
+    return reply.ok as string[]
   }
   /** Restarts the idle period when a turn ends in a session holding an automatic attachment. */
   async machineTouch(session: string): Promise<void> {
@@ -322,7 +355,7 @@ export class DirectoryObject extends DurableObject<Env> {
     const held = (await this.#records()).find(({ record }) => record.session === session)
     if (held && held.entry.key in idle) await this.#setIdle(held.entry.key, Date.now() + this.#settings().idleMs)
   }
-  /** Releases idle automatic attachments. A failed release is retried after another idle period; it never resends a lost call. */
+  /** Puts idle automatic attachments to sleep, then deletes machines of ended tasks. A failed release is retried after another idle period; it never resends a lost call. */
   async #idleAlarm(idle: Record<string, number>) {
     const { idleMs } = this.#settings()
     for (const { entry, record } of await this.#records()) {
@@ -339,9 +372,8 @@ export class DirectoryObject extends DurableObject<Env> {
         })
       await this.#setIdle(entry.key, released?.state === 'Hibernated' ? null : Date.now() + idleMs)
     }
-    const left = await this.#idleMap()
-    for (const key of Object.keys(idle)) if (!(await this.#pool()).some(entry => entry.key === key)) delete left[key]
-    const next = Math.min(...Object.values(left))
+    await this.machineSweep().catch(error => console.error('machine sweep failed:', error instanceof Error ? error.message.slice(0, 200) : 'error'))
+    const next = Math.min(...Object.values(await this.#idleMap()))
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next)
   }
   /** Runs one command on the machine attached to `session`, or returns null when none is. A failed call is reported, never sent again. */

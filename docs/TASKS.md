@@ -178,7 +178,8 @@ queued continuation and exits. No automatic worker runs after the desk process e
 ## Tracking work from an operator turn
 
 Foreground and attached-task operators expose `list_tasks`, `read_task`,
-`create_task`, `propose_followup`, `update_task` and `dismiss_task`. These tools operate on the current
+`create_task`, `follow_up_task`, `propose_followup`, `update_task` and
+`dismiss_task`. A host without automatic start has no `follow_up_task`. These tools operate on the current
 member/project's canonical tasks across sessions. They do not expose another
 member's private work, even when both members share organizational memory.
 
@@ -724,6 +725,31 @@ For a human follow-up after inspecting an outcome or failed turn:
 operations exposed by the desk. Identities come from the authenticated member and
 stored binding, never from model-supplied task or account overrides.
 
+## Follow-ups from chat
+
+On the hosted Worker, a chat or space reply never runs shell work. It hands
+the work to a task, and each task runs in its own session with its own
+[development machine](CLOUDFLARE.md#development-machine). The agent first
+lists tasks. When the request is the same piece of work as an open task, one
+that ships with it, the agent calls `follow_up_task` with the task's ID and
+the message. Otherwise it starts a new task with `create_task` and
+`"start": true`. Its reply
+names the task in a sentence or two and says whether it is new.
+
+`follow_up_task` acts like a person steering the task. A running, waiting or
+reviewable task gets a `followup` change. A task waiting on a question gets
+the message as its answer. The tool refuses unstarted, completed and cancelled
+tasks. The change records the member who asked in `followed_by`, and the
+task's next turn runs as that member. In a space, any contributor can follow
+up a task another contributor started.
+
+A follow-up to a running task makes its current turn stop at the next model
+request, because the task moved to a newer event. That attempt ends as failed,
+and the task's next turn reads the follow-up in the same session. The host
+runs up to `max_machines` task turns at once, one per task. A follow-up never
+runs beside an earlier turn of its own task. If the earlier turn still settles
+when the follow-up is admitted, the session runs it next.
+
 ## Space task decisions
 
 Use `activity` for the accessible task ID and revision. A current contributor
@@ -733,10 +759,11 @@ can answer an existing question through the authenticated local or hosted Team A
 {"op":"space_task_change","space":"planning","id":"plan","revision":3,"change":{"command":"answer","request":"date","answer":"Tuesday"}}
 ```
 
-Other changes are `start` for an unstarted task, `accept` for a submitted
-result, `edit` with `details` and `cancel` with a `reason`. Each command must
+Other changes are `start` for an unstarted task, `followup` with a `message`,
+`accept` for a submitted result, `edit` with `details` and `cancel` with a
+`reason`. Each command must
 match the current revision, space account and task state. The task records who
-started, answered or accepted. The response contains the task summary and
+started, followed up, answered or accepted. The response contains the task summary and
 `worker_admitted: false`; the hosted scheduler runs a started or answered task
 later. These controls cannot submit a worker outcome, grant an account or
 authorize a send.
@@ -798,13 +825,17 @@ tasks without an open client. An admitted start, delegation,
 answer, matching one-shot notification or follow-up produces the event that can
 authorize a new turn.
 
-1. The directory arms a retry before calling `Team::task_pass_with_quota`. Rust checks the
+1. The directory arms a retry before calling `Team::task_pass_parallel` with
+   the host's limit, one task turn per development machine it may wake (one
+   without machines). Rust checks the
    configured owner and current membership. The local and hosted workers use
    the same revision check to select runnable work. The hosted pass commits the
    reservation, outbox acknowledgment and nanocode `WakeIndex` changes together
    in the organization's SQL transaction. Each organization owns a dedicated
-   index. An idle pass indexes waiting sessions by follow-up time or reply deadline. During a
-   reservation the only indexed wake is the deadline for that request.
+   index. An idle pass indexes waiting sessions by follow-up time or reply deadline. Each
+   reservation indexes the deadline for its request. While a slot is free, the
+   pass reserves the next runnable task that has no reservation, and the
+   directory runs another pass at once after each start.
 2. Only a `start` reply permits a handoff. Rust builds the same stable request,
    event and prompt as the local inbox. The private session records the exact
    handoff, marks it sent before inference and drives the SDK inbox. The host

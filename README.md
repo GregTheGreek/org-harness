@@ -220,9 +220,11 @@ for a scheduled follow-up. Hosted spaces support people,
 shared documents, proposal review and task decisions. The hosted agent
 answers mentions and screens other messages with a cheap first pass. In
 hosted chats and spaces, members can [attach images](docs/CLOUDFLARE.md#host-worker)
-to a message, and the model receives them as images. The owner can attach one [development machine](docs/CLOUDFLARE.md#development-machine)
-on boxd to a private session. Its shell runs as an unprivileged user and
-pushes to master like any thread. Without its settings the hand stays off.
+to a message, and the model receives them as images. A chat or space hands
+code work to a task, and each task gets its own [development machine](docs/CLOUDFLARE.md#development-machine)
+on boxd, deleted when the task ends. Its shell runs as an unprivileged user
+and pushes to master as the member who asked. Without its settings the hand
+stays off.
 
 Try the [five-person release exercise](docs/CLOUDFLARE.md#release-decision-check)
 to see a changed date, a concurrent rollback requirement, a legal hold

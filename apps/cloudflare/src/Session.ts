@@ -23,8 +23,8 @@ function isTurnCommand(command: unknown) {
   return op === 'manifest' || op === 'tool' || (op === 'guard' && invocation?.event.event === 'turn_start')
 }
 
-const machineTool: Contracts.HostTool = { name: 'dev_machine_attach', effect: 'idempotent', parameters: { type: 'object', additionalProperties: false, properties: { fresh: { type: 'boolean', description: 'True forks a new machine from the organization template for work that should not share a machine with other conversations. Omit to reuse the machine this conversation had, or a free one.' } } },
-  description: 'Attach one of the organization\'s remote development machines (boxd Linux VMs with a shell, git, the code repository and a build toolchain) to this conversation as the `workbench` hand, waking or forking it as needed. Takes up to a minute. Follow what it returns: its result says how you reach the shell.' }
+const machineTool: Contracts.HostTool = { name: 'dev_machine_attach', effect: 'idempotent', parameters: { type: 'object', additionalProperties: false, properties: {} },
+  description: 'Attach this task\'s own development machine (a boxd Linux VM with a shell, git, the code repository and a build toolchain) as the `workbench` hand, waking it, or making a fresh copy of the organization template when the task has none. No other task or chat uses it, and it is deleted when the task ends. Takes up to a minute. Follow what it returns: its result says how you reach the shell.' }
 const execTool: Contracts.HostTool = { name: 'dev_machine_exec', effect: 'external', parameters: { type: 'object', additionalProperties: false, required: ['cmd'], properties: { cmd: { type: 'string', description: 'A bash command, run as the agent user in a login shell.' }, workdir: { type: 'string', description: 'Directory to run in. Default ~/work/remorse, the organization\'s checkout.' } } },
   description: 'Run one shell command on the development machine dev_machine_attach attached in this reply, and return its exit code with stdout and stderr together. Each call gets up to five minutes. A failed call is reported, never run again.' }
 const pushTool: Contracts.HostTool = { name: 'github_push', effect: 'external', parameters: { type: 'object', additionalProperties: false, properties: {} },
@@ -33,9 +33,13 @@ const pushTool: Contracts.HostTool = { name: 'github_push', effect: 'external', 
 function pushInstructions(push: NonNullable<connect.Options['push']>) {
   const how = `Pushing to GitHub works only through the harness: each person connects their own GitHub account in Settings, and the github_push tool pushes the attached development machine's commits to ${push.repository} master from the account of the person who sent the current message, with a one-time pass the harness gives the machine for that one push. The machine holds no GitHub credential by design, so never use gh auth, git credentials, tokens or SSH keys, and never ask anyone for a token.`
   if (!push.login) return `${how} The person who sent this message has not connected GitHub. When they ask to push or whether GitHub is connected, tell them to click Connect next to GitHub in Settings, then ask again. Never push with another person's account.`
-  return `${how} The person who sent this message is connected to GitHub as @${push.login}. ${push.run ? 'Call github_push after the checks pass.' : 'github_push is offered once a development machine is attached to this conversation.'}`
+  return `${how} The person who sent this message is connected to GitHub as @${push.login}. ${push.run ? 'Call github_push after the checks pass.' : 'Pushes happen inside a task: the task that changes the code calls github_push from its own development machine once its checks pass.'}`
 }
-const machineInstructions = 'The organization has a remote development machine (boxd), asleep while unused. When the request needs a real shell, a repository, a build, tests or git, call dev_machine_attach instead of saying you cannot, then follow what it returns. Until its shell is attached you have no machine: never say you ran, downloaded, cloned or changed anything on one, and never ask a person to run commands for you. Tools and hands refresh at every message, so never tell anyone to start a new chat to get a machine.'
+const machineInstructions = 'This task can use its own remote development machine (boxd), asleep while unused. When the work needs a real shell, a repository, a build, tests or git, call dev_machine_attach instead of saying you cannot, then follow what it returns. Until its shell is attached you have no machine: never say you ran, downloaded, cloned or changed anything on one, and never ask a person to run commands for you.'
+/** A chat or space turn holds no machine, so its reply stays short and the next message never waits behind shell work. */
+const taskInstructions = `This conversation never runs shell work itself, so its replies stay short and the next message never waits. Running commands, reading or changing code, builds, tests, git and pushes each run inside a task: a separate thread with its own fresh development machine, which works in the background as the person who asked and pushes as them.
+When someone asks for that kind of work, call list_tasks first. If an open task covers the same piece of work, one that would ship together with it, send the request into that task with follow_up_task, even when another person started it. Otherwise start a new task with create_task and start:true, with a self-contained description; pass start:false only when the person asks to record the work for later. Then end the reply at once, in one or two plain sentences that name the task you used and say whether it is new, such as: Started a new task, "Make the save button green". Or: Added this to the open task "API routes for projects".
+Never do the work here, wait for a task, poll it or claim its result: people follow each task, its progress and its result in the task's own thread.`
 
 export async function connect(options: connect.Options): Promise<connect.ReturnType> {
   const scope = { ...options.scope }
@@ -78,7 +82,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
     configuration: { session_id: session, tools, ...(remote?.configuration ?? {}) },
     options: {
       ...(remote ? { remote } : {}),
-      instructions: [manifest.project_instructions, remote?.instructions, options.machine ? machineInstructions : null, options.push ? pushInstructions(options.push) : null].filter(Boolean).join('\n\n'),
+      instructions: [manifest.project_instructions, remote?.instructions, options.machine ? machineInstructions : null, options.tasks ? taskInstructions : null, options.push ? pushInstructions(options.push) : null].filter(Boolean).join('\n\n'),
       loopGuard: async (invocation, signal) => {
         const { resolutions, ...decision } = await execute({
           op: 'guard', invocation,
@@ -91,7 +95,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
       },
       tools: {
         call: async (name, input, signal, context) => {
-          if (options.machine && name === machineTool.name) return await options.machine.attach((input as { fresh?: unknown } | null)?.fresh === true, signal)
+          if (options.machine && name === machineTool.name) return await options.machine.attach(signal)
           if (options.exec && name === execTool.name) {
             const { cmd, workdir } = (input ?? {}) as { cmd?: unknown; workdir?: unknown }
             if (typeof cmd !== 'string' || !cmd.trim()) throw new Error('cmd must be a non-empty string')
@@ -152,11 +156,13 @@ export declare namespace connect {
     questionTools?: readonly Contracts.HostTool[]
     model?: string
     hand?: Pick<Hand.create.ReturnType, 'bind' | 'remote'>
-    /** Offers the agent a tool that wakes the development machine and attaches it to this session. Set only while no hand is attached. */
-    machine?: { attach(fresh: boolean, signal: AbortSignal): Promise<string> }
+    /** Offers a task's agent a tool that wakes the task's own development machine and attaches it. Set only in a task turn while no hand is attached. */
+    machine?: { attach(signal: AbortSignal): Promise<string> }
+    /** A chat or space turn, which hands shell work to tasks. Set when the host has development machines. */
+    tasks?: boolean
     /** GitHub pushes for the member who sent the message: their connected login, and `run` while a hand is attached. Set when the host has the GitHub App. */
     push?: { repository: string; login: string | null; run?: ((signal: AbortSignal) => Promise<string>) | undefined }
-    /** Offers the agent a shell tool for a machine attached during a space reply, whose hand cannot join that turn. Set with `machine` in a space. */
+    /** Offers a task's agent a shell tool for a machine attached during its turn, whose hand cannot join that turn. Set with `machine`. */
     exec?: { run(cmd: string, workdir: string | undefined, signal: AbortSignal): Promise<string> }
     budget?(): Promise<unknown>
     onResolutions?(page: unknown): void

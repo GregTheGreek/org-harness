@@ -59,17 +59,17 @@ function client(options: { apiKey: string; endpoint?: string; timeoutMs: number 
 }
 
 /**
- * Making and keeping the pool's fresh machines. A fresh machine restores the template snapshot, isolated, and boxd deletes it
- * by itself `keepSeconds` after the last `keep`, asleep or not.
+ * Making, keeping and deleting the pool's machines, one per task. A machine restores the template snapshot, isolated, and boxd
+ * deletes it by itself `keepSeconds` after the last `keep`, asleep or not, behind the host's own delete when its task ends.
  */
 export function fleet(options: fleet.Options) {
   const boxd = client(options)
   const where = options.region ? { region: options.region } : {}
   return {
-    /** `name` and the `user` label say on the boxd dashboard whom the machine serves. */
-    async fork(template: string, keepSeconds: number, person: { name: string; user: string }): Promise<{ id: string; name: string }> {
+    /** `name` and the `user` and `session` labels say on the boxd dashboard whom and which task the machine serves. */
+    async fork(template: string, keepSeconds: number, person: { name: string; user: string; session: string }): Promise<{ id: string; name: string }> {
       const made = await boxd.machines.create({ fromSnapshot: template, isolated: true, deleteAfter: keepSeconds, name: person.name,
-        labels: { harness: 'fork', user: person.user }, ...where })
+        labels: { harness: 'fork', user: person.user, session: person.session }, ...where })
       // A snapshot does not carry these, so each copy gets them before its first attach: its web address needs a boxd sign-in,
       // SSH is off, and boxd hibernates it after `idleSeconds` without activity, behind the host's own idle release.
       // Outbound internet stays open. A copy that cannot be locked down is deleted, not used.
@@ -84,6 +84,11 @@ export function fleet(options: fleet.Options) {
       return { id: made.id, name: made.name }
     },
     async keep(id: string, keepSeconds: number) { await boxd.machines.setDeleteAfter(id, keepSeconds, where) },
+    /** Deletes the machine and its disk. A machine boxd already deleted counts as deleted. */
+    async delete(id: string) {
+      try { await boxd.machines.delete(id, where) }
+      catch (error) { if (!(error instanceof NotFoundError)) throw error }
+    },
     /** False only when boxd says the machine is gone, such as after its delete timer fired. */
     async exists(id: string) {
       try { await boxd.machines.get(id, where); return true }

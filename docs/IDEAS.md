@@ -51,9 +51,9 @@ numbering point to [SDK responsibilities and exclusions](#scope-decisions).
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Foundation | 108 | 3 | 13 | 1 | 125 |
 | Shared spaces | 8 | 0 | 1 | 0 | 9 |
-| Backend portability | 7 | 2 | 1 | 0 | 10 |
+| Backend portability | 8 | 2 | 1 | 0 | 11 |
 | Optional CRM | 13 | 0 | 0 | 0 | 13 |
-| All capabilities | 136 | 5 | 15 | 1 | 157 |
+| All capabilities | 137 | 5 | 15 | 1 | 158 |
 
 Use the [verification map](#verification-map) to find each check. The eight
 [research findings](#non-features-to-preserve) are separate from these counts.
@@ -208,6 +208,7 @@ Shared organizational policy must not silently disappear when the backend change
 | G07 | No fallback to a different backend or missing guards | Unavailable policy fails closed, rejected work stops, tool-boundary revocation prevents next model egress | Checked | Full recovery fault-injection sweep and deployment |
 | G08 | Bind hand attachment to an explicit resource grant. | Rust one-use lease and canonical tools-only catalog; authenticated desk issue/inspect/revoke through host-selected scope and policy, review CAS and explicit uncertainty; nanocode Remote/HandCore and dispatch/result authority rechecks. On the boxd machine, a root-owned [start wrapper](../scripts/boxd-hand/start) reads the one-use grant file, deletes it and runs `hand-attach` as a separate hand user | Checked | Production authentication integration and cloud deployment; live boxd attach and release need the authorized [smoke run](../scripts/boxd-machine); hosted Pi attachment fails setup until its embedded execution path supports this contract |
 | G10 | Push the development machine's work from the GitHub account of the member who asked, never a shared token. | [GitHubPush.ts](../apps/cloudflare/host/GitHubPush.ts) keeps each member's GitHub App user token sealed in the `github/<organization>` directory object. The `github_push` tool gives the machine a one-use grant to create a temporary branch with the sender's token. The host makes those commits again as the App's bot, which GitHub signs, with the sender as co-author, and the sender's token moves master. The machine holds no GitHub credential. See [GitHub pushes](CLOUDFLARE.md#github-pushes). | Checked | The machine check runs the real push script and git against a local stand-in for GitHub. The live GitHub App, its installation and the ruleset that blocks force pushes need the repository owner. The agent can read a grant during its two minutes. |
+| G11 | Chats and spaces hand code work to tasks, and each task owns one development machine. | A chat or space reply has no machine, shell or push tool. Its agent routes work with `list_tasks`, `follow_up_task` and `create_task` and names the task it used ([Follow-ups from chat](TASKS.md#follow-ups-from-chat)). Each task runs in its own session, as the member who started or followed it up, on a fresh copy of the template that no other task uses. Up to `max_machines` task turns and awake machines run at once. A task that completes, is cancelled or is archived loses its machine to a delete ([Development machine](CLOUDFLARE.md#development-machine)). | Checked | Live boxd forks, deletes and parallel turns on the deployed host are unverified. No UI yet shows a task's own transcript or offers a message box for it. |
 
 ## Private history
 
@@ -405,6 +406,7 @@ workerd and `scripts/check-eval` for scripted model behavior.
 | G01–G03, G06–G07 | [Backend admission](../crates/org-harness/tests/backend.rs), [session binding](../apps/cloudflare/checks/session.ts) and [four-provider inference](../apps/cloudflare/checks/inference.ts) check native hooks, scopes, refusal and recovery. [Release qualification](SDK.md#why-the-current-pins-use-forks) stays separate. |
 | G08 | [Hand policy](../apps/cloudflare/checks/hand-policy.ts), [authenticated attachment](../apps/cloudflare/checks/hand.ts), [development machine attach and release](../apps/cloudflare/checks/machine.ts) and [Team controls](../scripts/check-team). Pi rejects attachment at setup. |
 | G10 | [Push through the one-use grant](../apps/cloudflare/checks/machine.ts) with the member's sealed token, commits made again as the App's bot with the member as co-author, master moved by the member, refused reuse, other refs and other repositories, and a disconnected member. |
+| G11 | The [machine check](../apps/cloudflare/checks/machine.ts) drives a private chat and a space through new tasks, follow-ups, mid-turn attach, the awake cap, idle sleep, a machine boxd deleted, and cancel, archive and accept deleting a machine. The [portable desk contract](../checks/desk-contract.rs) runs task turns side by side up to a limit and runs a follow-up as its sender after its task's earlier turn. |
 | Bounded CRM notes | `apps/local/src/crm/checks.rs`: source/context drift, schema/pagination/account checks, exact review, loopback HTTP, native inference, readback and no replay. `scripts/check-crm-parity`: native/WASM state and request contracts. |
 | M09, M18 | [Portable contract](../checks/learning-contract.rs) covers evidence, pause, expiry, concurrent corrections, independent approvals, guide revisions and account drift. [Worker check](../apps/cloudflare/checks/host.ts) exercises member isolation, restart and a fresh Codex turn. |
 | M19 | [Native and WASM](../checks/guidance-contract.rs) compare a simulated prior release with the shipped copy across edits, exact reversion, restart, stale approval, withdrawal and opt-in. [Worker](../apps/cloudflare/checks/host.ts) checks owner review and a second member’s readback. |
@@ -768,7 +770,7 @@ we chose to leave outside the harness. Both decisions are final for this scope.
 | B15 | Excluded | Presentation in the backend | Keep review state and approval decisions independent of presentation. | Clients present review controls. The Rust APIs retain canonical revisions, decisions and approval receipts. Hosts serve JSON. |
 | B16 | Excluded | Passive OS, screen and accessibility monitoring | Ambient suggestions are optional capture, not the foreground executor. | Use submitted input and explicitly enabled [source checks](CLOUDFLARE.md#scheduled-attention). Device observation requires its own consent, retention and privacy controls. |
 | B17 | Excluded | Whole-product migration | Migration must inventory assets and distinguish omitted state. | Keep [selected imports](PROMPTS.md#selected-documents), procedure versions, provenance and visible omissions. A bulk migrator would require a dry run, inventory and per-audience retention. Never import private history or preferences implicitly. |
-| G09 | Excluded | Hosting the development machine on Cloudflare | A development hand needs a persistent disk, a real shell and a warm build cache. | The [remote development machine](#remote-development-machine) runs on boxd, outside Cloudflare. It is the one exception to running everything on Cloudflare. Cloudflare Containers offer at most a 20 GB disk that does not persist, and one build tree uses about 20 GB. The host Worker stays the only deployment. It restores, wakes, attaches and hibernates at most `max_machines` (default five) isolated machines from one template snapshot, each of which dials out and holds no Cloudflare credential, model credential or organization memory. Live attach, build memory and cost need the authorized phase 0 and smoke runs. |
+| G09 | Excluded | Hosting the development machine on Cloudflare | A development hand needs a persistent disk, a real shell and a warm build cache. | The [remote development machine](#remote-development-machine) runs on boxd, outside Cloudflare. It is the one exception to running everything on Cloudflare. Cloudflare Containers offer at most a 20 GB disk that does not persist, and one build tree uses about 20 GB. The host Worker stays the only deployment. It restores one isolated machine from one template snapshot for each task that needs one, wakes at most `max_machines` (default five) at once, and deletes a task's machine when the task ends. Each machine dials out and holds no Cloudflare credential, model credential or organization memory. Live attach, build memory and cost need the authorized phase 0 and smoke runs. |
 
 ### Remote development machine
 
@@ -798,7 +800,8 @@ These steps built the first machine, whose snapshot became the template.
 from a temporary isolated copy instead: it runs `boxd-setup --rev SHA
 --no-warm` there and saves the copy as the template's next version. The pool
 locks each copy down itself and keeps its outbound internet open, so the
-`configure` allowlist applies to no copy.
+`configure` allowlist applies to no copy. Each copy belongs to one task, never
+to a chat or space, and two tasks never share one.
 
 In phase 3 the agent fetches master, edits, runs `scripts/check` and also
 `scripts/check-cloudflare` for Cloudflare changes, rebases onto

@@ -293,6 +293,9 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       try { reply = await desk(control) }
       finally { await directory.wake() }
     } else reply = await desk(control)
+    // A task that ended, or was archived with its chat or space, gives up its development machine.
+    if (machineOps.has(op) && 'ok' in reply) await Host.machine(env).machineSweep()
+      .catch(error => console.error('machine sweep failed:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
   }
   catch (error) {
     console.error('desk operation failed:', op, error instanceof Error ? error.message.slice(0, 300) : 'error')
@@ -395,9 +398,12 @@ async function waitingTeammates(snapshot: { spaces?: SpaceView[] }, options: adm
   }
 }
 
+/** Operations after which a task may have ended or left the lists, so its machine is deleted. */
+const machineOps = new Set(['tasks', 'space_task_change', 'archive_task', 'archive_session', 'archive_space'])
+
 /**
- * The owner attaches the development machine to one of their own private sessions, reads its state, or releases it.
- * The grant goes from the session object to the machine; no reply carries it.
+ * The owner attaches an open task's own development machine to that task's session, reads the pool, or puts every machine to
+ * sleep. A chat or space session holds no machine. The grant goes from the session object to the machine; no reply carries it.
  */
 async function developmentHand(operation: { op: string; action?: unknown; session?: unknown }, options: deskApi.Options): Promise<Response> {
   const { env, who, url } = options
@@ -415,11 +421,10 @@ async function developmentHand(operation: { op: string; action?: unknown; sessio
   if (action === 'revoke') return json(200, { machine: await machine.machineRelease() })
   if (typeof session !== 'string' || !identifier.test(session)) return json(400, { error: 'Session required' })
   await Host.organization(env).execute({ op: 'initialize', owner: Host.owner(env) })
-  const found = await Host.organization(env).desk({ policy: Host.deskPolicy(env), principal: who.principal, request: { kind: 'binding', session } })
-  if (!('ok' in found)) return json(found.denied ? 401 : 409, { error: found.error })
-  const binding = found.ok as Setup['binding']
-  if (binding.context.scope.principal !== 'owner') return json(403, { error: 'The development hand attaches only to the owner\'s private sessions.' })
-  await Host.session(env, session).provision({ binding, provider: env.MODEL_PROVIDER, model: env.MODEL })
+  const open = await Host.organization(env).desk({ policy: Host.deskPolicy(env), principal: Host.taskMember, automatic: Host.taskMember, request: { kind: 'task_open', sessions: [session] } })
+  if (!('ok' in open)) return json(409, { error: open.error })
+  if (!(open.ok as string[]).includes(session) || !await Host.session(env, session).provisioned())
+    return json(403, { error: 'The development hand attaches only to an open task that has run.' })
   return json(200, { machine: await machine.machineAttach(session, Host.handUrl(session, url)) })
 }
 /** The hand's own connection. Access lets `/hand/*` through; the one-use grant is the credential, and only the attaching session is reachable. */
@@ -489,8 +494,8 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
     : operation.op === 'conversation_page' ? { op: 'page', window: operation.window }
     : operation.op === 'conversation_stop' ? { op: 'stop', request }
     : { op: 'send', request, prompt: String(operation.prompt ?? ''), after: text(operation.after), acknowledge: text(operation.acknowledge) }
-  const machine = command.op === 'send' && binding.context.scope.principal === 'owner' && Host.devMachine(env) ? Host.handUrl(session, options.url) : undefined
-  const result = await stub.converse(identity, command, { machine, images, sender: binding.context.scope.principal, ...(machine && command.op === 'send' ? { wake: command.prompt } : {}) }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
+  // A chat never holds a development machine: its agent hands shell work to tasks, which each get their own.
+  const result = await stub.converse(identity, command, { images, sender: binding.context.scope.principal, origin: options.url.origin }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
   if (command.op === 'question' || command.op === 'page' || command.op === 'queue' || command.op === 'steer' || command.op === 'promote_now') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })

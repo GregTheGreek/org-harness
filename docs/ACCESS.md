@@ -84,15 +84,19 @@ silently turned into a shared one.
 - Space work cannot use a member's private connected account to approve or
   send. Draft approval needs a host grant to the space's scope.
 - Hands, memory review, task turns and source reads are refused in a space
-  scope, except the development machine during a contributor's admitted turn.
+  scope, except a space task's development machine during a contributor's
+  admitted turn.
 
 ## Development machine
 
 - The owner controls attach, inspect and revoke (`development_hand`).
-  Members get 403.
-- The machine attaches to the owner's private chats, the owner's private
-  task turns and spaces. In a space, any contributor's message can use it;
-  viewers cannot. Every machine bills the owner's boxd account.
+  Members get 403. Attach takes an open task's session, never a chat's.
+- Each task gets its own machine, which no other task or chat uses. A chat
+  or space holds none: its agent starts or follows up a task instead.
+- Machines go to the owner's private tasks and to tasks in any space. In a
+  space, any contributor can start or follow up a task; viewers cannot.
+  Every machine bills the owner's boxd account.
+- A machine is deleted when its task completes, is cancelled or is archived.
 - The hand connects with a one-use grant on `/hand/<session>`, which
   Access bypasses; the route answers 404 unless the machine is attaching or
   attached to that exact session. See [Development machine](CLOUDFLARE.md#development-machine).
@@ -104,7 +108,8 @@ silently turned into a shared one.
 - `github_push` pushes to `master` as the member who sent the current
   message, through a two-minute, one-push grant. A sender who has not
   connected gets no push, and no other member's token is used instead.
-- A task turn pushes as the member who started the task (`started_by`).
+- A task turn pushes as the member who started the task (`started_by`), or
+  as the member whose follow-up it runs (`followed_by`).
 - Commits are signed by the Remorse Harness bot, with the member as
   co-author, and show GitHub's Verified badge. A GitHub ruleset blocks force pushes. See [GitHub pushes](CLOUDFLARE.md#github-pushes).
 
