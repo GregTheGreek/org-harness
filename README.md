@@ -68,6 +68,11 @@ return to the originating chat. An attached task can [ask for a browser step](do
 and wait for the owner without asking for credentials. It can also recover
 [earlier decisions](docs/TASKS.md#earlier-task-instructions) after a restart.
 
+On the hosted desk, [correct an active turn or send next](docs/CLOUDFLARE.md#correct-a-running-conversation).
+[Verified results](docs/CLOUDFLARE.md#automatic-status-updates) can resume an idle
+private chat. To teach a successful method, [extract a procedure](docs/CATALOG.md#learn-from-a-private-conversation),
+rehearse it on new inputs and approve the reviewed copy.
+
 ## Try it without credentials
 
 Use Git, the [pinned Rust toolchain](rust-toolchain.toml) with rustfmt, Clippy

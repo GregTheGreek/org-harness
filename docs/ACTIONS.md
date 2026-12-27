@@ -91,8 +91,12 @@ originating session and task. It survives a change of session within that scope.
 
 ## Private action updates
 
-When an action reaches `verified` or `dismissed`, its originating private
-desk chat gets a bounded `resolved_events` block on the next foreground turn.
+A private desk chat receives a bounded `resolved_events` block for verified
+or dismissed actions. Verified results have priority when paging. A dismissal
+stays quiet until the next turn. In the hosted desk, the trusted readback
+adapter also signals the [originating session](CLOUDFLARE.md#automatic-status-updates)
+after verification. An idle completed conversation can resume on that signal.
+Busy conversations wait for settlement and give queued human input priority.
 Scope, session, task key and account must match. The block names revisions
 and states. It leaves out message text, destinations, reasons and reviewer
 identity. A dismissal can come from a member or an authorized tool. Read
@@ -108,7 +112,7 @@ A failed, clipped or unconfirmed batch remains eligible. After a crash a
 status may appear again. Prior context may also remain in native history.
 A receipt cannot prove that the model understood or answered the update.
 
-This path neither consumes the delivery outbox nor starts a turn.
+Recording input leaves the separate delivery outbox untouched.
 [Task waits](TASKS.md#verified-action-waits) require separate enrollment.
 A readback proves no reply, business outcome or permission for another write.
 
@@ -137,7 +141,7 @@ not wire provider reply watchers, production action-event wake coalescing or an
 external sender. The local worker and [hosted task executor](TASKS.md#hosted-execution)
 support durable questions and one-shot timers. Set [`TASK_QUOTA`](TASKS.md#hosted-task-quota)
 to bound automatic turns and provider requests across the owner's private task sessions.
-Each private hosted session uses one alarm for task recovery and [opt-in memory review](CLOUDFLARE.md#private-scheduled-memory-review).
+Each private hosted session uses one alarm for chat continuation, task recovery and [opt-in memory review](CLOUDFLARE.md#private-scheduled-memory-review).
 Recurring external actions still require separate scheduling and approval.
 
 ## Verify

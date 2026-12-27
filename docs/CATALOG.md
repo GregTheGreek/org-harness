@@ -98,6 +98,87 @@ reviewed session to pick it up. Evidence references stay in the private
 review until discard. The procedure supplies instructions only. Verify
 current facts using the authorized source.
 
+## Learn from a private conversation
+
+The hosted desk exposes `procedure_learning` on the authenticated API.
+The [Rust review](../crates/core/harness/src/conversation/procedure.rs)
+keeps one versioned draft per private session in SQL. The host uses the
+session's provider and model for two separate tool-free passes. Each pass
+allows one request under the host review byte and time limits. There is
+no background extraction, connector access or scheduling in this flow.
+
+1. Pick the first and last request IDs of a successful example from
+   `conversation`. Use its current revision inside `window`. The outer
+   revision comes from the procedure review, initially zero.
+
+   ```json
+   {"op":"procedure_learning","session":"session-id","command":{"op":"extract","revision":0,"window":{"revision":4,"first":"first-request","last":"corrected-result"}}}
+   ```
+
+   Rust selects a contiguous, bounded range ending in a completed answer.
+   It rejects running, interrupted, automatic and textless examples. The
+   model gets private prompts, responses and corrections confirmed in
+   model input. It must cite the final turn and each confirmed correction.
+   For sessions with a pinned catalog, [tool observations](../crates/core/harness/src/conversation/procedure/method.rs)
+   pair calls with results by fingerprint. Only a completed call matching
+   a currently available capability can supply top-level field names and
+   JSON types. A failure, explicit error, clipped result, unknown field or
+   unmatched call supplies no example. The observation stores fingerprints
+   and types, leaving argument values and result bodies out. A turn can
+   contribute up to twice the host page limit in observations, one each
+   for a call and result. A larger window needs a narrower selection.
+   Earlier sessions can lack these observations. Check the proposed
+   method against the working result since completion cannot prove data quality.
+
+2. Keep the same envelope and replace `command` in each subsequent call.
+   Use `{"op":"read"}` to recover the current revision. Inspect
+   `proposal.evidence`, answer the two scope questions by editing the copy,
+   and submit the full generalized method. Remove identifiers, examples,
+   secrets and personal details. The copy checks catch direct echoes and
+   some obvious identifiers. Human review remains necessary.
+
+   ```json
+   {"op":"edit","revision":2,"copy":{"id":"period-report","title":"Closed period report","description":"Report the last closed period","inputs":{"period":"Closed period","account":"Account to review"},"required":[],"steps":["Check the period has closed before reporting."],"output":"Account, period and total","checks":["Compare the total to the closed ledger."]}}
+   ```
+
+   Choose a fresh ID and sorted, unique, available capability IDs. The
+   procedure must ask for any missing variable. Review the rendered
+   `review.procedure`. Editing again invalidates prior rehearsal.
+
+3. Rehearse with fresh values for every variable and new sample facts.
+   Only the method, inputs and facts enter this request. Rust holds back
+   the expected and forbidden text and compares exact substrings.
+
+   ```json
+   {"op":"rehearse","revision":3,"sample":{"inputs":{"period":"Q3","account":"Beta"},"facts":"Beta closed Q3 at 90.","contains":["Beta","Q3","90"],"excludes":["Q4"]}}
+   ```
+
+   A failed check returns `edited` and `rehearsal_failed`. Inspect the
+   successful `ready` output before approval. A passing example provides
+   no guarantee of behavior on other inputs.
+
+4. Send `{"op":"approve","revision":5,"proof":"returned-proof"}` with the
+   exact values from that review. Approval saves only the reviewed
+   procedure in the member's catalog, unselected. With no previous catalog
+   it creates an empty one for that execution profile and adds the method.
+   There are no new accounts, tools, standing grants or writer approvals.
+   Review a fresh session to [invoke it](#invoking-a-procedure).
+
+After a lost response, read the review. `approved` records consent.
+`catalog_status: present` confirms the exact copy in a current catalog
+read. For `unconfirmed`, inspect `catalog_read` and reconcile changes before
+starting another review. Never replay an uncertain installation. A changed
+conversation or catalog blocks an older review from proceeding. Read and
+`{"op":"discard","revision":5}` remain available after catalog drift.
+Discard clears the review without removing installed procedures or
+cancelling an already admitted write. Discard a stranded extraction or
+rehearsal before starting over.
+
+The [portable check](../checks/procedure-contract.rs) covers correction
+evidence, negative examples, stale tests and catalog admission. The
+[hosted check](../apps/cloudflare/checks/procedure.ts) exercises the private
+review across restart and invokes the result in a new chat.
+
 ## Compose and refresh
 
 1. Read the current catalog for the authenticated scope/account.

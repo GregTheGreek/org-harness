@@ -12,13 +12,13 @@ const PAGE: [&str; 2] = [
     WHERE a.scope=$1 AND json_extract(a.record,'$.message.account')=$2
     AND json_extract(a.record,'$.origin')=$3 AND json_extract(a.record,'$.task')=$4
     AND json_extract(a.record,'$.state.status') IN ('verified','dismissed')
-    AND i.id IS NULL ORDER BY a.id LIMIT CAST($5 AS INTEGER)",
+    AND i.id IS NULL ORDER BY (json_extract(a.record,'$.state.status')='verified') DESC,a.id LIMIT CAST($5 AS INTEGER)",
     r#"SELECT o.event FROM org_actions a JOIN org_action_outbox o USING(scope,id,revision)
     LEFT JOIN org_action_input i USING(scope,id,revision)
     WHERE a.scope=$1 AND a.record::jsonb->'message'->>'account'=$2
     AND a.record::jsonb->>'origin'=$3 AND a.record::jsonb->>'task'=$4
     AND a.record::jsonb#>>'{state,status}' IN ('verified','dismissed')
-    AND i.id IS NULL ORDER BY a.id COLLATE "C" LIMIT $5::text::bigint"#,
+    AND i.id IS NULL ORDER BY (a.record::jsonb#>>'{state,status}'='verified') DESC,a.id COLLATE "C" LIMIT $5::text::bigint"#,
 ];
 
 const OBSERVE: &str = "INSERT INTO org_action_input(scope,id,revision,request)
@@ -39,6 +39,16 @@ pub struct Resolutions {
 }
 
 impl Resolutions {
+    pub fn verified(&self) -> impl Iterator<Item = &ActionEvent> {
+        self.events
+            .iter()
+            .filter(|event| event.status == "verified")
+    }
+
+    pub fn wake_event(&self) -> Option<&ActionEvent> {
+        self.verified().next()
+    }
+
     pub fn request(&self) -> &RequestId {
         &self.request
     }
@@ -148,6 +158,7 @@ impl ScopedActions {
             page.events.push(event);
             page.more = more;
         }
+        page.events.sort_by(|a, b| a.action.cmp(&b.action));
         page.check(binding)?;
         Ok(Some(page))
     }

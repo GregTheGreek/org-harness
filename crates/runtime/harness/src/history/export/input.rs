@@ -36,6 +36,9 @@ impl MessageContent {
 }
 
 fn reserved(request: &str) -> Option<&'static str> {
+    if request.starts_with("org-machine-") {
+        return Some("machine_event");
+    }
     if request.starts_with(COMPLETION_REQUEST_PREFIX) {
         return Some("subagent_completion");
     }

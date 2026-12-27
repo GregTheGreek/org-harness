@@ -256,9 +256,7 @@ impl Team {
         {
             match actions.verify(id, expected, readback.clone()).await {
                 Ok(action) => {
-                    return Ok(
-                        json!({"action":id,"verified_revision":action.revision,"duplicate":false}),
-                    );
+                    return self.readback_receipt(principal, &action, false).await;
                 }
                 Err(Error::RevisionConflict) => current = actions.read(id).await?,
                 Err(error) => return Err(error.into()),
@@ -268,11 +266,11 @@ impl Team {
             readback: old,
             dispatch,
             ..
-        } = current.state
+        } = &current.state
         else {
             return Err(Error::RevisionConflict.into());
         };
-        if old != readback
+        if *old != readback
             || dispatch.review.actor != *principal
             || &dispatch.review.connection_revision != observed_connection
             || expected.checked_add(1) != Some(current.revision)
@@ -280,7 +278,26 @@ impl Team {
             return Err(Error::RevisionConflict.into());
         }
 
-        Ok(json!({"action":id,"verified_revision":current.revision,"duplicate":true}))
+        self.readback_receipt(principal, &current, true).await
+    }
+
+    async fn readback_receipt(
+        &self,
+        principal: &PrincipalId,
+        action: &actions::Action,
+        duplicate: bool,
+    ) -> Result<Value> {
+        let mut result =
+            json!({"action":action.id,"verified_revision":action.revision,"duplicate":duplicate});
+        if action.origin.as_str() == action.task.as_str()
+            && !principal.as_str().starts_with("space:")
+        {
+            let binding = self.foreground_binding(principal, &action.origin).await?;
+            if binding.context().read_account() == &action.message.account {
+                result["wake_session"] = json!(action.origin);
+            }
+        }
+        Ok(result)
     }
 
     pub async fn observe_reply(

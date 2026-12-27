@@ -84,6 +84,22 @@ impl Page {
             .map(|turn| (turn.request.as_str(), turn.prompt.as_str()))
             .collect::<std::collections::BTreeMap<_, _>>();
         for entry in &mut self.entries {
+            if let MessageContent::Steer {
+                parent,
+                request,
+                text,
+            } = &mut entry.content
+                && let Some(correction) = chat
+                    .turns
+                    .iter()
+                    .find(|t| t.request.as_str() == parent)
+                    .and_then(|t| t.corrections.iter().find(|c| c.request.as_str() == request))
+                && correction.status == crate::conversation::CorrectionStatus::ModelInput
+                && *text == correction.input()
+            {
+                text.clone_from(&correction.prompt);
+                continue;
+            }
             let Some((key, text)) = entry.content.receipt() else {
                 continue;
             };

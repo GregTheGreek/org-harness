@@ -243,7 +243,10 @@ impl Router {
         if inline_attachments != 0 {
             signals.last_attachment = Some(current.request.clone());
         }
-        if run.event.is_some() || context.scope().principal().as_str().starts_with("space:") {
+        if run.event.is_some()
+            || run.request.as_str().starts_with("org-action-")
+            || context.scope().principal().as_str().starts_with("space:")
+        {
             return Ok(Plan::Base {
                 reason: Reason::Automation,
             });

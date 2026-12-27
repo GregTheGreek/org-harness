@@ -3,6 +3,7 @@ use super::*;
 fn turns(n: usize) -> Vec<RecordedTurn> {
     (0..n)
         .map(|i| RecordedTurn {
+            corrections: Vec::new(),
             request: RequestId::new(format!("turn-{i}")).unwrap(),
             prompt: format!("Input {i}"),
             state: TurnState::Completed {

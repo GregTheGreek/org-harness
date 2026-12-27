@@ -118,11 +118,19 @@ impl ConversationLog {
                     .into(),
             ));
         }
-        let omitted_turns = log.turns.len().saturating_sub(MAX_RECENT);
-        let recent = log.turns[omitted_turns..]
+        if log.turns.last().is_some_and(Turn::programmatic) {
+            return Err(Error::AccessDenied);
+        }
+        let mut recent = log
+            .turns
             .iter()
+            .rev()
+            .filter(|t| !t.programmatic())
+            .take(MAX_RECENT)
             .map(Excerpt::from_turn)
-            .collect();
+            .collect::<Vec<_>>();
+        recent.reverse();
+        let omitted_turns = log.turns.len() - recent.len();
         Ok(RecoveryEvidence {
             source: log.binding.session().clone(),
             source_digest: log.binding.context_digest()?,

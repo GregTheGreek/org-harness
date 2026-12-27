@@ -8,13 +8,20 @@ import * as Session from './Session.ts'
 export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
-export type Command = { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown; images?: readonly string[] } | { op: 'stop'; request: string }
+export type Command = { op: 'steer'; request: string; after: string; prompt: string } | { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown; images?: readonly string[] } | { op: 'stop'; request: string }
 export type Routing = { alternate: string; per_turn?: boolean; context_window: number; timeout_ms: number; max_tokens: number; effort?: { base: Contracts.Thinking; light: Contracts.Thinking } }
 type Routed = { action: 'run'; resume_model?: Contracts.AgentConfiguration['resume_model']; route: { model: string; thinking?: Contracts.Thinking } }
 type Selector = { action: 'classify'; instructions: string; prompt: string; model: string; timeout_ms: number; max_tokens: number }
-type Dispatch = { route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
+type Dispatch = { automatic?: unknown; route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; recover_steers: readonly string[]; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
-type Active = { request: string; abort: AbortController; done: Promise<void> }
+type Active = {
+  request: string
+  abort: AbortController
+  done: Promise<void>
+  automatic?: boolean
+  steer?: (id: string, text: string) => Promise<boolean>
+  observeCorrection?: boolean
+}
 
 export async function authorizeTurn(organization: Session.Organization, execute: ReturnType<typeof Engine.bind>['execute'], who: Identity, event?: unknown) {
   const command = execute({ op: 'authorization', identity: who, ...(event ? { event } : {}) })
@@ -37,6 +44,7 @@ export async function create(options: create.Options) {
   await authorize(identity, options.event)
   await Session.connect({ organization: options.organization, ...identity, provider: options.configuration.provider, model: options.configuration.model, ...options.connection, sourceEvent: options.event })
   let active: Active | undefined
+  let generation = 0
   const run = async (input: Dispatch, job: Active) => {
     const command = (op: string, fields = {}) => execute({ op, process, request: input.request, ...fields })
     const budget = async () => {
@@ -50,7 +58,8 @@ export async function create(options: create.Options) {
     let inputRecorded = false
     let resolutions: unknown
     const send: Turn.ProviderDispatch = async (request, signal, timing, before) => {
-      if ((!input.event && !resolutions) || inputRecorded || request.subagent) {
+      const observeInitial = (input.event || resolutions) && !inputRecorded
+      if ((!observeInitial && !job.observeCorrection) || request.subagent) {
         const response = await options.dispatch(request, signal, timing, before)
         if (!input.event && !request.subagent && response.status === 413) command('payload_refused')
         return response
@@ -63,6 +72,9 @@ export async function create(options: create.Options) {
           command('payload_refused')
           return response
         }
+        if (job.observeCorrection && (command('steer_input', { status: response.status, body }) as { recorded: boolean }).recorded)
+          job.observeCorrection = false
+        if (!observeInitial) return response
         const receipt = input.event
           ? command('task_input', { status: response.status, body })
           : command('resolution_input', { status: response.status, body, page: resolutions })
@@ -79,9 +91,14 @@ export async function create(options: create.Options) {
     try {
       await check()
       // Runs after the send returned and before the turn reads its connection, so a hand it attaches serves this turn.
-      await options.beforeTurn?.(input.request)
+      if (!job.automatic) await options.beforeTurn?.(input.request)
       await check()
       const host = { ...options.connection }
+      if (job.automatic) {
+        delete host.hand
+        delete host.push
+        delete host.machine
+      }
       const base = options.configuration
       let routed: Routed = { action: 'run', route: { model: base.model } }
       if (input.route) {
@@ -112,8 +129,9 @@ export async function create(options: create.Options) {
         provider: base.provider, model: route.model, ...host, budget, sourceEvent: input.event, signal: job.abort.signal,
         ...(input.event ? {} : { turn: { request: input.request, prompt: input.prompt }, onResolutions(page: unknown) { resolutions = page } }) })
       report = await Native.run({
+        steering(steer) { if (!input.event && !job.automatic) job.steer = steer },
         module: options.agentModule, sql,
-        session: identity.session, request: input.request, metadata: input.event ?? {}, recover: input.recover,
+        session: identity.session, request: input.request, metadata: input.event ?? input.automatic ?? {}, recover: input.recover, recoverSteers: input.recover_steers,
         prompt: input.prompt, images: input.images, check, signal: job.abort.signal,
         ...(route.thinking ? { settings: { thinking: route.thinking } } : {}),
         published(events) {
@@ -123,6 +141,7 @@ export async function create(options: create.Options) {
         },
         configuration: {
           ...Turn.configuration({ ...base, model: route.model }, identity.session), ...connection.configuration, scope: identity.session, hedge: input.hedge,
+          ...(job.automatic ? { tools: [] } : {}),
           ...(resume_model ? { resume_model } : {}),
         },
         runtime: {
@@ -130,9 +149,10 @@ export async function create(options: create.Options) {
           ...(resume_model === 'observe' ? { opened({ session_id, model }: { session_id: string; model: string }) {
             command('route', { step: { step: 'reopened', session_id, model, hand: !!host.hand } })
           } } : {}),
-          ...(options.cells ? { cells: options.cells } : {}),
+          ...(options.cells && !job.automatic ? { cells: options.cells } : {}),
           tools: { call: async (name, value, signal, context) => {
             await check()
+            if (job.automatic) throw new Error('Status updates cannot use tools')
             const result = await connection.options.tools!.call(name, value, signal, context)
             await check()
             return result
@@ -147,7 +167,8 @@ export async function create(options: create.Options) {
             } }),
         },
       })
-      if (input.event && report?.status === 'completed') await check()
+      if (job.automatic && !inputRecorded) throw new Error('The verified update did not reach the model')
+      if ((input.event || job.automatic) && report?.status === 'completed') await check()
     } catch (error) {
       // The turn ends as interrupted; the reason stays in the host log, without model or member content.
       console.error('chat turn failed:', input.request, error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 300) : 'error')
@@ -161,9 +182,32 @@ export async function create(options: create.Options) {
     }
   }
   return {
-    async control(who: Identity, command: Command) {
+    async drain(): Promise<boolean> {
+      if (active) return true
+      const started = generation
+      await authorize()
+      const verified = await options.organization.execute({ op: 'session', ...identity, command: { op: 'conversation_wake' } })
+      const result = await this.control(identity, { op: 'drain', verified }, started)
+      return result.conversation !== null
+    },
+    async control(who: Identity, command: Command | { op: 'drain'; verified: unknown }, started?: number) {
       const event = command.op === 'read' || command.op === 'send' ? command.event : undefined
       const started_at_ms = await authorize(who, event)
+      if (command.op === 'steer') {
+        const job = active
+        const steer = job?.request === command.after && !job.abort.signal.aborted && !job.automatic ? job.steer : undefined
+        const offer = execute({ op: 'steer', identity: who, process, input: command, ready: !!steer }) as { receipt: unknown; input?: string }
+        let conversation = offer.receipt
+        if (offer.input && steer && job) {
+          job.observeCorrection = true
+          const accepted = await steer(command.request, offer.input)
+          conversation = execute({ op: 'steer_result', after: command.after, request: command.request, accepted })
+          if (!accepted) job.observeCorrection = false
+        }
+        await authorize(who)
+        return { conversation, host: {} }
+      }
+      if (command.op === 'drain' && (active || started !== generation)) return { conversation: { pending: true }, host: {} }
       if (command.op === 'read') command = { op: 'read' }
       if (command.op === 'send' && active && command.request !== active.request) throw new Error('Previous execution is still settling')
       // Images go to the model with the turn they arrive with; the turn record keeps only the text.
@@ -173,7 +217,8 @@ export async function create(options: create.Options) {
         command: command.op === 'send' ? { ...command, started_at_ms, ...(images?.length ? { attached: images.length } : {}) } : command }) as Reply
       if (result.dispatch) {
         if (active) throw new Error('Previous native execution is still settling')
-        const job: Active = { request: result.dispatch.request, abort: new AbortController(), done: Promise.resolve() }
+        const job: Active = { request: result.dispatch.request, automatic: !!result.dispatch.automatic, abort: new AbortController(), done: Promise.resolve() }
+        generation++
         active = job
         job.done = run({ ...result.dispatch, ...(images?.length ? { images } : {}) }, job).finally(() => { if (active === job) active = undefined })
         options.waitUntil(job.done)

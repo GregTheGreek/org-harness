@@ -11,7 +11,7 @@ export { OrganizationObject, SmallObject } from './worker.ts'
 
 type Env = { COMPARISON?: string; ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; CHATS: DurableObjectNamespace }
 type Setup = { binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; routing?: Chat.Routing; policy?: Partial<Chat.Policy> }
-type Script = { failConnect?: boolean; answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
+type Script = { refuse?: boolean; failConnect?: boolean; answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
 function compared(organization: Session.Organization): Session.Organization {
   return { async execute(input) {
     const result = await organization.execute(input)
@@ -103,6 +103,7 @@ export class ChatObject extends DurableObject<Env> {
           delete plan.verdict
           await this.ctx.storage.put('fixtureScript', plan)
           if (plan.revoke) await this.organization().execute({ op: 'member', ...plan.revoke, membership: { status: 'revoked' } })
+          if (plan.refuse) return new Response('Request declined', { status: 400 })
           const response = Provider.response(step, input.provider, answer, requests.length - 1)
           if (!plan.slow) return response
           const body = await response.text()

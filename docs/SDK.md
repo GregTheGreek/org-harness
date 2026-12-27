@@ -178,6 +178,13 @@ the existing session registry, preference snapshot, catalog CAS and organization
 space rules in Rust. TypeScript authenticates/routes and asks the host to provision
 the exact registered private session; it does not recreate those decisions.
 
+The [Cloudflare session wrapper](../vendor/nanocode-ts/src/cloudflare/Session.ts)
+exposes a request-scoped callback over nanocode's existing `runtime.steer`.
+It closes the callback when the drive ends. Recovery can cancel exactly named
+queued corrections belonging to an acknowledged interruption and verifies
+each cancellation. Rust owns [eligibility and receipt verification](../apps/cloudflare/bridge/src/chat/steering.rs).
+No application code starts a second drive for a correction.
+
 ## Reuse boundary across the upstream organization
 
 The following map covers the 18 non-archived public repositories returned by the

@@ -7,6 +7,8 @@ import * as Path from 'node:path'
 import * as Esbuild from 'esbuild'
 import * as Ui from '../host/ui.mjs'
 import { verifyDecision } from './decision.ts'
+import { verifyProcedure } from './procedure.ts'
+import { verifyResumption } from './resumption.ts'
 import workerdModule from 'workerd'
 
 const workerd = typeof workerdModule === 'string' ? workerdModule : (workerdModule as unknown as { default: string }).default
@@ -188,18 +190,24 @@ async function verify() {
   }
   if (decision) {
     await signIn()
-    await verifyDecision({
+    const harness = {
       api, owner, member, dir,
       editor: token('editor@example.test'), legal: token('legal@example.test'), accounts: token('accounts@example.test'),
-      reply: async data => (await fetch(base + '/__fixture/reply', { method: 'POST', body: JSON.stringify(data) })).json(),
-      readback: async data => (await fetch(base + '/__fixture/readback', { method: 'POST', body: JSON.stringify(data) })).json(),
-      inspect: async forbidden => (await fetch(base + '/__fixture/decision', { method: 'POST', body: JSON.stringify(forbidden) })).json(),
+      reply: async (data: object) => (await fetch(base + '/__fixture/reply', { method: 'POST', body: JSON.stringify(data) })).json(),
+      readback: async (data: object | null) => (await fetch(base + '/__fixture/readback', { method: 'POST', body: JSON.stringify(data) })).json(),
+      inspect: async (forbidden: string[]) => (await fetch(base + '/__fixture/decision', { method: 'POST', body: JSON.stringify(forbidden) })).json(),
       async restart() {
         await stop()
         proc = spawn()
         base = await listen()
       },
-    })
+    }
+    await verifyDecision(harness)
+    await verifyResumption({ ...harness, async hold(release) {
+      const response = await fetch(base + '/__fixture/in-flight', { method: release ? 'POST' : 'GET' })
+      return ((await response.json()) as { waiting: boolean }).waiting
+    } })
+    await verifyProcedure(harness)
     return
   }
   const binary = { id: 'private-bytes', expected: null, document: { kind: 'binary', body: 'AP+AQQ==', title: 'Private file', summary: 'Opaque upload', evidence: 'https://example.invalid/file', uncertainty: 'Untrusted' } }

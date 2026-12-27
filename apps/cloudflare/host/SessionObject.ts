@@ -10,6 +10,7 @@ import * as Hand from '../src/Hand.ts'
 import type * as HandControl from '../src/HandControl.ts'
 import { HostCells } from 'nanocode-ts'
 import * as LoaderCells from 'nanocode-ts/cloudflare/loader-cells'
+import * as Procedure from './Procedure.ts'
 import * as SourceTurn from './SourceTurn.ts'
 import * as Host from './Host.ts'
 import type { Admitted, Env, Setup } from './Host.ts'
@@ -173,6 +174,11 @@ export class SessionObject extends DurableObject<Env> {
     await check()
     return result.conversation
   }
+  async learnProcedure(binding: Setup['binding'], command: unknown) {
+    const setup = await this.#setup()
+    if (JSON.stringify(setup.binding) !== JSON.stringify(binding)) throw new Error('Session binding changed')
+    return Procedure.run(this.ctx.storage, this.env, setup, this.#storedChat().execute, command)
+  }
   async recoveryEvidence(binding: Setup['binding']) {
     const setup = await this.#setup()
     const { execute } = this.#storedChat()
@@ -231,9 +237,10 @@ export class SessionObject extends DurableObject<Env> {
             if (--this.#busy === 0 && this.#handLive) await Host.machine(this.env).machineTouch(setup.binding.session).catch(() => {})
             const next = this.#continuation
             this.#continuation = undefined
-            if (next && this.#busy === 0) await this.converse(next.identity, { op: 'send', request: crypto.randomUUID(), after: next.after, acknowledge: null,
+            if (next && this.#busy === 0) await this.converse(next.identity, { op: 'send', request: 'org-machine-' + crypto.randomUUID(), after: next.after, acknowledge: null,
               prompt: 'The development machine is attached now. Continue my previous request with it.' }, { machine: next.url, sender: next.sender })
               .catch(error => console.error('machine continuation not sent:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
+            await this.#drainConversation()
           }))
         } })
     })().catch(error => { this.#chat = undefined; throw error })
@@ -267,7 +274,12 @@ export class SessionObject extends DurableObject<Env> {
       if (identity.scope.principal.startsWith('space:') && !options.machine) this.#handLive = false
       else await this.#handReady()
     }
-    const result = await (await this.#open()).control(identity, command)
+    const next = command.op === 'queue' && (command.command as { op: string }).op === 'send_next'
+    const chat = await this.#open()
+    if (next && this.#busy) await this.#armConversation()
+    const result = await chat.control(identity, command)
+    if (command.op === 'read' && await this.ctx.storage.get('chatBlocked'))
+      return { ...result, host: { ...result.host as object, continuation: 'review_required' } }
     if (command.op === 'send') this.ctx.waitUntil(this.#reviewByDefault(identity).catch(error =>
       console.error('default chat review not armed:', error instanceof Error ? error.message.slice(0, 300) : 'error')))
     return result
@@ -464,8 +476,37 @@ export class SessionObject extends DurableObject<Env> {
     })
     if (settling) await this.#finishTask(settling)
   }
+  /** Internal signal only. Rust loads the eligible records again before admitting any work. */
+  async resumeConversation(): Promise<void> {
+    await this.#armConversation()
+    await this.#drainConversation()
+  }
+  async #armConversation() {
+    await this.ctx.storage.transaction(async transaction => {
+      await transaction.put('chatPending', crypto.randomUUID())
+      await transaction.delete('chatBlocked')
+      await this.#schedule(transaction, { op: 'task_ready' })
+    })
+  }
+  async #drainConversation() {
+    if (this.#busy) return
+    const token = await this.ctx.storage.get<string>('chatPending')
+    if (!token || this.#busy) return
+    let blocked = false
+    try {
+      if (await (await this.#open()).drain()) return
+    } catch {
+      blocked = true
+    }
+    await this.ctx.storage.transaction(async transaction => {
+      if (await transaction.get('chatPending') !== token) return
+      if (blocked) await transaction.put('chatBlocked', true)
+      await transaction.delete('chatPending')
+      if (!await this.#taskPending(transaction)) await this.#schedule(transaction, { op: 'task_drained' })
+    })
+  }
   async #taskPending(transaction: DurableObjectTransaction) {
-    return !!await transaction.get('taskRun') || (await transaction.list({ prefix: 'taskAck:', limit: 1 })).size > 0
+    return !!await transaction.get('chatPending') || !!await transaction.get('taskRun') || (await transaction.list({ prefix: 'taskAck:', limit: 1 })).size > 0
   }
   override async alarm() {
     const source = await this.ctx.storage.transaction(async transaction => this.#schedule(transaction, {
@@ -485,6 +526,7 @@ export class SessionObject extends DurableObject<Env> {
       }
       const task = await this.ctx.storage.get<TaskRun>('taskRun')
       if (task) await this.#runTask(task)
+      else await this.#drainConversation()
     } catch (error) { console.error('task settlement or execution remains pending:', error instanceof Error ? error.message.slice(0, 300) : 'error') }
     finally {
       await this.ctx.storage.transaction(async transaction => {

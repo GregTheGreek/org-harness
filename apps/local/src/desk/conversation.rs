@@ -632,6 +632,9 @@ impl Chat {
         }
 
         let (op, promotion) = if let Operation::ConversationQueue { session, command } = op {
+            if matches!(command, QueueCommand::SendNext { .. }) {
+                return Err("send_next requires the hosted conversation coordinator".into());
+            }
             match log
                 .queue(
                     command,

@@ -3,6 +3,7 @@ import * as Fs from 'node:fs/promises'
 import * as Path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { open } from './chat-fixture.ts'
+import { checkSteering } from './steering.ts'
 import { response } from './Provider.ts'
 
 const provider = process.env.CHECK_PROVIDER ?? 'claude'
@@ -331,3 +332,5 @@ if (provider === 'codex') {
     console.log('PASS slow final requests retain the admitted budget without speculative duplicates')
   } finally { await slow.stop() }
 }
+
+await checkSteering(provider)

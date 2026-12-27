@@ -105,6 +105,7 @@ impl ConversationLog {
                         "result"
                     };
                     self.mark(request, signal, key.as_str()).await?;
+                    self.observe_method(request, event).await?;
                 }
                 return Ok(());
             }

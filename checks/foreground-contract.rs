@@ -107,6 +107,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     assert!(queue(enqueue(0, turn.clone())).await.is_err());
     log.observe_prompt(&old, "Private interrupted goal").await?;
     queue(enqueue(0, turn.clone())).await?;
+    assert!(log.next_input(&old).await?.is_none());
     assert!(
         queue(enqueue(1, org_harness::RequestId::new("overflow")?))
             .await
@@ -186,7 +187,26 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     assert!(context[1].contains("Private interrupted goal"));
     assert!(!context[1].contains("PARTIAL_NOT_AUTHORITY"));
     assert_eq!(resumed.project_instructions(), stable);
+    log.observe_prompt(&turn, "Continue").await?;
+    let later = org_harness::RequestId::new("send-next")?;
+    queue(QueueCommand::SendNext {
+        revision: 4,
+        request: later.clone(),
+        prompt: "Use the corrected dates".into(),
+        after: turn.clone(),
+    })
+    .await?;
+    let queued = log.next_input(&turn).await?.unwrap();
     log.finish(&turn, Err(StopReason::Cancelled)).await?;
+    let QueueReply::Promote(withheld) = queue(queued).await? else {
+        unreachable!()
+    };
+    assert!(withheld.admit(&log, "replacement", 3).await.is_err());
+    queue(QueueCommand::Delete {
+        revision: 5,
+        request: later,
+    })
+    .await?;
     let next = org_harness::RequestId::new("next")?;
     let (admitted, _) = log
         .admit(

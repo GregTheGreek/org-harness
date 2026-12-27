@@ -125,7 +125,12 @@ export async function actionReadback(env: Env, result: {
   connection_revision: string
   readback: { provider_id: string; message: unknown; observed_at_ms: number }
 }) {
-  return taskSignal(env, { kind: 'action_readback', action: result.action, revision: result.revision, connection_revision: result.connection_revision, readback: result.readback })
+  const receipt = await taskSignal(env, { kind: 'action_readback', action: result.action, revision: result.revision, connection_revision: result.connection_revision, readback: result.readback })
+  if ('ok' in receipt) {
+    const target = (receipt.ok as { wake_session?: string }).wake_session
+    if (target) await session(env, target).resumeConversation()
+  }
+  return receipt
 }
 
 export async function replyObserved(env: Env, observation: {

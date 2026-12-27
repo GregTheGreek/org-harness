@@ -290,7 +290,11 @@ uses the same commands. First list the queue to get its revision.
 {"op":"conversation_queue","session":"session-id","command":{"op":"enqueue","revision":0,"request":"follow-up","after":"running-id","prompt":"Check the revised delivery date."}}
 ```
 
-A queued message does not steer the running model or enter conversation
+The local development host supports saved drafts and explicit promotion.
+The [hosted desk](CLOUDFLARE.md#correct-a-running-conversation) also supports
+sending next and steering the active turn.
+
+A saved draft does not steer the running model or enter conversation
 history. To remove it, send `{"op":"delete","revision":1,"request":"follow-up"}`
 as the command. To submit it after the current turn settles, use `promote`
 with the latest turn as `after`. Include the same turn ID as `acknowledge`

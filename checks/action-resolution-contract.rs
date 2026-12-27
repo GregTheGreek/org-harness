@@ -121,6 +121,21 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         .dismiss(&second.id, second.revision, "secret reason".into())
         .await?;
     let page = brain.resolutions(request.clone()).await?.unwrap();
+    let verified = page.wake_event().unwrap();
+    let key = org_harness::continuation::action_request(&scope, verified)?;
+    assert!(key.as_str().starts_with("org-action-"));
+    assert_eq!(
+        key,
+        org_harness::continuation::action_request(
+            &scope,
+            brain
+                .resolutions(request.clone())
+                .await?
+                .unwrap()
+                .wake_event()
+                .unwrap()
+        )?
+    );
     let block = page.context()?;
     assert!(block.contains("verified") && block.contains("\"more\":true"));
     assert!(!block.contains("secret") && !block.contains("private@example"));
@@ -192,6 +207,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         .resolutions(RequestId::new("later")?)
         .await?
         .unwrap();
+    assert!(next.wake_event().is_none());
     let value = serde_json::to_value(&next)?;
     assert_eq!(value["events"][0]["status"], "dismissed");
     assert_eq!(value["events"][0]["action"], "e");

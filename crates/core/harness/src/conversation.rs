@@ -1,8 +1,11 @@
 use crate::{Error, RequestId, SessionBinding, SessionRegistry};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use serde::{Deserialize, Serialize};
+mod corrections;
+pub use corrections::{Correction, CorrectionStatus};
 mod grounding;
 mod phase;
+pub mod procedure;
 mod receipt;
 pub use receipt::ForegroundHistory;
 mod queue;
@@ -71,6 +74,8 @@ pub struct Turn {
     pub prompt: String,
     pub at_ms: i64,
     pub state: TurnState,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corrections: Vec<Correction>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -121,12 +126,26 @@ impl InterruptedGoal {
     }
 }
 
+impl Turn {
+    pub fn programmatic(&self) -> bool {
+        [
+            "org-action-",
+            "org-machine-",
+            "org-task-",
+            nanocode_durability_core::COMPLETION_REQUEST_PREFIX,
+        ]
+        .iter()
+        .any(|prefix| self.request.as_str().starts_with(prefix))
+    }
+}
+
 impl Conversation {
     pub fn interrupted_goal(&self, request: &RequestId) -> Option<InterruptedGoal> {
         let [.., previous, current] = self.turns.as_slice() else {
             return None;
         };
         if current.request != *request
+            || previous.programmatic()
             || !matches!(current.state, TurnState::Running { .. })
             || self
                 .binding
@@ -361,11 +380,14 @@ impl ConversationLog {
                 _ => (),
             }
         }
-        if promotion.is_none() && self.queued(&request).await? {
+        if old.turns.iter().any(|t| t.correction(&request).is_some())
+            || (promotion.is_none() && self.queued(&request).await?)
+        {
             return Err(Error::RequestConflict);
         }
         let mut next = old.clone();
         next.turns.push(Turn {
+            corrections: Vec::new(),
             request,
             prompt,
             at_ms,

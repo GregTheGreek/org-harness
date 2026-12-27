@@ -43,7 +43,30 @@ export async function drive(
   const { images, metadata, prompt, request, session, signal } = options
   if (!request || request === options.recover) throw new Error('A fresh native request is required')
   await check(options)
-  const pending = await runtime.pending(session)
+  let pending = await runtime.pending(session)
+  if (options.recover && options.recoverSteers?.length && pending.length) {
+    const queued = pending.filter(({ report }) => report.request_id !== options.recover)
+    if (
+      queued.some(
+        ({ report }) =>
+          report.status !== 'queued' ||
+          report.request_id === request ||
+          !options.recoverSteers?.includes(report.request_id),
+      )
+    )
+      throw new Error('Pending native execution requires review')
+    for (const { report } of queued) {
+      await check(options)
+      const result = await runtime.cancel(session, report.request_id, {})
+      if (
+        !result.dequeued ||
+        result.turn?.report.request_id !== report.request_id ||
+        result.turn.report.status !== 'cancelled'
+      )
+        throw new Error('Queued steering cancellation is unconfirmed')
+    }
+    pending = await runtime.pending(session)
+  }
   if (pending.length) {
     const prior = pending[0]?.report.request_id
     if (pending.length !== 1 || !prior || options.recover !== prior)
@@ -77,7 +100,17 @@ export async function drive(
     cancellation ??= runtime.cancel(session, request, {}).catch(() => undefined)
   }
   signal.addEventListener('abort', cancel, { once: true })
+  const inflight = new Set<Promise<boolean>>()
+  let live = true
   try {
+    options.steering?.((id, text) => {
+      if (!live || signal.aborted) return Promise.resolve(false)
+      const pending = runtime.steer(id, text, request)
+      inflight.add(pending)
+      const release = () => inflight.delete(pending)
+      void pending.then(release, release)
+      return pending
+    })
     for (;;) {
       await check(options)
       const driven = await runtime.drive(request)
@@ -102,12 +135,15 @@ export async function drive(
     await cancellation
     throw error
   } finally {
+    live = false
     signal.removeEventListener('abort', cancel)
+    await Promise.allSettled(inflight)
   }
 }
 
 export declare namespace drive {
   type Options = {
+    steering?(steer: (id: string, prompt: string) => Promise<boolean>): void
     images?: readonly string[] | undefined
     session: string
     request: string
@@ -115,6 +151,7 @@ export declare namespace drive {
     metadata: unknown
     settings?: Contracts.RuntimeSettings
     recover: string | null
+    recoverSteers?: readonly string[] | undefined
     signal: AbortSignal
     check(): Promise<void>
   }

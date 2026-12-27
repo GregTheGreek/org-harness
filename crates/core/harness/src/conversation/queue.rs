@@ -14,6 +14,12 @@ pub enum QueueCommand {
         after: RequestId,
         prompt: String,
     },
+    SendNext {
+        revision: u64,
+        request: RequestId,
+        after: RequestId,
+        prompt: String,
+    },
     Delete {
         revision: u64,
         request: RequestId,
@@ -39,6 +45,8 @@ struct Message {
     request: RequestId,
     after: RequestId,
     prompt: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    send_next: bool,
 }
 
 pub enum QueueReply {
@@ -149,6 +157,20 @@ impl ConversationLog {
             .any(|m| &m.request == id))
     }
 
+    pub async fn next_input(&self, after: &RequestId) -> Result<Option<QueueCommand>, Error> {
+        let queue = self.read_queue().await?;
+        Ok(queue
+            .items
+            .into_iter()
+            .find(|m| m.send_next && &m.after == after)
+            .map(|m| QueueCommand::Promote {
+                revision: queue.revision,
+                request: m.request,
+                after: after.clone(),
+                acknowledge: None,
+            }))
+    }
+
     pub async fn queue(
         &self,
         command: QueueCommand,
@@ -167,9 +189,11 @@ impl ConversationLog {
             return Err(Error::AccessDenied);
         }
         let mut queue = self.read_queue().await?;
+        let send_next = matches!(command, QueueCommand::SendNext { .. });
         let expected = match command {
             QueueCommand::List {} => return Ok(QueueReply::List(serde_json::to_value(queue)?)),
             QueueCommand::Enqueue { revision, .. }
+            | QueueCommand::SendNext { revision, .. }
             | QueueCommand::Delete { revision, .. }
             | QueueCommand::Promote { revision, .. } => revision,
         };
@@ -180,7 +204,13 @@ impl ConversationLog {
         let mut active = None;
         queue.revision = queue.revision.checked_add(1).ok_or(Error::InvalidRecord)?;
         match command {
-            QueueCommand::Enqueue {
+            QueueCommand::SendNext {
+                request,
+                prompt,
+                after,
+                ..
+            }
+            | QueueCommand::Enqueue {
                 request,
                 prompt,
                 after,
@@ -189,8 +219,13 @@ impl ConversationLog {
                 let current = self.load().await?;
                 if !current.turns.last().is_some_and(|t| {
                     t.request == after && matches!(t.state, TurnState::Running { .. })
-                }) || current.turns.iter().any(|t| t.request == request)
+                }) || current
+                    .turns
+                    .iter()
+                    .any(|t| t.request == request || t.correction(&request).is_some())
                     || queue.items.iter().any(|m| m.request == request)
+                    || request.as_str().starts_with("org-action-")
+                    || request.as_str().starts_with("org-machine-")
                     || queue.items.len() >= limit.get() as usize
                     || prompt.trim().is_empty()
                 {
@@ -198,6 +233,7 @@ impl ConversationLog {
                 }
                 active = Some((self.encode(&current)?, after.clone()));
                 queue.items.push(Message {
+                    send_next,
                     request,
                     after,
                     prompt,
@@ -215,6 +251,15 @@ impl ConversationLog {
                     after, acknowledge, ..
                 } = command
                 {
+                    if message.send_next && message.after == after {
+                        for next in queue
+                            .items
+                            .iter_mut()
+                            .filter(|m| m.send_next && m.after == after)
+                        {
+                            next.after = message.request.clone();
+                        }
+                    }
                     return Ok(QueueReply::Promote(Promotion {
                         binding: Box::new(self.binding.clone()),
                         message,

@@ -1,4 +1,5 @@
 mod routing;
+mod steering;
 use crate::Limits;
 use nanocode::gates::log::{GateStore, Session, SqlGates};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
@@ -49,6 +50,9 @@ pub struct Policy {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
+    Drain {
+        verified: Option<org_harness::actions::ActionEvent>,
+    },
     Read {},
     Queue {
         command: QueueCommand,
@@ -80,6 +84,29 @@ pub enum Input {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Steer {
+        identity: Identity,
+        process: String,
+        input: steering::Input,
+        ready: bool,
+    },
+    SteerResult {
+        after: RequestId,
+        request: RequestId,
+        accepted: bool,
+    },
+    SteerInput {
+        process: String,
+        request: RequestId,
+        status: u16,
+        body: Value,
+    },
+    ProcedureLearning {
+        binding: Box<SessionBinding>,
+        selection: Selection,
+        record: Option<Box<org_harness::catalog::CatalogRecord>>,
+        step: Box<org_harness::conversation::procedure::Step>,
+    },
     RecoveryEvidence {
         binding: Box<SessionBinding>,
         selection: Selection,
@@ -306,6 +333,26 @@ pub async fn execute(
     let log = ConversationLog::open(sql.clone(), state.binding.clone(), limits.state_bytes).await?;
     match command {
         Command::Bind { .. } | Command::AttentionPrompt { .. } => unreachable!(),
+        Command::Steer {
+            identity,
+            process,
+            input,
+            ready,
+        } => {
+            identity_check(&state, &identity)?;
+            steering::offer(&state, &log, limits, &process, input, ready).await
+        }
+        Command::SteerResult {
+            after,
+            request,
+            accepted,
+        } => steering::settle(&log, after, request, accepted).await,
+        Command::SteerInput {
+            process,
+            request,
+            status,
+            body,
+        } => steering::observe(&state, &log, &process, &request, status, &body).await,
         Command::Route {
             process,
             request,
@@ -324,6 +371,28 @@ pub async fn execute(
             }
             save(&*sql, limits, &state).await?;
             Ok(result)
+        }
+        Command::ProcedureLearning {
+            binding,
+            selection,
+            record,
+            step,
+        } => {
+            if *binding != state.binding
+                || selection != state.selection
+                || state.execution.is_some()
+            {
+                return Err(Error::BindingConflict);
+            }
+            let execution = serde_json::from_value(serde_json::to_value(selection)?)?;
+            Box::pin(log.procedure_learning(
+                *step,
+                execution,
+                record.map(|r| *r),
+                limits.page_items,
+                limits.result_bytes,
+            ))
+            .await
         }
         Command::RecoveryEvidence { binding, selection } => {
             if *binding != state.binding
@@ -417,6 +486,57 @@ pub async fn execute(
             }
             let mut dispatch = None;
             let mut stop = None;
+            let mut automatic = None;
+            let command = if let Input::Drain { verified } = command {
+                let idle = || json!({"conversation":null,"host":{},"dispatch":null,"stop":null});
+                if active.is_some()
+                    || state.execution.is_some()
+                    || identity.scope.principal().as_str().starts_with("space:")
+                {
+                    return Err(Error::AccessDenied);
+                }
+                let Some(last) = conversation.turns.last() else {
+                    return Ok(idle());
+                };
+                if matches!(
+                    last.state,
+                    TurnState::Interrupted { .. } | TurnState::Running { .. }
+                ) {
+                    return Ok(idle());
+                }
+                if let Some(command) = log.next_input(&last.request).await? {
+                    Input::Queue { command }
+                } else if let Some(event) = verified
+                    && matches!(last.state, TurnState::Completed { .. })
+                {
+                    if event.session != identity.session
+                        || &event.task != state.binding.context().task()
+                        || event.status != "verified"
+                        || event.revision == 0
+                    {
+                        return Err(Error::AccessDenied);
+                    }
+                    let request =
+                        org_harness::continuation::action_request(&identity.scope, &event)?;
+                    if conversation
+                        .turns
+                        .iter()
+                        .any(|turn| turn.request == request)
+                    {
+                        return Ok(idle());
+                    }
+                    automatic = Some(event);
+                    Input::Send {
+                        request, after: Some(last.request.clone()), acknowledge: None, event: None,
+                        started_at_ms: None, attached: 0,
+                        prompt: "Automatic status update. Reconcile the verified readback in resolved_events with the outstanding request. Briefly report what changed and what remains uncertain. Do not infer a reply or business outcome. No tools, approvals or external actions are authorized.".into(),
+                    }
+                } else {
+                    return Ok(idle());
+                }
+            } else {
+                command
+            };
             let (command, promotion) = if let Input::Queue { command } = command {
                 match log
                     .queue(command, limits.page_items, limits.result_bytes)
@@ -450,7 +570,7 @@ pub async fn execute(
                 (command, None)
             };
             match command {
-                Input::Queue { .. } => return Err(Error::InvalidRecord),
+                Input::Queue { .. } | Input::Drain { .. } => return Err(Error::InvalidRecord),
                 Input::Read {} => (),
                 Input::Receipt { request } => {
                     let receipt = conversation.receipt(&request, limits.result_bytes)?;
@@ -485,6 +605,9 @@ pub async fn execute(
                     started_at_ms,
                     attached,
                 } => {
+                    if request.as_str().starts_with("org-action-") != automatic.is_some() {
+                        return Err(Error::AccessDenied);
+                    }
                     if prompt.trim().is_empty() && attached == 0 {
                         return Err(Error::InvalidInput(
                             "a message needs text or an image".into(),
@@ -522,6 +645,17 @@ pub async fn execute(
                             return Err(Error::RequestConflict);
                         }
                     } else {
+                        if promotion.is_none()
+                            && event.is_none()
+                            && let Some(last) = conversation.turns.last()
+                            && matches!(
+                                last.state,
+                                TurnState::Completed { .. } | TurnState::Waiting { .. }
+                            )
+                            && log.next_input(&last.request).await?.is_some()
+                        {
+                            return Err(Error::RevisionConflict);
+                        }
                         if let Some(router) = &state.router {
                             router.admit(routing.as_deref(), hand, &policy)?;
                         }
@@ -549,10 +683,19 @@ pub async fn execute(
                         if deadline <= now || started_at_ms.is_some_and(|start| start > now) {
                             return Err(Error::RevisionConflict);
                         }
-                        let recover = conversation.turns.last().and_then(|turn| {
-                            matches!(turn.state, TurnState::Interrupted { .. })
-                                .then_some(&turn.request)
-                        });
+                        let interrupted = conversation
+                            .turns
+                            .last()
+                            .filter(|turn| matches!(turn.state, TurnState::Interrupted { .. }));
+                        let recover = interrupted.map(|turn| &turn.request);
+                        let recover_steers: Vec<_> = interrupted
+                            .into_iter()
+                            .flat_map(|turn| &turn.corrections)
+                            .filter(|c| {
+                                c.status != org_harness::conversation::CorrectionStatus::Retained
+                            })
+                            .map(|c| &c.request)
+                            .collect();
                         let at_ms = i64::try_from(now).map_err(|_| Error::InvalidRecord)?;
                         if let Some(pending) = &promotion {
                             pending.admit(&log, &process, at_ms).await?;
@@ -590,10 +733,10 @@ pub async fn execute(
                         });
                         save(&*sql, limits, &state).await?;
                         if event.is_none() {
-                            let _ = log.observe_prompt(&request, &prompt).await;
+                            log.observe_prompt(&request, &prompt).await?;
                         }
                         dispatch = Some(
-                            json!({"request":request,"prompt":prompt,"deadline_ms":deadline,"event":event,"recover":recover,"hedge":{"cap_percent":0},"route":state.router.is_some()}),
+                            json!({"request":request,"prompt":prompt,"deadline_ms":deadline,"event":event,"automatic":automatic,"recover":recover,"recover_steers":recover_steers,"hedge":{"cap_percent":0},"route":state.router.is_some()}),
                         );
                     }
                 }

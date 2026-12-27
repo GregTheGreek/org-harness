@@ -130,6 +130,7 @@ pub enum SessionCommand {
         input: Value,
     },
     Manifest {},
+    ConversationWake {},
     ConversationAuthorize {
         binding: Box<SessionBinding>,
     },
@@ -453,7 +454,11 @@ pub async fn execute(
                 ) {
                     return Err(Error::AccessDenied);
                 }
-                brain = brain.with_turn(*turn)?;
+                if !turn.request.as_str().starts_with("org-action-")
+                    && !turn.request.as_str().starts_with("org-machine-")
+                {
+                    brain = brain.with_turn(*turn)?;
+                }
             }
             let brain = Arc::new(brain);
             let mut policy = HarnessPolicy::from_brain(brain.clone())?;
@@ -604,6 +609,12 @@ pub async fn execute(
                         .map_err(|error| Error::InvalidInput(error.to_string()))?;
                     Ok(json!({"success":output.success,"output":output.output.structured_result()}))
                 }
+                SessionCommand::ConversationWake {} => {
+                    let page = brain
+                        .resolutions(org_harness::RequestId::new("pending-readback")?)
+                        .await?;
+                    Ok(json!(page.as_ref().and_then(|page| page.wake_event())))
+                }
                 SessionCommand::ConversationAuthorize { binding: attached } => {
                     brain.authorize().await?;
                     if *attached != binding {
@@ -706,7 +717,21 @@ pub async fn execute(
                         if attached || budget.is_none() || request.as_str() != invocation.turn_id {
                             return Err(Error::AccessDenied);
                         }
-                        page = brain.resolutions(request).await?;
+                        page = brain.resolutions(request.clone()).await?;
+                        if request.as_str().starts_with("org-action-") {
+                            let mut found = false;
+                            for event in page.as_ref().ok_or(Error::RevisionConflict)?.verified() {
+                                if org_harness::continuation::action_request(&scope, event)?
+                                    == request
+                                {
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            if !found {
+                                return Err(Error::RevisionConflict);
+                            }
+                        }
                         if let Some(current) = &page {
                             policy = policy.with_resolutions(current.clone());
                         }

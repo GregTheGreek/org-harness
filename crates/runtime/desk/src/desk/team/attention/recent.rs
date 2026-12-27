@@ -113,6 +113,9 @@ impl Target {
                 }
                 TurnState::Running { .. } => return Err(Error::RevisionConflict),
             };
+            if turn.programmatic() {
+                continue;
+            }
             at_ms = Some(turn.at_ms);
             messages.extend([turn.prompt.as_str(), response.as_str()]);
         }

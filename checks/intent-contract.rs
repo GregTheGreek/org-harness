@@ -451,6 +451,63 @@ pub async fn verify(
     let compacted = command(sql, export(state)).await?;
     assert!(compacted["compacted_before"].as_u64() > window["through"].as_u64());
     assert!(!compacted.to_string().contains("Keep links"));
+    use org_harness::conversation::CorrectionStatus;
+    let target = RequestId::new("running")?;
+    let change = RequestId::new("during")?;
+    let prompt = "Use a short report";
+    log.admit(
+        target.clone(),
+        prompt.into(),
+        Some(&previous),
+        None,
+        "fixture",
+        10,
+    )
+    .await?;
+    let offered = log
+        .offer_correction(
+            &target,
+            change.clone(),
+            "Include sources".into(),
+            std::num::NonZeroU32::new(1).unwrap(),
+            true,
+            super::BYTES,
+        )
+        .await?;
+    log.record_correction(&target, &change, CorrectionStatus::Accepted)
+        .await?;
+    input(
+        &mut writer,
+        Prompt,
+        target.as_str(),
+        target.as_str(),
+        Value::Null,
+        json!(prompt),
+    )?;
+    input(
+        &mut writer,
+        Steer,
+        target.as_str(),
+        change.as_str(),
+        Value::Null,
+        json!(offered.input()),
+    )?;
+    close(&mut writer).await?;
+    let after = json!({"cursor":compacted["available"]});
+    let unconfirmed = command(sql, export(&after)).await?;
+    assert_eq!(
+        unconfirmed["entries"][1]["content"]["kind"],
+        "unverified_input"
+    );
+    log.record_correction(&target, &change, CorrectionStatus::ModelInput)
+        .await?;
+    log.finish(&target, Ok("Revised".into())).await?;
+    let confirmed = command(sql, export(&after)).await?;
+    assert_eq!(
+        confirmed["entries"][1]["content"],
+        json!({"role":"steer","request":"during","parent":"running","text":"Include sources"})
+    );
+    assert!(!confirmed.to_string().contains("Member correction ("));
     Ok(
         json!({"generated":kinds,"corrections":entries,"gaps":omissions,"overlap":cut,"tail":window["through"],"compaction":compacted["compacted_before"]}),
     )

@@ -465,9 +465,69 @@ memory policy, task admission and approval. A foreground turn's tool list and
 tool calls carry its admitted message, so the agent can file a
 [remember request](ORGANIZATION-MEMORY.md#remember-requests) for approval.
 
-Use [queued private messages](LOCAL-DESK.md#queued-private-messages)
-to preserve a separate follow-up while a turn runs. Only explicit
-promotion can admit that text as a new user turn.
+### Correct a running conversation
+
+Choose one of three intents on the authenticated hosted desk. Each private
+message has its own request ID. Use the running request as `after`.
+
+| Intent | Command | What happens |
+| --- | --- | --- |
+| Save a draft | [Queue `enqueue`](LOCAL-DESK.md#queued-private-messages) | Stays outside the model until explicit promotion. |
+| Send after this turn | `conversation_queue` with `send_next` | Admits a new turn on successful settlement. Multiple instructions keep their order. |
+| Correct this turn | `conversation_steer` | Offers the correction to the active nanocode request at the next available model boundary. |
+
+```json
+{"op":"conversation_queue","session":"session-id","command":{"op":"send_next","revision":0,"request":"next","after":"running","prompt":"Summarize the unresolved decisions."}}
+```
+
+```json
+{"op":"conversation_steer","session":"session-id","request":"correction","after":"running","prompt":"Use the last closed period."}
+```
+
+Read the queue revision before changing it. A successful promotion consumes
+that queue entry and appends its turn in one SQL transaction. A stop, error
+or host interruption leaves pending text available for inspection. Review
+the interrupted turn before explicitly acknowledging and promoting anything.
+A queued human response can answer a wait. An automatic result cannot.
+
+Read `turn.corrections` or repeat the same steering request to check its receipt.
+Reusing its ID with different content or a different parent fails. One
+unresolved correction is allowed at a time. Existing request and page limits
+still apply. A correction cannot undo a dispatch or approve a revised draft.
+
+| Receipt | Evidence |
+| --- | --- |
+| `retained` | The host kept the correction privately. The current execution could not take it. |
+| `uncertain` | The host recorded the offer and has no conclusive SDK outcome. |
+| `accepted` | Nanocode accepted the correction. The provider request is unconfirmed. |
+| `model_input` | The complete, uniquely marked correction appeared in a recognized user input on a successful provider request. This cannot prove compliance. |
+
+No receipt triggers a retry as a new instruction. After explicit acknowledgment
+of an interrupted turn, the SDK can cancel a remaining queued correction only
+when the parent receipt identifies it exactly and cancellation confirms removal.
+Other pending work still requires review. For a successful example, use
+[procedure learning](CATALOG.md#learn-from-a-private-conversation) to generalize
+the corrected method.
+
+### Automatic status updates
+
+A trusted [verified action readback](ACTIONS.md#private-action-updates) can
+resume the originating private session. The existing session alarm coordinates
+pending chat work, task recovery and review. On settlement the Rust controller
+selects an explicit next message before a status update. One request can carry
+several eligible results. Additional pages stay pending. Normal permission,
+session, model and budget checks apply. A generated status turn gets no hand,
+cells or host tools. It cannot dispatch a follow-up. Task waits and spaces keep
+their own paths.
+
+The session rereads the canonical outstanding revisions. Delivery requires the
+complete block in a successful provider request. An idle duplicate readback can
+repair a missed host notification without replaying a delivered revision. The
+organization commit and session notification cross two objects. If the call
+fails between them, redeliver the identical trusted receipt. If admission is
+blocked, `host.continuation` reports `review_required`. Inspect the queue,
+turn state and permissions. The host retains the work without repeated alarm
+attempts. An interruption requires human recovery.
 
 ### Adaptive model routing
 
@@ -984,7 +1044,11 @@ metadata, then matches the exact request and text against private chat admission
 A proposal based on an edit or steer retains its request and `change` with
 the parent request privately. A generated-only complete window can advance
 without a model call. An unknown input, missing receipt, orphan change or
-mismatch blocks progress. No chat endpoint for steering or editing is added.
+mismatch blocks progress. [Hosted steering](#correct-a-running-conversation)
+requires both a matching keyed gate and a model input receipt for memory review.
+In scripted Pi checks the correction reached the model without a corresponding
+keyed gate, so memory export omitted it. The procedure review can still use
+the private wire receipt. This endpoint cannot rewrite past messages.
 The contract exercises these records directly through nanocode gates.
 
 Export returns the exact requested gate range within the retained log.

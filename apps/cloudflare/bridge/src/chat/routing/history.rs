@@ -239,7 +239,9 @@ impl History {
             }
             if left > 0 {
                 left -= 1;
-                if turn.entries.len() < routing::RECENT - 1 {
+                if old.programmatic() {
+                    flow.mark_history_limited();
+                } else if turn.entries.len() < routing::RECENT - 1 {
                     turn.entries.push(Entry::User {
                         text: old.prompt.clone(),
                     });

@@ -14,19 +14,28 @@ type FixtureEnv = Env & { FIXTURE_JWKS: string }
 type PlanFixture = { status: unknown; unavailable?: boolean; delay_ms?: number }
 
 export class OrganizationObject extends HostedOrganization {
-  seedAccepted() {
+  privateInputs() {
+    return this.ctx.storage.sql.exec("SELECT id,revision,request FROM org_action_input WHERE id LIKE 'wake-%' ORDER BY id").toArray()
+  }
+  seedAccepted(copy?: { id: string; digest: string }) {
     const sql = this.ctx.storage.sql
     const scope = JSON.stringify(Host.owner(this.env))
-    const { record } = sql.exec<{ record: string }>("SELECT record FROM org_actions WHERE scope=? AND id='wait-copy' AND revision='1'", scope).one()
+    const id = copy?.id ?? 'wait-copy'
+    const { record } = sql.exec<{ record: string }>("SELECT record FROM org_actions WHERE scope=? AND id=? AND revision='1'", scope, id).one()
     const draft = JSON.parse(record)
-    const task = sql.exec<{ record: string }>("SELECT record FROM org_tasks WHERE scope=? AND id='verify-copy'", scope).one()
-    const wait = JSON.parse(task.record).state.wait
-    if (wait.action !== draft.id || wait.action_revision !== draft.revision || draft.state.status !== 'pending_review') throw new Error('Wrong pending draft')
-    const review = { actor: draft.scope.principal, reviewed_revision: draft.revision, payload_digest: wait.payload_digest, connection_revision: 'fixture', expires_at_ms: 100 }
+    if (draft.state.status !== 'pending_review') throw new Error('Wrong pending draft')
+    let digest = copy?.digest
+    if (!copy) {
+      const task = sql.exec<{ record: string }>("SELECT record FROM org_tasks WHERE scope=? AND id='verify-copy'", scope).one()
+      const wait = JSON.parse(task.record).state.wait
+      if (wait.action !== draft.id || wait.action_revision !== draft.revision) throw new Error('Wrong task wait')
+      digest = wait.payload_digest
+    }
+    const review = { actor: draft.scope.principal, reviewed_revision: draft.revision, payload_digest: digest, connection_revision: 'fixture', expires_at_ms: 100 }
     const dispatch = { attempt: 'one', started_at_ms: 3, review }
     const receipt = { attempt: dispatch.attempt, provider_id: 'accepted', account: draft.message.account, payload_digest: review.payload_digest, accepted_at_ms: 4 }
-    sql.exec("UPDATE org_actions SET revision='4', record=? WHERE scope=? AND id='wait-copy' AND revision='1'",
-      JSON.stringify({ ...draft, revision: 4, state: { status: 'accepted', dispatch, receipt } }), scope)
+    sql.exec("UPDATE org_actions SET revision='4', record=? WHERE scope=? AND id=? AND revision='1'",
+      JSON.stringify({ ...draft, revision: 4, state: { status: 'accepted', dispatch, receipt } }), scope, id)
   }
 }
 
@@ -259,6 +268,27 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = await input.text()
     const payload = JSON.parse(body)
     if (body.includes(passMarker)) return firstPass(body, payload, 'codex')
+    if (decisionCheck && body.includes('PROCEDURE_SOURCE')) {
+      const corrected = body.includes('previous completed quarter')
+      if (body.includes('Generalize a completed private conversation')) {
+        if (payload.tools?.length || !corrected || !body.includes('period-corrected') || !body.includes('period-original')) throw new Error('Missing source selection')
+        return Provider.response(null, 'codex', JSON.stringify({
+          copy: { id: 'closed-period', title: 'Closed period', description: 'Report closed totals', required: [],
+            inputs: { account: 'Source', period: 'Quarter' }, steps: ['Only inspect fully closed periods.'],
+            output: 'Account, quarter, total', checks: ['Check the period has closed.'] },
+          evidence: ['period-original', 'period-corrected'], questions: ['Which accounts?', 'Which output?'],
+        }))
+      }
+      return Provider.response(null, 'codex', corrected ? 'OLD_CLIENT closed total 75.' : 'Open total 59.')
+    }
+    if (decisionCheck && body.includes('REHEARSAL_FACTS')) {
+      if (payload.tools?.length || body.includes('OLD_CLIENT') || !body.includes('fully closed periods')) throw new Error('Rehearsal scope')
+      return Provider.response(null, 'codex', 'Beta Q3 total 90')
+    }
+    if (decisionCheck && body.includes('REUSE_METHOD')) {
+      if (body.includes('OLD_CLIENT') || !body.includes('fully closed periods')) throw new Error('Bad invocation')
+      return Provider.response(null, 'codex', 'Reviewed method in use')
+    }
     if (body.includes('FORECAST_REVIEW')) {
       const input = JSON.stringify(payload.input).replaceAll(String.fromCharCode(92), '')
       if (payload.store !== false || payload.tools?.length || !input.includes('"task_limit":2') ||
@@ -368,6 +398,29 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (latest.includes('SPACE_REMEMBER')) return remember(payload, 'Demo day moves to Friday.', 'Space answer')
       if (latest.includes('PROACTIVE_REMEMBER')) return remember(payload, 'Launch moves to Monday.', 'Noted for approval.')
       return Provider.response(null, 'codex', 'Space answer')
+    }
+    if (decisionCheck && body.includes('WAKE_DRAFTS')) {
+      const messages = payload.input as { role?: string; type?: string; content?: { text?: string }[] }[]
+      const start = messages.findLastIndex(m => m.role === 'user')
+      const latest = JSON.stringify(messages[start])
+      if (latest.includes('WAKE_DRAFTS')) {
+        const index = messages.slice(start).filter(m => m.type === 'function_call_output').length
+        const id = ['wake-a', 'wake-b', 'wake-c', 'wake-dismissed'][index]
+        if (id) return Provider.response({ name: 'actions_prepare', input: { id,
+          destination: { kind: 'new_message', recipient: 'example@example.test' }, body: 'Review ' + id } }, 'codex')
+        return Provider.response(null, 'codex', 'Drafts pending.')
+      }
+      if (latest.includes('WAKE_HOLD')) {
+        await new Promise<void>(resolve => { release = resolve })
+        release = undefined
+        return Provider.response(null, 'codex', 'Finished.')
+      }
+      if (latest.includes('WAKE_SECOND')) return Provider.response(null, 'codex', 'Applied both corrections.')
+      const correction = latest.includes('WAKE_CORRECTION')
+      if (!correction && payload.tools?.length) throw new Error('Automatic wake advertised tools')
+      const block = messages.findLast(m => m.role === 'developer' && m.content?.[0]?.text?.startsWith('<resolved_events>'))
+      const page = JSON.parse(block!.content![0]!.text!.split('\n')[1]!)
+      return Provider.response(null, 'codex', JSON.stringify({ correction, events: page.events.map((e: { action: string }) => e.action) }))
     }
     if (decisionCheck) return Decision.step(body, payload.input, history)
     if (body.includes('org_review_source')) {
@@ -511,10 +564,11 @@ export default {
       return Response.json(await Host.replyObserved(env, await request.json() as Parameters<typeof Host.replyObserved>[1]))
     }
     if (decisionCheck && url.pathname === '/__fixture/readback' && request.method === 'POST') {
-      const data = await request.json() as Parameters<typeof Host.actionReadback>[1] | null
-      if (data) return Response.json(await Host.actionReadback(env, data))
+      const data = await request.json() as Parameters<typeof Host.actionReadback>[1] | { fixture: 'seed'; id: string; digest: string } | { fixture: 'inputs' } | null
+      if (data && !('fixture' in data)) return Response.json(await Host.actionReadback(env, data))
       const org = env.ORGANIZATIONS.get(env.ORGANIZATIONS.idFromName(env.ORGANIZATION)) as unknown as OrganizationObject
-      await org.seedAccepted()
+      if (data?.fixture === 'inputs') return Response.json(await org.privateInputs())
+      await org.seedAccepted(data ?? undefined)
       return Response.json({ seeded: true })
     }
     if (decisionCheck && url.pathname === '/__fixture/decision' && request.method === 'POST')
