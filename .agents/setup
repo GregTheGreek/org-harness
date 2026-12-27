@@ -58,10 +58,11 @@ warm() {
     (cd vendor/nanocode-ts && cargo fetch --locked --quiet)
     # The SDK agent builds into its own target directory, so it runs beside the workspace build.
     scripts/build-cloudflare &
-    cargo clippy --locked --offline --workspace --all-targets --no-deps --quiet
+    # Clippy relints the workspace when its arguments change, so pass the flags the checks pass.
+    cargo clippy --locked --offline --workspace --all-targets --no-deps --quiet -- -D warnings
     cargo test --locked --offline --workspace --no-run --quiet
     cargo check --locked --offline --workspace --lib --target wasm32-unknown-unknown --quiet
-    cargo clippy --locked --offline -p org-harness-desk -p org-harness-cloudflare --lib --target wasm32-unknown-unknown --no-deps --quiet
+    cargo clippy --locked --offline -p org-harness-desk -p org-harness-cloudflare --lib --target wasm32-unknown-unknown --no-deps --quiet -- -D warnings
     cargo build --locked --offline -p org-harness-local --quiet
     for check in foundation review catalog crm-parity; do scripts/check-$check >/dev/null; done
     wait $!
