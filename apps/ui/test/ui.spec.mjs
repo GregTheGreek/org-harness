@@ -611,6 +611,21 @@ test('a member renames themselves and everyone sees the new name', async ({ page
   await expect(page.locator('#dialog .person .name').nth(1)).toHaveText('Ada Chen')
 })
 
+test('a member connects and disconnects their own GitHub account in Settings', async ({ page, open }) => {
+  const dialog = page.locator('#dialog'), row = dialog.locator('.github-setting')
+  await open('/', 'maya')
+  await page.click('#me')
+  await expect(row).toContainText('@mayachen')
+  await shot(page, 'settings-github-connected')
+  await row.getByRole('button', { name: 'Disconnect' }).click()
+  await expect(row.getByRole('button', { name: 'Connect' })).toBeVisible()
+  await expect(row).not.toContainText('@mayachen')
+  await shot(page, 'settings-github')
+  await page.reload()
+  await page.click('#me')
+  await expect(row.getByRole('button', { name: 'Connect' })).toBeVisible()
+})
+
 test('each member chooses which side their own messages sit on', async ({ page, open }) => {
   const own = thread(page).locator('.msg.own'), dialog = page.locator('#dialog')
   const side = name => dialog.getByRole('group', { name: 'Your messages' }).getByRole('button', { name })

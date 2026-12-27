@@ -5,13 +5,9 @@
 #
 #   scripts/boxd-setup --rev SHA [--git-name NAME --git-email EMAIL]
 #                      [--no-warm] (--dry-run | --authorize provision-this-machine)
-#   scripts/boxd-setup --refresh-token [--token-var GH_TOKEN] (--dry-run | --authorize provision-this-machine)
 #
-# --refresh-token copies the boxd host-bound GitHub secret, which is only a
-# bxds_ placeholder inside the machine, from the boxd user's injected
-# environment to /etc/harness/github-token (root:agent, 0640). The hand and
-# its agent commands start with a clean environment, so the git credential
-# helper reads that file. Run it only after the owner approves the token.
+# The machine holds no GitHub credential. The host pushes for the agent with
+# the GitHub account of the member who asked; see docs/CLOUDFLARE.md.
 #
 # It never touches the boxd API: egress, auto-hibernate and the idle clock are
 # set from outside the machine with scripts/boxd-machine configure, because boxd
@@ -23,26 +19,22 @@ rust=1.97.1
 node=26.15.1
 hand=/opt/harness/hand
 build=/opt/harness/build
-refresh='' rev='' git_name='' git_email='' token_var=GH_TOKEN warm=1 dry='' authorize=''
+rev='' git_name='' git_email='' warm=1 dry='' authorize=''
 
-usage() { sed -n '6,8p' "$0" | sed 's/^# //' >&2; exit 2; }
+usage() { sed -n '6,7p' "$0" | sed 's/^# //' >&2; exit 2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --rev) rev=${2:?}; shift 2 ;;
     --git-name) git_name=${2:?}; shift 2 ;;
     --git-email) git_email=${2:?}; shift 2 ;;
-    --token-var) token_var=${2:?}; shift 2 ;;
-    --refresh-token) refresh=1; shift ;;
     --no-warm) warm=''; shift ;;
     --dry-run) dry=1; shift ;;
     --authorize) authorize=${2:?}; shift 2 ;;
     *) usage ;;
   esac
 done
-[ -n "$refresh" ] && [ -n "$rev$git_name$git_email" ] && usage
-[ -n "$refresh" ] || case "$rev" in *[!0-9a-f]*|'') echo '--rev must be a full master commit SHA' >&2; exit 2 ;; esac
-[ -n "$refresh" ] || [ "${#rev}" = 40 ] || { echo '--rev must be a full master commit SHA' >&2; exit 2; }
-case "$token_var" in [0-9]*|*[!A-Za-z0-9_]*|'') echo '--token-var must be an environment variable name' >&2; exit 2 ;; esac
+case "$rev" in *[!0-9a-f]*|'') echo '--rev must be a full master commit SHA' >&2; exit 2 ;; esac
+[ "${#rev}" = 40 ] || { echo '--rev must be a full master commit SHA' >&2; exit 2; }
 if [ -n "$git_name$git_email" ] && { [ -z "$git_name" ] || [ -z "$git_email" ]; }; then
   echo '--git-name and --git-email go together' >&2; exit 2
 fi
@@ -61,24 +53,6 @@ write() {
   sudo -n install -m "$2" -o "${3%:*}" -g "${3#*:}" "$tmp" "$1"; rm -f "$tmp"
 }
 step() { printf '\n== %s\n' "$*"; }
-
-if [ -n "$refresh" ]; then
-  step "Install the GitHub token placeholder from \$$token_var"
-  value=$(printenv "$token_var" || true)
-  case "$value" in
-    bxds_*) ;;
-    '') echo "\$$token_var is not set: bind the secret first with boxd env set ... --secret --domains github.com,api.github.com" >&2; exit 1 ;;
-    *) echo "\$$token_var is not a bxds_ placeholder; refusing to store a real token on the machine" >&2; exit 1 ;;
-  esac
-  case "$value" in *[!A-Za-z0-9_-]*) echo "\$$token_var has unexpected characters" >&2; exit 1 ;; esac
-  if [ -n "$dry" ]; then echo '+ write /etc/harness/github-token (0640 root:agent)'; echo 'Dry run: nothing changed.'; exit 0; fi
-  id agent >/dev/null 2>&1 || { echo 'run the full setup first' >&2; exit 1; }
-  sudo -n install -d -m 0755 -o root -g root /etc/harness
-  tmp=$(mktemp); printf '%s\n' "$value" >"$tmp"
-  sudo -n install -m 0640 -o root -g agent "$tmp" /etc/harness/github-token; rm -f "$tmp"
-  echo 'Stored the placeholder in /etc/harness/github-token.'
-  exit 0
-fi
 
 step 'Check the machine'
 cd /
@@ -171,7 +145,7 @@ run git -C "$hand/src" checkout --force --detach "$rev"
 run env $toolchain CARGO_HOME="$build/cargo" CARGO_TARGET_DIR="$build/target" sh -c \
   "cd '$hand/src' && scripts/bootstrap && cargo build --locked --offline --release -p org-harness-local"
 run install -m 0755 -o root -g root "$build/target/release/org-harness-local" "$hand/org-harness-local"
-for file in start attach status stop as-agent git-credential; do
+for file in start attach status stop as-agent; do
   run install -m 0755 -o root -g root "$hand/src/scripts/boxd-hand/$file" "$hand/$file"
 done
 run chown -R root:root "$hand"
@@ -181,7 +155,9 @@ step 'Prepare the agent workspace'
 as agent mkdir -p /home/agent/work /home/agent/scratch
 as agent git config --global commit.gpgsign false
 as agent git config --global pull.rebase true
-as agent git config --global credential.https://github.com.helper "$hand/git-credential"
+# Earlier setups installed a credential helper for a shared token; pushes now go through the host.
+run rm -f "$hand/git-credential"
+as agent git config --global --unset-all credential.https://github.com.helper || true
 if [ -n "$git_name" ]; then
   as agent git config --global user.name "$git_name"
   as agent git config --global user.email "$git_email"

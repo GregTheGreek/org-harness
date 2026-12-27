@@ -20,6 +20,10 @@ export type Env = {
   ATTENTION_READER_TOKEN?: string
   GITHUB_ISSUES?: string
   GITHUB_ISSUES_TOKEN?: string
+  /** JSON: `{ "client_id": "Iv23...", "repository": "owner/name" }` of the GitHub App members connect for pushes. Pushes stay off without it. */
+  GITHUB_APP?: string
+  /** The GitHub App's client secret. Pushes stay off without it. */
+  GITHUB_APP_SECRET?: string
   RELAY_SECRET?: string
   RELAY_URL?: string
   /** For example `https://team.cloudflareaccess.com`. */
@@ -156,6 +160,11 @@ export function learning(env: Env, who: Member) {
 /** The organization's one development machine and its lifecycle state. */
 export function machine(env: Env) {
   return env.DIRECTORY.get(env.DIRECTORY.idFromName('machine/' + env.ORGANIZATION)) as unknown as DirectoryObject
+}
+
+/** Each member's GitHub connection and the one-use push grants. */
+export function github(env: Env) {
+  return env.DIRECTORY.get(env.DIRECTORY.idFromName('github/' + env.ORGANIZATION)) as unknown as DirectoryObject
 }
 
 /** The model each role uses on this host: the owner's choice, else the default. */

@@ -164,5 +164,5 @@ export function scenario(now) {
       document: '# Prepare a follow-up\n\nCheck the source, then the destination, then draft for review with an independent readback.' },
     approval: { id: 'prepare-followup', change: { action: 'install' }, digest: 'g'.repeat(64) } } }
 
-  return { chats, spaces, workflows, memories, candidates, sources, tasks, spaceTasks, attention, reviews, learning, guidance, roles: { chat: MODEL, decision: 'claude-haiku-5-5', hand: MODEL }, names: {}, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
+  return { chats, spaces, workflows, memories, candidates, sources, tasks, spaceTasks, attention, reviews, learning, guidance, roles: { chat: MODEL, decision: 'claude-haiku-5-5', hand: MODEL }, names: {}, github: { maya: 'mayachen' }, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
 }

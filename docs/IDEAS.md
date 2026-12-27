@@ -41,9 +41,9 @@ their original IDs.
 | --- | ---: | ---: | ---: | ---: |
 | Foundation | 90 | 3 | 13 | 106 |
 | Shared spaces | 8 | 0 | 1 | 9 |
-| Backend portability | 6 | 2 | 1 | 9 |
+| Backend portability | 7 | 2 | 1 | 10 |
 | Optional CRM | 13 | 0 | 0 | 13 |
-| All capabilities | 117 | 5 | 15 | 137 |
+| All capabilities | 118 | 5 | 15 | 138 |
 
 Use the [verification map](#verification-map) to find each check. The eight
 [research findings](#non-features-to-preserve) are separate from these counts.
@@ -171,6 +171,7 @@ Shared organizational policy must not silently disappear when the backend change
 | G06 | History, memory and tools retain the same scope across backends | All four local workerd native-loop fixtures, mixed-backend private recall, restarts, task input/follow-up, denied acceptance and mid-turn revocation; native/WASM guard results match | Checked | Live providers, the full mixed-backend matrix and exhaustive crash/compaction acceptance |
 | G07 | No fallback to a different backend or missing guards | Unavailable policy fails closed, rejected work stops, tool-boundary revocation prevents next model egress | Checked | Full recovery fault-injection sweep and deployment |
 | G08 | Bind hand attachment to an explicit resource grant. | Rust one-use lease and canonical tools-only catalog; authenticated desk issue/inspect/revoke through host-selected scope and policy, review CAS and explicit uncertainty; nanocode Remote/HandCore and dispatch/result authority rechecks. On the boxd machine, a root-owned [start wrapper](../scripts/boxd-hand/start) reads the one-use grant file, deletes it and runs `hand-attach` as a separate hand user | Checked | Production authentication integration and cloud deployment; live boxd attach and release need the authorized [smoke run](../scripts/boxd-machine); hosted Pi attachment fails setup until its embedded execution path supports this contract |
+| G10 | Push the development machine's work from the GitHub account of the member who asked, never a shared token. | [GitHubPush.ts](../apps/cloudflare/host/GitHubPush.ts) keeps each member's GitHub App user token sealed in the `github/<organization>` directory object. The `github_push` tool gives the machine a one-use grant, and the host's forwarder adds the sender's token to one update of the existing master. The machine holds no GitHub credential. See [GitHub pushes](CLOUDFLARE.md#github-pushes). | Checked | The machine check runs the real push script and git against a local stand-in for GitHub. The live GitHub App, its installation and the ruleset that blocks force pushes need the repository owner. The agent can read a grant during its two minutes. |
 
 ## Private history
 
@@ -340,6 +341,7 @@ workerd and `scripts/check-eval` for scripted model behavior.
 | B12, B19 | [Local setup](../scripts/check-setup), [credential diagnostics](../scripts/check-settings), [portable recovery](../checks/desk-contract.rs) and [Worker health and account checks](../apps/cloudflare/checks/host.ts). Configuration records alone cannot establish live access. |
 | G01–G03, G06–G07 | [Backend admission](../crates/org-harness/tests/backend.rs), [session binding](../apps/cloudflare/checks/session.ts) and [four-provider inference](../apps/cloudflare/checks/inference.ts) check native hooks, scopes, refusal and recovery. [Release qualification](SDK.md#why-the-current-pins-use-forks) stays separate. |
 | G08 | [Hand policy](../apps/cloudflare/checks/hand-policy.ts), [authenticated attachment](../apps/cloudflare/checks/hand.ts), [development machine attach and release](../apps/cloudflare/checks/machine.ts) and [Team controls](../scripts/check-team). Pi rejects attachment at setup. |
+| G10 | [Push through the one-use grant](../apps/cloudflare/checks/machine.ts) with the member's sealed token, re-authored machine commits, refused reuse, other refs and other repositories, and a disconnected member. |
 | Bounded CRM notes | `apps/local/src/crm/checks.rs`: source/context drift, schema/pagination/account checks, exact review, loopback HTTP, native inference, readback and no replay. `scripts/check-crm-parity`: native/WASM state and request contracts. |
 | M09, M18 | [Portable contract](../checks/learning-contract.rs) covers evidence, pause, expiry, concurrent corrections, independent approvals, guide revisions and account drift. [Worker check](../apps/cloudflare/checks/host.ts) exercises member isolation, restart and a fresh Codex turn. |
 | M19 | [Native and WASM](../checks/guidance-contract.rs) compare a simulated prior release with the shipped copy across edits, exact reversion, restart, stale approval, withdrawal and opt-in. [Worker](../apps/cloudflare/checks/host.ts) checks owner review and a second member’s readback. |
@@ -973,23 +975,18 @@ locks each copy down itself and keeps its outbound internet open, so the
 
 In phase 3 the agent fetches master, edits, runs `scripts/check` and also
 `scripts/check-cloudflare` for Cloudflare changes, rebases onto
-`origin/master` and pushes a fast-forward to master. It never force-pushes.
-The owner chose no branch, pull request or branch protection, so the release
-workflow deploys the push within 10 minutes. Commits are unsigned and use the
-machine's own GitHub identity. A boxd host-bound secret holds the token for
-`github.com` and `api.github.com`; the machine sees only a `bxds_` placeholder.
-The hand and its agent commands start with a clean environment, so
-`scripts/boxd-machine token` copies the placeholder from the boxd user's
-environment to `/etc/harness/github-token` (root:agent, 0640) and refuses any
-other value. The git credential helper reads that file and answers nothing
-until it exists.
+`origin/master` and calls `github_push`. The owner chose no branch or pull
+request, so the release deploys the push within 10 minutes. The push uses the
+GitHub account of the member who asked, through the
+[host's one-push forwarder](CLOUDFLARE.md#github-pushes). Commits are
+unsigned and carry that member's GitHub identity. The machine holds no GitHub
+credential, and a GitHub ruleset blocks force pushes to master.
 
 The live runs must still confirm that systemd-run and tmpfiles behave as
 written on boxd Ubuntu 24.04, that piped stdin reaches agent commands for
 `dev_write_stdin` under its sudoers `Defaults use_pty` (sudo allocates a pty
-only when run from a terminal, and the hand is not one), that `exec` streams
-output so a measured build keeps the idle clock reset, and that boxd swaps the
-placeholder inside git's Basic authorization header.
+only when run from a terminal, and the hand is not one), and that `exec` streams
+output so a measured build keeps the idle clock reset.
 
 ## Credential diagnostic boundary
 

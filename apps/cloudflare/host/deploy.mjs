@@ -27,6 +27,9 @@ async function settings(file = Path.join(root, 'deploy.local.json')) {
   if (value.githubIssues?.task_reads !== undefined && typeof value.githubIssues.task_reads !== 'boolean') throw new Error('GitHub task_reads must be a boolean')
   if (value.githubIssues && Object.keys(value.githubIssues).some(key => !['scope','account','configuration','login','viewer_id','repository','repository_id','task_reads'].includes(key))) throw new Error('Unexpected GitHub Issues setting')
   if ('boxdApiKey' in value || 'BOXD_API_KEY' in value) throw new Error('Put BOXD_API_KEY in host/.secrets.json only')
+  if ('githubAppSecret' in value || 'GITHUB_APP_SECRET' in value) throw new Error('Put GITHUB_APP_SECRET in host/.secrets.json only')
+  if (value.githubApp && (typeof value.githubApp.client_id !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.githubApp.repository ?? '') ||
+      Object.keys(value.githubApp).some(key => !['client_id', 'repository'].includes(key)))) throw new Error('githubApp needs the GitHub App client_id and the owner/name repository it pushes to')
   if (value.machine && (typeof value.machine.id !== 'string' || !Number.isSafeInteger(value.machine.lease_minutes) || value.machine.lease_minutes < 1 || value.machine.lease_minutes > 60 ||
       Object.keys(value.machine).some(key => !['id', 'region', 'lease_minutes'].includes(key)))) throw new Error('machine needs an id and lease_minutes from 1 to 60, and may name a region')
   return value
@@ -37,6 +40,7 @@ const variables = value => ({
   ...('modelRouting' in value ? { MODEL_ROUTING: JSON.stringify(value.modelRouting) } : {}),
   ...(value.attentionReader ? { ATTENTION_READER: value.attentionReader } : {}),
   ...(value.githubIssues ? { GITHUB_ISSUES: JSON.stringify(value.githubIssues) } : {}),
+  ...(value.githubApp ? { GITHUB_APP: JSON.stringify(value.githubApp) } : {}),
   ...(value.modelProvider === 'codex' ? { RELAY_URL: value.relayUrl } : {}),
   ...(value.machine ? { BOXD_MACHINE: JSON.stringify(value.machine) } : {}),
   ACCESS_ISSUER: value.accessIssuer, ACCESS_AUDIENCE: value.accessAudience, OWNER_EMAIL: value.ownerEmail, MEMBERS: JSON.stringify(value.members ?? {}),
@@ -95,7 +99,8 @@ try {
 } catch (error) {
   if (error.code !== 'EEXIST') throw error
 }
-const { PLAN_SECRET, RELAY_SECRET, ATTENTION_READER_TOKEN, GITHUB_ISSUES_TOKEN, BOXD_API_KEY } = JSON.parse(await Fs.readFile(secrets, 'utf8'))
+const { PLAN_SECRET, RELAY_SECRET, ATTENTION_READER_TOKEN, GITHUB_ISSUES_TOKEN, BOXD_API_KEY, GITHUB_APP_SECRET } = JSON.parse(await Fs.readFile(secrets, 'utf8'))
+if (value.githubApp && !GITHUB_APP_SECRET) throw new Error('GitHub pushes need the GitHub App client secret as GITHUB_APP_SECRET')
 if (value.machine && !BOXD_API_KEY) throw new Error('The development machine needs its own BOXD_API_KEY secret')
 if (value.attentionReader && !ATTENTION_READER_TOKEN) throw new Error('Attention reader needs its own ATTENTION_READER_TOKEN secret')
 if (value.githubIssues && !GITHUB_ISSUES_TOKEN) throw new Error('GitHub Issues needs its own GITHUB_ISSUES_TOKEN secret')

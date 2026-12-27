@@ -9,6 +9,7 @@ import * as Access from './Access.ts'
 import * as Feeds from './Feeds.ts'
 import * as GitHub from './GitHub.ts'
 import * as Images from './Images.ts'
+import * as GitHubPush from './GitHubPush.ts'
 import * as Model from './Model.ts'
 import * as Settings from './Settings.ts'
 import * as SpaceAgent from './SpaceAgent.ts'
@@ -165,6 +166,11 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       // Configured means this host admits the email; Access must also allow it. A visit is a request that passed Access.
       return json(200, { observed_since: since, teammates: teammates(env).map(([email, { principal }]) =>
         ({ email, principal, first_seen: days[email]?.first ?? null, last_seen: days[email]?.last ?? null })) })
+    }
+    if (op === 'github' || op === 'github_disconnect') {
+      if (Object.keys(operation).length !== 1) return json(400, { error: 'Invalid operation or fields' })
+      const github = Host.github(env)
+      return json(200, op === 'github' || !GitHubPush.app(env) ? await github.githubAccount(who.principal) : await github.githubDisconnect(who.principal))
     }
     if (op.startsWith('settings')) {
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages model sign-in.' })
@@ -350,6 +356,23 @@ async function handRoute(request: Request, env: Env, session: string): Promise<R
   return Host.session(env, session).fetch(request)
 }
 
+/** Connects the signed-in member's own GitHub account: a top-level navigation from Settings to GitHub and back. */
+async function githubConnect(url: URL, env: Env, who: SignedIn): Promise<Response> {
+  if (!GitHubPush.app(env)) return plain(404, 'Not found')
+  const github = Host.github(env)
+  const callback = new URL('/github/callback', url).toString()
+  if (url.pathname === '/github/connect') return Response.redirect(await github.githubBegin(who.principal, callback), 302)
+  const state = url.searchParams.get('state'), code = url.searchParams.get('code')
+  try {
+    if (!state || !code) throw new Error('GitHub returned no authorization.')
+    await github.githubFinish(who.principal, state, code)
+  } catch (error) {
+    console.error('github connect failed:', error instanceof Error ? error.message.slice(0, 200) : 'error')
+    return plain(409, 'GitHub was not connected. Try again from Settings.')
+  }
+  return new Response(null, { status: 302, headers: { location: '/', 'cache-control': 'no-store' } })
+}
+
 type ChatOperation = { op: string; window?: unknown; command?: Review.Command; session?: unknown; request?: unknown; prompt?: unknown; after?: unknown; acknowledge?: unknown; images?: unknown }
 /** A desk conversation. The organization returns the session's registered binding; the session object runs the turn. */
 async function deskChat(operation: ChatOperation, options: deskChat.Options): Promise<Response> {
@@ -385,7 +408,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   // The images are stored before the turn starts, so a reader never sees the message without them.
   if (images.length) await stub.attachImages(request, images)
   const machine = command.op === 'send' && binding.context.scope.principal === 'owner' && Host.devMachine(env) ? Host.handUrl(session, options.url) : undefined
-  const result = await stub.converse(identity, command, { machine, ...(machine && command.op === 'send' ? { wake: command.prompt } : {}) }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
+  const result = await stub.converse(identity, command, { machine, sender: binding.context.scope.principal, ...(machine && command.op === 'send' ? { wake: command.prompt } : {}) }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
   if (command.op === 'page' || command.op === 'queue') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })
@@ -419,6 +442,8 @@ async function image(env: Env, who: SignedIn, url: URL): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url)
+    // The machine's push. Access lets `/hand/*` through; the one-use grant in the path is the credential.
+    if (url.pathname.startsWith('/hand/git/')) return GitHubPush.route(request, env, url.pathname.slice('/hand/git/'.length), (grant, consume) => Host.github(env).githubRedeem(grant, consume))
     if (url.pathname.startsWith('/hand/')) return handRoute(request, env, url.pathname.slice('/hand/'.length))
     let who: SignedIn | null
     try {
@@ -439,6 +464,7 @@ export default {
       return response
     }
     if (request.method === 'GET' && url.pathname.startsWith('/images/')) return await image(env, who, url)
+    if (request.method === 'GET' && (url.pathname === '/github/connect' || url.pathname === '/github/callback')) return githubConnect(url, env, who)
     if (request.method === 'GET') { const file = page(url); if (file) return file }
     return plain(404, 'Not found')
   },

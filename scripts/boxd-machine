@@ -13,20 +13,16 @@
 #   scripts/boxd-machine measure --machine NAME [--check check|check-cloudflare|both]
 #       Phase 0: peak memory, wall time, disk written and credits for each
 #       check, saved under output/boxd-phase0/. Authorization: --authorize boxd-phase0-measure
-#   scripts/boxd-machine token --machine NAME [--token-var GH_TOKEN]
-#       Only after the owner approves a GitHub token bound to github.com and
-#       api.github.com: stores its bxds_ placeholder for the agent's git
-#       credential helper. Authorization: --authorize refresh-boxd-token
 #
 # Order for a new machine, created by hand in the console: configure --install,
 # copy and run scripts/boxd-setup inside it, then configure without --install.
 set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-usage() { sed -n '4,21p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '4,17p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 [ "$#" -gt 0 ] || usage
 action=$1; shift
-machine='' host='' install='' hand_url='' grant='' frame=2097152 timeout=30000 checks=both token_var=GH_TOKEN dry='' authorize=''
+machine='' host='' install='' hand_url='' grant='' frame=2097152 timeout=30000 checks=both dry='' authorize=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --machine) machine=${2:?}; shift 2 ;;
@@ -37,7 +33,6 @@ while [ "$#" -gt 0 ]; do
     --max-frame-bytes) frame=${2:?}; shift 2 ;;
     --timeout-ms) timeout=${2:?}; shift 2 ;;
     --check) checks=${2:?}; shift 2 ;;
-    --token-var) token_var=${2:?}; shift 2 ;;
     --dry-run) dry=1; shift ;;
     --authorize) authorize=${2:?}; shift 2 ;;
     *) usage ;;
@@ -47,7 +42,6 @@ case "$action" in
   configure) phrase=configure-boxd-machine ;;
   smoke) phrase=live-boxd-smoke ;;
   measure) phrase=boxd-phase0-measure ;;
-  token) phrase=refresh-boxd-token ;;
   *) usage ;;
 esac
 case "$machine" in ''|-*|*[!A-Za-z0-9._-]*) echo '--machine NAME is required' >&2; exit 2 ;; esac
@@ -99,19 +93,6 @@ configure() {
   fi
   echo "Configured $machine: auto-hibernate 900 s, ignore outbound off, egress $list"
   [ -z "$install" ] || echo 'Install hosts are open. Run configure again without --install after scripts/boxd-setup.'
-  cat <<'EOF'
-Not done here, and only after Greg approves a GitHub token: bind it to GitHub so
-the machine holds only a placeholder, then store the placeholder for git.
-  boxd env set GH_TOKEN <token> --secret --domains github.com,api.github.com --replace-in headers
-  scripts/boxd-machine token --machine NAME --authorize refresh-boxd-token
-EOF
-}
-
-# token: boxd exec runs as the boxd user with the injected secrets, the one
-# place where the placeholder is in the environment.
-token() {
-  case "$token_var" in [0-9]*|*[!A-Za-z0-9_]*|'') echo '--token-var must be an environment variable name' >&2; exit 2 ;; esac
-  on "/opt/harness/hand/src/scripts/boxd-setup --refresh-token --token-var $token_var --authorize provision-this-machine"
 }
 
 released=''

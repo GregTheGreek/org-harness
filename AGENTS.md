@@ -58,8 +58,9 @@ distinct.
   leave a clean tree with nothing ahead of origin. Record why and verification in
   conventional commit messages. Do not publish private research or history.
 - The same rule binds the remote development hand: it pushes fast-forwards to
-  master under its own GitHub identity, unsigned, with no branch or pull request.
-  Master releases automatically, so run the affected checks before every push.
+  master with the GitHub account of the member who asked, unsigned, with no
+  branch or pull request. Master releases automatically, so run the affected
+  checks before every push.
 
 SDK source lives in the tracked `vendor/nanocode` and `vendor/nanocode-ts`
 subtrees. Edit and commit it in Remorse; do not create nested repositories or

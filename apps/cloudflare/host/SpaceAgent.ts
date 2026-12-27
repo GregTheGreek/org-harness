@@ -45,7 +45,7 @@ export async function start(env: Env, who: Member, space: string, message: { req
     const images = await store.undeliveredImages(message.seq, Host.imagePolicy.images)
     await stub.converse(identity, { op: 'send', request: message.request, prompt: opened.prompt, images: images.map(Images.dataUrl),
       after: last?.request ?? null, acknowledge: last?.state.status === 'interrupted' ? last.request : null },
-      hand ? { machine: Host.handUrl(opened.binding.session, url), wake: opened.text ?? opened.prompt } : {})
+      { ...(hand ? { machine: Host.handUrl(opened.binding.session, url), wake: opened.text ?? opened.prompt } : {}), sender: who.principal })
     await store.imagesDelivered(message.seq)
   } catch (error) {
     const text = error instanceof Error ? error.message : String(error)

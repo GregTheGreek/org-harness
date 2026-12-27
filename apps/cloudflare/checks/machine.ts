@@ -56,7 +56,16 @@ function frames(body: Buffer) {
 }
 const words = (line: string) => [...line.matchAll(/'([^']*)'|(\S+)/g)].map(match => match[1] ?? match[2]!)
 const alive = (child: ChildProcess.ChildProcess | undefined) => child !== undefined && child.exitCode === null && child.signalCode === null
-function run(vm: Vm, argv: string[]): { exitCode: number; stdout: string } {
+/** Every push the host ran on a machine, as the script's arguments: URL, name and email. */
+const pushes: string[][] = []
+async function run(vm: Vm, argv: string[]): Promise<{ exitCode: number; stdout: string }> {
+  // A push runs the host's script as the agent; here it runs as this user with the fixture's agent home.
+  if (argv[2] === '-u') {
+    Assert.deepEqual(argv.slice(0, 8), ['sudo', '-n', '-u', 'agent', '-H', '--', 'sh', '-c'])
+    pushes.push(argv.slice(10))
+    return await new Promise(resolve => ChildProcess.execFile('sh', argv.slice(7), { env: { ...process.env, HOME: agentHome } },
+      (error, stdout, stderr) => resolve({ exitCode: error ? Number((error as { code?: unknown }).code ?? 1) : 0, stdout: stdout + stderr })))
+  }
   const [sudo, flag, script, ...args] = argv
   Assert.deepEqual([sudo, flag], ['sudo', '-n'])
   const running = alive(vm.child)
@@ -84,7 +93,7 @@ function run(vm: Vm, argv: string[]): { exitCode: number; stdout: string } {
   else stub.lastFork = child
   return { exitCode: 0, stdout: '' }
 }
-function answer(name: string, request: Record<string, any>[]): unknown[] {
+async function answer(name: string, request: Record<string, any>[]): Promise<unknown[]> {
   if (name === 'Whoami') return [{ userId: 'fixture', displayName: 'fixture' }]
   if (name === 'CreateVmFromSnapshot') {
     Assert.equal(request[0]!.snapshot, 'org-harness-template')
@@ -128,7 +137,7 @@ function answer(name: string, request: Record<string, any>[]): unknown[] {
     return [{ bytesWritten: text.length, entry: { path: request[0]!.path, name: Buffer.from('grant.json'), size: text.length, mode: request[0]!.mode } }]
   }
   Assert.equal(name, 'Exec')
-  const { exitCode, stdout } = run(vm, words(request[0]!.command))
+  const { exitCode, stdout } = await run(vm, words(request[0]!.command))
   return [...(stdout ? [{ data: Buffer.from(stdout) }] : []), { exitCode }]
 }
 const server = Http.createServer(async (request, response) => {
@@ -141,14 +150,15 @@ const server = Http.createServer(async (request, response) => {
   const name = method.name
   const decoded = frames(body).map(payload => method.requestType.decode(payload))
   // The warm machine's calls go to stub.calls, a fresh machine's to stub.forkCalls.
-  const label = name === 'Exec' ? 'Exec ' + Path.basename(words(decoded[0]!.command)[2]!) : name
+  const argv = name === 'Exec' ? words(decoded[0]!.command) : []
+  const label = name === 'Exec' ? 'Exec ' + (argv[2] === '-u' ? 'push' : Path.basename(argv[2]!)) : name
   const lockdown = name === 'SetProxyAuth' || name === 'SetSsh' || name === 'SetAutoHibernateTimeout'
   if (name !== 'Whoami' && name !== 'FindElsewhere' && !lockdown) ((name === 'CreateVmFromSnapshot' ? stub.created : decoded[0]?.vmId !== machineId) ? stub.forkCalls : stub.calls).push(label)
   const dropped = stub.drop?.call === stub.calls.at(-1) ? stub.drop : undefined
   if (dropped) stub.drop = undefined
   if (dropped?.before) { request.socket.destroy(); return }
   let replies: unknown[]
-  try { replies = answer(name, decoded) }
+  try { replies = await answer(name, decoded) }
   catch (error) {
     if (!(error as { grpc?: number }).grpc) throw error
     response.writeHead(200, { 'content-type': 'application/grpc-web+proto' })
@@ -163,6 +173,43 @@ const server = Http.createServer(async (request, response) => {
 server.listen(0, '127.0.0.1')
 await once(server, 'listening')
 const boxd = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+
+// GitHub for the push: a bare repository behind `git http-backend`, the agent's checkout of it, and every authorization it saw.
+const git = (args: string, cwd: string) => ChildProcess.execSync(`git ${args}`, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+const githubRoot = Path.join(dir, 'github'), upstream = Path.join(githubRoot, 'odyslam/remorse.git')
+const agentHome = Path.join(dir, 'agent'), checkout = Path.join(agentHome, 'work/org-harness')
+await Fs.mkdir(Path.dirname(upstream), { recursive: true })
+await Fs.mkdir(Path.dirname(checkout), { recursive: true })
+git(`init -q --bare -b master ${upstream}`, dir)
+git('config http.receivepack true', upstream)
+git(`clone -q ${upstream} ${checkout}`, dir)
+git('config user.name Machine', checkout)
+git('config user.email machine@harness.test', checkout)
+git('config commit.gpgsign false', checkout)
+git('commit -q --allow-empty -m base', checkout)
+git('push -q origin master', checkout)
+const githubAuthorizations: string[] = []
+const githubServer = Http.createServer(async (request, response) => {
+  githubAuthorizations.push(String(request.headers.authorization))
+  const url = new URL(request.url!, 'http://github.invalid')
+  const child = ChildProcess.spawn('git', ['http-backend'], { env: { ...process.env, GIT_PROJECT_ROOT: githubRoot, GIT_HTTP_EXPORT_ALL: '1', REMOTE_USER: 'x-access-token',
+    REQUEST_METHOD: request.method!, PATH_INFO: url.pathname, QUERY_STRING: url.search.slice(1), CONTENT_TYPE: request.headers['content-type'] ?? '' } })
+  request.pipe(child.stdin)
+  const chunks: Buffer[] = []
+  for await (const chunk of child.stdout) chunks.push(chunk)
+  const out = Buffer.concat(chunks), split = out.indexOf('\r\n\r\n')
+  const headers: Record<string, string> = {}
+  let status = 200
+  for (const line of out.subarray(0, split).toString().split('\r\n')) {
+    const at = line.indexOf(':'), name = line.slice(0, at).toLowerCase(), value = line.slice(at + 1).trim()
+    if (name === 'status') status = Number.parseInt(value)
+    else headers[name] = value
+  }
+  response.writeHead(status, headers).end(out.subarray(split + 4))
+})
+githubServer.listen(0, '127.0.0.1')
+await once(githubServer, 'listening')
+const githubGit = `http://127.0.0.1:${(githubServer.address() as { port: number }).port}`
 
 const { privateKey, publicKey } = Crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
 const jwks = { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'ephemeral-local-check', alg: 'RS256', use: 'sig' }] }
@@ -194,7 +241,8 @@ const main :Workerd.Worker = (
     text('PLAN_SECRET', 'synthetic-fixture-not-a-credential'), text('ACCESS_ISSUER', issuer), text('ACCESS_AUDIENCE', audience),
     text('OWNER_EMAIL', 'owner@example.test'), text('ORGANIZATION', 'org'), text('OWNER_PROJECT', 'executive'), text('READ_ACCOUNT', 'business'),
     text('CONTEXT_REVISION', 'machine-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
-    text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)), text('FIXTURE_BOXD', boxd),
+    text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)), text('FIXTURE_BOXD', boxd), text('FIXTURE_GIT', githubGit),
+    text('GITHUB_APP', JSON.stringify({ client_id: 'Iv-fixture', repository: 'odyslam/remorse' })), text('GITHUB_APP_SECRET', 'synthetic-app-secret'),
     text('MEMBERS', JSON.stringify({ 'member@example.test': { principal: 'member', project: 'engineering' } })),
     text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ endpoint: boxd, root: '/usr', lease_minutes: 10, idle_seconds: 5 })),
     '(name = "LOADER", workerLoader = (id = "machine-cells"))',
@@ -558,6 +606,77 @@ try {
   Assert.deepEqual([...stub.forks.keys()].map(id => stub.locked.get(id)), [...stub.forks.keys()].map(() => ({ auth: 'on', ssh: false, hibernate: 600 })))
   console.log('PASS the agent forks a fresh machine on request, at most three machines run, and a machine boxd deleted leaves the pool')
   console.log('PASS the agent wakes the machine itself with dev_machine_attach, and the private chat continues in a turn with its shell')
+
+  // GitHub pushes: the member connects their own account, and a push uses it through the one-push forwarder.
+  const signIn = async (identity: string, code: string, status = 302) => {
+    const started = await fetch(base + '/github/connect', { headers: { 'cf-access-jwt-assertion': identity }, redirect: 'manual' })
+    Assert.equal(started.status, 302)
+    const authorize = new URL(started.headers.get('location')!)
+    Assert.equal(authorize.origin + authorize.pathname, 'https://github.com/login/oauth/authorize')
+    Assert.equal(authorize.searchParams.get('client_id'), 'Iv-fixture')
+    Assert.equal(authorize.searchParams.get('redirect_uri'), base + '/github/callback')
+    Assert.equal(authorize.searchParams.get('code_challenge_method'), 'S256')
+    return { state: authorize.searchParams.get('state')!, finish: async (as = identity) => {
+      const finished = await fetch(base + `/github/callback?state=${authorize.searchParams.get('state')}&code=${code}`, { headers: { 'cf-access-jwt-assertion': as }, redirect: 'manual' })
+      Assert.equal(finished.status, status, await finished.clone().text())
+      return finished
+    } }
+  }
+  Assert.deepEqual(await api({ op: 'github' }), { available: true, login: null })
+  // Another member cannot finish the owner's sign-in, and that state is then spent.
+  const taken = await signIn(owner, 'owner-code', 409)
+  await taken.finish(member)
+  await taken.finish()
+  Assert.deepEqual(await api({ op: 'github' }), { available: true, login: null })
+  Assert.equal((await (await signIn(owner, 'owner-code')).finish()).headers.get('location'), '/')
+  Assert.deepEqual(await api({ op: 'github' }), { available: true, login: 'owner-gh' })
+  Assert.deepEqual(await api({ op: 'github' }, 200, member), { available: true, login: null })
+  Assert.equal((await api({ op: 'github', extra: 1 }, 400)).error, 'Invalid operation or fields')
+
+  const pushSession = await newSession()
+  Assert.equal((await attach(pushSession)).machine.state, 'Attached')
+  git('commit -q --allow-empty -m "machine work"', checkout)
+  git('-c user.name=Ody -c user.email=ody@harness.test commit -q --allow-empty -m "ody work"', checkout)
+  calls(); forkCalls()
+  const push = { name: 'exec', input: { code: 'text(await tools.github_push({}))' } }
+  const pushed = await turn(pushSession, 'push', [push, null])
+  Assert.equal(pushed.state.status, 'completed', JSON.stringify(pushed.state))
+  Assert.match(pushed.requests[0]!, /github_push/)
+  Assert.match(pushed.requests[0]!, /Never push to GitHub with git directly/)
+  Assert.match(pushed.requests[1]!, /Pushed to odyslam\/remorse master as @owner-gh/)
+  // The machine's own commit now carries the member's GitHub identity; another author's commit keeps its author.
+  Assert.deepEqual(git('log --format="%an|%ae|%s" master', upstream).split('\n'), ['Ody|ody@harness.test|ody work',
+    'Olivia Owner|101+owner-gh@users.noreply.github.com|machine work', 'Machine|machine@harness.test|base'])
+  Assert.equal(git('rev-parse master', upstream), git('rev-parse HEAD', checkout))
+  Assert.ok(githubAuthorizations.length >= 2 && githubAuthorizations.every(header => header === 'Basic ' + Buffer.from('x-access-token:ghu_owner_1').toString('base64')), githubAuthorizations.join())
+  // The machine got a grant, never the token, and neither reached the model.
+  const [[url, name, email]] = pushes as [[string, string, string]]
+  Assert.match(url, new RegExp(`^${base}/hand/git/[A-Za-z0-9_-]{43}/odyslam/remorse\\.git$`))
+  Assert.deepEqual([name, email], ['Olivia Owner', '101+owner-gh@users.noreply.github.com'])
+  const grantPath = new URL(url).pathname
+  Assert.ok(!JSON.stringify(pushed.requests).includes(grantPath.split('/')[3]!) && !JSON.stringify(pushed.requests).includes('ghu_'), 'the model saw the grant or the token')
+  Assert.ok([...ops(), ...forkCalls()].includes('Exec push'))
+  // The used grant opens nothing, and the forwarder passes only one update of the existing master of the configured repository.
+  Assert.equal((await fetch(`${url}/info/refs?service=git-receive-pack`)).status, 403)
+  const pkt = (line: string) => (line.length + 4).toString(16).padStart(4, '0') + line
+  for (const [path, line, status] of [[grantPath, `${'a'.repeat(40)} ${'b'.repeat(40)} refs/heads/other\0report-status\n`, 403],
+    [grantPath, `${'a'.repeat(40)} ${'0'.repeat(40)} refs/heads/master\0report-status\n`, 403],
+    [grantPath.replace('/remorse.git', '/other.git'), `${'a'.repeat(40)} ${'b'.repeat(40)} refs/heads/master\0report-status\n`, 404]] as const)
+    Assert.equal((await fetch(base + path + '/git-receive-pack', { method: 'POST', headers: { 'content-type': 'application/x-git-receive-pack-request' }, body: pkt(line) + '0000PACK' })).status, status, line)
+  const pushedHead = git('rev-parse master', upstream)
+
+  // After disconnect the member's next push stops before the machine, and GitHub was asked to revoke the authorization.
+  Assert.deepEqual(await api({ op: 'github_disconnect' }), { available: true, login: null })
+  const revoked = await (await fetch(base + '/__fixture/github')).json() as { revoked: string[]; exchanges: string[] }
+  Assert.deepEqual(revoked.revoked, ['ghu_owner_1'])
+  git('commit -q --allow-empty -m "machine again"', checkout)
+  const refused = await turn(pushSession, 'push-refused', [push, null], 'push')
+  Assert.match(refused.requests[1]!, /has not connected GitHub/)
+  Assert.equal(pushes.length, 1)
+  Assert.equal(git('rev-parse master', upstream), pushedHead)
+  Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
+  await handExited()
+  console.log('PASS a push uses the GitHub account of the member who asked through a one-use grant; the machine and the model never see the token')
 } catch (error) {
   console.error(Buffer.concat(logs).toString().slice(-4000))
   console.error(Buffer.concat(stub.logs).toString().slice(-2000))
@@ -567,4 +686,5 @@ try {
   for (const vm of stub.forks.values()) vm.child?.kill('SIGKILL')
   proc.kill('SIGKILL')
   server.close()
+  githubServer.close()
 }

@@ -3,7 +3,7 @@ import * as Provider from './Provider.ts'
 import Worker, { type Env } from '../host/Worker.ts'
 export { DirectoryObject, OrganizationObject, SessionObject } from '../host/Worker.ts'
 
-type FixtureEnv = Env & { FIXTURE_JWKS: string; FIXTURE_BOXD: string }
+type FixtureEnv = Env & { FIXTURE_JWKS: string; FIXTURE_BOXD: string; FIXTURE_GIT: string }
 // A string step is a plain text answer, such as the decision model's YES or NO.
 type Step = { name: string; input: unknown } | string | null
 
@@ -21,7 +21,9 @@ export class MockPlans extends DurableObject<FixtureEnv> {
   async signOut() { throw new Error('No model sign-in is permitted in this fixture') }
 }
 
-let jwks = '', boxd = ''
+let jwks = '', boxd = '', git = ''
+// The synthetic GitHub App: token exchanges by grant type, and the user tokens GitHub was asked to revoke.
+const github = { exchanges: [] as string[], revoked: [] as string[] }
 let steps: Step[] = []
 const requests: string[] = []
 let blocked = 0
@@ -31,6 +33,23 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url === 'https://fixture-access.invalid/cdn-cgi/access/certs') return Response.json(JSON.parse(jwks))
   // The only other network peer is the local boxd stub.
   if (url.startsWith(boxd + '/')) return original(input, init)
+  if (url === 'https://github.com/login/oauth/access_token') {
+    const form = new URLSearchParams(String(init?.body))
+    if (form.get('client_id') !== 'Iv-fixture' || form.get('client_secret') !== 'synthetic-app-secret') return Response.json({ error: 'incorrect_client_credentials' })
+    github.exchanges.push(form.get('grant_type') ?? 'code')
+    if (form.get('code') !== 'owner-code' || !form.get('code_verifier')) return Response.json({ error: 'bad_verification_code' })
+    return Response.json({ access_token: 'ghu_owner_1', expires_in: 28800, refresh_token: 'ghr_owner_1', refresh_token_expires_in: 15897600, token_type: 'bearer', scope: '' })
+  }
+  if (url === 'https://api.github.com/user') {
+    if (new Headers(init?.headers).get('authorization') !== 'Bearer ghu_owner_1') return new Response('{}', { status: 401 })
+    return Response.json({ login: 'owner-gh', id: 101, name: 'Olivia Owner' })
+  }
+  if (url === 'https://api.github.com/applications/Iv-fixture/grant' && init?.method === 'DELETE') {
+    github.revoked.push((JSON.parse(String(init.body)) as { access_token: string }).access_token)
+    return new Response(null, { status: 204 })
+  }
+  // The repository's smart HTTP goes to the local git http-backend.
+  if (url.startsWith('https://github.com/odyslam/remorse.git/')) return original(url.replace('https://github.com', git), init)
   if (url === 'https://api.anthropic.com/v1/messages?beta=true') {
     if (new Headers(init?.headers).get('authorization') !== 'Bearer PRIVATE_CLAUDE_PLAN') throw new Error('Incorrect Claude plan request')
     const body = new TextDecoder().decode(init?.body as Uint8Array)
@@ -49,6 +68,7 @@ export default {
   async fetch(request: Request, env: FixtureEnv) {
     jwks = env.FIXTURE_JWKS
     boxd = env.FIXTURE_BOXD
+    git = env.FIXTURE_GIT
     const url = new URL(request.url)
     if (url.pathname === '/__fixture/script' && request.method === 'POST') {
       steps = await request.json() as Step[]
@@ -56,6 +76,7 @@ export default {
       return Response.json({ scripted: steps.length })
     }
     if (url.pathname === '/__fixture/requests') return Response.json({ requests, unused: steps.length, blocked })
+    if (url.pathname === '/__fixture/github') return Response.json(github)
     // The same host without the vendor key: everything about the hand must stay off.
     if (url.pathname.startsWith('/__fixture/inert/'))
       return Worker.fetch(new Request(new URL(url.pathname.slice('/__fixture/inert'.length), url), request), { ...env, BOXD_API_KEY: '' })

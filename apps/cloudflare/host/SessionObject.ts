@@ -15,6 +15,7 @@ import * as Host from './Host.ts'
 import type { Admitted, Env, Setup } from './Host.ts'
 import * as GitHub from './GitHub.ts'
 import type * as Images from './Images.ts'
+import * as GitHubPush from './GitHubPush.ts'
 import * as Model from './Model.ts'
 
 type Active = { request: string; abort: AbortController; chat?: Awaited<ReturnType<typeof Chat.create>> }
@@ -33,8 +34,10 @@ export class SessionObject extends DurableObject<Env> {
   #busy = 0
   /** The hand URL while the current turn's sender may use the development machine. */
   #machineUrl: string | undefined
+  /** The member who sent the current turn's message. A push from that turn uses their GitHub account. */
+  #sender: string | undefined
   /** The private chat turn after which the host continues with the machine the agent just attached. */
-  #continuation: { identity: Chat.Identity; after: string; url: string } | undefined
+  #continuation: { identity: Chat.Identity; after: string; url: string; sender: string | undefined } | undefined
   #lastSend: { identity: Chat.Identity; request: string } | undefined
   /** The message whose turn first decides whether to wake a development machine, and the text the decision reads. */
   #wake: { request: string; text: string; url: string } | undefined
@@ -61,7 +64,9 @@ export class SessionObject extends DurableObject<Env> {
     const remote: Hand.create.ReturnType['remote'] = async provider => ({ ...await this.#hand!.remote(provider), dispose: async () => {} })
     const live = () => this.#handLive && this.#hand ? { bind: this.#hand.bind, remote } : undefined
     const machine = () => !this.#handLive && this.#machineUrl ? { attach: (fresh: boolean, signal: AbortSignal) => this.#attachMachine(this.#machineUrl!, fresh, signal) } : undefined
-    return { connection: Object.defineProperties(connection, { hand: { get: live, enumerable: true }, machine: { get: machine, enumerable: true } }),
+    const push = () => this.#handLive && this.#machineUrl && this.#sender && GitHubPush.app(this.env)
+      ? { run: (signal: AbortSignal) => this.#push(this.#sender!, this.#machineUrl!, signal) } : undefined
+    return { connection: Object.defineProperties(connection, { hand: { get: live, enumerable: true }, machine: { get: machine, enumerable: true }, push: { get: push, enumerable: true } }),
       cells: HostCells.create({ evaluate: LoaderCells.create({ loader: this.env.LOADER }) }) }
   }
   /** The agent's own request for a development machine. A private chat continues in a new turn that has the machine's shell. */
@@ -74,8 +79,32 @@ export class SessionObject extends DurableObject<Env> {
     const which = `The development machine ${name} is attached as the \`workbench\` hand; name it when you report work on it.`
     if (binding.context.scope.principal.startsWith('space:'))
       return `${which} Its shell reaches you at the next message in this space. Say it is ready and stop here.`
-    if (this.#lastSend) this.#continuation = { identity: this.#lastSend.identity, after: this.#lastSend.request, url }
+    if (this.#lastSend) this.#continuation = { identity: this.#lastSend.identity, after: this.#lastSend.request, url, sender: this.#sender }
     return `${which} End this reply now in one short sentence: the host continues the request at once in a new turn that has its shell.`
+  }
+  /**
+   * Pushes the machine's commits to GitHub as `sender`. The machine gets a one-use grant for this push, never the member's
+   * token, and the grant is revoked once the push returns. A lost reply is reported, never run again.
+   */
+  async #push(sender: string, handUrl: string, signal: AbortSignal): Promise<string> {
+    const { binding } = await this.#setup()
+    const settings = GitHubPush.app(this.env)!
+    const github = Host.github(this.env)
+    const granted = await github.githubGrant(sender)
+    signal.throwIfAborted()
+    if (!granted) return 'The person who sent this message has not connected GitHub, or their connection lapsed. Ask them to connect GitHub in Settings, then push again. Do not push another way.'
+    const url = new URL(`/hand/git/${granted.grant}/${settings.repository}.git`, handUrl)
+    url.protocol = url.protocol === 'ws:' ? 'http:' : 'https:'
+    let result: { exitCode: number; stdout: string } | null
+    try { result = await Host.machine(this.env).machineRun(binding.session, GitHubPush.command(url.toString(), granted.name, granted.email)) }
+    catch (error) {
+      console.error('push outcome unknown:', error instanceof Error ? error.message.slice(0, 200) : 'error')
+      return `The push may or may not have reached GitHub. Compare \`git ls-remote origin master\` with HEAD before pushing again.`
+    }
+    finally { await github.githubRevoke(granted.grant) }
+    if (!result) return 'No development machine is attached to this conversation, so nothing was pushed.'
+    const output = result.stdout.trim()
+    return result.exitCode === 0 ? `Pushed to ${settings.repository} master as @${granted.login}:\n${output}` : `Nothing was pushed (exit ${result.exitCode}).${output ? `\n${output}` : ''}`
   }
   async #handReady() {
     this.#handLive = !!this.#hand && await this.#hand.ready().then(() => true, () => false)
@@ -203,7 +232,7 @@ export class SessionObject extends DurableObject<Env> {
             const next = this.#continuation
             this.#continuation = undefined
             if (next && this.#busy === 0) await this.converse(next.identity, { op: 'send', request: crypto.randomUUID(), after: next.after, acknowledge: null,
-              prompt: 'The development machine is attached now. Continue my previous request with it.' }, { machine: next.url })
+              prompt: 'The development machine is attached now. Continue my previous request with it.' }, { machine: next.url, sender: next.sender })
               .catch(error => console.error('machine continuation not sent:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
           }))
         } })
@@ -229,9 +258,10 @@ export class SessionObject extends DurableObject<Env> {
    * chat, or any contributor in a space. A space's turn without it gets no hand or machine tool.
    * `options.wake` is the sender's text that decides, at the start of the turn, whether to wake a machine for it.
    */
-  async converse(identity: Chat.Identity, command: Chat.Command, options: { machine?: string | undefined; wake?: string } = {}) {
+  async converse(identity: Chat.Identity, command: Chat.Command, options: { machine?: string | undefined; wake?: string; sender?: string | undefined } = {}) {
     if (command.op === 'send') {
       this.#machineUrl = Host.devMachine(this.env) ? options.machine : undefined
+      this.#sender = options.sender
       this.#wake = this.#machineUrl && options.wake !== undefined ? { request: command.request, text: options.wake, url: this.#machineUrl } : undefined
       this.#lastSend = { identity, request: command.request }
       if (identity.scope.principal.startsWith('space:') && !options.machine) this.#handLive = false

@@ -53,6 +53,10 @@ const HOSTED = {
 // What the space's agent files when asked to remember: only a model writes the inference, so the local desk records none.
 for (const [field, types] of [['', 'object'], ['.summary', 'string'], ['.document', 'string'], ['.uncertainty', 'string']])
   HOSTED[`space_learning.candidates.*.inference${field}`] = [types, 'crates/core/harness/src/desk/types.rs', field ? `pub ${field.slice(1)}: String,` : 'pub inference: Option<LearningInference>,']
+for (const op of ['github', 'github_disconnect'])
+  Object.assign(HOSTED, { [op]: ['object', 'apps/cloudflare/host/GitHubPush.ts', 'return { available: true, login: null }'],
+    [`${op}.available`]: ['boolean', 'apps/cloudflare/host/GitHubPush.ts', 'return { available: true, login: null }'],
+    [`${op}.login`]: ['null|string', 'apps/cloudflare/host/GitHubPush.ts', 'login: (await read(principal))?.login ?? null'] })
 for (const op of ['conversation_stop', 'space_stop'])
   Object.assign(HOSTED, { [op]: ['object', 'apps/cloudflare/host/Worker.ts', 'json(200, { stop_requested: true, request })'],
     [`${op}.stop_requested`]: ['boolean', 'apps/cloudflare/host/Worker.ts', 'json(200, { stop_requested: true, request })'],
@@ -66,7 +70,7 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
     for (const [, op] of read(`apps/ui/${file}`).matchAll(/\{\s*op:\s*'(\w+)'/g)) sent.add(op)
   const unknown = [...sent].filter(op => !ops[op] && !nested[op])
   assert.deepEqual(unknown, [], `ops the desk would refuse: ${unknown.join(', ')}`)
-  for (const op of ['teammate_sign_ins', 'connection_learning', 'memory_review', 'model_roles']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
+  for (const op of ['teammate_sign_ins', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
 })
 
 test('fields only the hosted Worker adds or takes are still in its source', () => {
@@ -105,7 +109,7 @@ test('mock replies fit the real desk', async () => {
     await call(member, { op: 'conversation_send', session: fresh.session, request: `${member}-r`, prompt: 'hello', after: null, acknowledge: null, images: [PIXEL] })
     for (const { session } of (await call(member, { op: 'sessions' })).entries) await call(member, { op: 'conversation', session })
     await call(member, { op: 'conversation_stop', session: fresh.session, request: `${member}-r` })
-    for (const op of ['workflows', 'activity', 'settings', 'teammate_sign_ins']) await call(member, { op })
+    for (const op of ['workflows', 'activity', 'settings', 'teammate_sign_ins', 'github', 'github_disconnect']) await call(member, { op })
     for (const audience of ['personal', 'project', 'organization']) {
       const page = await call(member, { op: 'memory_search', audience, query: '', after: null })
       for (const e of page.entries || []) await call(member, { op: 'memory_read', audience, id: e.id })

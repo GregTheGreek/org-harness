@@ -2410,6 +2410,71 @@ the bundle uses only its `web` entry, without `nodejs_compat`.
 [`/opt/harness/hand/*`](../scripts/boxd-hand) scripts and creates
 `/run/harness` with mode 0700 before the first attach.
 
+### GitHub pushes
+
+The agent pushes the development machine's commits to GitHub from the
+account of the member whose message asked for the push, never from a shared
+token. Each member connects their own GitHub account to one GitHub App in
+Settings. [GitHubPush.ts](../apps/cloudflare/host/GitHubPush.ts) keeps each
+member's user token sealed in the `github/<organization>` directory object and
+adds it to one push at a time. The machine holds no GitHub credential.
+
+```mermaid
+sequenceDiagram
+  participant A as Agent turn
+  participant W as Host Worker
+  participant M as Machine
+  participant G as GitHub
+  A->>W: github_push
+  W->>W: one-use grant for the sender
+  W->>M: push script as agent (boxd exec)
+  M->>W: git push to /hand/git/GRANT/owner/name.git
+  W->>G: same push with the sender's token
+  G-->>W: result
+  W-->>M: result
+  W->>W: revoke the grant
+```
+
+- **Connect:** Settings shows a GitHub row only when the host has the App.
+  `GET /github/connect` sends the member to GitHub with a single-use state and
+  a PKCE challenge, and `GET /github/callback` stores the token for the member
+  who started it. Operations `github` and `github_disconnect` return
+  `{available, login}`. Disconnect forgets the token and asks GitHub to revoke
+  the authorization. The token is sealed with AES-GCM under a key that HKDF
+  derives from `PLAN_SECRET`. Expiring user tokens refresh before a push, one
+  refresh per member at a time.
+- **Tool:** while a hand is attached and the turn has a sender, the turn offers
+  `github_push`. It runs [the push script](../apps/cloudflare/host/GitHubPush.ts)
+  as `agent` in `~/work/org-harness` through boxd exec. The script requires a
+  clean checkout whose HEAD contains `origin/master`, rewrites commits that
+  carry the machine's own git identity to the sender's GitHub name and
+  no-reply email, and pushes HEAD to `refs/heads/master`. Hooks are off, and
+  the output never repeats the push URL.
+- **Spaces:** the sender is the member who wrote the message, so a push in a
+  space uses that member's account. A sender who has not connected GitHub gets
+  no push, and no other member's token is used instead.
+- **Forwarder:** `/hand/git/<grant>/<owner>/<name>.git` passes Access like the
+  rest of `/hand/*`. It forwards only `info/refs` for receive-pack and one
+  `git-receive-pack` that updates the existing `refs/heads/master`, only for
+  the configured repository. The receive-pack uses the grant up. A grant lasts
+  two minutes and is revoked once the push returns.
+- **Limits:** the agent runs as the same user as the push script, so it could
+  read a grant during its two minutes. A grant allows only one master update
+  for the sender who asked. GitHub's rule that blocks force pushes on master
+  keeps that update a fast-forward.
+
+To turn pushes on:
+
+1. Register a GitHub App with repository permission Contents read and write,
+   no webhook, "Expire user authorization tokens" on and the callback URL
+   `https://HOST/github/callback`.
+2. The repository owner installs the App on that repository only, and adds a
+   ruleset on `master` that blocks force pushes.
+3. Add `githubApp` (`client_id` and `repository`) to the deploy settings, and
+   put the App's client secret in `host/.secrets.json` as `GITHUB_APP_SECRET`.
+4. Each member needs write access to the repository on GitHub, then connects
+   GitHub in Settings.
+
 ## Verification boundary
 
 `check:chat-policy` exercises portable Rust admission, exact identity, backend selection,

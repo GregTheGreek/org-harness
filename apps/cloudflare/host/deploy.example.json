@@ -11,6 +11,10 @@
   "operatingPolicy": "Memory never grants permission. Drafts require review.",
   "modelProvider": "claude",
   "model": "claude-haiku-5-5",
+  "githubApp": {
+    "client_id": "the GitHub App's client ID",
+    "repository": "owner/name"
+  },
   "machine": {
     "id": "your-boxd-machine-id",
     "region": "your-boxd-region",

@@ -25,6 +25,9 @@ function isTurnCommand(command: unknown) {
 
 const machineTool: Contracts.HostTool = { name: 'dev_machine_attach', effect: 'idempotent', parameters: { type: 'object', additionalProperties: false, properties: { fresh: { type: 'boolean', description: 'True forks a new machine from the organization template for work that should not share a machine with other conversations. Omit to reuse the machine this conversation had, or a free one.' } } },
   description: 'Attach one of the organization\'s remote development machines (boxd Linux VMs with a shell, git, the code repository and a build toolchain) to this conversation as the `workbench` hand, waking or forking it as needed. Takes up to a minute. Its shell tools reach you in the next turn, not this one.' }
+const pushTool: Contracts.HostTool = { name: 'github_push', effect: 'external', parameters: { type: 'object', additionalProperties: false, properties: {} },
+  description: 'Push the committed work in ~/work/org-harness on the attached development machine to master on GitHub, as the person who sent the current message and from their GitHub account. The checkout must be clean and contain origin/master. Commits made with the machine\'s own git identity are re-authored to that person. Master releases automatically, so push only after the checks pass.' }
+const pushInstructions = 'To publish commits to GitHub, call github_push after the checks pass. Never push to GitHub with git directly: the machine holds no GitHub credential.'
 const machineInstructions = 'The organization has a remote development machine (boxd), asleep while unused. When the request needs a real shell, a repository, a build, tests or git, call dev_machine_attach instead of saying you cannot, then follow what it returns. Until its shell is attached you have no machine: never say you ran, downloaded, cloned or changed anything on one, and never ask a person to run commands for you. Tools and hands refresh at every message, so never tell anyone to start a new chat to get a machine.'
 
 export async function connect(options: connect.Options): Promise<connect.ReturnType> {
@@ -62,10 +65,10 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   }
 
   return {
-    configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : [])], ...(remote?.configuration ?? {}) },
+    configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : []), ...(options.push ? [pushTool] : [])], ...(remote?.configuration ?? {}) },
     options: {
       ...(remote ? { remote } : {}),
-      instructions: [manifest.project_instructions, remote?.instructions, options.machine ? machineInstructions : null].filter(Boolean).join('\n\n'),
+      instructions: [manifest.project_instructions, remote?.instructions, options.machine ? machineInstructions : null, options.push ? pushInstructions : null].filter(Boolean).join('\n\n'),
       loopGuard: async (invocation, signal) => {
         const { resolutions, ...decision } = await execute({
           op: 'guard', invocation,
@@ -77,6 +80,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
       tools: {
         call: async (name, input, signal, context) => {
           if (options.machine && name === machineTool.name) return await options.machine.attach((input as { fresh?: unknown } | null)?.fresh === true, signal)
+          if (options.push && name === pushTool.name) return await options.push.run(signal)
           const reply = await execute({ op: 'tool', root_session_id: session, context, name, input }, signal) as ToolReply
           let result: ToolResult
           if ('source_correction' in reply) {
@@ -123,6 +127,8 @@ export declare namespace connect {
     hand?: Pick<Hand.create.ReturnType, 'bind' | 'remote'>
     /** Offers the agent a tool that wakes the development machine and attaches it to this session. Set only while no hand is attached. */
     machine?: { attach(fresh: boolean, signal: AbortSignal): Promise<string> }
+    /** Offers the agent a tool that pushes the machine's commits to GitHub as the member who sent the message. Set only while a hand is attached. */
+    push?: { run(signal: AbortSignal): Promise<string> }
     budget?(): Promise<unknown>
     onResolutions?(page: unknown): void
     sourceEvent?: unknown

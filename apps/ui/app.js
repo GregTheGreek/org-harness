@@ -624,6 +624,20 @@ function showSettings() {
     choice.setAttribute('aria-pressed', String((sides[member] || 'left') === value)); choices.append(choice);
   }
   side.append(node('span', undefined, 'Your messages'), choices); form.append(side);
+  // The member's own GitHub account, which the agent pushes with. Hidden when the host has no GitHub App.
+  const github = node('div', 'side-setting github-setting'); github.hidden = true; form.append(github);
+  const showGithub = ({available, login}) => {
+    github.hidden = !available; github.replaceChildren(node('span', undefined, 'GitHub'));
+    const control = node('span', 'github-account');
+    const act = login ? button('Disconnect', async () => {
+      error.textContent = '';
+      try { showGithub(await api({op: 'github_disconnect'})); } catch (failure) { error.textContent = failure.message; }
+    }) : button('Connect', () => location.assign('/github/connect'));
+    act.className = login ? 'plain' : 'secondary';
+    if (login) control.append(node('span', undefined, '@' + login));
+    control.append(act); github.append(control);
+  };
+  api({op: 'github'}).then(showGithub, () => {});
   const actions = node('div', 'settings-actions');
   // Cloudflare Access signs the browser in at the edge, and signs it out at its logout path.
   if (token === 'edge') { const out = node('a', 'plain', 'Sign out'); out.href = '/cdn-cgi/access/logout'; actions.append(out); }

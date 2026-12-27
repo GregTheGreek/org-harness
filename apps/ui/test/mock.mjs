@@ -259,6 +259,9 @@ const handlers = {
   settings: (p) => MEMBERS[p].owner ? { account: { signed_in: false }, backend: 'claude', chat_error: null, chat_waiting: false, credential_file: '/home/owner/.nanocode/claude.json', provider: 'claude',
     sign_in: { state: 'idle' }, subscription_selected: false, warning: 'Anthropic may not support Claude Pro or Max access through third-party clients, and it can restrict the account. Use an API key if that risk is unacceptable.' }
     : refuse('Only the owner manages model sign-in.', 403),
+  // Worker only (GitHubPush.ts): the member's own GitHub connection for pushes.
+  github: (p) => ({ available: true, login: state.github[p] ?? null }),
+  github_disconnect: (p) => { delete state.github[p]; return { available: true, login: null } },
   // Worker only (Worker.ts deskApi): the owner's view of who signed in.
   teammate_sign_ins: (p) => {
     if (!MEMBERS[p].owner) refuse('Only the owner sees teammate sign-ins.', 403)

@@ -44,6 +44,8 @@ const WORKER_OPS = {
   memory_review: { required: ['session', 'command'], optional: [] },
   settings_complete: { required: ['code'], optional: [] },
   model_roles: { required: [], optional: ['roles'] },
+  github: { required: [], optional: [] },
+  github_disconnect: { required: [], optional: [] },
 }
 
 // Fields the hosted Worker takes off a desk op before the desk reads it. The contract test checks each line in Worker.ts.

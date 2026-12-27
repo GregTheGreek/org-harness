@@ -5,6 +5,7 @@ import * as Machine from './Machine.ts'
 import * as MachineBoxd from './MachineBoxd.ts'
 import * as Host from './Host.ts'
 import * as Decision from './Decision.ts'
+import * as GitHubPush from './GitHubPush.ts'
 import type * as Model from './Model.ts'
 import type { Admitted, Env, Member } from './Host.ts'
 
@@ -337,6 +338,23 @@ export class DirectoryObject extends DurableObject<Env> {
     const next = Math.min(...Object.values(left))
     if (Number.isFinite(next)) await this.ctx.storage.setAlarm(next)
   }
+  /** Runs one command on the machine attached to `session`, or returns null when none is. A failed call is reported, never sent again. */
+  async machineRun(session: string, argv: string[]): Promise<{ exitCode: number; stdout: string } | null> {
+    const held = (await this.#records()).find(({ record }) => record.session === session && record.state === 'Attached')
+    if (!held) return null
+    const where = this.#where()
+    return MachineBoxd.create({ ...where, id: held.entry.id, wakeMs: where.timeoutMs }).runDetached(argv)
+  }
+  // Each member's GitHub connection and the one-use push grants, only in the `github/<organization>` object.
+  #githubStore: ReturnType<typeof GitHubPush.store> | undefined
+  #github() { return this.#githubStore ??= GitHubPush.store(this.ctx.storage, this.env) }
+  async githubBegin(principal: string, callback: string) { return this.#github().begin(principal, callback) }
+  async githubFinish(principal: string, state: string, code: string) { return this.#github().finish(principal, state, code) }
+  async githubAccount(principal: string) { return this.#github().account(principal) }
+  async githubDisconnect(principal: string) { return this.#github().disconnect(principal) }
+  async githubGrant(principal: string) { return this.#github().grant(principal) }
+  async githubRedeem(grant: string, consume: boolean) { return this.#github().redeem(grant, consume) }
+  async githubRevoke(grant: string) { return this.#github().revoke(grant) }
   /** Whether a hand connection for this session may reach its session object. */
   async machineExpects(session: string): Promise<boolean> {
     return (await this.#records()).some(({ record }) => record.session === session && (record.state === 'Attaching' || record.state === 'Attached'))
