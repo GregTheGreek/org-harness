@@ -34,6 +34,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     }
     docs.save(&state).await?;
     let max_bytes = policy.workspace_bytes;
+    let corrections = policy.memory_page_items;
     let mut team = Team::open(sql.clone(), policy, "test".into()).await?;
     let session = "019eef00-4049-74cb-b5eb-6e81b2afdf09";
     let destination = "019eef00-4049-74cb-b5eb-6e81b2afdf08";
@@ -75,6 +76,24 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         assert!(log.recovery_evidence().await.is_err());
         if n == 3 {
             log.progress(&id, Stage::Thinking, "OMIT_PARTIAL").await?;
+            use org_harness::conversation::CorrectionStatus;
+            for (key, text, status) in [
+                ("a", "Include dates", CorrectionStatus::ModelInput),
+                ("b", "Exclude dates", CorrectionStatus::ModelInput),
+                ("c", "OMIT_QUEUED", CorrectionStatus::Accepted),
+            ] {
+                let request = RequestId::new(key)?;
+                log.offer_correction(
+                    &id,
+                    request.clone(),
+                    text.into(),
+                    corrections,
+                    true,
+                    max_bytes.get(),
+                )
+                .await?;
+                log.record_correction(&id, &request, status).await?;
+            }
             log.finish_foreground(&id, Err(StopReason::RequestTooLarge))
                 .await?;
         } else {
@@ -103,6 +122,10 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let preview = call(&mut team, owner, op.clone()).await?;
     let evidence = &preview["recovery"]["evidence"];
     assert_eq!(evidence["omitted_turns"], 1);
+    assert_eq!(
+        evidence["recent"][2]["text"],
+        "Latest correction: Exclude dates Earlier correction: Include dates Original request: Inspect <plan>"
+    );
     assert_eq!(evidence["recent"][0]["text"], "OLD GOAL");
     assert_eq!(evidence["recent"][1]["omitted_chars"], 13);
     assert_eq!(
@@ -162,6 +185,8 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let history = turn.foreground_history(&fresh).unwrap().context();
     assert!(
         history.contains("OLD GOAL")
+            && history.contains("Latest correction: Exclude dates")
+            && !history.contains("OMIT_QUEUED")
             && history.contains(r#""selected_artifacts":[{"id":"plan","revision":2}]"#)
             && !history.contains("PRIVATE_BODY")
             && !history.contains("CHANGED_AFTER_CONFIRMATION")

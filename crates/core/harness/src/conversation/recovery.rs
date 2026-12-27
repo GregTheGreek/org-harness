@@ -67,7 +67,24 @@ impl Excerpt {
         let mut text = String::new();
         let mut whitespace = false;
         let mut length = 0;
-        for ch in turn.prompt.chars() {
+        let mut corrections = turn.received_corrections().rev().peekable();
+        let original = if corrections.peek().is_some() {
+            "Original request: "
+        } else {
+            ""
+        };
+        let segments = corrections
+            .enumerate()
+            .flat_map(|(index, c)| {
+                let label = if index == 0 {
+                    "Latest correction: "
+                } else {
+                    "Earlier correction: "
+                };
+                [label, c.prompt.as_str(), " "]
+            })
+            .chain([original, turn.prompt.as_str()]);
+        for ch in segments.flat_map(str::chars) {
             if ch == '\u{feff}' || ch.is_whitespace() && ch != '\u{85}' {
                 whitespace = length > 0;
                 continue;

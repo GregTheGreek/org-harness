@@ -136,6 +136,8 @@ pub struct ReceiptPage<'a> {
 pub struct InterruptedGoal {
     reason: StopReason,
     prior_user_request: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    received_corrections: Vec<String>,
 }
 
 impl InterruptedGoal {
@@ -171,6 +173,7 @@ impl Conversation {
             return None;
         };
         if current.request != *request
+            || current.programmatic()
             || previous.programmatic()
             || !matches!(current.state, TurnState::Running { .. })
             || self
@@ -194,6 +197,10 @@ impl Conversation {
         Some(InterruptedGoal {
             reason: reason.clone(),
             prior_user_request: previous.prompt.clone(),
+            received_corrections: previous
+                .received_corrections()
+                .map(|c| c.prompt.clone())
+                .collect(),
         })
     }
 

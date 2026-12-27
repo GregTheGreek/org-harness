@@ -106,6 +106,23 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     );
     assert!(queue(enqueue(0, turn.clone())).await.is_err());
     log.observe_prompt(&old, "Private interrupted goal").await?;
+    use org_harness::conversation::CorrectionStatus;
+    for (id, text, status) in [
+        ("fix", "Apply new dates", CorrectionStatus::ModelInput),
+        ("draft", "UNSEEN_DATES", CorrectionStatus::Retained),
+    ] {
+        let request = org_harness::RequestId::new(id)?;
+        log.offer_correction(
+            &old,
+            request.clone(),
+            text.into(),
+            std::num::NonZeroU32::new(2).unwrap(),
+            true,
+            limits.memory.result_bytes.get(),
+        )
+        .await?;
+        log.record_correction(&old, &request, status).await?;
+    }
     queue(enqueue(0, turn.clone())).await?;
     assert!(log.next_input(&old).await?.is_none());
     assert!(
@@ -185,7 +202,13 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     assert_eq!(context.len(), 2);
     assert!(context[0].contains("No task is attached"));
     assert!(context[1].contains("Private interrupted goal"));
+    assert!(context[1].contains("Apply new dates"));
+    assert!(!context[1].contains("UNSEEN_DATES"));
     assert!(!context[1].contains("PARTIAL_NOT_AUTHORITY"));
+    let mut generated = admitted.clone();
+    let wake = org_harness::RequestId::new("org-action-resolved")?;
+    generated.turns.last_mut().unwrap().request = wake.clone();
+    assert!(generated.foreground_history(&wake).is_none());
     assert_eq!(resumed.project_instructions(), stable);
     log.observe_prompt(&turn, "Continue").await?;
     let later = org_harness::RequestId::new("send-next")?;
@@ -301,6 +324,9 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     let replying = HarnessPolicy::from_brain(brain.clone())?
         .foreground_with_context(active.foreground_history(&reply))
         .tools(&names);
+    let mut generated = active.clone();
+    generated.turns.last_mut().unwrap().request = wake.clone();
+    assert!(generated.foreground_history(&wake).is_none());
     let resumed = start(&replying, "here").await?;
     assert!(resumed[1].contains("Which destination?"));
     assert!(!resumed[1].contains("<untrusted>"));

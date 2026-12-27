@@ -36,6 +36,7 @@ impl Conversation {
     pub fn foreground_history(&self, request: &RequestId) -> Option<ForegroundHistory> {
         if let [turn] = self.turns.as_slice()
             && turn.request == *request
+            && !turn.programmatic()
             && matches!(turn.state, TurnState::Running { .. })
             && let Some(recovery) = self.binding.recovery()
             && recovery.validate(&self.binding).is_ok()
@@ -49,6 +50,7 @@ impl Conversation {
             return None;
         };
         if &current.request != request
+            || current.programmatic()
             || !matches!(current.state, TurnState::Running { .. })
             || self
                 .binding
