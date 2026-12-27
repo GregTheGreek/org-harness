@@ -13,7 +13,7 @@ pub(super) struct Context<'a> {
 
 pub(super) struct Input<'a> {
     scope: &'a Scope,
-    accounts: Vec<Account>,
+    pub(super) accounts: Vec<Account>,
     procedure: Procedure,
     notes: Vec<Value>,
     pub calendar: Calendar,

@@ -1329,9 +1329,14 @@ Object class names are stable.
   message as `images`. GET `/images/chat/<session>/<id>` and
   `/images/space/<space>/<id>` return an image to a member who can read that chat.
   Every other request returns 404. A message needs text, images or both. A
-  private turn passes its images to the model as image input. A space reply
-  receives the images posted since the last reply, and its prompt marks each
-  message that carried images.
+  private turn passes its images to the model as image input. Private message
+  admission and attachment storage share a transaction. Retrying a request
+  requires the same images in the same order, even when there were none.
+  A rejected turn cannot leave new readable images behind. A space reply
+  takes up to four pending images, newest batch first and in message order
+  within a batch. Only the selected positions are marked on admission.
+  Earlier images stay pending for a later reply, including repeated images.
+  Admission alone does not prove the provider received them.
   Deleting the chat or space erases its images.
 - **Tasks** — the directory routes a single owner alarm to Rust
   [task scheduling](TASKS.md#hosted-execution). The organization stores
@@ -1806,6 +1811,36 @@ closed tasks and existing drafts still apply. Dedicated task sweeps and
 commitment preparation keep their own instructions. A priority rule never
 grants access, starts a proposed task or approves a message.
 
+### Unattended account checks
+
+When a standing assignment or an attention check uses the generic reader,
+Rust requests its current `/catalog` before the first `/page`. Attention
+repeats discovery at the start of its post-inference evidence check.
+Each request uses the original deadline. A catalog lookup consumes no
+evidence pages. A run without account reads skips discovery.
+
+The [Rust check](../crates/runtime/desk/src/desk/team/discovery.rs)
+validates the returned scope and registry and matches each selected account
+to its reviewed record, including identity, configuration and health. New
+unselected accounts grant nothing. Each page still needs exact source proof.
+
+Inspect `last.catalog` after `last.reason: "catalog_declined"` in attention,
+or `result.catalog` in a [standing receipt](TASKS.md#standing-assignments).
+
+| Value | What happened | Recovery |
+| --- | --- | --- |
+| `unavailable` | Network failure, HTTP 429 or server error | Check availability and rate limits before another attempt. |
+| `access_denied` | HTTP 401 or 403 | Check the reader credential and the upstream account permission. |
+| `changed` | A selected account disappeared or differs from the approved record | Review the current connection and update the catalog explicitly. |
+| `invalid` | Wrong scope, malformed registry, invalid response or other unexpected status | Fix the adapter before resuming. |
+
+A decline ends that attempt. It cannot trigger a page retry, replace the
+saved catalog or advance the successful review time. An initial refusal
+spends no inference request. A refusal during recheck leaves the first
+traversal visible in `coverage` and the request charged, with no new
+decision, draft or task. Timeouts and interrupted transports can instead
+leave an unconfirmed attempt. Resolve those through the usual recovery path.
+
 ### Connected account reader
 
 A trusted reader can supply normalized participants for [addressed replies](ACTIONS.md#addressed-replies).
@@ -2082,7 +2117,12 @@ in `inbox`. Treat the wording as a paraphrase to check against the cited
 records. The validator checks references and shape, not factual accuracy.
 
 Dismiss a finding with `{"op":"attention","control":{"op":"dismiss_finding","revision":7,"id":"source-key"}}`.
-It leaves the active list and stays suppressed while unchanged. A later
+For several findings from the same read, use
+`{"op":"attention","control":{"op":"dismiss_findings","revision":7,"ids":["key-a","key-b"]}}`.
+Select 1–200 distinct keys. A stale revision, active review, duplicate or
+missing key rejects the whole set. This owner control leaves the previous
+briefing, tasks, drafts, personal notices and mutes intact.
+Dismissed findings stay suppressed while unchanged. A later
 complete check removes withdrawn findings and can reassess changed ones.
 The previous briefing is a point-in-time receipt. Its prose is withheld
 from the next model request. No finding starts a task, publishes memory,

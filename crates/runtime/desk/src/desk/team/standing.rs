@@ -6,6 +6,7 @@ mod runs;
 use super::*;
 use crate::Result;
 use desk::clock::recurrence::{Calendar, Schedule};
+use discovery::Discovery;
 use input::{Context, Cursor};
 use org_harness_runtime::{
     catalog::{CatalogPin, ExecutionProfile},
@@ -86,6 +87,7 @@ pub enum Command {
     Check {
         attempt: SessionId,
     },
+    FeedCatalog(Discovery),
     FeedPage {
         attempt: SessionId,
         sweep: Box<Cursor>,
@@ -366,11 +368,18 @@ impl Team {
                                 state.runs,
                             )?);
                             state.last_due_ms = Some(scheduled_ms);
-                            match input.work(
-                                &grant.review.assignment,
-                                &mut active,
-                                Cursor::default(),
-                            ) {
+                            let first = if input.accounts.is_empty() {
+                                input.work(&grant.review.assignment, &mut active, Cursor::default())
+                            } else {
+                                active.stage = Stage::Discovering;
+                                Ok(Discovery::request(
+                                    &scope,
+                                    &active.attempt,
+                                    active.deadline_ms,
+                                    false,
+                                ))
+                            };
+                            match first {
                                 Ok(next) => {
                                     work = Some(next);
                                     state.phase = Phase::Running { grant, active };
@@ -390,6 +399,7 @@ impl Team {
                     return Err(Error::RevisionConflict.into());
                 };
                 let request = match &command {
+                    Command::FeedCatalog(discovery) => &discovery.attempt,
                     Command::Check { attempt }
                     | Command::FeedPage { attempt, .. }
                     | Command::Dispatch { attempt, .. }
@@ -411,6 +421,30 @@ impl Team {
                     let assignment = &grant.review.assignment;
                     match command {
                         Command::Check { .. } => return Ok(json!({"authorized":true})),
+                        Command::FeedCatalog(discovery)
+                            if !discovery.recheck && matches!(active.stage, Stage::Discovering) =>
+                        {
+                            match discovery.verify(
+                                &scope,
+                                &host.execution,
+                                &input.accounts,
+                                self.policy.request_bytes.get(),
+                            ) {
+                                Err(catalog) => {
+                                    let review =
+                                        update(active, grant, Outcome::Declined { catalog });
+                                    state.phase = Phase::Blocked { review };
+                                }
+                                Ok(()) => {
+                                    work = Some(input.work(
+                                        assignment,
+                                        &mut active,
+                                        Cursor::default(),
+                                    )?);
+                                    state.phase = Phase::Running { grant, active };
+                                }
+                            }
+                        }
                         Command::FeedPage {
                             sweep,
                             status,

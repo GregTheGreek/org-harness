@@ -3,6 +3,7 @@ use super::*;
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(super) enum Stage {
+    Discovering,
     Reading { cursor: String },
     Prepared {},
     Dispatched { bytes: NonZeroU32 },
@@ -28,6 +29,9 @@ pub(super) enum Outcome {
         usage: Value,
         cost_usd: Value,
         overlap: Option<[i64; 2]>,
+    },
+    Declined {
+        catalog: discovery::Decline,
     },
     Stopped,
     Interrupted,

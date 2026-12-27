@@ -9,7 +9,7 @@ mod team;
 
 pub use backend::Operation;
 pub use spaces::{AgentCommand, agent_binding, agent_prompt};
-pub use team::{Team, attention, learning, standing, token};
+pub use team::{Team, Transfer, attention, learning, standing, token};
 
 use crate::Result;
 use org_harness_runtime::{OrganizationId, PrincipalId, ProjectId, Scope};

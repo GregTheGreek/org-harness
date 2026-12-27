@@ -26,10 +26,27 @@ struct Fixture {
     owner: PrincipalId,
     host: Value,
     pin: Value,
+    registry: catalog::CatalogStore,
 }
 
 impl Fixture {
     async fn run(&self, now: i64, cmd: Value) -> Result<Value> {
+        Box::pin(self.with_catalog(now, cmd)).await
+    }
+
+    async fn with_catalog(&self, now: i64, cmd: Value) -> Result<Value> {
+        let response = self.raw(now, cmd).await?;
+        let work = &response["work"];
+        if work["provider"] != "catalog" {
+            return Ok(response);
+        }
+        let scope = &work["query"]["scope"];
+        let record = self.registry.read().await?.unwrap();
+        let body = json!({"scope":scope,"accounts":record.catalog.accounts});
+        self.raw(now, json!({"op":"feed_catalog","attempt":work["attempt"],"recheck":work["recheck"],"status":200,"body":body.to_string()})).await
+    }
+
+    async fn raw(&self, now: i64, cmd: Value) -> Result<Value> {
         Box::pin(self.team.attention(
             &self.owner,
             now,
@@ -97,6 +114,7 @@ async fn fixture(
             owner,
             host,
             pin,
+            registry: store.clone(),
         },
         policy,
         store,

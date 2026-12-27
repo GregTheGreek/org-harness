@@ -239,14 +239,84 @@ async fn approvals(f: &mut Fixture, sql: Arc<dyn Sql + Send + Sync>) -> Result<(
     Ok(())
 }
 
-async fn sources(f: &mut Fixture) -> Result<()> {
+async fn declines(f: &Fixture, registry: &Value) -> Result<()> {
+    let mut changed = registry.clone();
+    changed["accounts"][0]["self_identity"] = json!("changed-member");
+    let mut foreign = registry.clone();
+    foreign["scope"]["principal"] = json!("another");
+    for (name, status, body, reason) in [
+        ("offline", json!(null), Value::Null, "unavailable"),
+        ("limited", json!(429), Value::Null, "unavailable"),
+        ("down", json!(503), Value::Null, "unavailable"),
+        ("expired", json!(401), Value::Null, "access_denied"),
+        ("refused", json!(403), Value::Null, "access_denied"),
+        (
+            "bad",
+            json!(200),
+            json!({"text":"private error"}),
+            "invalid",
+        ),
+        ("changed", json!(200), changed, "changed"),
+        ("foreign", json!(200), foreign, "invalid"),
+    ] {
+        f.schedule(name, START, 0).await?;
+        let attempt = &f.run(name, START, json!({"op":"poll"})).await?["work"]["attempt"];
+        let command = json!({"op":"feed_catalog","attempt":attempt,"recheck":false,"status":status,"body":body.to_string()});
+        let state = f.run(name, START, command.clone()).await?;
+        assert_eq!(state["status"], "blocked");
+        assert!(state["alarm_ms"].is_null() && state["work"].is_null());
+        assert_eq!(state["last"]["status"], "declined");
+        assert!(f.run(name, START, command).await.is_err());
+        assert!(
+            f.run(
+                name,
+                START,
+                json!({"op":"dispatch","attempt":attempt,"bytes":1})
+            )
+            .await
+            .is_err()
+        );
+        let receipt = f
+            .control(name, START, json!({"op":"run","number":1}))
+            .await?;
+        assert_eq!(
+            receipt["result"],
+            json!({"status":"declined","catalog":reason})
+        );
+        assert!(receipt["sources"].as_array().unwrap().is_empty());
+        assert!(!receipt.to_string().contains("private error"));
+        assert!(!receipt.to_string().contains("changed-member"));
+    }
+    Ok(())
+}
+
+async fn sources(f: &mut Fixture) -> Result<Value> {
     let id = "feeds";
     f.assignment["accounts"] = json!(["source"]);
     f.assignment["budget"]["pages"] = json!(1);
     f.schedule(id, START, 0).await?;
     let first = f.run(id, START, json!({"op":"poll"})).await?;
-    let work = &first["work"];
-    assert_eq!(work["kind"], "read");
+    let discovery = &first["work"];
+    assert_eq!(discovery["provider"], "catalog");
+    let accounts =
+        call(&mut f.team, &f.owner, json!({"op":"catalog_read"})).await?["catalog"]["accounts"]
+            .clone();
+    let registry = json!({"scope":discovery["query"]["scope"],"accounts":accounts});
+
+    let command = json!({"op":"feed_catalog","attempt":discovery["attempt"],"recheck":false,"status":200,"body":registry.to_string()});
+    assert!(
+        f.run(
+            id,
+            START,
+            json!({"op":"dispatch","attempt":discovery["attempt"],"bytes":1})
+        )
+        .await
+        .is_err()
+    );
+    let page = f.run(id, START, command.clone()).await?;
+    assert!(f.run(id, START, command).await.is_err());
+    let work = &page["work"];
+    assert_eq!(work["provider"], "feed");
     let query = &work["query"];
     let evidence = json!({"id":"issue","revision":"v1","at_ms":1,"reference":"ref","summary":"Current status","event":{"kind":"work","status":"open"}});
     let page = json!({"scope":query["scope"],"account":query["account"],"after":query["after"],"snapshot":"s1","total":1,"items":[evidence],"next":null});
@@ -296,7 +366,8 @@ async fn sources(f: &mut Fixture) -> Result<()> {
         f.run("drift", START, json!({"op":"poll"})).await?["status"],
         "blocked"
     );
-    Ok(())
+    f.host["reader"] = json!("reader");
+    Ok(registry)
 }
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
@@ -357,7 +428,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     Box::pin(recovery(&fixture)).await?;
     Box::pin(retention(&mut fixture)).await?;
     Box::pin(approvals(&mut fixture, sql)).await?;
-    Box::pin(sources(&mut fixture)).await?;
+    let registry = Box::pin(sources(&mut fixture)).await?;
     let project = ProjectId::new("private")?;
     let page = |v| serde_json::from_value(v);
     let first = fixture
@@ -399,6 +470,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             .await
             .is_err()
     );
+    Box::pin(declines(&fixture, &registry)).await?;
     Ok(())
 }
 

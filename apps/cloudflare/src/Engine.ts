@@ -57,10 +57,14 @@ export function bind(options: bind.Options, endpoint: Endpoint) {
   const sql = Sql.create(storage, { valueLimit: options.sqlValueBytes })
   const config = { module: options.module, limits: { ...options.limits }, sql }
   let engine: create.ReturnType | undefined
-  const execute = (command: unknown) => {
+  const execute = (command: unknown, commit?: (result: unknown) => void) => {
     try {
       const current = engine ??= open(config, endpoint)
-      return storage.transactionSync(() => current.execute(command))
+      return storage.transactionSync(() => {
+        const result = current.execute(command)
+        commit?.(result)
+        return result
+      })
     } catch (error) {
       engine = undefined
       throw error

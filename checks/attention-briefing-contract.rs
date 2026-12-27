@@ -7,7 +7,43 @@ async fn begin(f: &Fixture) -> Result<Value> {
     Ok(f.run(11, json!({"op":"poll"})).await?["work"].clone())
 }
 
+async fn batch(f: &Fixture) -> Result<()> {
+    let mut a = item("open");
+    let mut b = a.clone();
+    a["id"] = json!("delivery");
+    b["id"] = json!("location");
+    b["reference"] = json!("queue:location");
+    let rows = vec![a, b];
+    let pass = collect(f, &begin(f).await?, vec![], rows.clone()).await?;
+    let work = &pass["work"];
+    verify_again(f, work, vec![], rows.clone()).await?;
+    let review = json!({"decision":"review","items":[{"kind":"finding","ref":1},{"kind":"finding","ref":2}],
+        "briefing":[{"section":"heads_up","refs":[1],"text":"A new time was confirmed."},{"section":"heads_up","refs":[2],"text":"A new location was added."}]});
+    let initial = f.run(20, finish(work, review)).await?;
+    let keys: Vec<_> = initial["findings"].as_object().unwrap().keys().collect();
+    assert_eq!(keys.len(), 2);
+    let dismiss = |ids: Value| json!({"op":"control","control":{"op":"dismiss_findings","revision":initial["revision"],"ids":ids}});
+    for invalid in [
+        json!([]),
+        json!([keys[0], "no-such-finding"]),
+        json!([keys[1], keys[1]]),
+    ] {
+        assert!(f.run(21, dismiss(invalid)).await.is_err());
+        assert_eq!(f.read().await?["findings"], initial["findings"]);
+    }
+    let command = dismiss(json!(keys));
+    let closed = f.run(22, command.clone()).await?;
+    assert_eq!(closed["findings"], json!({}));
+    assert_eq!(closed["last"], initial["last"]);
+    assert!(f.run(23, command).await.is_err());
+    let repeat = collect(f, &begin(f).await?, vec![], rows).await?;
+    assert_eq!(repeat["requests"], closed["requests"]);
+    assert_eq!(repeat["findings"], json!({}));
+    Ok(())
+}
+
 pub(super) async fn verify(f: &Fixture) -> Result<()> {
+    Box::pin(batch(f)).await?;
     let mail = vec![
         message("choose", "peer", None),
         message("revisit", "me", None),

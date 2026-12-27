@@ -173,6 +173,8 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       account: { id: string; self_identity: string }
       after: string | null; snapshot: string | null; limit: number
     }>()
+    if (scope.organization === 'org' && scope.principal === 'editor' && scope.project === 'operations' && url.endsWith('/catalog'))
+      return new Response('PRIVATE_ACCOUNT_DIAGNOSTIC', { status: 403 })
     if (scope.organization !== 'org' || scope.principal !== 'owner' || scope.project !== 'executive') throw new Error('Reader scope')
     if (url.endsWith('/catalog')) return Response.json({ scope, accounts: ['two', 'one'].map(id => ({
       id, service: 'mail', label: 'Inbox ' + id, self_identity: 'me-' + id, configuration: 'r1', health: { status: 'available' },
@@ -247,7 +249,9 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       // next mention receives the JPEG posted alone before it, noted the same way, with the PNG only in the history. A new
       // session starts without either.
       const pictures: ReturnType<typeof imagesOf> = JSON.parse(body).messages.flatMap(imagesOf)
-      const types = /and the budget\?(\\n)+Answer/.test(body) ? ['image/png', 'image/jpeg'] : /what is next\? \[attached an image\](\\n)+Answer/.test(body) ? ['image/png'] : []
+      const types = body.includes('@agent review remaining') ? [...Array(4).fill('image/png'), 'image/jpeg']
+        : body.includes('@agent review newest') ? Array(4).fill('image/png')
+        : /and the budget\?(\\n)+Answer/.test(body) ? ['image/png', 'image/jpeg'] : /what is next\? \[attached an image\](\\n)+Answer/.test(body) ? ['image/png'] : []
       if (pictures.some(p => p.type !== 'base64') || pictures.map(p => p.media_type).join() !== types.join() || (types.length > 0 && !body.includes('[attached an image]')))
         throw new Error('Space images missing or delivered again')
       const toolResult = Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
@@ -560,14 +564,24 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         { name: 'request_current_task_input_from_user', input: { revision: 2, message: 'Which release?' } },
         null,
         { name: 'current_task_read', input: {} },
-        { name: 'schedule_current_task_follow_up', input: { revision: 4, run_at_ms: Date.now() + 2500, instruction: 'Check the evidence once and report a draft.' } },
+        { name: 'schedule_current_task_follow_up', input: { revision: 4, run_at_ms: Date.now() + 2500, instruction: 'Check the evidence once.',
+          additional: [
+            { run_at_ms: Date.now() + 3000, instruction: 'Inspect delivery.', agent_message: 'Verify the second event.' },
+            { run_at_ms: Date.now() + 3500, instruction: 'Prepare the final draft.' },
+          ] } },
         null,
         { name: 'current_task_read', input: {} },
-        { name: 'current_task_outcome', input: { revision: 6, summary: 'Release A. Draft only.' } },
+        { name: 'wait_for_current_task_follow_ups', input: { revision: 6 } },
+        null,
+        { name: 'current_task_read', input: {} },
+        { name: 'wait_for_current_task_follow_ups', input: { revision: 8 } },
+        null,
+        { name: 'current_task_read', input: {} },
+        { name: 'current_task_outcome', input: { revision: 10, summary: 'Release A. Draft only.' } },
         null,
       ]
       const call = calls[taskRequests++]
-      if (taskRequests === 7 && !body.includes('followup_due')) throw new Error('Missing scheduled event')
+      if ([7, 10, 13].includes(taskRequests) && !body.includes('followup_due')) throw new Error('Missing scheduled event')
       if (call === undefined || (taskRequests === 4 && !body.includes('Release A'))) throw new Error('Unexpected task continuation')
       return Provider.response(call, 'codex')
     }

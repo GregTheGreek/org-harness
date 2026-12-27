@@ -43,7 +43,7 @@ const codex = decision || process.argv.includes('--codex')
 const vault = codex ? 'PlanVault' : 'MockPlans'
 const bindings = [
   ...(decision ? [text('TASK_WRITER_READBACK', JSON.stringify({ scope: { organization: 'org', principal: 'owner', project: 'executive' }, account: 'local-imports', connection_revision: 'fixture' }))] : []),
-  text('TASK_QUOTA', JSON.stringify({ window_ms: 3600000, turns: 6, requests: 18 })),
+  text('TASK_QUOTA', JSON.stringify({ window_ms: 3600000, turns: 8, requests: 24 })),
   text('PLAN_SECRET', 'synthetic-fixture-not-a-credential'), text('ACCESS_ISSUER', issuer), text('ACCESS_AUDIENCE', audience),
   text('OWNER_EMAIL', 'owner@example.test'), text('ORGANIZATION', 'org'), text('OWNER_PROJECT', 'executive'), text('READ_ACCOUNT', 'business'),
   text('CONTEXT_REVISION', 'host-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
@@ -422,6 +422,8 @@ async function verify() {
       await api({ ...send, images }, owner, 400)
     await api({ ...send, images: [png, jpeg] })
     await api({ ...send, images: [png] }, owner, 409)
+    await api(send, owner, 409)
+    await api({ ...send, images: [jpeg, png] }, owner, 409)
     const until = async <T>(read: () => Promise<T | undefined>) => {
       const deadline = Date.now() + 30000
       for (;;) {
@@ -437,6 +439,7 @@ async function verify() {
       return state?.status === 'completed' ? state : undefined
     })
     Assert.equal(privateReply.answer, 'Private answer')
+    await api({ ...send, images: [png, jpeg] })
     const evidence = (await api({op:'conversation_receipt',session:own.session,request:'private'})).inputs
     Assert.deepEqual(evidence.images, [png,jpeg].map((url,index) => ({mime:index ? 'image/jpeg' : 'image/png',bytes: Buffer.from(url.split(',')[1]!, 'base64').length,unchanged_in_request:true})))
     Assert.doesNotMatch(JSON.stringify(evidence), /CLAUDE_PRIVATE_SENTINEL|base64|iVBOR/)
@@ -582,6 +585,15 @@ async function verify() {
       return r?.status === 'completed' ? r : undefined
     })).answer, 'Space answer')
     Assert.equal((await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests, failedRequests + 2)
+    await api({ op: 'space_send', space: room, request: 'overflow', text: 'Earlier image', images: [jpeg] }, member)
+    for (const [request, images] of [['newest', [png, png, png, png]], ['remaining', []]] as const) {
+      await api({ op: 'space_send', space: room, request, text: '@agent review ' + request, images }, member)
+      await until(async () => {
+        const r = await reply(request)
+        Assert.notEqual(r?.status, 'interrupted', JSON.stringify(r))
+        return r?.status === 'completed'
+      })
+    }
     await api({ op: 'model_roles', roles })
     // Delete: only the chat's member and the space's owner. Rust removes the records, the Worker erases the session
     // objects, a repeat succeeds so a failed erase can finish, and a deleted chat's ID is never bound again.
@@ -674,8 +686,19 @@ async function verify() {
     await api(turn)
     await completed(0)
     await api(turn)
-    await api({ ...turn, request: 'follow-up', after: 'first', prompt: 'Continue with the reviewed note' })
-    await completed(1)
+    {
+      const changed = ['data:image/gif;base64,' + btoa('GIF8private')]
+      await api({ ...turn, images: changed }, owner, 409)
+      const rejected = { ...turn, request: 'follow-up', after: 'unknown', prompt: 'Continue with the reviewed note' }
+      await api({ ...rejected, images: changed }, owner, 409)
+      const imageId = Crypto.createHash('sha256').update('GIF8private').digest('hex')
+      const orphan = await fetch(base + '/images/chat/' + session + '/' + imageId, { headers: { 'cf-access-jwt-assertion': owner } })
+      Assert.equal(orphan.status, 404)
+      await api({ ...turn, request: 'follow-up', after: 'first', prompt: 'Continue with the reviewed note' })
+      await completed(1)
+      const saved = (await api({ op: 'conversation', session })).conversation.turns
+      Assert.deepEqual(saved.map((t: { images?: string[] }) => t.images), [undefined, undefined])
+    }
     if (!decision) {
       // The space's agent answers mentions in the space's own session, with only the space's conversation.
       const room = (await api({ op: 'space_create', name: 'Agent room', goal: 'Plan the launch together' })).id as string
@@ -828,10 +851,18 @@ async function verify() {
     const scheduled = await settled('waiting_for_followup')
     const reviewed = await settled('reviewable')
     Assert.ok(Date.now() >= scheduled.state.run_at_ms)
+    Assert.equal(reviewed.revision, 11)
+    for (const revision of [6, 8, 10]) {
+      const event = await task({ command: 'event_receipt', revision })
+      Assert.equal(event.model_input, 'model_responded')
+      Assert.equal(event.worker, revision === 10 ? 'finished' : 'superseded')
+      Assert.equal(event.outbox_acknowledged, true)
+      Assert.ok(!JSON.stringify(event).includes('Verify the second event.'))
+    }
     Assert.equal(reviewed.state.summary, 'Release A. Draft only.')
     await api({ op: 'tasks', command: { command: 'change', id, revision: reviewed.revision, change: { command: 'accept' } } }, member, 409)
     Assert.equal((await task({ command: 'change', revision: reviewed.revision, change: { command: 'accept' } })).state.status, 'completed')
-    console.log('PASS hosted task alarms: delegation, durable question, owner answer, same-session alarm continuation, review and owner acceptance')
+    console.log('PASS hosted task alarms: delegation, durable question, owner answer, three same-session alarm continuations, review and owner acceptance')
     await api({ op: 'memory_review', session: delegated.binding.session, command: { op: 'read' } }, owner, 409)
     const deadline = Date.now() + 30000
     let result = await review({ op: 'read' })
@@ -865,7 +896,7 @@ async function verify() {
     Assert.equal(paused.pending.length, 1)
     Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Keep drafts private for review|without sending anything/)
     console.log('PASS private review alongside task alarms: opt-in, source isolation, pending-only proposal, premature approval rejected and pause')
-    Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, taskRequests: 9, reviewRequests: 5, blockedFetches: 0 })
+    Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, taskRequests: 15, reviewRequests: 5, blockedFetches: 0 })
     const initialDraft = await api({ op: 'draft', id: 'copy-check', recipient: 'review@example.test', body: 'First copy', attention: null })
     const see = { op: 'copy_preview', id: initialDraft.id, revision: initialDraft.revision }
     const original = await api(see)
@@ -951,8 +982,8 @@ async function verify() {
     Assert.equal(outcome.state.status, 'reviewable')
     Assert.equal(outcome.state.summary, 'Signal received. Evidence still needs verification.')
     const quota = (await api({ op: 'snapshot' })).task_worker.quota
-    Assert.equal(quota.turns, 4)
-    Assert.equal(quota.requests, 12)
+    Assert.equal(quota.turns, 6)
+    Assert.equal(quota.requests, 18)
     Assert.equal((await api({ op: 'snapshot' }, member)).task_worker?.quota, undefined)
     console.log('PASS host quota across private sessions and process restart')
     console.log('PASS host event: authenticated one-shot watch, peer and mismatched ID denied, one alarm turn, no automatic acceptance')
@@ -1046,8 +1077,8 @@ async function verify() {
         const snapshot = await api({ op: 'snapshot' })
         if (!snapshot.task_worker.active) {
           Assert.equal(snapshot.task_attempts.find((attempt: { task: string }) => attempt.task === id).state.status, 'failed')
-          Assert.equal(snapshot.task_worker.quota.requests, 14)
-          Assert.equal(snapshot.task_worker.quota.turns, 5)
+          Assert.equal(snapshot.task_worker.quota.requests, 20)
+          Assert.equal(snapshot.task_worker.quota.turns, 7)
           break
         }
         if (Date.now() >= deadline) throw new Error('Withdrawal did not settle')
@@ -1138,8 +1169,8 @@ async function verify() {
       const latest = snapshot.task_attempts.find((attempt: { task: string }) => attempt.task === proposed)
       if (latest && latest.state.status !== 'reserved') {
         Assert.equal(latest.state.status, 'finished', JSON.stringify(latest))
-        Assert.equal(snapshot.task_worker.quota.turns, 6)
-        Assert.equal(snapshot.task_worker.quota.requests, 18)
+        Assert.equal(snapshot.task_worker.quota.turns, 8)
+        Assert.equal(snapshot.task_worker.quota.requests, 24)
         break
       }
       if (Date.now() > executionDeadline) throw new Error('Attention task never settled')
@@ -1533,7 +1564,11 @@ async function verify() {
       Assert.doesNotMatch(JSON.stringify(workView), /MATERIAL_CHANGE|reference:material|evening slot/)
       const clear = { op: 'dismiss_finding', id: finding, revision: digest.revision }
       await api({ op: 'attention', control: clear }, member, 403)
-      const removed = await attention(clear)
+      const several = { op: 'dismiss_findings', ids: [finding], revision: digest.revision }
+      await api({ op: 'attention', control: several }, member, 403)
+      await attention({ ...several, ids: [finding, 'not-a-finding'] }, 409)
+      const removed = await attention(several)
+      await attention(clear, 409)
       Assert.deepEqual(removed.findings, {})
       await attention({ ...brief, revision: removed.revision })
       const repeat = await waitAttention()

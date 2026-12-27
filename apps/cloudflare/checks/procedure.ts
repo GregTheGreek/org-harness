@@ -4,10 +4,11 @@ type Host = {
   api(command: object, identity?: string, status?: number): Promise<any>
   owner: string
   editor: string
+  legal: string
   restart(): Promise<void>
 }
 
-export async function verifyProcedure({ api, owner, editor, restart }: Host) {
+export async function verifyProcedure({ api, owner, editor, legal, restart }: Host) {
   const role = 'executive'
   const create = async () => {
     const { session, digest } = await api({ op: 'session_new', role }, editor)
@@ -107,6 +108,30 @@ export async function verifyProcedure({ api, owner, editor, restart }: Host) {
   const replacement = await api({ op: 'catalog_read' }, editor)
   Assert.deepEqual(replacement.catalog, { ...catalog, procedures: [revised.procedure] })
   Assert.equal((await ask(await create(), 'fresh', '/closed-period REVISED_REUSE')).answer, 'New method in use')
+  const origin = (await api({ op: 'host_health' }, editor)).catalog.pin
+  const exportCommand = { op: 'procedure_transfer', pin: origin, command: { op: 'export', id: revised.procedure.id, expected: revised.procedure.revision } }
+  const packet = await api(exportCommand, editor)
+  Assert.deepEqual(packet, { procedure: revised.procedure })
+  Assert.doesNotMatch(JSON.stringify(packet), /OLD_CLIENT|REHEARSAL_FACTS|Cedar|Rowan|period-corrected/)
+  await api({ op: 'catalog_replace', expected: null, catalog: { ...catalog, procedures: [], selected: [] } }, legal)
+  await api(exportCommand, legal, 409)
+  const target = (await api({ op: 'host_health' }, legal)).catalog.pin
+  const transfer = (command: object, status = 200) => api({ op: 'procedure_transfer', pin: target, command }, legal, status)
+  const preview = await transfer({ op: 'preview', ...packet })
+  Assert.deepEqual(preview.procedure, revised.procedure)
+  const approve = { op: 'approve', proof: preview.proof, ...packet }
+  await transfer({ ...approve, procedure: { ...packet.procedure, title: 'Altered' } }, 409)
+  Assert.deepEqual((await api({ op: 'catalog_read' }, legal)).catalog.procedures, [])
+  await restart()
+  const saved = await transfer(approve)
+  Assert.equal(saved.status, 'installed')
+  Assert.deepEqual((await api({ op: 'host_health' }, legal)).catalog.pin, saved.pin)
+  const adopted = (await api({ op: 'catalog_read' }, legal)).catalog
+  Assert.deepEqual(adopted.procedures, [revised.procedure])
+  Assert.deepEqual(adopted.selected, [])
+  await transfer(approve, 409)
+  Assert.deepEqual(await api({ op: 'catalog_read' }, editor), replacement)
+  console.log('PASS one reviewed procedure across two member catalogs, verified readback without activation')
   await api({ op: 'catalog_replace', expected: replacement.revision, catalog: { ...catalog, procedures: [] } }, editor)
   Assert.equal((await run({ op: 'read' })).catalog_status, 'unconfirmed')
   await run({ op: 'approve', revision: ready.revision, proof: ready.proof }, 409)

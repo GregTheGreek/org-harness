@@ -11,6 +11,7 @@ import * as Model from './Model.ts'
 export type Target = { session: string; binding: string }
 type Receipt = { target: Target; revision: number }
 type Work = { attempt: string; deadline_ms: number } & (
+  | { kind: 'read'; provider: 'catalog'; query: unknown; recheck: boolean }
   | { kind: 'read'; provider?: 'feed'; query: unknown; sweep?: unknown }
   | { kind: 'infer'; max_tokens?: number; recheck?: boolean; prompt: string; instructions: string; titles?: string[]; targets?: Target[] }
 )
@@ -62,6 +63,10 @@ async function step(storage: DurableObjectStorage, env: Host.Env, command: Comma
   }
   const read = async (page: Extract<Work, { kind: 'read' }>) => {
     await check()
+    if (page.provider === 'catalog') {
+      const response = await Feeds.discover(env, page.query, signal)
+      return command({ op: 'feed_catalog', attempt, recheck: page.recheck, ...response })
+    }
     const response = page.provider === 'feed'
       ? await Feeds.read(env, '/page', page.query, signal)
       : await GitHub.fetchPage(env, page.query, signal)

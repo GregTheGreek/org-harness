@@ -10,6 +10,7 @@ pub mod recent;
 mod sources;
 mod sweep;
 use super::*;
+use discovery::Discovery;
 use org_harness_runtime::{
     catalog::{CatalogPin, CatalogRecord},
     evidence::{
@@ -67,6 +68,10 @@ pub enum Control {
         revision: u64,
         id: String,
     },
+    DismissFindings {
+        revision: u64,
+        ids: Vec<String>,
+    },
     Restore {
         revision: u64,
         id: String,
@@ -93,6 +98,7 @@ pub enum Command {
         status: u16,
         body: String,
     },
+    FeedCatalog(Discovery),
     FeedPage {
         attempt: SessionId,
         sweep: FeedCursor,
@@ -152,6 +158,9 @@ enum Phase {
 
 #[derive(Serialize, Deserialize)]
 enum Stage {
+    Discovering {
+        recheck: Option<Box<Pending>>,
+    },
     Reading {
         digest: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -256,6 +265,8 @@ impl State {
             return None;
         };
         let stage = match stage {
+            Stage::Discovering { recheck: None } => "discovering",
+            Stage::Discovering { recheck: Some(_) } => "rediscovering",
             Stage::Reading { recheck: None, .. } => "reading",
             Stage::Reading {
                 recheck: Some(_), ..
@@ -294,6 +305,20 @@ impl State {
             "findings":self.findings, "inbox":self.inbox.active, "muted":self.inbox.muted, "last_completed_ms":self.last_completed_ms,
             "coverage":self.coverage, "last":self.last, "handoff":self.handoff
         })
+    }
+
+    fn dismiss_findings(&mut self, revision: u64, ids: &[String]) -> Result<()> {
+        const MAX_REVIEW_ITEMS: usize = 200;
+        if revision != self.revision || matches!(self.phase, Phase::Running { .. }) {
+            return Err(Error::RevisionConflict.into());
+        }
+        if ids.is_empty() || ids.len() > MAX_REVIEW_ITEMS {
+            return Err(Error::InvalidInput("select one to 200 findings".into()).into());
+        }
+        for id in ids {
+            self.findings.remove(id).ok_or(Error::NotFound)?;
+        }
+        Ok(())
     }
 
     fn stop(&mut self, now: i64, reason: &str) {
@@ -525,12 +550,10 @@ impl Team {
             }
             Command::Control {
                 control: Control::DismissFinding { revision, id },
-            } => {
-                if revision != state.revision || matches!(state.phase, Phase::Running { .. }) {
-                    return Err(Error::RevisionConflict.into());
-                }
-                state.findings.remove(&id).ok_or(Error::NotFound)?;
-            }
+            } => state.dismiss_findings(revision, &[id])?,
+            Command::Control {
+                control: Control::DismissFindings { revision, ids },
+            } => state.dismiss_findings(revision, &ids)?,
             Command::Control {
                 control: Control::Pause { revision },
             } => {
@@ -625,15 +648,21 @@ impl Team {
                             grant.remaining.checked_sub(1).ok_or(Error::InvalidRecord)?;
                         state.attempts =
                             state.attempts.checked_add(1).ok_or(Error::InvalidRecord)?;
-                        work = Some(sweep.work(&authority, &grant, &attempt, deadline)?);
+                        let stage = if grant.policy.feeds.is_some() {
+                            work = Some(Discovery::request(&scope, &attempt, deadline, false));
+                            Stage::Discovering { recheck: None }
+                        } else {
+                            work = Some(sweep.work(&authority, &grant, &attempt, deadline)?);
+                            Stage::Reading {
+                                digest: digest(&sweep)?,
+                                recheck: None,
+                            }
+                        };
                         state.phase = Phase::Running {
                             grant,
                             attempt,
                             deadline,
-                            stage: Stage::Reading {
-                                digest: digest(&sweep)?,
-                                recheck: None,
-                            },
+                            stage,
                         };
                     } else {
                         state.stop(now, "authority_changed")
@@ -658,6 +687,7 @@ impl Team {
                     return Err(Error::RevisionConflict.into());
                 };
                 let id = match &other {
+                    Command::FeedCatalog(discovery) => &discovery.attempt,
                     Command::Check { attempt, .. }
                     | Command::Page { attempt, .. }
                     | Command::FeedPage { attempt, .. }
@@ -678,7 +708,10 @@ impl Team {
                         .attention_authority(&scope, &host, &grant.policy)
                         .await?;
                     authority.check(&grant)?;
-                    if !matches!(&stage, Stage::Reading { recheck: None, .. }) {
+                    if !matches!(
+                        &stage,
+                        Stage::Reading { recheck: None, .. } | Stage::Discovering { recheck: None }
+                    ) {
                         state.verify_preparation(self, &scope, now).await?;
                     }
                     match (other, stage) {
@@ -706,17 +739,52 @@ impl Team {
                             {
                                 return Err(Error::RevisionConflict.into());
                             }
-                            let sweep = Cursor::start(&grant.policy);
-                            work = Some(sweep.work(&authority, &grant, &attempt, deadline)?);
+                            work = Some(Discovery::request(&scope, &attempt, deadline, true));
                             state.phase = Phase::Running {
                                 grant,
                                 attempt,
                                 deadline,
-                                stage: Stage::Reading {
-                                    digest: digest(&sweep)?,
+                                stage: Stage::Discovering {
                                     recheck: Some(Box::new(pending)),
                                 },
                             };
+                        }
+                        (Command::FeedCatalog(discovery), Stage::Discovering { recheck })
+                            if discovery.recheck == recheck.is_some() =>
+                        {
+                            let feeds = grant.policy.feeds.as_ref().ok_or(Error::AccessDenied)?;
+                            let selected = authority
+                                .record
+                                .catalog
+                                .accounts
+                                .iter()
+                                .filter(|a| feeds.includes(&a.id));
+                            match discovery.verify(
+                                &scope,
+                                &host.execution,
+                                selected,
+                                self.policy.request_bytes.get(),
+                            ) {
+                                Err(reason) => {
+                                    state.stop(now, "catalog_declined");
+                                    state.last.as_mut().ok_or(Error::InvalidRecord)?["catalog"] =
+                                        json!(reason);
+                                }
+                                Ok(()) => {
+                                    let sweep = Cursor::start(&grant.policy);
+                                    work =
+                                        Some(sweep.work(&authority, &grant, &attempt, deadline)?);
+                                    state.phase = Phase::Running {
+                                        grant,
+                                        attempt,
+                                        deadline,
+                                        stage: Stage::Reading {
+                                            digest: digest(&sweep)?,
+                                            recheck,
+                                        },
+                                    };
+                                }
+                            }
                         }
                         (
                             page,

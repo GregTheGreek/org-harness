@@ -462,11 +462,9 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
     : operation.op === 'conversation_queue' ? { op: 'queue', command: operation.command }
     : operation.op === 'conversation_page' ? { op: 'page', window: operation.window }
     : operation.op === 'conversation_stop' ? { op: 'stop', request }
-    : { op: 'send', request, prompt: String(operation.prompt ?? ''), after: text(operation.after), acknowledge: text(operation.acknowledge), images: images.map(Images.dataUrl) }
-  // The images are stored before the turn starts, so a reader never sees the message without them.
-  if (images.length) await stub.attachImages(request, images)
+    : { op: 'send', request, prompt: String(operation.prompt ?? ''), after: text(operation.after), acknowledge: text(operation.acknowledge) }
   const machine = command.op === 'send' && binding.context.scope.principal === 'owner' && Host.devMachine(env) ? Host.handUrl(session, options.url) : undefined
-  const result = await stub.converse(identity, command, { machine, sender: binding.context.scope.principal, ...(machine && command.op === 'send' ? { wake: command.prompt } : {}) }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
+  const result = await stub.converse(identity, command, { machine, images, sender: binding.context.scope.principal, ...(machine && command.op === 'send' ? { wake: command.prompt } : {}) }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
   if (command.op === 'question' || command.op === 'page' || command.op === 'queue' || command.op === 'steer') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })

@@ -66,7 +66,8 @@ In a private chat, start with [`/procedure-id`](docs/CATALOG.md#invoking-a-proce
 to apply a reviewed workflow for one turn. [Draft outcomes](docs/ACTIONS.md#private-action-updates)
 return to the originating chat. An attached task can [ask for a browser step](docs/TASKS.md#browser-help)
 and wait for the owner without asking for credentials. It can also recover
-[earlier decisions](docs/TASKS.md#earlier-task-instructions) after a restart.
+[earlier decisions](docs/TASKS.md#earlier-task-instructions) after a restart
+and [schedule up to three checks](docs/TASKS.md#scheduled-task-checks) that wake one at a time.
 
 On the hosted desk, [correct an active turn or send next](docs/CLOUDFLARE.md#correct-a-running-conversation).
 [Verified results](docs/CLOUDFLARE.md#automatic-status-updates) can resume an idle
@@ -86,11 +87,15 @@ before approving the exact copy.
 Keep an assignment’s history manageable with [reversible archiving](docs/TASKS.md#generated-run-retention).
 After a configuration change, [check affected sessions](docs/CATALOG.md#review-a-capability-change)
 and inspect the declarations in the next private turn receipt.
+To share a method, [transfer one reviewed procedure](docs/CATALOG.md#transfer-one-procedure).
+The receiving member sees the destination tools and approves the copy.
 
 A private chat can [watch for a reply](docs/ACTIONS.md#private-conversation-reply-watches)
 or [branch from an earlier answer](docs/CLOUDFLARE.md#branch-at-an-earlier-answer).
 For recurring work, [review a schedule](docs/TASKS.md#standing-assignments)
 and [choose when to interrupt](docs/CLOUDFLARE.md#reviewed-interruption-priorities).
+Scheduled account reads [check the current connections](docs/CLOUDFLARE.md#unattended-account-checks)
+before collecting evidence.
 A reviewer can also [look for repeated corrections](docs/CLOUDFLARE.md#repeated-corrections-across-private-chats)
 that each chat missed in isolation. These are headless controls.
 

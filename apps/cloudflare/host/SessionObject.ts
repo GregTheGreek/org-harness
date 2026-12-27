@@ -15,7 +15,7 @@ import * as SourceTurn from './SourceTurn.ts'
 import * as Host from './Host.ts'
 import type { Admitted, Env, Setup } from './Host.ts'
 import * as GitHub from './GitHub.ts'
-import type * as Images from './Images.ts'
+import * as Images from './Images.ts'
 import * as GitHubPush from './GitHubPush.ts'
 import * as Model from './Model.ts'
 
@@ -307,7 +307,7 @@ export class SessionObject extends DurableObject<Env> {
    * chat, or any contributor in a space. A space's turn without it gets no hand or machine tool.
    * `options.wake` is the sender's text that decides, at the start of the turn, whether to wake a machine for it.
    */
-  async converse(identity: Chat.Identity, command: Chat.Command, options: { machine?: string | undefined; wake?: string; sender?: string | undefined } = {}) {
+  async converse(identity: Chat.Identity, command: Chat.Command, options: { machine?: string | undefined; wake?: string; sender?: string | undefined; images?: Images.Image[] } = {}) {
     if (command.op === 'send') {
       this.#machineUrl = Host.devMachine(this.env) ? options.machine : undefined
       this.#sender = options.sender
@@ -322,7 +322,11 @@ export class SessionObject extends DurableObject<Env> {
     const next = command.op === 'queue' && (command.command as { op: string }).op === 'send_next'
     const chat = await this.#open()
     if (next && this.#busy) await this.#armConversation()
-    const result = await chat.control(identity, command)
+    const { images } = options
+    const result = command.op === 'send' && images
+      ? await chat.control(identity, { ...command, images: images.map(Images.dataUrl) }, undefined,
+          fresh => this.#attachImages(command.request, images, fresh))
+      : await chat.control(identity, command)
     if (command.op === 'read' && await this.ctx.storage.get('chatBlocked'))
       return { ...result, host: { ...result.host as object, continuation: 'review_required' } }
     if (command.op === 'send') this.ctx.waitUntil(this.#reviewByDefault(identity).catch(error =>
@@ -355,18 +359,19 @@ export class SessionObject extends DurableObject<Env> {
     return sql
   }
   /** Attaches `images` to message `request` once. A message sent again must carry the same images. */
-  async attachImages(request: string, images: Images.Image[], seq?: number): Promise<void> {
-    this.ctx.storage.transactionSync(() => {
-      const sql = this.#images()
-      const known = sql.exec<{ id: string }>('SELECT id FROM chat_attached WHERE request = ? ORDER BY ord', request).toArray().map(row => row.id)
-      if (known.length) {
-        if (known.join() !== images.map(image => image.id).join()) throw new Error('A sent message keeps its images.')
-        return
-      }
-      images.forEach((image, ord) => {
-        sql.exec('INSERT OR IGNORE INTO chat_images (id, type, bytes) VALUES (?, ?, ?)', image.id, image.type, image.bytes)
-        sql.exec('INSERT INTO chat_attached (request, ord, id, seq) VALUES (?, ?, ?, ?)', request, ord, image.id, seq ?? null)
-      })
+  async attachImages(request: string, images: Images.Image[], seq: number): Promise<void> {
+    this.ctx.storage.transactionSync(() => this.#attachImages(request, images, true, seq))
+  }
+  #attachImages(request: string, images: Images.Image[], fresh: boolean, seq?: number) {
+    const sql = this.#images()
+    const known = sql.exec<{ id: string }>('SELECT id FROM chat_attached WHERE request = ? ORDER BY ord', request).toArray().map(row => row.id)
+    if (!fresh || known.length) {
+      if (known.join() !== images.map(image => image.id).join()) throw new Error('A sent message keeps its images.')
+      return
+    }
+    images.forEach((image, ord) => {
+      sql.exec('INSERT OR IGNORE INTO chat_images (id, type, bytes) VALUES (?, ?, ?)', image.id, image.type, image.bytes)
+      sql.exec('INSERT INTO chat_attached (request, ord, id, seq) VALUES (?, ?, ?, ?)', request, ord, image.id, seq ?? null)
     })
   }
   /** Image IDs by message, for the messages that have images. */
@@ -381,14 +386,17 @@ export class SessionObject extends DurableObject<Env> {
     return row ? { id, type: row.type, bytes: new Uint8Array(row.bytes) } : null
   }
   /** The newest `limit` images on space messages up to `seq` that no reply has received, oldest first. */
-  async undeliveredImages(seq: number, limit: number): Promise<Images.Image[]> {
-    return this.#images().exec<{ id: string; type: string; bytes: ArrayBuffer }>(`SELECT id, type, bytes FROM (SELECT a.seq, a.ord, i.id, i.type, i.bytes
+  async undeliveredImages(seq: number, limit: number): Promise<(Images.Image & { seq: number; ord: number })[]> {
+    return this.#images().exec<{ id: string; type: string; bytes: ArrayBuffer; seq: number; ord: number }>(`SELECT seq, ord, id, type, bytes FROM (SELECT a.seq, a.ord, i.id, i.type, i.bytes
       FROM chat_attached a JOIN chat_images i ON i.id = a.id WHERE a.delivered = 0 AND a.seq <= ? ORDER BY a.seq DESC, a.ord DESC LIMIT ?) ORDER BY seq, ord`, seq, limit)
-      .toArray().map(row => ({ id: row.id, type: row.type, bytes: new Uint8Array(row.bytes) }))
+      .toArray().map(row => ({ seq: row.seq, ord: row.ord, id: row.id, type: row.type, bytes: new Uint8Array(row.bytes) }))
   }
-  /** Marks the images on space messages up to `seq` as received by a reply. */
-  async imagesDelivered(seq: number): Promise<void> {
-    this.#images().exec('UPDATE chat_attached SET delivered = 1 WHERE delivered = 0 AND seq <= ?', seq)
+  async imagesDelivered(selected: { seq: number; ord: number; id: string }[]): Promise<void> {
+    this.ctx.storage.transactionSync(() => {
+      const sql = this.#images()
+      for (const { seq, ord, id } of selected)
+        sql.exec('UPDATE chat_attached SET delivered = 1 WHERE seq = ? AND ord = ? AND id = ?', seq, ord, id)
+    })
   }
   /** Erases everything this object stores: transcript, images, memory review, hand grant and lease, and alarm. The Worker calls it only after the organization deleted the session. */
   async erase(): Promise<void> {

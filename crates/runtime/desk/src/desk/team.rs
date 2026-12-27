@@ -1,6 +1,9 @@
 pub mod attention;
+mod discovery;
 pub mod learning;
 mod source;
+mod transfer;
+pub use transfer::Transfer;
 pub mod standing;
 use super::{
     Policy,
@@ -612,6 +615,14 @@ impl Team {
             op @ (Operation::HostHealth {} | Operation::AccountRecovery { .. }) => {
                 let scope = org.access(principal)?.scope().clone();
                 let value = Box::pin(self.diagnostic(principal, &scope, op)).await?;
+                if self.directory.load().await?.access(principal)?.scope() != &scope {
+                    return Err(Error::AccessDenied.into());
+                }
+                Ok(value)
+            }
+            Operation::ProcedureTransfer { pin, command } => {
+                let scope = org.access(principal)?.scope().clone();
+                let value = Box::pin(self.transfer(principal, &scope, pin, *command)).await?;
                 if self.directory.load().await?.access(principal)?.scope() != &scope {
                     return Err(Error::AccessDenied.into());
                 }

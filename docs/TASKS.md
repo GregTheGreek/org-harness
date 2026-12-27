@@ -333,12 +333,30 @@ through authorized evidence. No browser control, secret, screenshot,
 approval or completion is conveyed. Existing questions omit `input_kind`
 on the wire. Rust code constructing the variants uses `TaskInputKind::Question`.
 
-### One pending follow-up
+### Scheduled task checks
 
-At the current revision, another scheduling request returns
-`followup_limit_reached` with `created: false`, the existing check and
-the update or cancellation route. It cannot overwrite the first check.
-Stale revisions still fail.
+Use `schedule_current_task_follow_up` for one check. Include up to two more
+in `additional` when distinct decisions need different times. Each additional
+entry takes its own `run_at_ms`, `instruction` and optional `agent_message`.
+Rust saves the whole plan at one revision or rejects it. The earliest check
+owns the timer. Equal times keep submission order. `current_task_read` shows
+the others in `queued_followups`. Only the next deadline appears in the task
+catalog.
+
+Adding to an existing wait requires `append: true`. An unmarked second
+request or a fourth check returns `followup_limit_reached` and `created: false`.
+An exact duplicate time and instruction in a plan is invalid. Editing a
+pending check can change the order. Removing one leaves the next timer armed.
+Only removing the last one queues reassessment.
+
+A due check wakes the original session once. The remaining checks stay
+disarmed while work is running or awaiting input. After checking fresh
+evidence, call `wait_for_current_task_follow_ups` with the current `revision`
+to arm the next saved check. An overdue check runs on the next host tick.
+Editing or cancelling a queued check by ID during a wake also arms the
+earliest remaining check. Scheduling a new check retains the others within
+the same limit. A reviewable
+outcome or cancellation retires the remaining plan. No timer supplies approval.
 
 Follow-ups contain a due time and instructions covering both possible external
 outcomes. Updating or cancelling requires the pending ID and exact task revision.
@@ -349,14 +367,14 @@ up to 4,000 UTF-16 units for a caveat or missing context. Keep the condition,
 permitted evidence and plan in `instruction`. Use `update_current_task_follow_up`
 with the pending ID, task revision and only the fields that changed.
 Omitting the note preserves it. A string replaces it and `null` clears it.
-A task has one pending stop condition. A stale edit cannot create a new one.
+A stale edit cannot create a new check.
 
 The private task record carries the note into `current_task_read` and the
 due turn’s `task_start`. It stays out of summaries, organization listings
-and event payloads. Rust checks the size of the future wake before saving.
+and event payloads. Rust checks each future wake against the tool and prompt budgets before saving.
 A note cannot authorize execution, acceptance or a send.
 
-Withdrawing a question or follow-up queues a reassessment. If the current model
+Withdrawing a question or the last follow-up queues a reassessment. If the current model
 turn persists a newer stop condition, the older reassessment becomes superseded.
 A human accepts `reviewable` as `completed`. An explicit human follow-up can
 reopen completed work, supersede a running instruction or replace an action
@@ -847,8 +865,12 @@ time. If slots fell during execution, the completed receipt's `overlap`
 holds their first and last times. A duplicate wake cannot readmit an occurrence.
 
 Sort account IDs and memory pins by ID and omit duplicates. Accounts require
-the [generic reader](CLOUDFLARE.md#scheduled-attention). Each run reads fresh
-pages across those accounts within the total page allowance. Set `pages` to
+the [generic reader](CLOUDFLARE.md#connected-account-reader). The run first
+[checks the current catalog](CLOUDFLARE.md#unattended-account-checks). A
+refusal consumes the admitted occurrence, blocks this grant and records
+`result.status: "declined"` and `result.catalog` without a page or model
+request. Inspect the receipt, resolve the cause and review a new preview.
+A successful check lets the run read fresh pages within the page allowance. Set `pages` to
 zero with `accounts: []`. Only the selected, reviewed organization notes at
 the specified revisions enter the prompt. Use `memory: []` to omit them.
 The request byte limit covers each model request, including its envelope.

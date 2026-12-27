@@ -131,7 +131,47 @@ async fn supporting_sources(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     Ok(())
 }
 
+async fn discovery(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    let (f, _) = ready(sql, "catalog-decline").await?;
+    enable(&f, feeds()).await?;
+    let first = f.raw(11, json!({"op":"poll"})).await?;
+    let work = &first["work"];
+    assert_eq!(work["provider"], "catalog");
+    let command = json!({"op":"feed_catalog","attempt":work["attempt"],"recheck":false,"status":401,"body":"private diagnostic"});
+    let stopped = f.raw(11, command.clone()).await?;
+    assert!(f.raw(11, command).await.is_err());
+    assert_eq!(stopped["last"]["catalog"], "access_denied");
+    assert_eq!(stopped["requests"], 0);
+    assert!(stopped["work"].is_null() && stopped["alarm_ms"].is_null());
+    assert!(!stopped.to_string().contains("private diagnostic"));
+    let active = read(&f, vec![message("new", "peer", None)], vec![]).await?;
+    let attempt = &active["work"]["attempt"];
+    f.run(14, json!({"op":"dispatch","attempt":attempt,"bytes":100}))
+        .await?;
+    let recheck = f.raw(15, json!({"op":"recheck","attempt":attempt})).await?;
+    assert_eq!(recheck["work"]["recheck"], true);
+    let mut decline =
+        json!({"op":"feed_catalog","attempt":attempt,"status":503,"body":"","recheck":false});
+    assert!(f.raw(16, decline.clone()).await.is_err());
+    decline["recheck"] = json!(true);
+    let result = f.raw(16, decline).await?;
+    assert_eq!(result["last"]["catalog"], "unavailable");
+    assert_eq!(result["requests"], 1);
+    assert_eq!(active["coverage"]["records"], 1);
+    assert_eq!(result["coverage"], active["coverage"]);
+    assert!(result["last_completed_ms"].is_null());
+    assert!(result["handoff"].is_null());
+    assert!(result["work"].is_null() && result["alarm_ms"].is_null());
+    assert!(
+        f.run(17, finish(&active["work"], json!({"decision":"quiet"})))
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
 pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    Box::pin(discovery(sql.clone())).await?;
     Box::pin(supporting_sources(sql.clone())).await?;
     Box::pin(draft_support(sql.clone())).await?;
     let (f, policy) = ready(sql.clone(), "sweep").await?;

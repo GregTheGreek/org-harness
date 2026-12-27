@@ -1,3 +1,5 @@
+mod followups;
+pub use followups::Followup;
 mod execution;
 pub mod milliseconds;
 pub use execution::{AttemptState, TaskAttempt, TaskAttempts};
@@ -298,6 +300,8 @@ pub struct Task {
     state: TaskState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent_message: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    queued: Vec<Followup>,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -322,6 +326,7 @@ impl Task {
             revision: 1,
             state: TaskState::Recorded {},
             agent_message: None,
+            queued: Vec::new(),
         }
     }
     pub fn binding(&self) -> &SessionBinding {
@@ -360,42 +365,67 @@ impl Task {
             return Err(Error::RevisionConflict);
         }
         let mut next = self.clone();
-        if let TaskChange::Edit { details } = change {
-            time(now_ms)?;
-            if !matches!(self.state, TaskState::Recorded {}) {
-                return Err(Error::InvalidInput("only unstarted tasks can be edited; active work requires an explicit follow-up".into()));
+        match change {
+            TaskChange::Edit { details } => {
+                time(now_ms)?;
+                if !matches!(self.state, TaskState::Recorded {}) {
+                    return Err(Error::InvalidInput("only unstarted tasks can be edited; active work requires an explicit follow-up".into()));
+                }
+                next.details = details;
             }
-            next.details = details;
-        } else {
-            let change = match change {
-                TaskChange::ScheduleWithHandoff {
-                    id,
-                    run_at_ms,
-                    instruction,
-                    agent_message,
-                } => {
-                    next.agent_message = agent_message;
-                    TaskChange::Schedule {
+            TaskChange::PlanFollowups { checks } => next.plan(checks, now_ms)?,
+            TaskChange::WaitForFollowups {} => next.rearm(now_ms)?,
+            TaskChange::CancelFollowup { id } => next.revise_check(&id, None, now_ms)?,
+            TaskChange::Schedule {
+                id,
+                run_at_ms,
+                instruction,
+            } => {
+                let agent_message = self
+                    .pending_followups()
+                    .into_iter()
+                    .find(|c| c.id == id)
+                    .and_then(|c| c.agent_message);
+                next.schedule(
+                    Followup {
                         id,
                         run_at_ms,
                         instruction,
-                    }
+                        agent_message,
+                    },
+                    now_ms,
+                )?;
+            }
+            TaskChange::ScheduleWithHandoff {
+                id,
+                run_at_ms,
+                instruction,
+                agent_message,
+            } => {
+                next.schedule(
+                    Followup {
+                        id,
+                        run_at_ms,
+                        instruction,
+                        agent_message,
+                    },
+                    now_ms,
+                )?;
+            }
+            change => {
+                let answers = matches!(change, TaskChange::Answer { .. } | TaskChange::Accept {});
+                next.state = transition(&self.state, change, now_ms)?;
+                if answers && let Some(member) = by {
+                    next.state.attribute(member);
                 }
-                TaskChange::Schedule { .. } if matches!(self.state, TaskState::Running { .. }) => {
-                    next.agent_message = None;
-                    change
-                }
-                _ => change,
-            };
-            let answers = matches!(change, TaskChange::Answer { .. } | TaskChange::Accept {});
-            next.state = transition(&self.state, change, now_ms)?;
-            if answers && let Some(member) = by {
-                next.state.attribute(member);
             }
         }
         next.advance()
     }
     fn advance(mut self) -> Result<Self, Error> {
+        if self.state.terminal() || matches!(self.state, TaskState::Reviewable { .. }) {
+            self.queued.clear();
+        }
         if !self.state.holds_handoff() {
             self.agent_message = None;
         }
@@ -437,18 +467,7 @@ impl Task {
             return Err(Error::AccessDenied);
         }
         self.details.validate()?;
-        if let Some(message) = self.agent_message() {
-            if !self.state.holds_handoff() {
-                return Err(Error::InvalidRecord);
-            }
-            text(message)?;
-            if message.encode_utf16().count() > Self::AGENT_MESSAGE_MAX_UTF16 {
-                return Err(Error::InvalidInput(format!(
-                    "agent_message exceeds {} UTF-16 units",
-                    Self::AGENT_MESSAGE_MAX_UTF16
-                )));
-            }
-        }
+        self.check_followups()?;
         self.state.validate()
     }
 }
@@ -525,6 +544,12 @@ pub enum TaskChange {
         run_at_ms: i64,
         instruction: String,
     },
+    #[serde(skip)]
+    PlanFollowups {
+        checks: Vec<Followup>,
+    },
+    #[serde(skip)]
+    WaitForFollowups {},
     #[serde(skip)]
     ScheduleWithHandoff {
         id: RequestId,
@@ -666,37 +691,6 @@ fn transition(state: &TaskState, change: TaskChange, now_ms: i64) -> Result<Task
                 answered_by: None,
             },
         },
-        (
-            TaskState::Running { .. },
-            TaskChange::Schedule {
-                id,
-                run_at_ms,
-                instruction,
-            },
-        ) if run_at_ms > now_ms => TaskState::WaitingForFollowup {
-            id,
-            run_at_ms,
-            instruction,
-        },
-        (
-            TaskState::WaitingForFollowup { id: old, .. },
-            TaskChange::Schedule {
-                id,
-                run_at_ms,
-                instruction,
-            },
-        ) if old == &id && run_at_ms > now_ms => TaskState::WaitingForFollowup {
-            id,
-            run_at_ms,
-            instruction,
-        },
-        (TaskState::WaitingForFollowup { id: old, .. }, TaskChange::CancelFollowup { id })
-            if old == &id =>
-        {
-            TaskState::Running {
-                cause: ResumeCause::Replanned {},
-            }
-        }
         (
             TaskState::WaitingForFollowup {
                 id,

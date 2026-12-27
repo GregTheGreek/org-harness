@@ -6,6 +6,7 @@ use org_harness::{
 };
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Result {
+    Box::pin(three_checks(sql.clone(), limit)).await?;
     let scope = Scope::new(
         OrganizationId::new("task-handoff")?,
         PrincipalId::new("owner")?,
@@ -596,6 +597,178 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
         !tools
             .iter()
             .any(|tool| [browser, withdraw].contains(&tool.definition().name()))
+    );
+    Ok(())
+}
+
+async fn three_checks(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Result {
+    let scope = Scope::new(
+        OrganizationId::new("pending-checks")?,
+        PrincipalId::new("owner")?,
+        ProjectId::new("private")?,
+    );
+    let session = "check";
+    let binding = SessionBinding::new(
+        SessionId::new(session)?,
+        ContextSnapshot::new(
+            scope.clone(),
+            TaskId::new("delivery")?,
+            AccountId::new("account")?,
+            Revision::new("v1")?,
+            vec![],
+            "Prepare only".into(),
+        )?,
+    );
+    let tasks = ScopedTasks::open(sql.clone(), scope.clone(), limit).await?;
+    tasks
+        .create(
+            binding.clone(),
+            TaskDetails {
+                title: "Delivery".into(),
+                rationale: "Review evidence".into(),
+                description: "Prepare only".into(),
+            },
+        )
+        .await?;
+    tasks.change(&binding, 1, TaskChange::Start {}, 1).await?;
+    let tools = TaskTools::new(binding.clone(), tasks.clone(), limit)?.into_tools();
+    let invoke = |name, args| call(&tools, name, args, session, session);
+    let schedule = "schedule_current_task_follow_up";
+    let wait = "wait_for_current_task_follow_ups";
+    let edit = "update_current_task_follow_up";
+    let cancel = "cancel_current_task_follow_up";
+    let at = 9_000_000_000_000_i64;
+    let first = json!({"run_at_ms":at,"instruction":"Check acknowledgement","agent_message":"first caveat"});
+    let mut input = json!({"revision":2,"run_at_ms":at+2,"instruction":"Review delivery","agent_message":"last caveat","additional":[first,first]});
+    assert!(invoke(schedule, input.clone()).await.is_err());
+    input["additional"][1] =
+        json!({"run_at_ms":at+1,"instruction":"Review document","agent_message":" "});
+    assert!(invoke(schedule, input.clone()).await.is_err());
+    input["additional"][1]["agent_message"] = json!("middle caveat");
+    let plan = invoke(schedule, input).await?;
+    assert_eq!(plan["state"]["run_at_ms"], at);
+    assert_eq!(plan["agent_message"], "first caveat");
+    let id = &plan["queued_followups"][1]["id"];
+    let middle = &plan["queued_followups"][0]["id"];
+    assert!(id.is_string() && middle.is_string() && id != middle);
+    let mut extra =
+        json!({"revision":3,"run_at_ms":at+3,"instruction":"Check final receipt","append":true});
+    let full = invoke(schedule, extra.clone()).await?;
+    assert_eq!(full["kind"], "followup_limit_reached");
+    assert_eq!(full["queued_followups"], plan["queued_followups"]);
+    assert!(invoke(cancel, json!({"revision":2,"id":id})).await.is_err());
+    let revised = invoke(edit, json!({"revision":3,"id":id,"run_at_ms":at-1})).await?;
+    assert_eq!(revised["state"]["id"], *id);
+    assert_eq!(revised["agent_message"], "last caveat");
+    let restored = invoke(cancel, json!({"revision":4,"id":id})).await?;
+    assert_eq!(restored["agent_message"], "first caveat");
+    assert_eq!(restored["queued_followups"][0]["id"], *middle);
+    extra["revision"] = json!(5);
+    let final_plan = invoke(schedule, extra).await?;
+    let reopened = ScopedTasks::open(sql, scope, limit).await?;
+    assert_eq!(reopened.latest_event(&binding).await?.unwrap().revision, 2);
+    let saved = reopened.read(binding.context().task()).await?;
+    assert_eq!(saved.pending_followups().len(), 3);
+    assert!(!serde_json::to_string(&saved.summary())?.contains("caveat"));
+    assert_eq!(saved.state().next_due_ms(), Some(at));
+    for (index, (deadline, note)) in [
+        (at, Some("first caveat")),
+        (at + 1, Some("middle caveat")),
+        (at + 3, None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rev = 6 + 2 * index as u64;
+        let wake = reopened
+            .change(&binding, rev, TaskChange::Due {}, deadline)
+            .await?;
+        assert_eq!(wake.agent_message(), note);
+        assert_eq!(wake.state().next_due_ms(), None);
+        assert!(
+            reopened
+                .change(&binding, rev, TaskChange::Due {}, deadline)
+                .await
+                .is_err()
+        );
+        assert!(
+            reopened
+                .change(&binding, rev + 1, TaskChange::Due {}, deadline + 4)
+                .await
+                .is_err()
+        );
+        let event = reopened.latest_event(&binding).await?.unwrap();
+        assert_eq!(event.revision, rev + 1);
+        assert!(!serde_json::to_string(&event)?.contains("caveat"));
+        let waiting = invoke(wait, json!({"revision":rev+1})).await;
+        if index == 2 {
+            assert!(waiting.is_err());
+        } else {
+            let resumed = waiting?;
+            assert_eq!(
+                resumed["state"]["id"],
+                final_plan["queued_followups"][index]["id"]
+            );
+            assert_eq!(reopened.latest_event(&binding).await?.unwrap(), event);
+        }
+    }
+    let again = invoke(
+        schedule,
+        json!({"revision":11,"run_at_ms":at+4,"instruction":"Check review","additional":[first]}),
+    )
+    .await?;
+    assert_eq!(again["revision"], 12);
+    let running = reopened
+        .change(&binding, 12, TaskChange::Due {}, at)
+        .await?;
+    assert_eq!(running.pending_followups().len(), 1);
+    let pending = &again["queued_followups"][0]["id"];
+    let revised = invoke(
+        edit,
+        json!({"revision":13,"id":pending,"instruction":"Check revised date"}),
+    )
+    .await?;
+    assert_eq!(revised["state"]["id"], *pending);
+    assert_eq!(revised["state"]["instruction"], "Check revised date");
+    let second = invoke(
+        schedule,
+        json!({"revision":14,"append":true,"run_at_ms":at+5,"instruction":"Check status"}),
+    )
+    .await?;
+    reopened
+        .change(&binding, 15, TaskChange::Due {}, at + 4)
+        .await?;
+    let retired = invoke(
+        cancel,
+        json!({"revision":16,"id":second["queued_followups"][0]["id"]}),
+    )
+    .await?;
+    assert_eq!(retired["state"]["status"], "running");
+    invoke(
+        schedule,
+        json!({"revision":17,"run_at_ms":at+6,"instruction":"Check status","additional":[first]}),
+    )
+    .await?;
+    reopened
+        .change(&binding, 18, TaskChange::Due {}, at)
+        .await?;
+    let done = reopened
+        .change(
+            &binding,
+            19,
+            TaskChange::Outcome {
+                summary: "Review prepared".into(),
+            },
+            at,
+        )
+        .await?;
+    assert!(done.pending_followups().is_empty());
+    assert!(done.agent_message().is_none());
+    assert!(
+        reopened
+            .change(&binding, 20, TaskChange::Due {}, at + 6)
+            .await
+            .is_err()
     );
     Ok(())
 }

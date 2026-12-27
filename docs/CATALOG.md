@@ -241,6 +241,48 @@ revision and preserves unrelated entries. Recovery follows the same
 readback rules as a new procedure. No conversation, receipt, sample, prior
 action consent or rehearsal output is installed alongside the method.
 
+## Transfer one procedure
+
+Use the authenticated Team API on either host. Start with a reviewed
+catalog on each side. The source and destination members each use the
+`catalog.pin` from their own `host_health`. Each command operates on the
+caller's catalog only.
+
+1. Export the exact method. The result contains only `procedure` with its ID,
+   revision, title, description, required capability IDs and instructions.
+   Review all of that text before sharing it. Free text may contain names
+   or examples. No transcript, catalog, connection configuration, credential,
+   approval, rehearsal record or schedule is attached by the transfer.
+2. At the destination, preview the original procedure. Review the final ID,
+   method text and the local capability, tool and account routes in `targets`.
+   Compare their meaning with the source method. Matching IDs alone cannot
+   prove that two tools behave alike.
+3. Approve using the **original** procedure and the proof from this preview.
+   Check the returned ID and new pin. A stale target pin or changed method
+   requires a new preview. If the reply was lost, check `catalog_read`
+   before considering another import.
+
+```js
+const { procedure } = await source({
+  op: 'procedure_transfer', pin: sourcePin,
+  command: { op: 'export', id: 'weekly-brief', expected: 'v3' }
+})
+const target = { op: 'procedure_transfer', pin: targetPin }
+const preview = await destination({ ...target, command: { op: 'preview', procedure } })
+// The receiving member reviews preview.procedure and preview.targets.
+const receipt = await destination({
+  ...target, command: { op: 'approve', procedure, proof: preview.proof }
+})
+```
+
+[Import](../crates/runtime/desk/src/desk/team/transfer.rs) adds one procedure
+and verifies readback. A case-insensitive name collision gets the first
+free suffix starting with `-2`. Reserved `org-` names, `compact`, missing
+capabilities and recorded unhealthy dependencies are refused. The copy
+starts unselected. Existing procedures, selections and grants stay intact.
+A changed pin requires [session review](#review-a-capability-change).
+The import authorizes neither tool access nor scheduled execution.
+
 ## Compose and refresh
 
 1. Read the current catalog for the authenticated scope/account.

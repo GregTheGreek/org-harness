@@ -11,7 +11,8 @@ export async function verifyStanding({ api, editor, owner, restart }: Host) {
   const previous = await api({ op: 'catalog_read' }, editor)
   const procedure = { id: 'brief', revision: 'v1', title: 'Brief', description: 'Summarize the closed period',
     required: [], instructions: 'Compare the approved reporting periods.' }
-  await api({ op: 'catalog_replace', expected: previous.revision, catalog: { ...previous.catalog, procedures: [procedure] } }, editor)
+  await api({ op: 'catalog_replace', expected: previous.revision, catalog: { ...previous.catalog, procedures: [procedure],
+    accounts: [{ id: 'inbox', service: 'mail', label: 'Desk', self_identity: 'editor', configuration: 'r1', health: { status: 'available' } }] } }, editor)
   const { catalog } = await api({ op: 'host_health' }, editor)
   const clock = (command: object) => api({ op: 'member_clock', command }, editor)
   const { revision } = await clock({ op: 'confirm', zone: 'UTC', revision: (await clock({ op: 'read' })).revision })
@@ -86,5 +87,23 @@ export async function verifyStanding({ api, editor, owner, restart }: Host) {
   Assert.deepEqual(restored.policy, policy)
   Assert.equal(restored.revision, installed.revision)
   Assert.deepEqual((await retention({ ...history, archived: true })).items, [])
-  console.log('PASS authenticated standing assignment, isolated alarm inference, exact approval, budget, restart, private receipt and reviewed retention')
+  const connected = (control: object) => api({ op: 'standing', assignment: 'connected', control }, editor)
+  if (Date.now() % 60000 > 58000) await new Promise(resolve => setTimeout(resolve, 2100))
+  const selected = await connected({ op: 'preview', revision: 0,
+    assignment: { ...assignment, accounts: ['inbox'], budget: { ...assignment.budget, pages: 1 } } })
+  await connected({ op: 'approve', revision: selected.revision, proof: selected.review.proof })
+  const until = Date.now() + 30000
+  let blocked = await connected({ op: 'read' })
+  while (['running', 'scheduled'].includes(blocked.status) && Date.now() < until) {
+    await new Promise(resolve => setTimeout(resolve, 50))
+    blocked = await connected({ op: 'read' })
+  }
+  Assert.equal(blocked.status, 'blocked')
+  Assert.equal(blocked.alarm_ms, null)
+  await restart()
+  const declined = await connected({ op: 'run', number: 1 })
+  Assert.equal(declined.stage.status, 'discovering')
+  Assert.deepEqual(declined.result, { status: 'declined', catalog: 'access_denied' })
+  Assert.doesNotMatch(JSON.stringify([declined, blocked]), /PRIVATE_ACCOUNT_DIAGNOSTIC|Scheduled brief ready/)
+  console.log('PASS authenticated standing assignment, isolated alarm inference, exact approval, budget, restart, private receipt, catalog refusal and reviewed retention')
 }

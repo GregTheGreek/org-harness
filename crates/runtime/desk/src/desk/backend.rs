@@ -131,6 +131,10 @@ pub enum Operation {
         session: Option<SessionId>,
     },
     CatalogRead {},
+    ProcedureTransfer {
+        pin: catalog::CatalogPin,
+        command: Box<super::team::Transfer>,
+    },
     CatalogRefresh {
         pin: catalog::CatalogPin,
         from: Option<catalog::CatalogPin>,
@@ -584,6 +588,7 @@ impl Backend {
             | Operation::HostHealth {}
             | Operation::AccountRecovery { .. }
             | Operation::CatalogRead {}
+            | Operation::ProcedureTransfer { .. }
             | Operation::CatalogRefresh { .. }
             | Operation::CatalogReplace { .. }
             | Operation::Roles {}

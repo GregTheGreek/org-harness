@@ -219,7 +219,7 @@ export async function create(options: create.Options) {
       const result = await this.control(identity, { op: 'drain', verified }, started)
       return result.conversation !== null
     },
-    async control(who: Identity, command: Command | { op: 'drain'; verified: unknown }, started?: number) {
+    async control(who: Identity, command: Command | { op: 'drain'; verified: unknown }, started?: number, attachments?: (fresh: boolean) => void) {
       const event = command.op === 'read' || command.op === 'send' ? command.event : undefined
       const started_at_ms = await authorize(who, event)
       if (command.op === 'question') {
@@ -250,7 +250,7 @@ export async function create(options: create.Options) {
       let images: readonly string[] | undefined
       if (command.op === 'send') ({ images, ...command } = command)
       const result = execute({ op: 'control', identity: who, process, policy: options.policy, routing: options.routing, hand: !!options.connection?.hand, active: active?.request ?? null,
-        command: command.op === 'send' ? { ...command, started_at_ms, ...(images?.length ? { attached: images.length } : {}) } : command }) as Reply
+        command: command.op === 'send' ? { ...command, started_at_ms, ...(images?.length ? { attached: images.length } : {}) } : command }, attachments && (reply => attachments(!!(reply as Reply).dispatch))) as Reply
       if (result.dispatch) {
         if (active) throw new Error('Previous native execution is still settling')
         const job: Active = { request: result.dispatch.request, automatic: !!result.dispatch.automatic, abort: new AbortController(), done: Promise.resolve() }

@@ -1,7 +1,7 @@
 use crate::{Error, RequestId, SessionBinding};
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
 use org_harness_core::tasks::{
-    ReadbackRoute, ScopedTasks, Task, TaskChange, TaskInputKind, TaskState, milliseconds,
+    Followup, ReadbackRoute, ScopedTasks, Task, TaskChange, TaskInputKind, TaskState, milliseconds,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,6 +32,9 @@ fn task_result(task: &Task) -> Value {
     });
     if let Some(message) = task.agent_message() {
         result["agent_message"] = json!(message);
+    }
+    if !task.queued_followups().is_empty() {
+        result["queued_followups"] = json!(task.queued_followups());
     }
     result
 }
@@ -65,6 +68,16 @@ impl TaskTools {
 
     pub fn into_tools(self) -> Vec<FunctionTool> {
         let this = Arc::new(self);
+        let check = json!({
+            "run_at_ms":{"type":"integer","minimum":0},
+            "instruction":{"type":"string","minLength":1},
+            "agent_message":{"type":"string","minLength":1,"maxLength":Task::AGENT_MESSAGE_MAX_UTF16}
+        });
+        let mut schedule = check.clone();
+        schedule["revision"] = json!({"type":"integer","minimum":1});
+        schedule["append"] = json!({"type":"boolean"});
+        schedule["additional"] = json!({"type":"array","maxItems": Task::MAX_FOLLOWUPS - 1,
+            "items":{"type":"object","properties":check,"required":["run_at_ms","instruction"],"additionalProperties":false}});
         let definitions = [
             (
                 "current_task_read",
@@ -83,22 +96,27 @@ impl TaskTools {
             ),
             (
                 "schedule_current_task_follow_up",
-                "Schedule the next useful check of an external event on this task, then stop. Give the condition, authorized sources and plan for either outcome in instruction. Only one check can be pending. If one exists, update or cancel it by ID instead of creating duplicate work. Put only missing state or caveats in agent_message. Omit transcripts, secrets and approvals. run_at_ms is Unix milliseconds.",
-                json!({"revision":{"type":"integer","minimum":1},"run_at_ms":{"type":"integer","minimum":0},"instruction":{"type":"string","minLength":1},"agent_message":{"type":"string","minLength":1,"maxLength":Task::AGENT_MESSAGE_MAX_UTF16}}),
+                "Schedule one future external check and stop. Include up to two distinct checks in additional only if needed. Up to three can be pending, earliest first. To add to an existing wait use append=true. Edit an existing check by ID instead of duplicating it. Give the condition, authorized sources and both outcomes in instruction. Put only missing state or caveats in agent_message. Omit transcripts, secrets and approvals. run_at_ms is Unix milliseconds.",
+                schedule,
+            ),
+            (
+                "wait_for_current_task_follow_ups",
+                "After verifying a check, resume waiting for this task's remaining queued_followups and stop. Preserves their original deadlines. Never schedules new work.",
+                json!({"revision":{"type":"integer","minimum":1}}),
             ),
             (
                 "update_current_task_follow_up",
-                "Change a pending check at its exact revision and ID. Supply only changed fields. Omit agent_message to preserve the handoff, set it to null to clear it, or replace it with concise state or caveats.",
+                "Change a pending check at its exact revision and ID, then wait for the earliest check. Supply only changed fields. Omit agent_message to preserve the handoff, set it to null to clear it, or replace it with concise state or caveats.",
                 json!({"revision":{"type":"integer","minimum":1},"id":{"type":"string"},"run_at_ms":{"type":"integer","minimum":0},"instruction":{"type":"string","minLength":1},"agent_message":{"type":["string","null"],"minLength":1,"maxLength":Task::AGENT_MESSAGE_MAX_UTF16}}),
             ),
             (
                 "cancel_current_task_follow_up",
-                "Withdraw this task's pending follow-up at its exact revision and ID. Continue work now; this does not cancel dispatched effects.",
+                "Withdraw this task's pending follow-up at its exact revision and ID. If checks remain, wait for the next one. Otherwise continue work now. This cannot cancel dispatched effects.",
                 json!({"revision":{"type":"integer","minimum":1},"id":{"type":"string"}}),
             ),
             (
                 "current_task_outcome",
-                "Persist a self-contained reviewable outcome with result, evidence, uncertainty, existing draft/action IDs and next user decision, then stop. This is not human acceptance, sending or proof of a business outcome.",
+                "Persist a self-contained reviewable outcome with result, evidence, uncertainty, existing draft/action IDs and next user decision, then stop. This retires remaining scheduled checks. This is not human acceptance, sending or proof of a business outcome.",
                 json!({"revision":{"type":"integer","minimum":1},"summary":{"type":"string","minLength":1}}),
             ),
             (
@@ -124,7 +142,7 @@ impl TaskTools {
         }).map(|(name, description, properties)| {
             let required: Vec<_> = properties.as_object().into_iter().flat_map(|map| map.keys()).filter(|key| match key.as_str() {
                 "request_id" => matches!(name, "delete_current_task_input_request" | BROWSER_DELETE),
-                "agent_message" | "current_only" => false,
+                "agent_message" | "current_only" | "append" | "additional" => false,
                 "run_at_ms" | "instruction" => name != "update_current_task_follow_up",
                 _ => true,
             }).cloned().collect();
@@ -215,31 +233,47 @@ impl TaskTools {
             }
             "schedule_current_task_follow_up" => {
                 let args: Schedule = serde_json::from_value(input)?;
+                let pending = task.pending_followups();
                 if task.revision() == args.revision
-                    && matches!(task.state(), TaskState::WaitingForFollowup { .. })
+                    && ((!args.append
+                        && matches!(task.state(), TaskState::WaitingForFollowup { .. }))
+                        || pending.len() + args.additional.len() + 1 > Task::MAX_FOLLOWUPS)
                 {
                     let mut receipt = json!({
                         "kind":"followup_limit_reached",
                         "created":false,
                         "revision":task.revision(),
                         "existing":task.state(),
-                        "next":"Keep the current check or use update_current_task_follow_up or cancel_current_task_follow_up with its exact ID and revision."
+                        "next":"Read pending checks. Use the exact ID and revision to edit or cancel. To add a distinct check to an existing wait set append=true. At most three may be pending."
                     });
                     if let Some(message) = task.agent_message() {
                         receipt["agent_message"] = json!(message);
                     }
+                    if !task.queued_followups().is_empty() {
+                        receipt["queued_followups"] = json!(task.queued_followups());
+                    }
                     self.budget(&receipt)?;
                     return Ok(receipt);
                 }
-                (
-                    args.revision,
-                    TaskChange::ScheduleWithHandoff {
-                        id: self.id(args.revision, "followup")?,
-                        run_at_ms: args.run_at_ms,
-                        instruction: args.instruction,
-                        agent_message: args.agent_message,
-                    },
-                )
+                let mut checks = vec![Followup {
+                    id: self.id(args.revision, "followup")?,
+                    run_at_ms: args.run_at_ms,
+                    instruction: args.instruction,
+                    agent_message: args.agent_message,
+                }];
+                for (index, item) in args.additional.into_iter().enumerate() {
+                    checks.push(Followup {
+                        id: self.id(args.revision, &format!("followup-{}", index + 2))?,
+                        run_at_ms: item.run_at_ms,
+                        instruction: item.instruction,
+                        agent_message: item.agent_message,
+                    });
+                }
+                (args.revision, TaskChange::PlanFollowups { checks })
+            }
+            "wait_for_current_task_follow_ups" => {
+                let args: Revision = serde_json::from_value(input)?;
+                (args.revision, TaskChange::WaitForFollowups {})
             }
             "update_current_task_follow_up" => {
                 let args: Update = serde_json::from_value(input)?;
@@ -262,10 +296,18 @@ impl TaskTools {
         };
         let preview = task.preview(expected, change.clone(), now)?;
         self.budget(&task_result(&preview))?;
-        let wake = match preview.state() {
-            TaskState::WaitingForFollowup { run_at_ms, .. } => {
-                Some((TaskChange::Due {}, *run_at_ms))
+        let mut waiting = preview.clone();
+        while let TaskState::WaitingForFollowup { run_at_ms, .. } = waiting.state() {
+            let wake = waiting.preview(waiting.revision(), TaskChange::Due {}, *run_at_ms)?;
+            self.budget(&task_result(&wake))?;
+            crate::prompt::task_start(&wake, self.max_bytes)?;
+            if wake.queued_followups().is_empty() {
+                break;
             }
+            waiting = wake.preview(wake.revision(), TaskChange::WaitForFollowups {}, *run_at_ms)?;
+            self.budget(&task_result(&waiting))?;
+        }
+        let wake = match preview.state() {
             TaskState::WaitingForInput {
                 input_kind: TaskInputKind::BrowserAction,
                 request,
@@ -411,8 +453,26 @@ struct Wait {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Revision {
+    revision: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtraCheck {
+    #[serde(deserialize_with = "milliseconds::required")]
+    run_at_ms: i64,
+    instruction: String,
+    #[serde(default, deserialize_with = "provided")]
+    agent_message: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Schedule {
     revision: u64,
+    #[serde(default)]
+    append: bool,
+    #[serde(default)]
+    additional: Vec<ExtraCheck>,
     #[serde(deserialize_with = "milliseconds::required")]
     run_at_ms: i64,
     instruction: String,
@@ -434,17 +494,19 @@ struct Update {
 
 impl Update {
     fn change(self, task: &Task) -> Result<TaskChange, Error> {
-        let TaskState::WaitingForFollowup {
-            id,
-            run_at_ms,
-            instruction,
-        } = task.state()
-        else {
-            return Err(Error::InvalidInput("no pending follow-up to update".into()));
-        };
-        if self.revision != task.revision() || &self.id != id {
+        if self.revision != task.revision()
+            || !matches!(
+                task.state(),
+                TaskState::WaitingForFollowup { .. } | TaskState::Running { .. }
+            )
+        {
             return Err(Error::RevisionConflict);
         }
+        let check = task
+            .pending_followups()
+            .into_iter()
+            .find(|c| c.id == self.id)
+            .ok_or(Error::RevisionConflict)?;
         if self.run_at_ms.is_none() && self.instruction.is_none() && self.agent_message.is_none() {
             return Err(Error::InvalidInput(
                 "supply at least one follow-up change".into(),
@@ -452,11 +514,9 @@ impl Update {
         }
         Ok(TaskChange::ScheduleWithHandoff {
             id: self.id,
-            run_at_ms: self.run_at_ms.unwrap_or(*run_at_ms),
-            instruction: self.instruction.unwrap_or_else(|| instruction.clone()),
-            agent_message: self
-                .agent_message
-                .unwrap_or_else(|| task.agent_message().map(str::to_owned)),
+            run_at_ms: self.run_at_ms.unwrap_or(check.run_at_ms),
+            instruction: self.instruction.unwrap_or(check.instruction),
+            agent_message: self.agent_message.unwrap_or(check.agent_message),
         })
     }
 }
