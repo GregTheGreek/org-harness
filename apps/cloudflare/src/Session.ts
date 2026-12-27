@@ -27,7 +27,12 @@ const machineTool: Contracts.HostTool = { name: 'dev_machine_attach', effect: 'i
   description: 'Attach one of the organization\'s remote development machines (boxd Linux VMs with a shell, git, the code repository and a build toolchain) to this conversation as the `workbench` hand, waking or forking it as needed. Takes up to a minute. Its shell tools reach you in the next turn, not this one.' }
 const pushTool: Contracts.HostTool = { name: 'github_push', effect: 'external', parameters: { type: 'object', additionalProperties: false, properties: {} },
   description: 'Push the committed work in ~/work/remorse on the attached development machine to master on GitHub, as the person who sent the current message and from their GitHub account. The checkout must be clean and contain origin/master. Commits made with the machine\'s own git identity are re-authored to that person. Master releases automatically, so push only after the checks pass.' }
-const pushInstructions = 'To publish commits to GitHub, call github_push after the checks pass. Never push to GitHub with git directly: the machine holds no GitHub credential.'
+/** How pushing works this turn, from whether the sender connected GitHub and whether a machine is attached. */
+function pushInstructions(push: NonNullable<connect.Options['push']>) {
+  const how = `Pushing to GitHub works only through the harness: each person connects their own GitHub account in Settings, and the github_push tool pushes the attached development machine's commits to ${push.repository} master from the account of the person who sent the current message, with a one-time pass the harness gives the machine for that one push. The machine holds no GitHub credential by design, so never use gh auth, git credentials, tokens or SSH keys, and never ask anyone for a token.`
+  if (!push.login) return `${how} The person who sent this message has not connected GitHub. When they ask to push or whether GitHub is connected, tell them to click Connect next to GitHub in Settings, then ask again. Never push with another person's account.`
+  return `${how} The person who sent this message is connected to GitHub as @${push.login}. ${push.run ? 'Call github_push after the checks pass.' : 'github_push is offered once a development machine is attached to this conversation.'}`
+}
 const machineInstructions = 'The organization has a remote development machine (boxd), asleep while unused. When the request needs a real shell, a repository, a build, tests or git, call dev_machine_attach instead of saying you cannot, then follow what it returns. Until its shell is attached you have no machine: never say you ran, downloaded, cloned or changed anything on one, and never ask a person to run commands for you. Tools and hands refresh at every message, so never tell anyone to start a new chat to get a machine.'
 
 export async function connect(options: connect.Options): Promise<connect.ReturnType> {
@@ -65,10 +70,10 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   }
 
   return {
-    configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : []), ...(options.push ? [pushTool] : [])], ...(remote?.configuration ?? {}) },
+    configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : []), ...(options.push?.run ? [pushTool] : [])], ...(remote?.configuration ?? {}) },
     options: {
       ...(remote ? { remote } : {}),
-      instructions: [manifest.project_instructions, remote?.instructions, options.machine ? machineInstructions : null, options.push ? pushInstructions : null].filter(Boolean).join('\n\n'),
+      instructions: [manifest.project_instructions, remote?.instructions, options.machine ? machineInstructions : null, options.push ? pushInstructions(options.push) : null].filter(Boolean).join('\n\n'),
       loopGuard: async (invocation, signal) => {
         const { resolutions, ...decision } = await execute({
           op: 'guard', invocation,
@@ -82,7 +87,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
       tools: {
         call: async (name, input, signal, context) => {
           if (options.machine && name === machineTool.name) return await options.machine.attach((input as { fresh?: unknown } | null)?.fresh === true, signal)
-          if (options.push && name === pushTool.name) return await options.push.run(signal)
+          if (options.push?.run && name === pushTool.name) return await options.push.run(signal)
           const reply = await execute({ op: 'tool', root_session_id: session, context, name, input }, signal) as ToolReply
           let result: ToolResult
           if ('source_correction' in reply) {
@@ -129,8 +134,8 @@ export declare namespace connect {
     hand?: Pick<Hand.create.ReturnType, 'bind' | 'remote'>
     /** Offers the agent a tool that wakes the development machine and attaches it to this session. Set only while no hand is attached. */
     machine?: { attach(fresh: boolean, signal: AbortSignal): Promise<string> }
-    /** Offers the agent a tool that pushes the machine's commits to GitHub as the member who sent the message. Set only while a hand is attached. */
-    push?: { run(signal: AbortSignal): Promise<string> }
+    /** GitHub pushes for the member who sent the message: their connected login, and `run` while a hand is attached. Set when the host has the GitHub App. */
+    push?: { repository: string; login: string | null; run?: ((signal: AbortSignal) => Promise<string>) | undefined }
     budget?(): Promise<unknown>
     onResolutions?(page: unknown): void
     onTurnContext?(context: readonly string[]): void

@@ -2612,6 +2612,7 @@ sequenceDiagram
   carry the machine's own git identity to the sender's GitHub name and
   no-reply email, and pushes HEAD to `refs/heads/master`. Hooks are off, and
   the output never repeats the push URL.
+- **Status:** each turn's instructions say whether the sender connected GitHub and as which login, so the agent answers without pushing. A sender who is not connected is told to click Connect in Settings. The instructions also say the machine holds no credential, so the agent never tries `gh auth` or a token.
 - **Spaces:** the sender is the member who wrote the message, so a push in a
   space uses that member's account. A sender who has not connected GitHub gets
   no push, and no other member's token is used instead.

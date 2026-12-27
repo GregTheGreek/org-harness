@@ -37,6 +37,8 @@ export class SessionObject extends DurableObject<Env> {
   #machineUrl: string | undefined
   /** The member who sent the current turn's message. A push from that turn uses their GitHub account. */
   #sender: string | undefined
+  /** The sender's connected GitHub login, read when their message arrives. */
+  #senderGithub: string | null = null
   /** The private chat turn after which the host continues with the machine the agent just attached. */
   #continuation: { identity: Chat.Identity; after: string; url: string; sender: string | undefined } | undefined
   #lastSend: { identity: Chat.Identity; request: string } | undefined
@@ -65,8 +67,13 @@ export class SessionObject extends DurableObject<Env> {
     const remote: Hand.create.ReturnType['remote'] = async provider => ({ ...await this.#hand!.remote(provider), dispose: async () => {} })
     const live = () => this.#handLive && this.#hand ? { bind: this.#hand.bind, remote } : undefined
     const machine = () => !this.#handLive && this.#machineUrl ? { attach: (fresh: boolean, signal: AbortSignal) => this.#attachMachine(this.#machineUrl!, fresh, signal) } : undefined
-    const push = () => this.#handLive && this.#machineUrl && this.#sender && GitHubPush.app(this.env)
-      ? { run: (signal: AbortSignal) => this.#push(this.#sender!, this.#machineUrl!, signal) } : undefined
+    const push = () => {
+      const app = GitHubPush.app(this.env)
+      if (!app || !this.#sender) return undefined
+      const sender = this.#sender, url = this.#machineUrl
+      return { repository: app.repository, login: this.#senderGithub,
+        run: this.#handLive && url ? (signal: AbortSignal) => this.#push(sender, url, signal) : undefined }
+    }
     return { connection: Object.defineProperties(connection, { hand: { get: live, enumerable: true }, machine: { get: machine, enumerable: true }, push: { get: push, enumerable: true } }),
       cells: HostCells.create({ evaluate: LoaderCells.create({ loader: this.env.LOADER }) }) }
   }
@@ -283,6 +290,9 @@ export class SessionObject extends DurableObject<Env> {
     if (command.op === 'send') {
       this.#machineUrl = Host.devMachine(this.env) ? options.machine : undefined
       this.#sender = options.sender
+      // A failed read leaves the agent told the sender is not connected; github_push still checks the real connection.
+      this.#senderGithub = options.sender && GitHubPush.app(this.env)
+        ? (await Host.github(this.env).githubAccount(options.sender).catch(() => null))?.login ?? null : null
       this.#wake = this.#machineUrl && options.wake !== undefined ? { request: command.request, text: options.wake, url: this.#machineUrl } : undefined
       this.#lastSend = { identity, request: command.request }
       if (identity.scope.principal.startsWith('space:') && !options.machine) this.#handLive = false

@@ -642,7 +642,9 @@ try {
   const pushed = await turn(pushSession, 'push', [push, null])
   Assert.equal(pushed.state.status, 'completed', JSON.stringify(pushed.state))
   Assert.match(pushed.requests[0]!, /github_push/)
-  Assert.match(pushed.requests[0]!, /Never push to GitHub with git directly/)
+  // The instructions say how pushing works and that the sender is connected, so the agent can answer without pushing.
+  Assert.match(pushed.requests[0]!, /never use gh auth/)
+  Assert.match(pushed.requests[0]!, /connected to GitHub as @owner-gh\. Call github_push/)
   Assert.match(pushed.requests[1]!, /Pushed to odyslam\/remorse master as @owner-gh/)
   // The machine's own commit now carries the member's GitHub identity; another author's commit keeps its author.
   Assert.deepEqual(git('log --format="%an|%ae|%s" master', upstream).split('\n'), ['Ody|ody@harness.test|ody work',
@@ -671,6 +673,7 @@ try {
   Assert.deepEqual(revoked.revoked, ['ghu_owner_1'])
   git('commit -q --allow-empty -m "machine again"', checkout)
   const refused = await turn(pushSession, 'push-refused', [push, null], 'push')
+  Assert.match(refused.requests[0]!, /has not connected GitHub\. When they ask to push or whether GitHub is connected, tell them to click Connect next to GitHub in Settings/)
   Assert.match(refused.requests[1]!, /has not connected GitHub/)
   Assert.equal(pushes.length, 1)
   Assert.equal(git('rev-parse master', upstream), pushedHead)
