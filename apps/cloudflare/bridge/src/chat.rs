@@ -951,10 +951,7 @@ pub async fn execute(
                         let recover = interrupted.map(|turn| &turn.request);
                         let recover_steers: Vec<_> = interrupted
                             .into_iter()
-                            .flat_map(|turn| &turn.corrections)
-                            .filter(|c| {
-                                c.status != org_harness::conversation::CorrectionStatus::Retained
-                            })
+                            .flat_map(|turn| turn.dispatched_corrections())
                             .map(|c| &c.request)
                             .collect();
                         let at_ms = i64::try_from(now).map_err(|_| Error::InvalidRecord)?;
@@ -1058,7 +1055,7 @@ pub async fn execute(
             // turn would need its route again. A turn waiting on a member's question cannot resume
             // either: the SDK answers the waiting call as an unknown outcome, which loses the question.
             // These keep the restart interruption, and a question stays answerable for the next turn.
-            if log.awaits_member(&turn.request).await? {
+            if turn.pending_correction().is_some() || log.awaits_member(&turn.request).await? {
                 log.recover(&process).await?;
                 return Ok(json!({"dispatch":null}));
             }
@@ -1085,8 +1082,13 @@ pub async fn execute(
         Command::Restart { process, request } => {
             active(&state, &log, &process, &request, true).await?;
             let run = state.execution.as_mut().ok_or(Error::InvalidRecord)?;
-            // One restart per turn: a second failure ends the turn.
-            if run.native.is_some() || run.event.is_some() || run.refusal.is_some() {
+            let conversation = log.load().await?;
+            let turn = conversation.turns.last().ok_or(Error::InvalidRecord)?;
+            if run.native.is_some()
+                || run.event.is_some()
+                || run.refusal.is_some()
+                || turn.dispatched_corrections().next().is_some()
+            {
                 return Err(Error::AccessDenied);
             }
             let native = RequestId::new(format!("{}.restart", request.as_str()))?;

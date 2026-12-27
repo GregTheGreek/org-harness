@@ -103,11 +103,7 @@ pub(super) async fn observe(
     }
     let conversation = log.load().await?;
     let turn = conversation.turns.last().ok_or(Error::NotFound)?;
-    if let Some(correction) = turn.corrections.last()
-        && matches!(
-            correction.status,
-            CorrectionStatus::Accepted | CorrectionStatus::Uncertain
-        )
+    if let Some(correction) = turn.pending_correction()
         && org_harness::tasks::confirms_task_input(
             state.selection.provider.name(),
             status,

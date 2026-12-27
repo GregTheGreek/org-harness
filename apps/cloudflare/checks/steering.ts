@@ -1,7 +1,29 @@
 import * as Assert from 'node:assert/strict'
 import { open } from './chat-fixture.ts'
 
+async function interruptedCorrection(provider: string) {
+  const chat = await open(provider)
+  const { api, id, fixture, send, until } = chat
+  try {
+    await chat.initialize()
+    await fixture(id, 'script', { steps: [null], slow: true })
+    await api(send('brief', 'Prepare a brief for the current quarter.'))
+    await until(v => v.conversation.turns.at(-1)?.state.partial === 'ok')
+    const correction = { op: 'steer', request: 'period', after: 'brief', prompt: 'Use the revised quarter.' }
+    Assert.equal((await api(correction)).conversation.status, 'accepted')
+    await chat.restart()
+    await fixture(id, 'script', { steps: [null, null] })
+    const view = await until(v => v.conversation.turns.at(-1)?.state.status !== 'running')
+    const turn = view.conversation.turns.at(-1)
+    Assert.equal(turn.state.status, 'interrupted')
+    Assert.equal(turn.state.reason, 'host_restarted')
+    Assert.equal(turn.corrections[0].status, 'accepted')
+    Assert.equal((await fixture(id, 'requests')).length, 1)
+  } finally { await chat.stop() }
+}
+
 export async function checkSteering(provider: string) {
+  await interruptedCorrection(provider)
   const chat = await open(provider)
   const { api, id, fixture, send, until } = chat
   const correction = { op: 'steer', request: 'period', after: 'brief', prompt: 'Use the revised quarter.' }

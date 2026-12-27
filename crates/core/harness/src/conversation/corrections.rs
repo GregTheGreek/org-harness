@@ -39,6 +39,21 @@ impl Correction {
 }
 
 impl Turn {
+    pub fn dispatched_corrections(&self) -> impl Iterator<Item = &Correction> {
+        self.corrections
+            .iter()
+            .filter(|c| c.status != CorrectionStatus::Retained)
+    }
+
+    pub fn pending_correction(&self) -> Option<&Correction> {
+        self.dispatched_corrections().find(|c| {
+            matches!(
+                c.status,
+                CorrectionStatus::Accepted | CorrectionStatus::Uncertain
+            )
+        })
+    }
+
     pub fn received_corrections(&self) -> impl DoubleEndedIterator<Item = &Correction> {
         self.corrections
             .iter()
@@ -117,12 +132,7 @@ impl ConversationLog {
         let turn = Self::active(&mut next, after)?;
         if !matches!(turn.state, TurnState::Running { .. })
             || turn.corrections.len() >= limit.get() as usize
-            || turn.corrections.iter().any(|c| {
-                matches!(
-                    c.status,
-                    CorrectionStatus::Accepted | CorrectionStatus::Uncertain
-                )
-            })
+            || turn.pending_correction().is_some()
         {
             return Err(Error::RevisionConflict);
         }
