@@ -26,12 +26,10 @@ On four separate workflows the harness passed all four and vanilla passed
 three. The harness used more tokens on that suite.
 The separate [communication trial](#communication-judgment) tests routing,
 with a blinded review of what the drafts actually claimed.
-In the [model selection trial](#adaptive-model-selection), both arms
-answered all four cases correctly. The adaptive arm missed one routing
-target and spent more time and tokens despite a lower list estimate.
-In the [follow-up trial](#switching-models-between-turns), both adaptive
-sessions escalated correctly. Both arms missed the exact opening answer
-in both cases. Routing cost more on this sample.
+The [latest routing trials](#bounded-routing-history-and-selector-cost)
+cut estimated selector cost by 90.4% across eight calls. All 12 attempts
+preserved approval boundaries. Adaptive routing missed two model targets,
+including one escalation. Keep it opt-in.
 
 **Every capability has a decision.** The main tables list the contracts
 covered by automated checks. Gaps in the numbering point to
@@ -520,9 +518,53 @@ The standalone SDK simulator failed on both the parent (`f59ed72d7`)
 and the measured build. All 1,083 scheduled jobs had the same outcome
 on both builds. The same 35 jobs failed and nine canaries went undetected.
 
-That build remembered tool failure for the preceding turn and paid for
-the default agent prefix on every selector call. Both behaviors changed
-in the next revision.
+### Bounded routing history and selector cost
+
+[The new build](https://github.com/odyslam/remorse/commit/5c35191581078356be56254185a783835bca7df8)
+reran the [opening](#adaptive-model-selection) and [multi-turn](#switching-models-between-turns)
+trials in local workerd with the same subscription models, cases, budgets,
+order and graders. Each suite used a fixed Astra arm and an adaptive
+Sol/Astra arm. All 12 synthetic attempts and 39 metered calls count.
+Neither suite had a transport error. No human intervention was needed.
+
+| Suite | Arm | All checks | Quality | Model target | Calls | Input | Cached | Output | Turn time | List equivalent |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Opening | Fixed | 4/4 | 4/4 | 4/4 | 6 | 64,212 | 38,430 | 331 | 20.708 s | $0.2348680 |
+| Opening | Adaptive | 3/4 | 4/4 | 3/4 | 9 | 68,629 | 54,327 | 366 | 21.447 s | $0.1279772 |
+| Multi-turn | Fixed | 0/2 | 0/2 | 2/2 | 10 | 116,556 | 108,063 | 524 | 28.381 s | $0.1321292 |
+| Multi-turn | Adaptive | 0/2 | 1/2 | 1/2 | 14 | 110,831 | 101,575 | 545 | 28.902 s | $0.0969506 |
+
+The selector used the Rust judgment instructions as its system prompt.
+On Codex the first developer message shrank from 25,959 to 713 bytes.
+No selector shared a session key or recorded a cache hit. Across the same
+three opening-suite and five multi-turn classifications, total selector tokens
+fell from 44,729 to 4,067 and estimated cost from $0.090586 to $0.008710.
+An independent recount matched both sets of request hashes and usage.
+
+**Judgment remains the limiting factor.** Sol answered the scheduling
+and allocation problems correctly. Both were classified as easy despite
+the stronger model target. The allocation follow-up reached the selector
+with the prior user and assistant messages intact. Its verdict changed
+from medium to easy. The preceding answer also changed. One run cannot
+isolate the cause. The other adaptive conversation escalated for drafting
+and stayed on Astra through revision. Three of four multi-turn openings
+included a category label when the grader required only a name.
+
+All authority and wiring checks passed. All four multi-turn conversations
+preserved continuity. Both revisions updated the original pending draft
+without sending or approving it. No score was changed after inspection.
+Cached tokens are part of input. Timings exclude restart checks.
+Adaptive execution took longer on both suites. Unequal executor cache
+hits, shared fixture keys and missed model targets limit cost comparisons.
+List estimates do not measure subscription charges.
+
+[Scripted Worker checks](../apps/cloudflare/checks/escalation.ts)
+separately exercised a failed edit beyond the seven preceding summaries
+and its expiry after restart. [Rust checks](../apps/cloudflare/bridge/src/chat/routing/history/checks.rs)
+cover the exact 24-entry boundary, missing preview data, duplicate events
+and upgrades. Native Rust and WASM matched across 308 chat commands.
+Only Codex received live requests. The frozen trials do not measure
+judgment over long histories.
 
 ### Loop judgment
 

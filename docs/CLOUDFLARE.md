@@ -540,7 +540,10 @@ and outcome or activity flags to the session record. It does not copy
 transcript text, raw tool payloads or commentary into those flags. They
 cannot grant authority, change shared memory or approve a draft. Older
 sessions can supply only the last tool observations saved before upgrade.
-Earlier tool events are unavailable.
+Earlier tool events are unavailable. An explicitly truncated tool preview
+keeps the base model while it remains in the window. The [measured
+results](IDEAS.md#bounded-routing-history-and-selector-cost) separate
+selection costs from the quality of the routing decisions.
 
 Omitting `per_turn` keeps the opening model pinned. With an effort pair
 the selector can still change reasoning on that model. Keep a single
