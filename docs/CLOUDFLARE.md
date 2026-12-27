@@ -2251,7 +2251,7 @@ call and a 30 s yield. The hand stays off,
 with no route, operation or tools, unless the Worker has all three of:
 `BOXD_API_KEY` (a secret in `host/.secrets.json`), `BOXD_MACHINE`
 (`machine` in the deploy settings: `id`, optional `region`, `lease_minutes` up
-to 60) and the `LOADER` Worker Loader binding for Code Mode cells.
+to 60, optional `idle_seconds`) and the `LOADER` Worker Loader binding for Code Mode cells.
 
 | Module | Responsibility |
 | --- | --- |
@@ -2277,6 +2277,19 @@ to 60) and the `LOADER` Worker Loader binding for Code Mode cells.
   the hand sends only its grant as a bearer. Access bypasses `/hand/*`. The
   route answers 404 unless the machine is attaching or attached to that exact
   session, and the one-use grant then authenticates the connection.
+- **Automatic attach:** before each message in an owner's private chat, the
+  decision model answers YES or NO to whether the reply needs the machine (a
+  shell, a repository, a build, tests or git). Messages in the session that
+  already holds the machine skip this pass. On YES the Worker attaches the
+  machine to that session before the turn, which waits for the wake (about
+  20 to 40 seconds). An automatic attachment moves to another session only
+  while its own session runs no turn. An explicit `enable` holds the machine
+  until `revoke` and never moves or sleeps by itself. A failed attach leaves
+  the turn to run without the hand.
+- **Idle sleep:** an automatic attachment is released after `idle_seconds` (in
+  `machine`, default 300) with no running turn in its session. The
+  `machine/<organization>` object's alarm runs the release; a failed release
+  waits another idle period and never resends a lost call.
 - **Turns:** while the hand is ready, the session's chat and task turns get
   the hand tools and Code Mode cells. Other sessions, and the same session
   after release, run without them.

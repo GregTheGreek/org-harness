@@ -150,7 +150,7 @@ const main :Workerd.Worker = (
     text('CONTEXT_REVISION', 'machine-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
     text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)), text('FIXTURE_BOXD', boxd),
     text('MEMBERS', JSON.stringify({ 'member@example.test': { principal: 'member', project: 'engineering' } })),
-    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ id: machineId, endpoint: boxd, root: '/usr', lease_minutes: 10 })),
+    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ id: machineId, endpoint: boxd, root: '/usr', lease_minutes: 10, idle_seconds: 2 })),
     '(name = "LOADER", workerLoader = (id = "machine-cells"))',
     '(name = "ORGANIZATIONS", durableObjectNamespace = (className = "OrganizationObject"))',
     '(name = "SESSIONS", durableObjectNamespace = (className = "SessionObject"))',
@@ -280,10 +280,14 @@ try {
   const again = await turn(session, 'again', [{ name: 'exec', input: { code: "text(await tools.dev_exec_command({hand:'workbench',cmd:'echo again-$((2+3))',workdir:'/usr'}))" } }, null], 'compute')
   Assert.equal(again.state.status, 'completed', JSON.stringify(again.state))
   Assert.match(again.requests[1]!, /again-5/)
-  const plain = await turn(other, 'plain', [null])
+  // The other session's message goes through the decision pass first; an explicit attach is never moved, even on YES.
+  const plain = await turn(other, 'plain', ['YES', null])
   Assert.equal(plain.state.status, 'completed', JSON.stringify(plain.state))
-  Assert.ok(!tools(plain.requests[0]!).includes('exec') && tools(plain.requests[0]!).includes('memory_search'))
-  Assert.doesNotMatch(plain.requests[0]!, /offline workbench is attached/)
+  Assert.match(plain.requests[0]!, /YES or NO/)
+  Assert.ok(!tools(plain.requests[1]!).includes('exec') && tools(plain.requests[1]!).includes('memory_search'))
+  Assert.doesNotMatch(plain.requests[1]!, /offline workbench is attached/)
+  Assert.equal((await api(hand_('inspect'))).machine.session, session)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
   Assert.equal(computed.blocked + plain.blocked, 0)
   console.log('PASS chat turns in the attached session run workbench_run and the development shell on the machine, across turns; other sessions get no hand')
 
@@ -293,9 +297,10 @@ try {
   Assert.equal(stub.status, 'hibernated')
   await handExited()
   Assert.equal(await handRoute(session, parsed.token), 404)
-  const after = await turn(session, 'after', [null], 'again')
+  const after = await turn(session, 'after', ['NO', null], 'again')
   Assert.equal(after.state.status, 'completed', JSON.stringify(after.state))
-  Assert.ok(!tools(after.requests[0]!).includes('exec') && tools(after.requests[0]!).includes('memory_search'))
+  Assert.ok(!tools(after.requests[1]!).includes('exec') && tools(after.requests[1]!).includes('memory_search'))
+  Assert.deepEqual(calls(), [], 'a NO from the decision model touches no machine')
   console.log('PASS release revokes, stops the hand, hibernates, reads status; later turns have no hand')
 
   // A lost reply to the start is never sent again: the state is Uncertain until a status read.
@@ -340,6 +345,36 @@ try {
   Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm'])
   await handExited()
   console.log('PASS lost replies are not replayed: Uncertain or Failed until a status read, then release; a hand that will not stop is not hibernated')
+
+  // Automatic attach: a YES from the decision model wakes the machine before the turn, which then has the hand.
+  const shell = { name: 'exec', input: { code: "text(await tools.dev_exec_command({hand:'workbench',cmd:'echo auto-$((4*4))',workdir:'/usr'}))" } }
+  const auto = await turn(session, 'auto', ['YES', shell, null], 'after')
+  Assert.equal(auto.state.status, 'completed', JSON.stringify(auto.state) + Buffer.concat(stub.logs))
+  Assert.match(auto.requests[0]!, /YES or NO/)
+  Assert.deepEqual(tools(auto.requests[1]!), ['exec', 'wait'])
+  Assert.match(auto.requests[2]!, /auto-16/)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  // The next message in the same session skips the decision pass and reuses the attachment.
+  const reuse = await turn(session, 'reuse', [shell, null], 'auto')
+  Assert.equal(reuse.state.status, 'completed', JSON.stringify(reuse.state))
+  Assert.match(reuse.requests[1]!, /auto-16/)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
+  // Another session that needs it takes over an idle automatic attachment, though its chat opened without a hand.
+  const moved = await turn(other, 'moved', ['YES', shell, null], 'plain')
+  Assert.equal(moved.state.status, 'completed', JSON.stringify(moved.state) + Buffer.concat(stub.logs))
+  Assert.match(moved.requests[2]!, /auto-16/)
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm', 'WakeVm', 'FsWrite', 'Exec start'])
+  Assert.equal((await api(hand_('inspect'))).machine.session, other)
+  // With no turn for the idle period (2 s here, 5 minutes by default), the machine goes back to sleep by itself.
+  const deadline = Date.now() + 20_000
+  while ((await api(hand_('inspect'))).machine.state !== 'Hibernated') {
+    Assert.ok(Date.now() < deadline, 'the idle machine did not hibernate')
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm'])
+  Assert.equal(stub.status, 'hibernated')
+  await handExited()
+  console.log('PASS a YES from the decision model attaches the machine before the turn, an idle automatic attachment moves to the session that needs it, and it hibernates after the idle period')
 } catch (error) {
   console.error(Buffer.concat(logs).toString().slice(-4000))
   console.error(Buffer.concat(stub.logs).toString().slice(-2000))

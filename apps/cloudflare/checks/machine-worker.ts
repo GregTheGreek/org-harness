@@ -4,7 +4,8 @@ import Worker, { type Env } from '../host/Worker.ts'
 export { DirectoryObject, OrganizationObject, SessionObject } from '../host/Worker.ts'
 
 type FixtureEnv = Env & { FIXTURE_JWKS: string; FIXTURE_BOXD: string }
-type Step = { name: string; input: unknown } | null
+// A string step is a plain text answer, such as the decision model's YES or NO.
+type Step = { name: string; input: unknown } | string | null
 
 // A signed-in synthetic Claude plan. The fixture's fetch answers for Anthropic.
 export class MockPlans extends DurableObject<FixtureEnv> {
@@ -32,9 +33,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (url.startsWith(boxd + '/')) return original(input, init)
   if (url === 'https://api.anthropic.com/v1/messages?beta=true') {
     if (new Headers(init?.headers).get('authorization') !== 'Bearer PRIVATE_CLAUDE_PLAN') throw new Error('Incorrect Claude plan request')
-    requests.push(new TextDecoder().decode(init?.body as Uint8Array))
+    const body = new TextDecoder().decode(init?.body as Uint8Array)
+    // The default memory review of a private chat runs in the background; it gets a plain answer and leaves the script to the turns.
+    if (body.includes('"org_review_finish"')) return Provider.response(null, 'claude', 'No proposals.')
+    requests.push(body)
     if (!steps.length) throw new Error('Scripted provider exhausted')
-    return Provider.response(steps.shift()!, 'claude', 'Machine answer')
+    const step = steps.shift()!
+    return typeof step === 'string' ? Provider.response(null, 'claude', step) : Provider.response(step, 'claude', 'Machine answer')
   }
   blocked++
   throw new Error('Outbound fetch is forbidden in this fixture: ' + url)

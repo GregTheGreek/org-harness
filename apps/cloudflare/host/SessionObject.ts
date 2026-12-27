@@ -28,6 +28,8 @@ export class SessionObject extends DurableObject<Env> {
   #active: Active | undefined
   #hand: Hand.create.ReturnType | undefined
   #handLive = false
+  /** Chat turns still running in this object. The machine's idle release waits for them. */
+  #busy = 0
 
   async #setup(): Promise<Setup> {
     const setup = await this.ctx.storage.get<Setup>('hostSetup')
@@ -78,6 +80,7 @@ export class SessionObject extends DurableObject<Env> {
     this.#handLive = false
     await this.#handControl({ op: 'revoke' })
   }
+  async handBusy(): Promise<boolean> { return this.#busy > 0 }
   async handView(): Promise<unknown> { return (await this.#handControl({ op: 'inspect' })).view }
   /** The hand's connection. The Worker routes `/hand/<session>` here only for the session the machine is attaching or attached to. */
   override async fetch(request: Request): Promise<Response> {
@@ -161,7 +164,13 @@ export class SessionObject extends DurableObject<Env> {
           },
         } }),
         dispatch: Model.dispatch(this.env),
-        waitUntil: work => this.ctx.waitUntil(work) })
+        waitUntil: work => {
+          this.#busy++
+          this.ctx.waitUntil(work.finally(async () => {
+            // The idle period of an automatic attachment starts when the session's last turn ends.
+            if (--this.#busy === 0 && this.#handLive) await Host.machine(this.env).machineTouch(setup.binding.session).catch(() => {})
+          }))
+        } })
     })().catch(error => { this.#chat = undefined; throw error })
   }
   #reviewer() {

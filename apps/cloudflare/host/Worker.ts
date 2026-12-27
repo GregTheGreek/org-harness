@@ -169,7 +169,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages model sign-in.' })
       return json(200, await Settings.control(Model.account(env), { input: operation, provider: Model.configuration(env).provider }))
     }
-    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk })
+    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk, url })
     if (op === 'development_hand') return await developmentHand(operation as { op: string }, options)
     if (op === 'model_roles') {
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner picks models.' })
@@ -325,9 +325,34 @@ async function developmentHand(operation: { op: string; action?: unknown; sessio
   const binding = found.ok as Setup['binding']
   if (binding.context.scope.principal !== 'owner') return json(403, { error: 'The development hand attaches only to the owner\'s private sessions.' })
   await Host.session(env, session).provision({ binding, provider: env.MODEL_PROVIDER, model: env.MODEL })
+  return json(200, { machine: await machine.machineAttach(session, handUrl(session, url)) })
+}
+function handUrl(session: string, url: URL) {
   const hand = new URL('/hand/' + session, url)
   hand.protocol = url.protocol === 'http:' ? 'ws:' : 'wss:'
-  return json(200, { machine: await machine.machineAttach(session, hand.toString()) })
+  return hand.toString()
+}
+
+const handDecision = `You route one chat message. A remote Linux development machine with a shell, git and the organization's code repository can be attached for the reply.
+Answer YES when the reply needs it: running commands, reading or changing code in a repository, building, testing, installing packages or using git.
+Answer NO for anything else, including questions answered from knowledge, memory or the conversation. Answer with one word: YES or NO.`
+
+/**
+ * Before an owner's private chat turn, wakes the development machine when the turn needs it: the decision model reads the
+ * message, unless the machine already holds this session. A failure leaves the turn to run without the hand.
+ */
+async function autoHand(env: Env, session: string, url: URL, prompt: string) {
+  try {
+    const machine = Host.machine(env)
+    const current = await machine.machineView()
+    if (current.state !== 'Attached' || current.session !== session) {
+      const answer = await Host.decisions(env).decide({ prompt: prompt.slice(0, 8000), instructions: handDecision, model: (await Host.roles(env)).decision })
+      if (!/^\W*yes\b/i.test(answer)) return
+    }
+    await machine.machineAuto(session, handUrl(session, url))
+  } catch (error) {
+    console.error('development machine not attached:', error instanceof Error ? error.message.slice(0, 300) : 'error')
+  }
 }
 
 /** The hand's own connection. Access lets `/hand/*` through; the one-use grant is the credential, and only the attaching session is reachable. */
@@ -367,6 +392,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
     : operation.op === 'conversation_page' ? { op: 'page', window: operation.window }
     : operation.op === 'conversation_stop' ? { op: 'stop', request }
     : { op: 'send', request, prompt: String(operation.prompt ?? ''), after: text(operation.after), acknowledge: text(operation.acknowledge) }
+  if (command.op === 'send' && binding.context.scope.principal === 'owner' && Host.devMachine(env)) await autoHand(env, session, options.url, command.prompt)
   const result = await stub.converse(identity, command) as { conversation: { turns?: unknown[] }; host: Record<string, unknown> }
   if (command.op === 'page' || command.op === 'queue') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
@@ -376,7 +402,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
 }
 
 declare namespace deskChat {
-  type Options = { env: Env; desk(request: unknown): Promise<DeskReply> }
+  type Options = { env: Env; url: URL; desk(request: unknown): Promise<DeskReply> }
 }
 
 export default {
