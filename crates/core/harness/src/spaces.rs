@@ -653,13 +653,6 @@ fn message(row: &[Option<String>]) -> Result<SpaceMessage, Error> {
     })
 }
 
-/// Whether a message names someone other than the agent with `@`, such as
-/// `@maya`. People addressing each other are not asking the agent.
-pub fn mentions_person(text: &str) -> bool {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '@' || c == '-' || c == '_'))
-        .any(|word| word.len() > 1 && word.starts_with('@') && !word.eq_ignore_ascii_case("@agent"))
-}
-
 const TRIAGE: &str = "CREATE TABLE IF NOT EXISTS org_space_triage (space TEXT NOT NULL, request TEXT NOT NULL, day INTEGER NOT NULL, record TEXT NOT NULL, PRIMARY KEY(space, request))";
 // SQLite numbers `$N` parameters by first appearance, so each statement uses them in order.
 // `$5` caps how many messages of one space one UTC day may consider.

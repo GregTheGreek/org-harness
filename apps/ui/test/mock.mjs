@@ -196,11 +196,11 @@ const handlers = {
         if (/^ask me\b/i.test(asks)) later(() => { if (m.reply.status === 'running') m.reply.question = question(request, asks) })
         else later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: answerFor(text, m.images) } })
       })
-      // Like the hosted first pass: a message is considered silently, and the agent answers only a question for it.
+      // Like the hosted first pass: the agent reads every message, and answers only a question nobody else is asked.
       else {
         m.reply = { status: 'considering' }
         later(() => {
-          if (!/\?\s*$/.test(text) || /@\w/.test(text)) { delete m.reply; return }
+          if (!/\?\s*$/.test(text) || /@\w/.test(text)) { m.reply = { status: 'considered' }; return }
           m.reply = { status: 'running', stage: 'thinking', partial: '' }
           later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: answerFor(text) } })
         })

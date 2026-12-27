@@ -324,7 +324,8 @@ async function verify() {
   const reply = await api({ op: 'space_send', space, request: 'h2', text: 'Reviewing now' }) as Message
   const history = (await api({ op: 'space_messages', space }, member)).messages as Message[]
   Assert.deepEqual(history.map(m => [m.sender, m.text]), [['member', hello.text], ['owner', 'Reviewing now']])
-  Assert.deepEqual((await api({ op: 'space_messages', space, after: first.seq })).messages, [reply])
+  // The first pass over the post may not have run yet, so its reply status varies.
+  Assert.deepEqual(((await api({ op: 'space_messages', space, after: first.seq })).messages as (Message & { reply?: unknown })[]).map(({ reply: _, ...m }) => m), [reply])
   const learning = (command: object) => ({ op: 'space_learning', space, command })
   const queue = learning({ op: 'read' })
   Assert.deepEqual(await api(queue, member), { revision: 0, candidates: {} })
@@ -829,7 +830,7 @@ async function verify() {
         Assert.equal((await settled('s7', 'completed')).answer, 'Space answer')
         console.log('PASS restarted space reply: resumed by the next read without a new message')
       }
-      // Without a mention, a cheap first pass decides. A message naming a person never reaches the model.
+      // Without a mention, a cheap first pass decides, also over a message naming a person. Readers see each one read.
       const fixture = async () => await (await fetch(base + '/__fixture/passes')).json() as { passes: string[]; spaceModels: string[] }
       const waitFor = async (request: string, done: (reply: Said['reply'], passes: string[]) => boolean) => {
         const deadline = Date.now() + 30000
@@ -843,25 +844,33 @@ async function verify() {
       const before = (await fixture()).passes.length
       await api({ op: 'space_send', space: room, request: 'p1', text: 'Thanks @member, that helps' })
       await api({ op: 'space_send', space: room, request: 'p2', text: 'Lunch was great' }, member)
-      Assert.equal(await waitFor('p2', (reply, passes) => passes.length > before && reply === undefined), undefined)
-      Assert.equal((await said('p1')).reply, undefined)
+      Assert.deepEqual(await waitFor('p2', (reply, passes) => passes.length > before + 1 && reply?.status === 'considered'), { status: 'considered' })
+      Assert.deepEqual(await waitFor('p1', reply => reply?.status === 'considered'), { status: 'considered' })
       await api({ op: 'space_send', space: room, request: 'p3', text: 'PROACTIVE_REPLY which risks remain?' }, member)
       Assert.deepEqual(await waitFor('p3', reply => reply?.status === 'completed'), { status: 'completed', answer: 'Space answer' })
       const used = (await fixture()).passes.slice(before)
-      Assert.deepEqual(used, ['gpt-6.2-astra', 'gpt-6.2-astra'])
+      Assert.deepEqual(used, ['gpt-6.2-astra', 'gpt-6.2-astra', 'gpt-6.2-astra'])
       // A memory the first pass spots waits for a member's approval in the space's queue, like an asked one.
       await api({ op: 'space_send', space: room, request: 'p5', text: 'PROACTIVE_REMEMBER we agreed: Launch moves to Monday.' }, member)
       Assert.equal((await waitFor('p5', reply => reply?.status === 'completed'))?.answer, 'Noted for approval.')
       const queue = await api({ op: 'space_learning', space: room, command: { op: 'read' } })
       const filed = (Object.values(queue.candidates) as { source: string; excerpt: string; state: { status: string } }[]).filter(c => c.state.status === 'proposed')
       Assert.deepEqual(filed.map(c => c.excerpt), ['Launch moves to Monday.'])
+      // A message that came in while a reply ran waits unread, and gets its pass once that reply ends.
+      await api({ op: 'space_send', space: room, request: 'p6', text: '@agent SPACE_HOLD sketch the timeline' })
+      await holding()
+      await api({ op: 'space_send', space: room, request: 'p7', text: 'PROACTIVE_REPLY and who owns each step?' }, member)
+      Assert.deepEqual((await said('p7')).reply, { status: 'pending' })
+      await fetch(base + '/__fixture/in-flight', { method: 'POST' })
+      Assert.equal((await settled('p6', 'completed')).answer, 'Space answer')
+      Assert.deepEqual(await waitFor('p7', reply => reply?.status === 'completed'), { status: 'completed', answer: 'Space answer' })
       // Only the owner picks role models, and only models the plan serves. A plan with one model uses it for every role.
       await api({ op: 'model_roles' }, member, 403)
       const roles = (await api({ op: 'model_roles' })).roles
       Assert.deepEqual(roles, { chat: 'gpt-6.2-astra', decision: 'gpt-6.2-astra', hand: 'gpt-6.2-astra' })
       await api({ op: 'model_roles', roles: { ...roles, chat: 'gpt-unknown' } }, owner, 400)
       Assert.deepEqual((await api({ op: 'snapshot' }, member)).models, { available: ['gpt-6.2-astra'], roles })
-      console.log('PASS hosted first pass: addressed messages skipped, quiet by default, marked reply answered on the decision model, proposal for approval, owner-only role models')
+      console.log('PASS hosted first pass: every message read, addressed ones and chatter quiet, one sent during a reply passed after it, marked reply answered on the decision model, proposal for approval, owner-only role models')
       await api({ op: 'space_stop', space: room, request: 's6' }, member, 409)
       await api({ op: 'space_messages', space: room }, token('stranger@example.test'), 403)
       await api({ op: 'space_member', space: room, principal: 'member', role: 'viewer' })

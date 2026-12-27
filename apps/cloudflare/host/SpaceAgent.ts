@@ -66,11 +66,13 @@ export async function consider(env: Env, who: Member, space: string, message: { 
   const agent = command(env, who, space)
   try {
     if (await model(env)) return
-    const work = ok(await agent({ op: 'consider', request: message.request, seq: message.seq })) as { prompt?: string; instructions?: string }
-    if (work.prompt === undefined || work.instructions === undefined) return
+    const work = ok(await agent({ op: 'consider', request: message.request, seq: message.seq })) as { prompt?: string; instructions?: string; skip?: string }
+    // The log names why a message got no pass, or what its pass chose, without its text.
+    if (work.prompt === undefined || work.instructions === undefined) return console.log('space first pass skipped:', work.skip ?? 'no prompt')
     const { decision } = await Host.roles(env)
     const answer = await Host.decisions(env).decide({ prompt: work.prompt, instructions: work.instructions, model: decision })
     const { act } = ok(await agent({ op: 'decide', request: message.request, answer })) as { act: string }
+    console.log('space first pass chose:', act, answer ? '' : '(no answer)')
     if (act !== 'quiet') await start(env, who, space, message, url)
   } catch (error) {
     console.error('space first pass did not finish:', error instanceof Error ? error.message.slice(0, 300) : 'error')

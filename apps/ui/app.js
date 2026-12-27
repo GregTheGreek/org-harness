@@ -118,16 +118,17 @@ const spaceKey = id => `space:${id}`;
 const isSpaceChat = chat => chat?.kind === 'space';
 // Archived chats and spaces leave the sidebar and list under Archived on their list page.
 const isArchived = chat => isSpaceChat(chat) ? spaceOf(chat.space)?.state === 'archived' : !!chat?.archived;
-// A message the agent is still considering shows nothing, but is read again until the agent replies or stays quiet.
-// A mention that came in while the agent was busy waits quietly too, until the reply that answers it.
+// A message the agent is still considering is read again until the agent replies or stays quiet. One it has not read yet
+// shows nothing until it does. A mention that came in while the agent was busy waits quietly too, until the reply that answers it.
 const SEEN = ['queued', 'considering', 'running', 'waiting', 'interrupted'];
-const isConsidered = turn => turn.state.status === 'considering' || turn.state.status === 'queued';
+const isConsidered = turn => ['considering', 'pending', 'queued'].includes(turn.state.status);
 // Reads a space's messages after the ones already shown, page by page, again from the first reply still starting, running or considered.
 async function spaceTurns(id, known = []) {
   const live = known.findIndex(t => isLive(t) || isConsidered(t)), turns = live < 0 ? [...known] : known.slice(0, live);
   for (let after = turns.at(-1)?.seq || 0; ;) {
     const page = await api({op: 'space_messages', space: id, after});
-    turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, prompt: m.text, images: m.images, at_ms: m.at_ms, seq: m.seq, mention: !!m.mention, state: m.reply || {status: 'completed'}})));
+    // A message the agent read and left to people stays chatter, marked as read.
+    turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, prompt: m.text, images: m.images, at_ms: m.at_ms, seq: m.seq, mention: !!m.mention, state: m.reply?.status === 'considered' ? {status: 'completed', considered: true} : m.reply || {status: 'completed'}})));
     if (page.next == null) return turns;
     after = page.next;
   }
@@ -1090,8 +1091,8 @@ function render(jump = false) {
     const picked = asked?.options.find(o => o.label === turn.prompt.replace(/^@agent\s+/i, '').trim());
     if (answer || status !== 'completed' || mentionsAgent(turn.prompt)) asked = null;
     row(turn.sender || me, turn.at_ms, [...said(turn.prompt, picked), ...pictures(imageUrls(chat, turn.images))], picked || !turn.prompt.trim() ? null : turn.prompt);
-    // In a space, a small robot marks a message the agent has taken up: waiting its turn, weighing it, answering or answered.
-    if (isSpaceChat(chat) && (SEEN.includes(status) || (status === 'completed' && (turn.mention || answer)))) {
+    // In a space, a small robot marks every message the agent has read: waiting its turn, weighing it, passed over, answering or answered.
+    if (isSpaceChat(chat) && (SEEN.includes(status) || turn.state.considered || (status === 'completed' && (turn.mention || answer)))) {
       const mark = setIcon(node('span', 'seen'), 'robot'); mark.title = 'Seen by the agent'; mark.setAttribute('aria-label', mark.title);
       thread.lastChild.classList.add('seen-by-agent'); thread.lastChild.append(mark);
     }

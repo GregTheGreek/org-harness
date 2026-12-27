@@ -671,15 +671,22 @@ message it answers; the post is refused only when a newer message has asked the
 agent since, not when colleagues have kept talking.
 
 On the [host Worker](CLOUDFLARE.md#hosted-workspace-api), a message without a
-mention gets a first pass. A message that names a person with `@` skips it. The
+mention gets a first pass, including one that names a person with `@`. The
 pass reads the space's last twelve messages on the owner's decision model, with
 no tools, and returns one act: `quiet`, `reply`, `remember` (propose a memory
-for a member to approve) or `task` (record work for a member to start). Any act
-but `quiet` starts the ordinary space turn on that message, so the reply looks
-like any other. `space_messages` shows `reply` `{status: "considering"}` while
-the pass runs and nothing once the agent stays quiet. A failed proactive reply
-stays hidden. Each space runs at most 200 passes and 20 acts per UTC day, and
-no pass while a reply is running.
+for a member to approve) or `task` (record work for a member to start). It acts
+on clear questions, requests and decisions and stays out of chatter and
+questions put to a person. Any act but `quiet` starts the ordinary space turn on
+that message, so the reply looks like any other. A message stays eligible for a
+minute, or for 30 minutes while it is the space's newest. No pass runs while a
+reply is running; the host passes over the newest message once that reply ends.
+`space_messages` shows `reply` `{status: "pending"}` on a message still waiting
+for its pass, `{status: "considering"}` while the pass or the reply it chose
+starts, and `{status: "considered"}` once the agent stayed quiet; the UI marks
+considered messages as seen by the agent. A failed proactive reply stays hidden.
+Each space runs at most 200 passes and 40 acts per UTC day. The Worker log
+records why a message got no pass, or which act its pass chose, without its
+text.
 
 ## Workflows
 

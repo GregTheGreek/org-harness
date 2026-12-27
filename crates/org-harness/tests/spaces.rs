@@ -1072,8 +1072,6 @@ fn first_pass_considers_each_message_once_within_daily_caps() -> Result {
         let seen = triage.triaged(&space, &[&posted[0], &posted[3]]).await?;
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[&posted[0]].act, Some(Act::Reply));
-        assert!(mentions_person("thanks @carol"));
-        assert!(!mentions_person("@agent what next? email a@b"));
         Ok(())
     })
 }

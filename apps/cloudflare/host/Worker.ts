@@ -324,14 +324,26 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   }
   if (op === 'space_messages' && typeof space === 'string')
     Images.label((reply.ok as { messages: { request: string }[] }).messages, await Images.store(env, { space }).attachedImages())
+  // This host passes over messages without a mention, so readers follow one still waiting for its pass. The organization takes a
+  // message for a minute, or for 30 minutes while it is the space's newest (desk/spaces.rs `consider`).
+  if (op === 'space_messages' && typeof space === 'string') {
+    const page = reply.ok as { messages: { at_ms: number; mention?: boolean; reply?: unknown }[]; next?: unknown }
+    const newest = page.next == null ? page.messages.at(-1) : undefined
+    for (const message of page.messages)
+      if (!message.mention && !message.reply && Date.now() - message.at_ms < (message === newest ? 30 : 1) * 60_000) message.reply = { status: 'pending' }
+  }
   if (live) for (const message of (reply.ok as { messages: { request: string; reply?: unknown }[] }).messages)
     if (message.request === live.request) message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial, ...(Array.isArray(live.state.steps) && live.state.steps.length ? { steps: live.state.steps } : {}), ...(live.question ? { question: live.question } : {}) }
   // Once no reply runs, the agent answers the newest mention that came in while it was busy, for its sender. That reply's
   // prompt holds every message since the last reply, so it covers the earlier ones too. A repeated start is a replay.
+  // Otherwise it takes its first pass, for its sender, over the newest message it has not read, such as one that came in while it
+  // was busy. The organization passes over each message once, so a pass already under way makes this one skip.
   if (op === 'space_messages' && typeof space === 'string' && !live) {
-    const queued = (reply.ok as { messages: { request: string; seq: number; sender: string; reply?: { status?: string } }[] }).messages
-      .findLast(message => message.reply?.status === 'queued')
+    const messages = (reply.ok as { messages: { request: string; seq: number; sender: string; reply?: { status?: string } }[] }).messages
+    const queued = messages.findLast(message => message.reply?.status === 'queued')
+    const pending = messages.at(-1)?.reply?.status === 'pending' ? messages.at(-1) : undefined
     if (queued) background(SpaceAgent.start(env, { ...who, principal: queued.sender }, space, queued, url))
+    else if (pending) background(SpaceAgent.consider(env, { ...who, principal: pending.sender }, space, pending, url))
   }
   // Chat runs on this host for every member, so the snapshot says so. Access verified the member's email.
   if (op === 'snapshot') {

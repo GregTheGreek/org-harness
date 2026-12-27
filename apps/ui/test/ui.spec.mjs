@@ -275,9 +275,11 @@ test('without @agent, the agent answers a question for it and stays out of peopl
   await page.keyboard.press('Enter')
   await page.locator('#message').fill('Has anyone checked the pricing page yet?')
   await page.keyboard.press('Enter')
-  // Considering shows nothing; the reply then looks like any other.
+  // The reply looks like any other, and the robot marks both messages as read, including the one it stayed quiet about.
   await expect(thread(page)).toContainText('Done. Here is a short answer to “Has anyone checked the pricing page yet?”')
   await expect(agentRows).toHaveCount(before + 1)
+  await expect(thread(page).locator('.seen-by-agent', { hasText: 'Thanks @maya, that works' }).locator('.seen')).toHaveCount(1)
+  await expect(thread(page).locator('.seen-by-agent', { hasText: 'Has anyone checked the pricing page yet?' }).locator('.seen')).toHaveCount(1)
   await expect(thread(page)).not.toContainText('Starting…')
   await shot(page, 'space-proactive')
 })
