@@ -508,7 +508,9 @@ request cannot specify a router, model or reasoning setting.
    `timeout_ms` must be shorter than the turn deadline. A charged attempt
    counts even on failure. A valid `{"difficulty":"easy"}` selects the light
    setting. Other answers, malformed output and selector failures use the
-   base setting. Withdrawal or cancellation stops the turn.
+   base setting. Withdrawal or cancellation stops the turn. If stopped
+   during opening classification, an explicitly acknowledged follow-up
+   can start the executor on the base model without replaying the selector.
 3. The first execution pins the chosen model for the session. When `effort`
    is present, later turns adjust reasoning on that model. A hard follow-up
    to an easy opening therefore uses higher effort on the alternate.

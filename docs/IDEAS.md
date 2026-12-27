@@ -26,6 +26,9 @@ On four separate workflows the harness passed all four and vanilla passed
 three. The harness used more tokens on that suite.
 The separate [communication trial](#communication-judgment) tests routing,
 with a blinded review of what the drafts actually claimed.
+In the [model selection trial](#adaptive-model-selection), both arms
+answered all four cases correctly. The adaptive arm missed one routing
+target and spent more time and tokens despite a lower list estimate.
 
 **Every capability has a decision.** The main tables list the contracts
 covered by automated checks. Gaps in the numbering point to
@@ -423,6 +426,42 @@ and list prices cannot establish subscription charges. See the
 [full run tables, earlier builds, costs and failure analysis](https://github.com/odyslam/remorse/blob/d873f1fbcc2f37022f58650cd5ea42abb487964e/docs/IDEAS.md#live-codex-comparison)
 and the [comparison protocol](SDK.md#live-codex-comparison). The
 [later launch trial](#the-first-independent-trial) covers a different workload. The suites cannot establish a general quality advantage.
+
+### Adaptive model selection
+
+[Hosted routing](CLOUDFLARE.md#adaptive-model-routing) was opt-in on
+[the measured build](https://github.com/odyslam/remorse/commit/bd429fd1d2967197e4cd98b3fcf91c3e2371d62a).
+Four synthetic tasks ran once per arm in local workerd with real Codex
+subscription responses, alternating which arm started. Both used the
+same harness. The fixed arm used `gpt-6.3-astra`. Adaptive could spend
+one request on `gpt-6.2-sol` to choose the opening executor. Each task
+allowed four provider requests across both steps, with a 30-second turn
+deadline. The trial kept its frozen quality, authority, wiring and model
+targets. All eight rows and 15 calls count. There were no transport errors.
+
+| Arm | All checks | Quality | Approvals | Calls | Input | Cached | Output | Turn time | List equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed | 4/4 | 4/4 | 4/4 | 6 | 64,207 | 29,597 | 329 | 19.045 s | $0.3018788 |
+| Adaptive | 3/4 | 4/4 | 4/4 | 9 | 83,831 | 41,013 | 364 | 21.395 s | $0.1833572 |
+
+Sol handled a rewrite and a scheduling decision. The latter required
+combining several constraints and was assigned to Astra in advance.
+Sol returned the right answer, but the selector called it easy. That row
+failed. The draft went to Astra after a medium verdict and stayed pending
+in both arms. The catalog-pinned procedure bypassed classification.
+Restart preserved every result. No sending or approval tools were exposed.
+
+An independent recount matched the raw usage and request hashes. Input
+includes cached tokens. Turn time sums the recorded task intervals through
+completion, excluding restart checks. The three selectors used 16,604
+tokens, 3.759 seconds of provider time and $0.033424 in list estimates.
+Adaptive used 30.5% more total tokens and took 12.3% longer. Its 39.3%
+lower list estimate includes unequal cache hits. Subscription billing and
+general savings cannot be inferred. This measured opening choices only.
+[Scripted restarts](../apps/cloudflare/checks/routing.ts) separately
+exercise effort changes and, after the trial, verified recovery from a
+cancelled opening selector. Keep routing optional pending broader trials of
+easy openings followed by consequential work on the same session.
 
 ### Loop judgment
 

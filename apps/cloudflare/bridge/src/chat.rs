@@ -309,7 +309,16 @@ pub async fn execute(
             step,
         } => {
             active(&state, &log, &process, &request, true).await?;
+            let opening = state.router.as_ref().is_some_and(|r| r.last.is_none());
             let result = routing::advance(&mut state, &log, step).await?;
+            if opening
+                && state
+                    .execution
+                    .as_ref()
+                    .is_some_and(|run| run.route.resolved())
+            {
+                registry.claim_start(&state.binding).await?;
+            }
             save(&*sql, limits, &state).await?;
             Ok(result)
         }
@@ -548,7 +557,7 @@ pub async fn execute(
                             )
                             .await?;
                         }
-                        if start == Some(SessionStart::Prepared) {
+                        if start == Some(SessionStart::Prepared) && state.router.is_none() {
                             registry.claim_start(&state.binding).await?;
                         }
                         state.execution = Some(Execution {
@@ -722,6 +731,9 @@ pub async fn execute(
         } => {
             active(&state, &log, &process, &request, true).await?;
             let run = state.execution.as_mut().ok_or(Error::InvalidRecord)?;
+            if !run.route.resolved() {
+                return Err(Error::AccessDenied);
+            }
             for row in events {
                 if row["event"]["source"] != "agent" {
                     continue;

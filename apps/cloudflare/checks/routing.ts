@@ -93,6 +93,13 @@ for (const provider of ['codex', 'claude']) {
       await h.restart()
       Assert.equal((await h.api({ op: 'read' }, h.peer)).conversation.turns[0].state.reason, 'cancelled')
       Assert.deepEqual((await h.fixture(h.peer, 'requests')).map((r: any) => r.model), [alternate])
+      await h.api(h.send('resume', 'Continue safely.', 'cancel'), h.peer, 'fixture-owner', 409)
+      await h.fixture(h.peer, 'script', { steps: [null], answer: 'Continued on the base model' })
+      await h.api(h.send('resume', 'Continue safely.', 'cancel', 'cancel'), h.peer)
+      const resumed = await h.until(v => v.conversation.turns[1].state.status !== 'running', h.peer)
+      Assert.equal(resumed.conversation.turns[1].state.answer, 'Continued on the base model')
+      Assert.equal(resumed.host.routing.reason, 'unsafe_turn_context')
+      Assert.deepEqual((await h.fixture(h.peer, 'requests')).map((r: any) => r.model), [alternate, model])
     } else {
       await h.fixture(h.peer, 'script', { steps: [null], answer: 'Answer in one request' })
       await h.api(h.send('single', 'Answer briefly.'), h.peer)
