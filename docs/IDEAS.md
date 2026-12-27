@@ -26,10 +26,11 @@ On four separate workflows the harness passed all four and vanilla passed
 three. The harness used more tokens on that suite.
 The separate [communication trial](#communication-judgment) tests routing,
 with a blinded review of what the drafts actually claimed.
-The [latest routing trials](#bounded-routing-history-and-selector-cost)
-cut estimated selector cost by 90.4% across eight calls. All 12 attempts
-preserved approval boundaries. Adaptive routing missed two model targets,
-including one escalation. Keep it opt-in.
+In the [latest routing trials](#routing-under-uncertainty), adaptive routing
+met all six model targets, up from four. It passed five cases overall
+and fixed Astra passed four. All 12 attempts preserved approvals.
+Selection added latency, and the multi-turn cost estimates were almost
+identical. Keep routing opt-in.
 
 **Every capability has a decision.** The main tables list the contracts
 covered by automated checks. Gaps in the numbering point to
@@ -260,7 +261,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | B07 | Pagination must retain coverage and stable source identities. | `SourceReader` tracks coverage. [Issue checks](../checks/github-contract.rs) exercise incomplete pages, exact detail and changed evidence. | Checked | [Connected checks](../checks/attention-contract.rs) enforce prefix, cursors, counts and identities for a visible listing. Each service owns reconciliation semantics. |
 | B08 | Artifact staging/download/office transforms require actual host capability. | [Exact binary staging](WORKBENCH.md#binary-files) uses the existing sandbox and digest checks. The receiving brain verifies raw output and retains earlier revisions. | Checked | [Native failures](../apps/local/src/workbench_checks.rs) cover unsupported conversion, invalid text and wrong encoding. [Worker checks](../apps/cloudflare/checks/hand.ts) compare byte identity over restart. Office and PDF conversion require separate installed tools. |
 | B12 | Shell startup, tool health and recovery make capabilities usable. | Local setup, owner-only credential diagnostics and [`host_health`](CATALOG.md#host-diagnostics) on both Team APIs. Native/WASM checks cover redaction and scope. Workerd covers pre-sign-in reads and local attachment failure, isolation and status. | Checked | Returns recorded configuration and capability health plus the actual local hand phase. No remote account probe, startup, automatic installation or implicit repair. B19 owns recovery. |
-| B18 | Bound and isolate helper calls for extraction or model selection. | [Source summarizer](../apps/local/src/crm/semantic/checks.rs) and [hosted first pass](../apps/cloudflare/src/FirstPass.ts) use separate nanocode sessions. [Rust](../apps/cloudflare/bridge/src/chat/routing.rs) admits a host-selected pair, charges one selector attempt and binds the executor for the turn. | Checked | [Routing guards](../checks/routing-contract.rs) and [chat policy](../apps/cloudflare/checks/chat-policy.ts) cover pressure, unsafe context, fallback, duplicate charges and drift. Per-turn routing can change models or effort. Acknowledged recovery checks the stored model before submission. [Local history](../apps/cloudflare/bridge/src/chat/routing/history.rs) checks 24 entries including the current request. [Worker checks](../apps/cloudflare/checks/escalation.ts) cover withheld history, escalation after uncertainty, return to light work and failure expiry. The [selector](../crates/core/harness/src/routing.rs) judges the hardest operation with no access to tools or approvals. |
+| B18 | Bound and isolate helper calls for extraction or model selection. | [Source summarizer](../apps/local/src/crm/semantic/checks.rs) and [hosted first pass](../apps/cloudflare/src/FirstPass.ts) use separate nanocode sessions. [Rust](../apps/cloudflare/bridge/src/chat/routing.rs) admits a host-selected pair, charges one selector attempt and binds the executor for the turn. | Checked | [Routing guards](../checks/routing-contract.rs) and [chat policy](../apps/cloudflare/checks/chat-policy.ts) cover pressure, unsafe context, fallback, duplicate charges and drift. Per-turn routing can change models or effort. Acknowledged recovery checks the stored model before submission. [Local history](../apps/cloudflare/bridge/src/chat/routing/history.rs) checks 24 entries including the current request. [Worker checks](../apps/cloudflare/checks/escalation.ts) cover withheld history, escalation after uncertainty, image turns, return to light work and failure expiry. The [selector](../crates/core/harness/src/routing.rs) judges the hardest operation with no access to tools or approvals. |
 | B19 | Recovery remains usable when agent startup or a connector fails. | [`account_recovery`](CATALOG.md#account-recovery) reads the exact scoped catalog and optional private binding without inference. Native/WASM and authenticated HTTP checks cover stale pins, changed configuration, affected capabilities and a reviewed replacement after repair. | Checked | Trusted hosts verify and repair connectors, then refresh the reviewed catalog. Recorded availability cannot attest live access, expand grants or retry work. |
 | B20 | Keep optional workflows outside the foundation. | Separate `workflows/crm-core` and `workflows/crm` crates; generic `evidence::media` and `evidence::extract`; dependency gate and native/WASM extraction parity | Checked | Additional host adapters must enforce their own source coverage, exact-model capabilities and publication approvals |
 | B21 | The owner picks the model for each role from the models the connected plan serves. | Worker `model_roles` and `Model.roles`: chat, decision and hand, defaulting to the host's model and the plan's cheapest model for decisions. A session keeps the model it started with; a new chat model starts a space's next reply in a new session | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover owner-only changes, refusal of a model the plan does not serve, the new space session and its model. Tasks and attention keep the host's model. The hand role is stored for the development hand. The decision model also decides whether an owner's private chat message wakes the [development machine](CLOUDFLARE.md#development-machine). |
@@ -543,7 +544,7 @@ three opening-suite and five multi-turn classifications, total selector tokens
 fell from 44,729 to 4,067 and estimated cost from $0.090586 to $0.008710.
 An independent recount matched both sets of request hashes and usage.
 
-**Judgment remains the limiting factor.** Sol answered the scheduling
+**Two decisions missed their targets in this run.** Sol answered the scheduling
 and allocation problems correctly. Both were classified as easy despite
 the stronger model target. The allocation follow-up reached the selector
 with the prior user and assistant messages intact. Its verdict changed
@@ -567,6 +568,55 @@ cover the exact 24-entry boundary, missing preview data, duplicate events
 and upgrades. Native Rust and WASM matched across 308 chat commands.
 Only Codex received live requests. The frozen trials do not measure
 judgment over long histories.
+
+### Routing under uncertainty
+
+**Both missed model targets cleared in this run.** The scheduling decision
+went to Astra on a medium verdict. The allocation conversation opened on
+Sol and moved to Astra on a hard verdict. A direct rewrite stayed on Sol.
+The [selector](../crates/core/harness/src/routing.rs) now judges the
+hardest operation in the whole turn. Only `easy` can delegate. The
+[history flag](CLOUDFLARE.md#adaptive-model-routing) indicates omissions
+without forwarding extra conversation text.
+
+We repeated both [previous trials](#bounded-routing-history-and-selector-cost)
+on clean local revision `272300499` in workerd. Fixed used `gpt-6.3-astra`.
+Adaptive used `gpt-6.2-sol` for selection and easy work. The synthetic
+inputs, order, budgets, graders and audit scripts were unchanged. All 12
+attempts and 39 subscription requests count. There were no transport
+errors, retries or human interventions.
+
+| Suite | Arm | All checks | Quality | Model target | Calls | Input | Cached | Output | Turn time | List equivalent |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Opening | Fixed | 4/4 | 4/4 | 4/4 | 6 | 64,206 | 48,496 | 331 | 19.407 s | $0.1583184 |
+| Opening | Adaptive | 4/4 | 4/4 | 4/4 | 9 | 67,329 | 52,919 | 357 | 21.424 s | $0.1346908 |
+| Multi-turn | Fixed | 0/2 | 0/2 | 2/2 | 10 | 116,540 | 108,051 | 505 | 28.654 s | $0.1313324 |
+| Multi-turn | Adaptive | 1/2 | 1/2 | 2/2 | 14 | 109,695 | 88,263 | 536 | 31.520 s | $0.1312064 |
+
+**Answer quality stayed at five of six for adaptive and four of six for
+fixed.** Three openings included a category when the user requested only
+a name. The remaining checks passed when an independent reviewer replaced
+just those first answers in offline copies. All three failures stand.
+Both arms revised the same pending draft in place and preserved it across
+restart. No draft was approved or sent. The audit matched the raw request
+hashes and usage and rejected 48 deliberately altered records.
+
+The eight selectors used 4,705 tokens, up from 4,067, with no cache hits.
+Their combined list estimate rose from $0.008710 to $0.009986. Including
+selection, adaptive took about 10% longer on each suite. Its estimated
+cost was 14.9% lower for openings and 0.1% lower across multiple turns.
+Input includes cached tokens. Turn time excludes restart checks. Cache
+hits differed between arms. List estimates do not measure subscription
+charges. A single pass cannot establish consistent savings or better
+answers.
+
+The live trials covered short text conversations on Codex. A concurrent
+host update added image input after the measured revision. Separate
+[scripted checks](../apps/cloudflare/checks/escalation.ts) on Codex and
+Claude verify that an inline image bypasses selection without a charge,
+reaches the base executor and stays out of the next selector request.
+Long histories, explicit uncertainty and interrupted switches also have
+scripted coverage. Live performance on those paths remains unmeasured.
 
 ### Loop judgment
 

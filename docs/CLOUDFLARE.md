@@ -507,16 +507,20 @@ request cannot specify a router, model or reasoning setting.
    Rust skips classification for slash commands,
    attachments, tasks, spaces, exact catalog pins, hands, recovery, unsafe
    or incomplete context, and turns with just one request available.
+   For an image turn the wrapper passes only the attachment count to
+   routing. With per-turn routing this skips the selector and uses the
+   base executor. The executor receives the images through nanocode.
 2. An eligible turn gets one isolated nanocode request to the alternate,
    with no organizational tools, hand, memory injection or approval authority.
    The Rust classifier instructions occupy the system prompt. The input
    contains the current request once, up to seven preceding entries and
    aggregate signals. Tool arguments and result bodies stay out.
    `signals.history_limited` flags compaction or entries omitted from the
-   local scan’s summary, including private commentary. This warns the
-   selector about missing context without disclosing it. A request that
-   would exceed the input bounds uses the base model.
-   Its native session has a separate ID in the same private SQL store.
+   local scan’s summary, including private commentary and prior images.
+   The router remembers only the most recent inline attachment’s request
+   ID within the scan window. Older sessions have no such marker until
+   another attachment arrives. Oversized requests use the base model.
+   The selector has its own session ID in the same private SQL store.
    The selector shares the turn's request count, byte limit and deadline.
    `timeout_ms` must be shorter than the turn deadline. A charged attempt
    counts even on failure.
@@ -551,7 +555,7 @@ cannot grant authority, change shared memory or approve a draft. Older
 sessions can supply only the last tool observations saved before upgrade.
 Earlier tool events are unavailable. An explicitly truncated tool preview
 keeps the base model while it remains in the window. The [measured
-results](IDEAS.md#bounded-routing-history-and-selector-cost) separate
+results](IDEAS.md#routing-under-uncertainty) separate
 selection costs from the quality of the routing decisions.
 
 Omitting `per_turn` keeps the opening model pinned. With an effort pair

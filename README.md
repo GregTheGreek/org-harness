@@ -34,8 +34,8 @@ Portable Rust adds organizational memory, context, learning, task continuity and
 Hosts authenticate members and supply resources. Optional [adaptive routing](docs/CLOUDFLARE.md#adaptive-model-routing)
 checks up to 24 recent entries locally before asking a tool-free selector to judge up to eight.
 The selector looks for the hardest part of the turn. With per-turn routing,
-a direct rewrite can use the lighter model. A follow-up that needs judgment
-or clarification keeps the base model and the same pending approvals.
+a direct rewrite can use the lighter model. When the selector is unsure,
+execution returns to the base model with the same pending approvals.
 
 A [task sweep](docs/CLOUDFLARE.md#task-sweeps) can turn changes across
 selected accounts into a short private briefing and proposals for review.
