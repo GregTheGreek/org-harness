@@ -536,6 +536,22 @@ async function verify() {
     Assert.equal((await api({ op: 'space_history', space: room }, member)).sessions.length, sessions + 1)
     Assert.equal((await reply('c1'))?.answer, 'Space answer')
     Assert.equal((await api({ op: 'conversation', session: own.session })).host.model, 'claude-haiku-5-5')
+    // A provider failure after a tool call ends the reply as failed. The next mention cancels the open native
+    // turn without replaying it and answers.
+    await api({ op: 'space_send', space: room, request: 'cfail', text: '@agent SPACE_TOOL_FAIL check the budget' }, member)
+    Assert.equal((await until(async () => {
+      const r = await reply('cfail')
+      Assert.ok(r?.status === 'starting' || r?.status === 'running' || r?.status === 'interrupted', JSON.stringify(r))
+      return r?.status === 'interrupted' ? r : undefined
+    })).reason, 'failed')
+    const failedRequests = (await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests
+    await api({ op: 'space_send', space: room, request: 'c6', text: '@agent after the failure?' }, member)
+    Assert.equal((await until(async () => {
+      const r = await reply('c6')
+      Assert.ok(r?.status === 'starting' || r?.status === 'running' || r?.status === 'completed', JSON.stringify(r))
+      return r?.status === 'completed' ? r : undefined
+    })).answer, 'Space answer')
+    Assert.equal((await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests, failedRequests + 2)
     await api({ op: 'model_roles', roles })
     // Delete: only the chat's member and the space's owner. Rust removes the records, the Worker erases the session
     // objects, a repeat succeeds so a failed erase can finish, and a deleted chat's ID is never bound again.
@@ -554,7 +570,7 @@ async function verify() {
     Assert.equal(((await api({ op: 'snapshot' }, member)).spaces as { id: string }[]).some(s => s.id === room), false)
     for (const path of [`/images/chat/${own.session}/${sha(jpeg)}`, `/images/space/${room}/${sha(png)}`]) Assert.equal((await picture(path)).status, 404)
     await configure({ claude: { state: 'signed_out' } })
-    console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, each with its images as image blocks that only its readers can open, private chat kept out of the space, a reply still starting reads as starting, a new chat model starts a new space session, then both deleted by their owner only')
+    console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, each with its images as image blocks that only its readers can open, private chat kept out of the space, a failed reply leaves the next mention answerable, a reply still starting reads as starting, a new chat model starts a new space session, then both deleted by their owner only')
   }
   for (const op of ['settings', 'settings_sign_in', 'settings_sign_out', 'settings_complete']) await api({ op, ...(op === 'settings_complete' ? { code: 'synthetic' } : {}) }, member, 403)
   const malformed = await fetch(base + '/api', { method: 'POST', headers: { 'content-type': 'application/json', origin: base, 'cf-access-jwt-assertion': owner }, body: '{' })

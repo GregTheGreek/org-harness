@@ -50,6 +50,12 @@ export async function drive(
       throw new Error('Pending native execution requires review')
     await check(options)
     await runtime.cancel(session, prior, {})
+    if ((await runtime.pending(session)).length) {
+      await check(options)
+      const driven = await runtime.drive(prior)
+      if (driven.finished?.report.request_id !== prior)
+        throw new Error('Native cancellation is unconfirmed')
+    }
     if ((await runtime.pending(session)).length)
       throw new Error('Native cancellation is unconfirmed')
   }

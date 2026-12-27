@@ -297,7 +297,10 @@ file. Only build a capability here when these foundations cannot express it.
   Cancellation targets only an accepted request. The pinned `Session.ask`
   generates a new ID and drains pending work. Here an unexpected pending request, refusal or mismatched receipt stops
   the turn. Only a specifically acknowledged interrupted request can be cancelled
-  before a new submission. Optional `Session.drive` settings delegate to
+  before a new submission. Its cancellation runs that request once more and
+  requires its finished receipt, because a failed drive disposes the runtime
+  before its own cancel lands. No provider request is replayed. Optional
+  `Session.drive` settings delegate to
   `runtime.settings` after pending work is resolved and before submission.
   [Adaptive routing](CLOUDFLARE.md#adaptive-model-routing) uses this for
   reasoning effort. Codex can send a `configuration_update` while retaining

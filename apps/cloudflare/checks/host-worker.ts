@@ -103,6 +103,8 @@ let keyReads = 0
 let blockedFetches = 0
 let relayed = 0, taskRequests = 0, reviewRequests = 0, externalRequests = 0
 let claudeRequests = 0
+// The space's provider fails once, after a tool call; later prompts may still quote the failed mention.
+let toolFailed = false
 // First passes over space messages: the model each used, in order.
 const passes: string[] = []
 const spaceModels: string[] = []
@@ -217,6 +219,9 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         throw new Error('Space images missing or delivered again')
       const toolResult = Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
       if (!toolResult) return Provider.response({ name: 'memory_search', input: { query: 'launch' } }, 'claude')
+      // A provider failure after the tool call leaves the native turn open, as a live outage does.
+      const asked = JSON.stringify(JSON.parse(body).messages.filter((m: { content: unknown }) => JSON.stringify(m.content).includes('You are the agent in the shared space')).at(-1))
+      if (asked.includes('SPACE_TOOL_FAIL') && !toolFailed) { toolFailed = true; throw new Error('Synthetic provider failure after a tool call') }
       return Provider.response(null, 'claude', 'Space answer')
     }
     if (body.includes('CHECK_NEW_SESSION_CLEAN')) {
