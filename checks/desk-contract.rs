@@ -895,6 +895,12 @@ async fn task_decision_contract(
     assert_eq!(saved["worker_admitted"],false);
     assert_eq!(saved["task"]["state"]["cause"]["answered_by"],owner.as_str());
     assert!(call(team,owner,answer).await.is_err());
+    // A contributor steers the running task with a follow-up; its next turn runs as them.
+    let answered=tasks.read(binding.context().task()).await?;
+    let followup=action(answered.revision(),json!({"command":"followup","message":"Also check Wednesday."}));
+    assert!(call(team,peer,followup.clone()).await.is_err());
+    let steered=call(team,owner,followup).await?;
+    assert_eq!(steered["task"]["state"]["cause"]["followed_by"],owner.as_str());
     let task=tasks.read(binding.context().task()).await?;
     assert!(call(team,owner,action(task.revision(),json!({"command":"outcome","summary":"forged"}))).await.is_err());
     let ready=tasks.change(&binding,task.revision(),TaskChange::Outcome{summary:"Reviewed schedule".into()},3).await?;

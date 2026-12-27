@@ -408,13 +408,14 @@ impl TaskDecision {
         if !matches!(
             self.change,
             TaskChange::Start {}
+                | TaskChange::Followup { .. }
                 | TaskChange::Answer { .. }
                 | TaskChange::Accept {}
                 | TaskChange::Edit { .. }
                 | TaskChange::Cancel { .. }
         ) {
             return Err(Error::InvalidInput(
-                "space controls allow starts, edits, answers, acceptance or cancellation only"
+                "space controls allow starts, follow-ups, edits, answers, acceptance or cancellation only"
                     .into(),
             )
             .into());
