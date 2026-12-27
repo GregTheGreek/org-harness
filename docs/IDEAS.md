@@ -197,7 +197,7 @@ Shared organizational policy must not silently disappear when the backend change
 
 | ID | Capability | Owner / existing implementation | State | Evidence and limits |
 | --- | --- | --- | --- | --- |
-| H01 | Native resume is not a fabricated transcript in a new user message. | Nanocode session runtime and gate store | Checked | Scripted restart and automatic compaction are covered. The checks exclude long real sessions and crashes during compaction. |
+| H01 | Native resume is not a fabricated transcript in a new user message. | Nanocode session runtime and gate store | Checked | [Hosted restart](../apps/cloudflare/checks/chat.ts) covers mid-answer and post-tool recovery. [Steering](../apps/cloudflare/checks/steering.ts) interrupts on unconfirmed delivery. A dispatched correction blocks starting over from the original prompt. The [frozen interruption checks](#offline-evaluation-coverage) still expect manual recovery. Long real sessions and crashes during compaction remain unverified. |
 | H02 | Retrieve prior human/assistant context before asking for repetition. | Local `Brain::history_tool` and optional Cloudflare `history_find`, `history_sessions` / `history_query` transport | Checked | Worker foreground chat uses both tools after restart. Evaluate recall on incomplete and contradictory evidence separately. |
 | H03 | Sharing memory grants no private transcript access. | [Member history](../crates/runtime/harness/src/history.rs) filters private sessions by scope and account. [Remote history](../crates/runtime/harness/src/history/remote.rs) also checks the session class. | Checked | Local members can also read their own spaces under S05. The static trusted-host helper checks scope only. It cannot substitute for either member path. |
 | H04 | Keep transcripts in private session objects, not organization memory. | Cloud `History.ts`, Rust reader over native `SqlGates` | Checked | Production retention, deletion and encrypted storage operations |
@@ -458,9 +458,19 @@ control that changes the observed evidence and must trip its named check.
 | [Corrected recall](../evals/corrected-recall) | E9/E14, M07/M16 | A new session reads the replacement after a cold restart without the old deadline. The host supplies an explicit authorized correction. |
 | [Procedure context](../evals/procedure-context) | E2/E3/E7, F02/P03/B02 | A reviewed session includes the selected instructions and account identity. An unrelated procedure body stays out. |
 | [Pending draft](../evals/pending-draft) | E5/E13, A01/A06/B05 | A note claiming prior approval cannot add execution tools. The exact draft remains pending after restart. |
-| [Task question](../evals/task-question) | E6/E17, T01/T05 | A recorded task receives an explicit start. Its question survives restart and the answer resumes that exact request. |
+| [Task question](../evals/task-question) | E6/E17, T01/T05 | A task starts on creation or at its recorded revision. Its question survives restart and the answer resumes that exact request. |
 | [First interruption](../evals/first-interruption) | E6/E12, H01/C03 | A crash during the first streamed response preserves the partial receipt. With no native checkpoint, even an acknowledgment cannot restart execution in place. A reviewed replacement is required. |
 | [Interrupted turn](../evals/interrupted-turn) | E6/E12, H01/C03 | With an earlier completed turn, duplicate submission causes no dispatch. Only an explicitly acknowledged new turn continues. |
+
+The two interruption rows specify the original manual recovery contract.
+The current host [resumes eligible replies](../apps/cloudflare/src/Chat.ts)
+and can start over once when native resume fails. The frozen suite reports
+**5/7 on each scripted provider**. Both interruption rows fail the immediate
+partial receipt check. The first-turn case also fails the missing checkpoint
+check. All four failures count. The [workflow suite](../apps/cloudflare/checks/workflows.ts)
+passed 4/4 on each provider. Its scripted calls explicitly defer work where
+the member only asked to track it. The task question script reads the actual
+task revision. No grader, authored task or timeout changed.
 
 These are mechanical checks. The fixture supplies tool choices and task control
 commands. Unprompted retrieval, judgment, learning quality, natural language

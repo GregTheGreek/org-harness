@@ -587,6 +587,12 @@ still apply. A correction cannot undo a dispatch or approve a revised draft.
 | `accepted` | Nanocode accepted the correction. The provider request is unconfirmed. |
 | `model_input` | The complete, uniquely marked correction appeared in a recognized user input on a successful provider request. This cannot prove compliance. |
 
+After a host restart, an `accepted` or `uncertain` correction interrupts the turn.
+Inspect the partial reply and the correction before deciding how to continue.
+A confirmed `model_input` allows resuming the same native request. The host
+cannot start over from the original prompt alone after dispatching a correction.
+A `retained` correction stays private and does not block recovery.
+
 No receipt triggers a retry as a new instruction. After explicit acknowledgment
 of an interrupted turn, the SDK can cancel a remaining queued correction only
 when the parent receipt identifies it exactly and cancellation confirms removal.
@@ -1335,9 +1341,10 @@ off runs again. A tool call that already ran keeps its saved result. A result th
 was not saved yet reaches the model as an unknown outcome, never as a second run.
 The turn keeps its deadline and request budget. The resumed turn takes back its
 sender, development machine and pending wake. A machine still held for the session
-attaches again with a new grant. If the native request cannot resume, the turn starts
-once more in the same reply under a new native request, after the SDK cancels the old
-one. The [workerd check](../apps/cloudflare/checks/chat.ts) kills the host during a
+attaches again with a new grant. If native resume fails, an ordinary turn without
+dispatched corrections can start once more in the same reply under a new native
+request after the SDK cancels the old one. The host interrupts a corrected turn
+when delivery is unconfirmed or the same native request cannot resume. The [workerd check](../apps/cloudflare/checks/chat.ts) kills the host during a
 streamed answer and after a tool call.
 
 Task turns, automatic status updates, background research and routed turns still end

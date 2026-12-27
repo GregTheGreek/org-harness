@@ -47,7 +47,9 @@ from selected messages and reviewed notes. [Confirm your time zone](docs/PROMPTS
 to interpret local deadlines.
 
 Check the [receipt for one request](docs/CLOUDFLARE.md#private-receipts-and-waits)
-to see whether it needs a reply. If a request is too large, review a
+to see whether it needs a reply. A hosted reply can resume after a restart.
+If the model may have missed your [correction](docs/CLOUDFLARE.md#private-receipts-and-waits),
+the host leaves the turn interrupted for review. If a request is too large, review a
 [clean continuation](docs/LOCAL-DESK.md#clean-continuation-after-an-oversized-request)
 before sending a new instruction.
 
