@@ -42,8 +42,16 @@ export async function drive(
 ): Promise<Contracts.TurnReport> {
   const { images, metadata, prompt, request, session, signal } = options
   if (!request || request === options.recover) throw new Error('A fresh native request is required')
+  if (options.resume && options.recover) throw new Error('A resumed request recovers no other request')
   await check(options)
   let pending = await runtime.pending(session)
+  const resumed = options.resume === true && pending.some(({ report }) => report.request_id === request)
+  if (resumed && pending[0]?.report.request_id !== request)
+    throw new Error('Pending native execution requires review')
+  if (options.resume && !resumed) {
+    const known = await runtime.turn(session, request)
+    if (known) return known.report
+  }
   if (options.recover && options.recoverSteers?.length && pending.length) {
     const queued = pending.filter(({ report }) => report.request_id !== options.recover)
     if (
@@ -67,7 +75,7 @@ export async function drive(
     }
     pending = await runtime.pending(session)
   }
-  if (pending.length) {
+  if (pending.length && !resumed) {
     const prior = pending[0]?.report.request_id
     if (pending.length !== 1 || !prior || options.recover !== prior)
       throw new Error('Pending native execution requires review')
@@ -87,14 +95,16 @@ export async function drive(
     await runtime.settings(options.settings)
     await check(options)
   }
-  const submitted = await runtime.submit(session, {
-    ...(images?.length ? { images: [...images] } : {}),
-    metadata,
-    prompt,
-    request_id: request,
-  })
-  if (submitted.submitted !== 'accepted')
-    throw new Error('Native admission is uncertain; do not replay')
+  if (!resumed) {
+    const submitted = await runtime.submit(session, {
+      ...(images?.length ? { images: [...images] } : {}),
+      metadata,
+      prompt,
+      request_id: request,
+    })
+    if (submitted.submitted !== 'accepted')
+      throw new Error('Native admission is uncertain; do not replay')
+  }
   let cancellation: Promise<unknown> | undefined
   const cancel = () => {
     cancellation ??= runtime.cancel(session, request, {}).catch(() => undefined)
@@ -152,6 +162,7 @@ export declare namespace drive {
     settings?: Contracts.RuntimeSettings
     recover: string | null
     recoverSteers?: readonly string[] | undefined
+    resume?: boolean | undefined
     signal: AbortSignal
     check(): Promise<void>
   }
