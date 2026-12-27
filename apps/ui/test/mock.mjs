@@ -13,7 +13,7 @@ const ui = new URL('../', import.meta.url)
 const ops = operations()
 export const COMMIT = '0123456789abcdef0123456789abcdef01234567'
 const TYPES = { html: 'text/html', css: 'text/css', js: 'text/javascript' }
-// Replies take this long, so "Working…" shows. Tests may shorten it with REPLY_MS.
+// Replies take this long, so the running stage ("Thinking…") shows. Tests may shorten it with REPLY_MS.
 const REPLY_MS = Number(process.env.REPLY_MS || 1500)
 
 let state, refusals, faults, deploys, images

@@ -372,8 +372,12 @@ pending question and shows it inside the reply: choices render as the same plain
 buttons, and otherwise the next message from the box answers it. Stop still stops
 the reply. Spaces never ask, because the host installs the tool only in private chats.
 
-Replies stay condensed. A running reply shows one "Working…" line instead of its
-thinking, tool steps or streamed text. A pick shows as one ✓ line. A completed reply
+A running reply shows the stage the desk records (Thinking…, Using a tool…,
+Compacting the conversation…, or Working… before the first step) and the text it
+has streamed so far. The local desk records both; the hosted Worker does not yet,
+so hosted replies still show Working…. The composer's mic button dictates into the
+message box with the browser's speech recognition, which may run on the browser
+vendor's servers; browsers without it hide the button. A pick shows as one ✓ line. A completed reply
 that only acknowledges, such as "Got it" or "Sure, thanks", is not shown. A stopped
 reply shows why it stopped, with its partial text folded behind a toggle. Stored
 history keeps every turn in full.

@@ -295,3 +295,8 @@ body:has(#update:not([hidden])):has(#sidebar[hidden]) .foot { padding-bottom: ca
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .confirm-error { margin: 0 0 12px; } .confirm-error:empty { display: none; }
 .list-head { margin: 26px 0 0; color: var(--muted); font-size: 13px; font-weight: 550; }
+
+.live { color: var(--muted, #666); }
+#mic.on { color: #d33; }
+#mic.on svg { animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .4; } }

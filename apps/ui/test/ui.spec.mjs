@@ -24,7 +24,7 @@ test('owner reads a private chat and gets a reply', async ({ page, open }) => {
   await expect(thread(page).locator('.reply strong').first()).toHaveText('Subject:')
   await page.locator('#message').fill('Add a thank-you line')
   await page.keyboard.press('Enter')
-  await expect(thread(page)).toContainText('Working…')
+  await expect(thread(page)).toContainText('Thinking…')
   await expect(thread(page)).toContainText('Done. Here is a short answer to “Add a thank-you line”.')
   await shot(page, 'private-chat')
 })

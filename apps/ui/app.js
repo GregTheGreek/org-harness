@@ -26,6 +26,7 @@ const ICONS = {
   code: '<path d="m8.5 7.5-4.5 4.5 4.5 4.5M15.5 7.5l4.5 4.5-4.5 4.5"/>',
   bullets: '<circle cx="5" cy="7" r="1" fill="currentColor"/><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="5" cy="17" r="1" fill="currentColor"/><path d="M9.5 7h10M9.5 12h10M9.5 17h10"/>',
   numbers: '<path d="M10 7h9.5M10 12h9.5M10 17h9.5M4 5.5 5.5 4.5v5M3.8 14.3a1.3 1.3 0 1 1 2.2 1L3.8 18h2.6"/>',
+  mic: '<path d="M12 3.75a3 3 0 0 0-3 3v5.25a3 3 0 0 0 6 0V6.75a3 3 0 0 0-3-3Z"/><path d="M6 11.25a6 6 0 0 0 12 0M12 17.25v3"/>',
   link: '<path d="M10.5 13.5a3.75 3.75 0 0 0 5.3 0l2.9-2.9a3.75 3.75 0 0 0-5.3-5.3l-.9.9M13.5 10.5a3.75 3.75 0 0 0-5.3 0l-2.9 2.9a3.75 3.75 0 0 0 5.3 5.3l.9-.9"/>',
   people: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M16 14.2a4.5 4.5 0 0 1 4.5 4.8"/>',
 };
@@ -556,6 +557,7 @@ function copyButton(text, label = 'Copy message', className = 'copy') {
   });
   copy.classList.add(className); return copy;
 }
+const STAGE = {thinking: 'Thinking…', tool: 'Using a tool…', compacting: 'Compacting the conversation…'};
 const working = text => { const line = node('div', 'status'); line.append(node('span', 'spin'), node('span', undefined, text)); return line; };
 
 const nameOf = principal => names[principal] || (principal ? principal[0].toUpperCase() + principal.slice(1) : '');
@@ -1067,7 +1069,7 @@ function render(jump = false) {
     previous = {who, at}; thread.append(line);
   };
   const me = member || 'you';
-  // Replies stay condensed: no thinking or tool steps, picks as one line, bare acknowledgments hidden.
+  // Running replies show their stage and streamed text; picks show as one line, bare acknowledgments hidden.
   let asked = null; // choices from the latest agent answer, to recognise a pick
   let suggested = null; // the latest reply's suggested replies, until someone writes after it
   for (const turn of chat?.turns || []) {
@@ -1087,7 +1089,11 @@ function render(jump = false) {
     if (status === 'starting') reply.push(working('Starting…'));
     const question = status === 'running' && questionOf(chat)?.ticket.request === turn.request && questionOf(chat);
     if (question) { reply.push(markdown(question.ticket.prompt.question)); if (question.ticket.prompt.choices.length) reply.push(replyButtons(question.ticket.prompt.choices, choice => answerQuestion(question, choice))); }
-    else if (status === 'running') reply.push(working('Working…'));
+    else if (status === 'running') {
+      // A running reply shows what the harness reports: its stage and the text streamed so far.
+      reply.push(working(STAGE[turn.state.stage] || 'Working…'));
+      if (turn.state.partial?.trim()) { const live = node('div', 'live'); live.append(markdown(turn.state.partial)); reply.push(live); }
+    }
     if (status === 'interrupted') {
       reply.push(node('div', 'status error', REASON[reason] || 'This reply did not finish.'));
       if (partial) { const more = node('details', 'partial'); more.append(node('summary', undefined, 'Show what it wrote before stopping'), markdown(partial)); reply.push(more); }
@@ -1507,3 +1513,28 @@ window.chatApp = {api, markdown, titleOf, chats: () => chats, signedIn: () => !!
 if (!token) problem = 'Open a private desk URL to sign in.';
 if (phone.matches && (linked() || listed())) showSidebar(false);
 placeRail(); if (token) loadChats();
+
+// Dictation: the mic button transcribes speech into the message box with the browser's own speech recognition.
+// Browsers without it hide the button. Recognition may run on the browser vendor's servers.
+(() => {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition, mic = document.getElementById('mic'), box = document.getElementById('message');
+  if (!mic || !box) return;
+  if (!Recognition) { mic.hidden = true; return; }
+  setIcon(mic, 'mic');
+  let listening = null;
+  const stop = () => { listening?.stop(); };
+  mic.addEventListener('click', () => {
+    if (listening) return stop();
+    const rec = new Recognition(), base = box.value && !/\s$/.test(box.value) ? `${box.value} ` : box.value;
+    rec.continuous = true; rec.interimResults = true; rec.lang = navigator.language || 'en-US';
+    rec.onresult = event => {
+      let text = '';
+      for (const result of event.results) text += result[0].transcript;
+      box.value = base + text; box.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    rec.onend = rec.onerror = () => { listening = null; mic.classList.remove('on'); mic.setAttribute('aria-pressed', 'false'); mic.title = mic.ariaLabel = 'Dictate'; };
+    try { rec.start(); } catch { return; }
+    listening = rec; mic.classList.add('on'); mic.setAttribute('aria-pressed', 'true'); mic.title = 'Stop dictation';
+  });
+  document.getElementById('composer')?.addEventListener('submit', stop);
+})();
