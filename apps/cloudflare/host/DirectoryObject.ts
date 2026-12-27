@@ -361,6 +361,7 @@ export class DirectoryObject extends DurableObject<Env> {
   async githubGrant(principal: string) { return this.#github().grant(principal) }
   async githubRedeem(grant: string, consume: boolean) { return this.#github().redeem(grant, consume) }
   async githubRevoke(grant: string) { return this.#github().revoke(grant) }
+  async githubPublish(principal: string, ref: string) { return this.#github().publish(principal, ref) }
   /** Whether a hand connection for this session may reach its session object. */
   async machineExpects(session: string): Promise<boolean> {
     return (await this.#records()).some(({ record }) => record.session === session && (record.state === 'Attaching' || record.state === 'Attached'))

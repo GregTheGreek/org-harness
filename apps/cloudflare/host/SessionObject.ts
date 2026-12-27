@@ -74,7 +74,7 @@ export class SessionObject extends DurableObject<Env> {
     const exec = () => inline && !this.#handLive && this.#machineUrl ? { run: (cmd: string, workdir: string | undefined, signal: AbortSignal) => this.#exec(cmd, workdir, signal) } : undefined
     const push = () => {
       const app = GitHubPush.app(this.env)
-      if (!app || !this.#sender) return undefined
+      if (!app?.privateKey || !this.#sender) return undefined
       const sender = this.#sender, url = this.#machineUrl
       return { repository: app.repository, login: this.#senderGithub,
         run: this.#handLive && url ? (signal: AbortSignal) => this.#push(sender, url, signal) : undefined }
@@ -113,8 +113,9 @@ export class SessionObject extends DurableObject<Env> {
     return `exit ${result.exitCode}\n${output}`
   }
   /**
-   * Pushes the machine's commits to GitHub as `sender`. The machine gets a one-use grant for this push, never the member's
-   * token, and the grant is revoked once the push returns. A lost reply is reported, never run again.
+   * Pushes the machine's commits to GitHub as `sender`. The machine gets a one-use grant for a temporary branch, never the
+   * member's token, and the grant is revoked once the push returns. The host then publishes the branch to master as the
+   * App's bot with the sender as co-author. A lost reply is reported, never run again.
    */
   async #push(sender: string, handUrl: string, signal: AbortSignal): Promise<string> {
     const { binding } = await this.#setup()
@@ -126,7 +127,7 @@ export class SessionObject extends DurableObject<Env> {
     const url = new URL(`/hand/git/${granted.grant}/${settings.repository}.git`, handUrl)
     url.protocol = url.protocol === 'ws:' ? 'http:' : 'https:'
     let result: { exitCode: number; stdout: string } | null
-    try { result = await Host.machine(this.env).machineRun(binding.session, GitHubPush.command(url.toString(), granted.name, granted.email)) }
+    try { result = await Host.machine(this.env).machineRun(binding.session, GitHubPush.command(url.toString(), granted.ref)) }
     catch (error) {
       console.error('push outcome unknown:', error instanceof Error ? error.message.slice(0, 200) : 'error')
       return `The push may or may not have reached GitHub. Compare \`git ls-remote origin master\` with HEAD before pushing again.`
@@ -134,7 +135,15 @@ export class SessionObject extends DurableObject<Env> {
     finally { await github.githubRevoke(granted.grant) }
     if (!result) return 'No development machine is attached to this conversation, so nothing was pushed.'
     const output = result.stdout.trim()
-    return result.exitCode === 0 ? `Pushed to ${settings.repository} master as @${granted.login}:\n${output}` : `Nothing was pushed (exit ${result.exitCode}).${output ? `\n${output}` : ''}`
+    if (result.exitCode !== 0) return `Nothing was pushed (exit ${result.exitCode}).${output ? `\n${output}` : ''}`
+    let published: Awaited<ReturnType<typeof github.githubPublish>>
+    try { published = await github.githubPublish(sender, granted.ref) }
+    catch (error) { return `Nothing reached master. ${error instanceof Error ? error.message.slice(0, 300) : ''}`.trim() }
+    // GitHub made new commits, so the checkout moves to them; a failure here leaves master correct and the checkout behind.
+    const settled = await Host.machine(this.env).machineRun(binding.session, GitHubPush.settle(published.pushed)).catch(() => null)
+    const lines = published.commits.map(commit => `${commit.sha.slice(0, 9)} ${commit.subject}`).join('\n')
+    return `Pushed to ${settings.repository} master by @${granted.login}, authored by the Remorse agent with @${granted.login} as co-author, signed by GitHub:\n${lines}` +
+      (settled?.exitCode === 0 ? '' : '\nThe checkout was not moved to the new master: run `git fetch origin master && git reset --hard FETCH_HEAD` before more work.')
   }
   async #handReady() {
     this.#handLive = !!this.#hand && await this.#hand.ready().then(() => true, () => false)

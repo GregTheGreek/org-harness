@@ -48,8 +48,10 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     github.revoked.push((JSON.parse(String(init.body)) as { access_token: string }).access_token)
     return new Response(null, { status: 204 })
   }
-  // The repository's smart HTTP goes to the local git http-backend.
+  // The repository's smart HTTP goes to the local git http-backend, and the App's REST calls to the stand-in beside it.
   if (url.startsWith('https://github.com/odyslam/remorse.git/')) return original(url.replace('https://github.com', git), init)
+  if (url.startsWith('https://api.github.com/repos/odyslam/remorse/') || url.startsWith('https://api.github.com/app/installations/'))
+    return original(url.replace('https://api.github.com', git + '/api'), init)
   if (url === 'https://api.anthropic.com/v1/messages?beta=true') {
     if (new Headers(init?.headers).get('authorization') !== 'Bearer PRIVATE_CLAUDE_PLAN') throw new Error('Incorrect Claude plan request')
     const body = new TextDecoder().decode(init?.body as Uint8Array)

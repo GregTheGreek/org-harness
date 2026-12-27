@@ -25,6 +25,8 @@ export type Env = {
   GITHUB_APP?: string
   /** The GitHub App's client secret. Pushes stay off without it. */
   GITHUB_APP_SECRET?: string
+  /** The GitHub App's private key (PEM), which signs commits as the App's bot. Pushes stay off without it. */
+  GITHUB_APP_PRIVATE_KEY?: string
   RELAY_SECRET?: string
   RELAY_URL?: string
   /** For example `https://team.cloudflareaccess.com`. */

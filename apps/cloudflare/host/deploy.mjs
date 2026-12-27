@@ -30,6 +30,7 @@ async function settings(file = Path.join(root, 'deploy.local.json')) {
   if (value.githubIssues && Object.keys(value.githubIssues).some(key => !['scope','account','configuration','login','viewer_id','repository','repository_id','task_reads'].includes(key))) throw new Error('Unexpected GitHub Issues setting')
   if ('boxdApiKey' in value || 'BOXD_API_KEY' in value) throw new Error('Put BOXD_API_KEY in host/.secrets.json only')
   if ('githubAppSecret' in value || 'GITHUB_APP_SECRET' in value) throw new Error('Put GITHUB_APP_SECRET in host/.secrets.json only')
+  if ('GITHUB_APP_PRIVATE_KEY' in value || 'githubAppPrivateKey' in value) throw new Error('Put GITHUB_APP_PRIVATE_KEY in host/.secrets.json only')
   if (value.githubApp && (typeof value.githubApp.client_id !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.githubApp.repository ?? '') ||
       Object.keys(value.githubApp).some(key => !['client_id', 'repository'].includes(key)))) throw new Error('githubApp needs the GitHub App client_id and the owner/name repository it pushes to')
   if (value.machine && (typeof value.machine.id !== 'string' || !Number.isSafeInteger(value.machine.lease_minutes) || value.machine.lease_minutes < 1 || value.machine.lease_minutes > 60 ||

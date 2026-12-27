@@ -2781,7 +2781,9 @@ account of the member whose message asked for the push, never from a shared
 token. Each member connects their own GitHub account to one GitHub App in
 Settings. [GitHubPush.ts](../apps/cloudflare/host/GitHubPush.ts) keeps each
 member's user token sealed in the `github/<organization>` directory object and
-adds it to one push at a time. The machine holds no GitHub credential.
+adds it to one push at a time. The machine holds no GitHub credential. Each
+pushed commit shows on GitHub like an Amp commit: authored by the App's bot,
+with the member as co-author and GitHub's Verified badge.
 
 ```mermaid
 sequenceDiagram
@@ -2792,10 +2794,11 @@ sequenceDiagram
   A->>W: github_push
   W->>W: one-use grant for the sender
   W->>M: push script as agent (boxd exec)
-  M->>W: git push to /hand/git/GRANT/owner/name.git
+  M->>W: git push HEAD to a temporary branch via /hand/git/GRANT
   W->>G: same push with the sender's token
-  G-->>W: result
-  W-->>M: result
+  W->>G: remake each commit as the App's bot (installation token)
+  W->>G: move master to them (sender's token), delete the branch
+  W->>M: reset the checkout to the new master
   W->>W: revoke the grant
 ```
 
@@ -2810,15 +2813,22 @@ sequenceDiagram
 - **Tool:** while a hand is attached and the turn has a sender, the turn offers
   `github_push`. It runs [the push script](../apps/cloudflare/host/GitHubPush.ts)
   as `agent` in `~/work/remorse` through boxd exec. The script requires a
-  clean checkout whose HEAD contains `origin/master`, rewrites commits that
-  carry the machine's own git identity to the sender's GitHub name and
-  no-reply email, and pushes HEAD to `refs/heads/master`. Hooks are off, and
-  the output never repeats the push URL.
+  clean checkout whose HEAD contains `origin/master` and pushes HEAD to the
+  grant's branch `remorse-agent/push-<id>`. Hooks are off, and the output never
+  repeats the push URL.
+- **Publish:** the host signs a JWT with the App's private key, takes an
+  installation token limited to contents on the repository, and creates each
+  commit of the branch again on top of master through `POST git/commits` with
+  the same tree and message plus a `Co-authored-by:` trailer for the sender's
+  GitHub no-reply address. GitHub records the bot as author and committer and
+  signs the commit. The sender's own token then moves master with
+  `force: false`, so GitHub shows the push as theirs and refuses anything but a
+  fast-forward. The branch is deleted either way, and the machine's checkout is
+  reset to the new master only while its HEAD is still what it pushed.
 - **Exit codes:** the script stops with 10 when `~/work/remorse` is missing,
   11 for uncommitted changes, 12 when fetching `origin/master` fails, 13 when
   HEAD does not contain `origin/master`, 14 when HEAD already is
-  `origin/master` (nothing to push), 15 when rewriting authors fails and 16
-  when GitHub rejects the push.
+  `origin/master` (nothing to push) and 16 when GitHub rejects the push.
 - **Status:** each turn's instructions say whether the sender connected GitHub and as which login, so the agent answers without pushing. A sender who is not connected is told to click Connect in Settings. The instructions also say the machine holds no credential, so the agent never tries `gh auth` or a token.
 - **Tasks:** a task turn's sender is the member who started the task
   (`started_by`), and a private task's later turns run as its member. Like the
@@ -2830,13 +2840,13 @@ sequenceDiagram
   no push, and no other member's token is used instead.
 - **Forwarder:** `/hand/git/<grant>/<owner>/<name>.git` passes Access like the
   rest of `/hand/*`. It forwards only `info/refs` for receive-pack and one
-  `git-receive-pack` that updates the existing `refs/heads/master`, only for
-  the configured repository. The receive-pack uses the grant up. A grant lasts
+  `git-receive-pack` that creates the grant's own branch, only for the
+  configured repository. The receive-pack uses the grant up. A grant lasts
   two minutes and is revoked once the push returns.
 - **Limits:** the agent runs as the same user as the push script, so it could
-  read a grant during its two minutes. A grant allows only one master update
-  for the sender who asked. GitHub's rule that blocks force pushes on master
-  keeps that update a fast-forward.
+  read a grant during its two minutes. A grant allows only creating its own
+  branch, and only the host moves master. A push holds at most 250 commits,
+  the most GitHub's compare returns.
 
 To turn pushes on:
 
@@ -2847,6 +2857,9 @@ To turn pushes on:
    ruleset on `master` that blocks force pushes.
 3. Add `githubApp` (`client_id` and `repository`) to the deploy settings, and
    put the App's client secret in `host/.secrets.json` as `GITHUB_APP_SECRET`.
+   Generate a private key under the App's Credentials and put the whole PEM in
+   `host/.secrets.json` as `GITHUB_APP_PRIVATE_KEY`. Connecting works without
+   it; pushes do not.
 4. Each member needs write access to the repository on GitHub, then connects
    GitHub in Settings.
 

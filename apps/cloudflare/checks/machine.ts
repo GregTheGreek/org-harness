@@ -56,13 +56,24 @@ function frames(body: Buffer) {
 }
 const words = (line: string) => [...line.matchAll(/'([^']*)'|(\S+)/g)].map(match => match[1] ?? match[2]!)
 const alive = (child: ChildProcess.ChildProcess | undefined) => child !== undefined && child.exitCode === null && child.signalCode === null
-/** Every push the host ran on a machine, as the script's arguments: URL, name and email. */
+/** Every push the host ran on a machine, as the script's arguments: URL and branch. */
 const pushes: string[][] = []
+/** Receive-packs the forwarder must refuse with the push's live grant, tried before each push runs, with the status each gets. */
+const refusals: [string, number][] = []
+const pkt = (line: string) => (line.length + 4).toString(16).padStart(4, '0') + line
+async function probe(url: string, ref: string) {
+  const path = new URL(url).pathname, zero = '0'.repeat(40), a = 'a'.repeat(40), b = 'b'.repeat(40)
+  for (const [target, line] of [[path, `${a} ${b} refs/heads/master\0report-status\n`], [path, `${zero} ${b} refs/heads/master\0report-status\n`],
+    [path, `${zero} ${b} refs/heads/other\0report-status\n`], [path, `${a} ${b} refs/heads/${ref}\0report-status\n`], [path, `${a} ${zero} refs/heads/${ref}\0report-status\n`],
+    [path, `${zero} ${b} refs/heads/${ref}\0report-status\n${zero} ${b} refs/heads/master\n`], [path.replace('/remorse.git', '/other.git'), `${zero} ${b} refs/heads/${ref}\0report-status\n`]] as [string, string][])
+    refusals.push([line.split('\0')[0]! + (target === path ? '' : ' (other repository)'), (await fetch(base + target + '/git-receive-pack', { method: 'POST',
+      headers: { 'content-type': 'application/x-git-receive-pack-request' }, body: line.split(/(?<=\n)/).map(pkt).join('') + '0000PACK' })).status])
+}
 async function run(vm: Vm, argv: string[]): Promise<{ exitCode: number; stdout: string }> {
   // A push runs the host's script as the agent; here it runs as this user with the fixture's agent home.
   if (argv[2] === '-u') {
     Assert.deepEqual(argv.slice(0, 8), ['sudo', '-n', '-u', 'agent', '-H', '--', 'sh', '-c'])
-    if (argv[9] === 'push') pushes.push(argv.slice(10))
+    if (argv[9] === 'push') { pushes.push(argv.slice(10)); await probe(argv[10]!, argv[11]!) }
     return await new Promise(resolve => ChildProcess.execFile('sh', argv.slice(7), { env: { ...process.env, HOME: agentHome } },
       (error, stdout, stderr) => resolve({ exitCode: error ? Number((error as { code?: unknown }).code ?? 1) : 0, stdout: stdout + stderr })))
   }
@@ -186,12 +197,64 @@ git(`clone -q ${upstream} ${checkout}`, dir)
 git('config user.name Machine', checkout)
 git('config user.email machine@harness.test', checkout)
 git('config commit.gpgsign false', checkout)
+git('config core.hooksPath /dev/null', checkout)
 git('commit -q --allow-empty -m base', checkout)
 git('push -q origin master', checkout)
 const githubAuthorizations: string[] = []
+// The App's key, as GitHub issues it (PKCS #1), and the REST calls the host made as the App or the member.
+const appKey = Crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+const githubCalls: string[] = []
+const bot = { name: 'remorse-harness[bot]', email: '9+remorse-harness[bot]@users.noreply.github.com' }
+function appJwt(header: string | undefined) {
+  const [head, payload, signature] = (header ?? '').replace(/^Bearer /, '').split('.')
+  if (!head || !payload || !signature || !Crypto.verify('RSA-SHA256', Buffer.from(`${head}.${payload}`), appKey.publicKey, Buffer.from(signature, 'base64url'))) return false
+  const claims = JSON.parse(Buffer.from(payload, 'base64url').toString()) as { iss: string; exp: number }
+  return claims.iss === 'Iv-fixture' && claims.exp > Date.now() / 1000
+}
+async function githubRest(request: Http.IncomingMessage, path: string): Promise<[number, unknown]> {
+  const chunks: Buffer[] = []
+  for await (const chunk of request) chunks.push(chunk)
+  const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : undefined
+  const auth = request.headers.authorization, asBot = auth === 'Bearer ghs_bot_1', asMember = auth === 'Bearer ghu_owner_1'
+  githubCalls.push(`${request.method} ${path.replace(/^\/repos\/odyslam\/remorse/, '')} ${asBot ? 'bot' : asMember ? 'member' : appJwt(auth) ? 'app' : 'anonymous'}`)
+  const repo = '/repos/odyslam/remorse'
+  if (request.method === 'GET' && path === repo + '/installation') return appJwt(auth) ? [200, { id: 7 }] : [401, { message: 'Bad credentials' }]
+  if (request.method === 'POST' && path === '/app/installations/7/access_tokens') {
+    if (!appJwt(auth)) return [401, { message: 'Bad credentials' }]
+    Assert.deepEqual(body, { repositories: ['remorse'], permissions: { contents: 'write' } })
+    return [201, { token: 'ghs_bot_1' }]
+  }
+  const compare = /^\/repos\/odyslam\/remorse\/compare\/master\.\.\.(.+)$/.exec(path)
+  if (request.method === 'GET' && compare && asBot) {
+    const ref = decodeURIComponent(compare[1]!)
+    const shas = git(`rev-list --reverse master..${ref}`, upstream).split('\n').filter(Boolean)
+    return [200, { behind_by: Number(git(`rev-list --count ${ref}..master`, upstream)), total_commits: shas.length, merge_base_commit: { sha: git(`merge-base master ${ref}`, upstream) },
+      commits: shas.map(sha => ({ sha, commit: { message: git(`log -1 --format=%B ${sha}`, upstream) + '\n', tree: { sha: git(`rev-parse ${sha}^{tree}`, upstream) } } })) }]
+  }
+  if (request.method === 'POST' && path === repo + '/git/commits' && asBot) {
+    Assert.deepEqual(Object.keys(body).sort(), ['message', 'parents', 'tree'])
+    const sha = ChildProcess.execFileSync('git', ['commit-tree', body.tree, '-p', body.parents[0]], { cwd: upstream, input: body.message, encoding: 'utf8',
+      env: { ...process.env, GIT_AUTHOR_NAME: bot.name, GIT_AUTHOR_EMAIL: bot.email, GIT_COMMITTER_NAME: 'GitHub', GIT_COMMITTER_EMAIL: 'noreply@github.com' } }).trim()
+    return [201, { sha }]
+  }
+  if (request.method === 'PATCH' && path === repo + '/git/refs/heads/master' && asMember) {
+    Assert.equal(body.force, false)
+    try { git(`merge-base --is-ancestor master ${body.sha}`, upstream) } catch { return [422, { message: 'Update is not a fast forward' }] }
+    git(`update-ref refs/heads/master ${body.sha}`, upstream)
+    return [200, { object: { sha: body.sha } }]
+  }
+  const branch = /^\/repos\/odyslam\/remorse\/git\/refs\/heads\/(remorse-agent\/push-[A-Za-z0-9_-]{12})$/.exec(path)
+  if (request.method === 'DELETE' && branch && asBot) { git(`update-ref -d refs/heads/${branch[1]}`, upstream); return [204, null] }
+  return [404, { message: 'Not Found' }]
+}
 const githubServer = Http.createServer(async (request, response) => {
-  githubAuthorizations.push(String(request.headers.authorization))
   const url = new URL(request.url!, 'http://github.invalid')
+  if (url.pathname.startsWith('/api/')) {
+    const [status, value] = await githubRest(request, url.pathname.slice(4) + url.search).catch(error => [500, { message: String(error) }] as [number, unknown])
+    response.writeHead(status, { 'content-type': 'application/json' }).end(status === 204 ? undefined : JSON.stringify(value))
+    return
+  }
+  githubAuthorizations.push(String(request.headers.authorization))
   const child = ChildProcess.spawn('git', ['http-backend'], { env: { ...process.env, GIT_PROJECT_ROOT: githubRoot, GIT_HTTP_EXPORT_ALL: '1', REMOTE_USER: 'x-access-token',
     REQUEST_METHOD: request.method!, PATH_INFO: url.pathname, QUERY_STRING: url.search.slice(1), CONTENT_TYPE: request.headers['content-type'] ?? '' } })
   request.pipe(child.stdin)
@@ -243,6 +306,7 @@ const main :Workerd.Worker = (
     text('CONTEXT_REVISION', 'machine-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
     text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)), text('FIXTURE_BOXD', boxd), text('FIXTURE_GIT', githubGit),
     text('GITHUB_APP', JSON.stringify({ client_id: 'Iv-fixture', repository: 'odyslam/remorse' })), text('GITHUB_APP_SECRET', 'synthetic-app-secret'),
+    text('GITHUB_APP_PRIVATE_KEY', appKey.privateKey.export({ type: 'pkcs1', format: 'pem' }) as string),
     text('MEMBERS', JSON.stringify({ 'member@example.test': { principal: 'member', project: 'engineering' } })),
     text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ endpoint: boxd, root: '/usr', lease_minutes: 10, idle_seconds: 5, max_machines: 3 })),
     '(name = "LOADER", workerLoader = (id = "machine-cells"))',
@@ -646,8 +710,12 @@ try {
 
   const pushSession = await newSession()
   Assert.equal((await attach(pushSession)).machine.state, 'Attached')
-  git('commit -q --allow-empty -m "machine work"', checkout)
-  git('-c user.name=Ody -c user.email=ody@harness.test commit -q --allow-empty -m "ody work"', checkout)
+  await Fs.writeFile(Path.join(checkout, 'notes.md'), 'machine\n')
+  git('add notes.md', checkout)
+  git('commit -q -m "machine work"', checkout)
+  await Fs.writeFile(Path.join(checkout, 'notes.md'), 'machine\nody\n')
+  git('-c user.name=Ody -c user.email=ody@harness.test commit -q -am "ody work"', checkout)
+  const trees = git('log -2 --format=%T HEAD', checkout)
   calls(); forkCalls()
   const push = { name: 'exec', input: { code: 'text(await tools.github_push({}))' } }
   const pushed = await turn(pushSession, 'push', [push, null])
@@ -656,26 +724,31 @@ try {
   // The instructions say how pushing works and that the sender is connected, so the agent can answer without pushing.
   Assert.match(pushed.requests[0]!, /never use gh auth/)
   Assert.match(pushed.requests[0]!, /connected to GitHub as @owner-gh\. Call github_push/)
-  Assert.match(pushed.requests[1]!, /Pushed to odyslam\/remorse master as @owner-gh/)
-  // The machine's own commit now carries the member's GitHub identity; another author's commit keeps its author.
-  Assert.deepEqual(git('log --format="%an|%ae|%s" master', upstream).split('\n'), ['Ody|ody@harness.test|ody work',
-    'Olivia Owner|101+owner-gh@users.noreply.github.com|machine work', 'Machine|machine@harness.test|base'])
+  Assert.match(pushed.requests[1]!, /Pushed to odyslam\/remorse master by @owner-gh, authored by the Remorse agent with @owner-gh as co-author, signed by GitHub/)
+  // The forwarder refused every other update with the live grant, and those refusals did not use the grant up.
+  Assert.deepEqual(refusals.map(([, status]) => status), [403, 403, 403, 403, 403, 403, 404], JSON.stringify(refusals))
+  // GitHub made each commit again as the App's bot with the member as co-author and the same tree; the member moved master and the branch is gone.
+  const coauthor = 'Co-authored-by: Olivia Owner <101+owner-gh@users.noreply.github.com>'
+  Assert.deepEqual(git('log --format="%an|%ae|%s" master', upstream).split('\n'), [`${bot.name}|${bot.email}|ody work`, `${bot.name}|${bot.email}|machine work`, 'Machine|machine@harness.test|base'])
+  Assert.deepEqual(git('log -2 --format=%B%x00 master', upstream).split('\0').map(text => text.trim()).filter(Boolean), [`ody work\n\n${coauthor}`, `machine work\n\n${coauthor}`])
+  const [[url, ref]] = pushes as [[string, string]]
+  Assert.match(ref, /^remorse-agent\/push-[A-Za-z0-9_-]{12}$/)
+  Assert.equal(git('log -2 --format=%T master', upstream), trees)
+  Assert.equal(git(`for-each-ref refs/heads/remorse-agent`, upstream), '')
+  Assert.deepEqual(githubCalls, ['GET /installation app', 'POST /app/installations/7/access_tokens app', `GET /compare/master...${encodeURIComponent(ref)} bot`,
+    'POST /git/commits bot', 'POST /git/commits bot', 'PATCH /git/refs/heads/master member', `DELETE /git/refs/heads/${ref} bot`])
+  // The checkout moved to the published master.
   Assert.equal(git('rev-parse master', upstream), git('rev-parse HEAD', checkout))
   Assert.ok(githubAuthorizations.length >= 2 && githubAuthorizations.every(header => header === 'Basic ' + Buffer.from('x-access-token:ghu_owner_1').toString('base64')), githubAuthorizations.join())
-  // The machine got a grant, never the token, and neither reached the model.
-  const [[url, name, email]] = pushes as [[string, string, string]]
+  // The machine got a grant, never a token, and neither reached the model.
   Assert.match(url, new RegExp(`^${base}/hand/git/[A-Za-z0-9_-]{43}/odyslam/remorse\\.git$`))
-  Assert.deepEqual([name, email], ['Olivia Owner', '101+owner-gh@users.noreply.github.com'])
   const grantPath = new URL(url).pathname
-  Assert.ok(!JSON.stringify(pushed.requests).includes(grantPath.split('/')[3]!) && !JSON.stringify(pushed.requests).includes('ghu_'), 'the model saw the grant or the token')
+  Assert.ok(!JSON.stringify(pushed.requests).includes(grantPath.split('/')[3]!) && !/gh[usr]_/.test(JSON.stringify(pushed.requests)), 'the model saw the grant or a token')
   Assert.ok([...ops(), ...forkCalls()].includes('Exec push'))
-  // The used grant opens nothing, and the forwarder passes only one update of the existing master of the configured repository.
+  // The used grant opens nothing.
   Assert.equal((await fetch(`${url}/info/refs?service=git-receive-pack`)).status, 403)
-  const pkt = (line: string) => (line.length + 4).toString(16).padStart(4, '0') + line
-  for (const [path, line, status] of [[grantPath, `${'a'.repeat(40)} ${'b'.repeat(40)} refs/heads/other\0report-status\n`, 403],
-    [grantPath, `${'a'.repeat(40)} ${'0'.repeat(40)} refs/heads/master\0report-status\n`, 403],
-    [grantPath.replace('/remorse.git', '/other.git'), `${'a'.repeat(40)} ${'b'.repeat(40)} refs/heads/master\0report-status\n`, 404]] as const)
-    Assert.equal((await fetch(base + path + '/git-receive-pack', { method: 'POST', headers: { 'content-type': 'application/x-git-receive-pack-request' }, body: pkt(line) + '0000PACK' })).status, status, line)
+  Assert.equal((await fetch(base + grantPath + '/git-receive-pack', { method: 'POST', headers: { 'content-type': 'application/x-git-receive-pack-request' },
+    body: pkt(`${'0'.repeat(40)} ${'b'.repeat(40)} refs/heads/${ref}\0report-status\n`) + '0000PACK' })).status, 403)
   const pushedHead = git('rev-parse master', upstream)
 
   // After disconnect the member's next push stops before the machine, and GitHub was asked to revoke the authorization.
@@ -690,7 +763,7 @@ try {
   Assert.equal(git('rev-parse master', upstream), pushedHead)
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   await handExited()
-  console.log('PASS a push uses the GitHub account of the member who asked through a one-use grant; the machine and the model never see the token')
+  console.log('PASS a push goes out through a one-use grant for its own branch; GitHub signs each commit as the App bot with the member as co-author, and the member moves master; the machine and the model never see a token')
 } catch (error) {
   console.error(Buffer.concat(logs).toString().slice(-4000))
   console.error(Buffer.concat(stub.logs).toString().slice(-2000))
