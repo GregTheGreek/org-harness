@@ -66,7 +66,7 @@ const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem
 const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* display state only */ } };
 let folded = stored('chat-folded', []), unfolded = stored('chat-unfolded', []);
 let pins = stored('chat-pins', []), seen = stored('chat-seen', null);
-// Which side the signed-in member's own messages sit on, per member in this browser: right (default) or left like everyone else's.
+// Which side the signed-in member's own messages sit on, per member in this browser: left like everyone else's (default) or right.
 let sides = stored('chat-own-side', {});
 
 function lock() {
@@ -502,7 +502,7 @@ function showSettings() {
   choices.setAttribute('role', 'group'); choices.setAttribute('aria-label', 'Your messages');
   for (const [value, text] of [['left', 'Left'], ['right', 'Right']]) {
     const choice = button(text, () => { sides = {...sides, [member]: value}; store('chat-own-side', sides); for (const b of choices.children) b.setAttribute('aria-pressed', String(b === choice)); render(); });
-    choice.setAttribute('aria-pressed', String((sides[member] || 'right') === value)); choices.append(choice);
+    choice.setAttribute('aria-pressed', String((sides[member] || 'left') === value)); choices.append(choice);
   }
   side.append(node('span', undefined, 'Your messages'), choices); form.append(side);
   const actions = node('div', 'settings-actions');
@@ -676,10 +676,9 @@ function render(jump = false) {
 
   const thread = $('#thread'); thread.replaceChildren();
   // Compact rows: one header per run of messages from the same sender within five minutes; later rows show their time on hover.
-  // The signed-in member's own messages mirror the others: avatar on the right, then their time.
-  // A member who chose the left side in Settings sees their own messages like everyone else's.
+  // A member who chose the right side in Settings sees their own messages mirrored: avatar on the right, then their time.
   let previous = null;
-  const right = sides[member] !== 'left';
+  const right = sides[member] === 'right';
   const row = (who, at, content, copy) => {
     const more = previous?.who === who && at && previous.at && at - previous.at < 300000, own = right && who === me;
     const line = node('div', `msg${more ? ' more' : ''}${own ? ' own' : ''}`), body = node('div', 'msg-body');

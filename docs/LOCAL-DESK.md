@@ -350,8 +350,8 @@ caller's `member.name` and `people`, the names of active members by principal.
 A revoked member's name stays stored but is no longer shown. The chat client
 shows these names for space members, senders, mentions and teammates, and falls
 back to the principal ID. Principals stay the identity for mentions, roles and
-grants. Settings also lets each member show their own messages on the right, the
-default, or on the left like everyone else's. That choice is display state kept
+grants. Settings also lets each member show their own messages on the left like
+everyone else's, the default, or on the right. That choice is display state kept
 per member in the browser's local storage; the desk never sees it.
 
 ### Archive and reopen
