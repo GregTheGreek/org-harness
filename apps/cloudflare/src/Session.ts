@@ -18,8 +18,10 @@ type Manifest = {
   tools: Contracts.HostTool[]
 }
 
-// Only the tool list and tool calls depend on the member's message.
-const isTurnCommand = (command: unknown) => ['manifest', 'tool'].includes((command as { op?: string }).op ?? '')
+function isTurnCommand(command: unknown) {
+  const { op, invocation } = command as { op?: string; invocation?: Contracts.GuardInvocation }
+  return op === 'manifest' || op === 'tool' || (op === 'guard' && invocation?.event.event === 'turn_start')
+}
 
 export async function connect(options: connect.Options): Promise<connect.ReturnType> {
   const scope = { ...options.scope }
@@ -60,8 +62,14 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
     options: {
       ...(remote ? { remote } : {}),
       instructions: [manifest.project_instructions, remote?.instructions].filter(Boolean).join('\n\n'),
-      loopGuard: async (invocation, signal) =>
-        await execute({ op: 'guard', invocation, ...(options.budget ? { budget: await options.budget() } : {}) }, signal) as Contracts.GuardDecision,
+      loopGuard: async (invocation, signal) => {
+        const { resolutions, ...decision } = await execute({
+          op: 'guard', invocation,
+          ...(options.budget ? { budget: await options.budget() } : {}),
+        }, signal) as Contracts.GuardDecision & { resolutions?: unknown }
+        if (resolutions) options.onResolutions?.(resolutions)
+        return decision
+      },
       tools: {
         call: async (name, input, signal, context) => {
           const reply = await execute({ op: 'tool', root_session_id: session, context, name, input }, signal) as ToolReply
@@ -109,6 +117,7 @@ export declare namespace connect {
     model?: string
     hand?: Pick<Hand.create.ReturnType, 'bind' | 'remote'>
     budget?(): Promise<unknown>
+    onResolutions?(page: unknown): void
     sourceEvent?: unknown
     readback?: unknown
     /** The member's message that started this foreground turn. Rust captures it when the agent proposes a memory without a source. */

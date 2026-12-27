@@ -110,6 +110,10 @@ impl Brain {
         &self.desk
     }
 
+    pub(crate) fn actions(&self) -> crate::actions::ScopedActions {
+        self.actions.scoped(self.binding.context().scope().clone())
+    }
+
     pub fn tasks(&self) -> &ScopedTasks {
         &self.tasks
     }
@@ -274,7 +278,12 @@ impl TurnContextSource for Brain {
                 (Some(turn), Some((name, goal))) => {
                     context.with_space_turn(binding, name, goal, turn)
                 }
-                (None, None) => Ok(context),
+                (None, None) => match (&self.turn, record.as_ref()) {
+                    (Some(input), Some(record)) => {
+                        context.with_invocation(binding, record, &input.prompt)
+                    }
+                    _ => Ok(context),
+                },
                 _ => Err(Error::InvalidRecord),
             }
         })

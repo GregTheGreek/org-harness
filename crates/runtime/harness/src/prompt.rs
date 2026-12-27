@@ -3,6 +3,8 @@ pub(crate) use policy::task_start;
 pub use policy::{
     HarnessPolicy, PolicyDecision, PolicyEvent, PolicyHooks, PolicyInvocation, PolicyOutcome,
 };
+mod resolutions;
+pub use resolutions::{ResolutionInput, confirms_resolutions};
 mod requests;
 pub use requests::{AuthorizedRequests, authorize_requests, guard_requests};
 mod workspace;

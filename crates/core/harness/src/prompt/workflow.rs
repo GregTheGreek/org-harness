@@ -80,6 +80,13 @@ fn guidance(names: &[&str], catalog: bool) -> String {
         ),
         (
             &[
+                "request_current_task_browser_action_from_user",
+                "delete_current_task_browser_action_request",
+            ][..],
+            "For a browser step only the user can perform, request that one action and stop. Never collect credentials or codes. On return verify current evidence before continuing.",
+        ),
+        (
+            &[
                 "wait_for_current_task_action",
                 "actions_read",
                 "actions_prepare",

@@ -107,6 +107,7 @@ pub struct HarnessPolicy {
     foreground_tools: ForegroundTools,
     authorization: Option<Arc<dyn TurnAuthorization>>,
     mode: Mode,
+    resolutions: Option<crate::actions::Resolutions>,
     budget: Option<(NonZeroU64, Arc<AtomicU64>)>,
     context: Option<(Arc<dyn TurnContextSource>, NonZeroUsize)>,
 }
@@ -122,6 +123,7 @@ impl HarnessPolicy {
             foreground_tools: ForegroundTools::default(),
             context: None,
             mode: Mode::Standard,
+            resolutions: None,
             budget: None,
             authorization: None,
         })
@@ -225,6 +227,11 @@ impl HarnessPolicy {
             self.tool_guidance,
             self.bound_instructions
         )
+    }
+
+    pub fn with_resolutions(mut self, page: crate::actions::Resolutions) -> Self {
+        self.resolutions = Some(page);
+        self
     }
 
     pub fn foreground(self) -> Self {
@@ -411,7 +418,7 @@ impl nanocode_agent_core::loop_guard::LoopGuard for HarnessPolicy {
                     reason: "shared-space request identity changed".into(),
                 });
             }
-            let result = match &invocation.event {
+            let mut result = match &invocation.event {
                 GuardEvent::TurnStart | GuardEvent::TurnStop { .. } => {
                     self.lifecycle(&PolicyInvocation {
                         session_id: invocation.session_id.clone(),
@@ -433,6 +440,26 @@ impl nanocode_agent_core::loop_guard::LoopGuard for HarnessPolicy {
                     }),
             }
             .map_err(nanocode_agent_core::NanocodeError::InvalidRequest)?;
+            if let Some(page) = &self.resolutions
+                && matches!(invocation.event, GuardEvent::TurnStart)
+                && matches!(result.decision, PolicyDecision::Continue)
+            {
+                if !matches!(self.mode, Mode::Foreground(_))
+                    || page.request().as_str() != invocation.turn_id
+                {
+                    return Ok(GuardDecision::Block {
+                        reason: "action context does not match the foreground request".into(),
+                    });
+                }
+                page.check(&self.binding).map_err(|error| {
+                    nanocode_agent_core::NanocodeError::InvalidRequest(error.to_string())
+                })?;
+                result
+                    .additional_context
+                    .push(page.context().map_err(|error| {
+                        nanocode_agent_core::NanocodeError::InvalidRequest(error.to_string())
+                    })?);
+            }
             if let Mode::Task(tasks, _) = &self.mode
                 && matches!(
                     invocation.event,

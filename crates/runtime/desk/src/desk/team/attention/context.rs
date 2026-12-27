@@ -21,6 +21,8 @@ enum Decision {
         items: Vec<judgment::Item>,
         #[serde(default)]
         sessions: Vec<inbox::Review>,
+        #[serde(default)]
+        retire: Vec<inbox::Retirement>,
         briefing: Option<Vec<briefing::Line>>,
     },
     Quiet,
@@ -373,6 +375,7 @@ impl Team {
         for key in ["last", "handoff"] {
             if let Some(receipt) = prompt[key].as_object_mut() {
                 receipt.remove("recent_sessions");
+                receipt.remove("retired");
                 receipt.remove("briefing");
             }
         }
@@ -446,11 +449,24 @@ impl Team {
             }
             prompt["now_ms"] = json!(pass.now);
             prompt["follow_ups"] = json!(state.follow_ups().count());
+            let review_prior = !preparing
+                && (!state.findings.is_empty()
+                    || (grant.policy.review_sessions == Some(true)
+                        && state
+                            .inbox
+                            .active
+                            .values()
+                            .any(|n| matches!(n.origin, inbox::Origin::Source { .. }))));
             let mut number = |id: &str| -> Result<usize> {
                 let version = versions.get(id).ok_or(Error::InvalidRecord)?.clone();
                 references.push(judgment::Evidence {
                     id: id.to_owned(),
                     version,
+                    at_ms: if review_prior {
+                        evidence.get(id).and_then(|s| s["at_ms"].as_i64())
+                    } else {
+                        None
+                    },
                 });
                 Ok(references.len())
             };
@@ -468,6 +484,7 @@ impl Team {
                 .keys()
                 .filter_map(|id| thread(evidence.get(id)?))
                 .collect();
+            let mut retirement = false;
             let mut related = Vec::new();
             let mut prior = Vec::new();
             for (key, summary) in &evidence {
@@ -480,6 +497,17 @@ impl Team {
                 }
                 let mut entry = summary.clone();
                 entry["ref"] = json!(number(key)?);
+                if review_prior {
+                    if state.findings.contains_key(key) {
+                        entry["prior"] = json!("finding");
+                        retirement = true;
+                    } else if grant.policy.review_sessions == Some(true)
+                        && state.inbox.active.contains_key(key)
+                    {
+                        entry["prior"] = json!("notice");
+                        retirement = true;
+                    }
+                }
                 entry["action_statuses"] = json!(
                     existing
                         .iter()
@@ -491,6 +519,12 @@ impl Team {
                     related.push(entry)
                 } else {
                     prior.push(entry)
+                }
+            }
+            if retirement {
+                instructions.push(inbox::RETIRE);
+                if grant.policy.review_sessions == Some(true) {
+                    instructions.push(inbox::RETIRE_SESSION);
                 }
             }
             related.sort_by_key(|s| s["at_ms"].as_i64());
@@ -550,17 +584,22 @@ impl Team {
         )?;
         let mut changes = pending.session_changes(state, &grant.policy);
         let mut raised = false;
+        let mut retired = Vec::new();
         let mut lines = None;
         let items = match decision {
             Decision::Review {
                 items,
                 sessions,
+                retire,
                 briefing,
             } => {
                 if grant.policy.briefing() != briefing.is_some() {
                     return Err(Error::InvalidRecord.into());
                 }
                 lines = briefing;
+                for action in retire {
+                    retired.push(pending.retire(state, action, &changes, &sessions, &items)?);
+                }
                 raised = state.inbox.review(&mut changes, sessions, pass.now)?;
                 items
             }
@@ -660,7 +699,7 @@ impl Team {
                 return Ok(writes);
             }
         };
-        pending
+        let writes = pending
             .review(
                 state,
                 pass,
@@ -672,6 +711,10 @@ impl Team {
                     lines,
                 },
             )
-            .await
+            .await?;
+        if !retired.is_empty() {
+            state.last.as_mut().ok_or(Error::InvalidRecord)?["retired"] = json!(retired);
+        }
+        Ok(writes)
     }
 }

@@ -172,3 +172,83 @@ impl Pending {
         }
     }
 }
+
+pub(super) const RETIRE: &str = r#"The prior field marks a finding or notice in the private inbox. If a later change directly supersedes the same fact, add "retire":[{"ref":2,"by":1}] beside items. Use the prior finding's context ref and a strictly newer changes ref judged quiet for handled or no_reply. Check the same parties, scope and timing. Keep the prior review on ambiguity or conflicting evidence. Omit retire when unnecessary. Retirement only clears that private list entry."#;
+pub(super) const RETIRE_SESSION: &str = r#"A prior finding or notice can also be retired with {"ref":2,"session":"exact id"} when the latest human turn explicitly resolves that same issue in a later, unclipped session in session_changes judged quiet. An assistant's statement alone never qualifies."#;
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Retirement {
+    Feed { r#ref: usize, by: usize },
+    Conversation { r#ref: usize, session: SessionId },
+}
+
+impl Pending {
+    pub(super) fn retire(
+        &self,
+        state: &mut State,
+        action: Retirement,
+        changes: &BTreeMap<SessionId, u64>,
+        sessions: &[Review],
+        items: &[judgment::Item],
+    ) -> Result<Value> {
+        let index = match &action {
+            Retirement::Feed { r#ref, .. } | Retirement::Conversation { r#ref, .. } => *r#ref,
+        };
+        let target = self.reference(index)?;
+        let at_ms = target.at_ms.ok_or(Error::AccessDenied)?;
+        let id = &target.id;
+        if self.candidates.contains_key(id) {
+            return Err(Error::AccessDenied.into());
+        }
+        let proof = match action {
+            Retirement::Feed { by, .. } => {
+                let source = self.reference(by)?;
+                if !state.findings.contains_key(id)
+                    || source.at_ms.is_none_or(|at| at <= at_ms)
+                    || !items.iter().any(|i| {
+                        matches!(
+                            i,
+                            judgment::Item::Quiet {
+                                r#ref,
+                                reason: judgment::Reason::Handled | judgment::Reason::NoReply
+                            } if *r#ref == by
+                        )
+                    })
+                {
+                    return Err(Error::AccessDenied.into());
+                }
+                state.covered.insert(id.clone(), source.clone());
+                json!({"source":source.id,"version":source.version})
+            }
+            Retirement::Conversation { session, .. } => {
+                let revision = changes.get(&session).ok_or(Error::AccessDenied)?;
+                if !sessions
+                    .iter()
+                    .any(|s| matches!(s, Review::Quiet { session: id } if id == &session))
+                    || !self.recent.iter().any(|r| {
+                        r.target.session == session
+                            && r.revision == *revision
+                            && !r.clipped
+                            && r.at_ms.is_some_and(|at| at > at_ms)
+                    })
+                {
+                    return Err(Error::AccessDenied.into());
+                }
+                json!({"session":session,"revision":revision})
+            }
+        };
+        let kind = if state.findings.remove(id).is_some() {
+            "finding"
+        } else if let Some(Notice {
+            origin: Origin::Source { .. },
+            ..
+        }) = state.inbox.active.remove(id)
+        {
+            "notice"
+        } else {
+            return Err(Error::AccessDenied.into());
+        };
+        Ok(json!({"source":id,"kind":kind,"by":proof}))
+    }
+}

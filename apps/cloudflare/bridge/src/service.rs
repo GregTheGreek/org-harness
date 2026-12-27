@@ -133,6 +133,9 @@ pub enum SessionCommand {
     ConversationAuthorize {
         binding: Box<SessionBinding>,
     },
+    ResolutionInput {
+        page: Box<org_harness::actions::Resolutions>,
+    },
     TaskInput {
         revision: u64,
         request: org_harness::RequestId,
@@ -425,6 +428,7 @@ pub async fn execute(
                     .ok_or(Error::AccessDenied)?;
                 brain = brain.for_space_turn(turn.request);
             }
+            let foreground_request = turn.as_ref().filter(|_| !space).map(|t| t.request.clone());
             if let Some(turn) = turn {
                 // A task turn's input is its task event, never a member's message.
                 if !matches!(
@@ -660,20 +664,48 @@ pub async fn execute(
                         PolicyDecision::Block(reason) => Err(Error::InvalidInput(reason)),
                     }
                 }
+                SessionCommand::ResolutionInput { page } => {
+                    if space || attached {
+                        return Err(Error::AccessDenied);
+                    }
+                    brain.observe_resolutions(&page).await?;
+                    Ok(json!({"recorded":true}))
+                }
                 SessionCommand::Guard { invocation, budget } => {
                     use nanocode::loop_guard::LoopGuard;
                     if invocation.session_id != session.as_str() {
                         return Err(Error::AccessDenied);
                     }
                     binding.check_call(&invocation.root_session_id)?;
+                    let mut page = None;
+                    if let Some(request) = foreground_request
+                        && matches!(
+                            invocation.event,
+                            nanocode::loop_guard::GuardEvent::TurnStart
+                        )
+                    {
+                        if attached || budget.is_none() || request.as_str() != invocation.turn_id {
+                            return Err(Error::AccessDenied);
+                        }
+                        page = brain.resolutions(request).await?;
+                        if let Some(current) = &page {
+                            policy = policy.with_resolutions(current.clone());
+                        }
+                    }
                     let decision = policy
                         .check(&invocation)
                         .await
                         .map_err(|error| Error::InvalidInput(error.to_string()))?;
-                    Ok(serde_json::to_value(match budget {
+                    let mut result = serde_json::to_value(match budget {
                         Some(budget) => budget.apply(&invocation.event, decision),
                         None => decision,
-                    })?)
+                    })?;
+                    if let Some(page) = page
+                        && result["decision"] == "continue"
+                    {
+                        result["resolutions"] = json!(page);
+                    }
+                    Ok(result)
                 }
 
                 SessionCommand::Policy {

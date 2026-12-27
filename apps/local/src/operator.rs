@@ -461,6 +461,18 @@ pub(crate) fn execute_open(
         if let Some((_, request)) = &space {
             brain = brain.for_space_turn(request.clone());
         }
+        if let Execution::Conversation {
+            space: None,
+            request,
+            prompt,
+            ..
+        } = &input
+        {
+            brain = brain.with_turn(org_harness::desk::CurrentTurn {
+                request: org_harness::RequestId::new(request)?,
+                prompt: prompt.clone(),
+            })?;
+        }
         let brain = Arc::new(brain);
         let desk = brain.desk().clone();
         let mut prompt_context = org_harness::prompt::HarnessPolicy::from_brain(brain.clone())?;
@@ -494,6 +506,22 @@ pub(crate) fn execute_open(
         let mut tools = brain.tools(factory)?;
         let tasks = brain.tasks().clone();
         let mut client = client;
+        if let Execution::Conversation {
+            space: None,
+            request,
+            ..
+        } = &input
+            && let Some(page) = brain
+                .resolutions(org_harness::RequestId::new(request)?)
+                .await?
+        {
+            prompt_context = prompt_context.with_resolutions(page.clone());
+            client = client.with_http_layer(org_harness::prompt::ResolutionInput::new(
+                brain.clone(),
+                page,
+                model.backend.as_str(),
+            ));
+        }
         let task_log = if task_mode {
             let log =
                 crate::task::prepare(sql.clone(), &tasks, &binding, policy.request_bytes).await?;

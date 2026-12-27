@@ -45,7 +45,13 @@ impl HttpTransport for Script {
                 assert!(wire.contains("First desk answer"));
                 assert!(wire.contains("Remember this draft"));
             }
-            let text = if n == 0 || n == 3 {
+            let text = if n == 0 && wire.contains("PRIVATE_MEMORY_REQUEST") {
+                model::events(
+                    json!({"type":"tool_use","id":"learn","name":"exec","input":{}}),
+                    json!({"type":"input_json_delta","partial_json":json!({"code":"text(await tools.org_learning_propose({excerpt:'Use short replies.',title:'Length',summary:'Short replies',document:'Keep replies brief.',uncertainty:'Stated once.'}));"}).to_string()}),
+                    "tool_use",
+                )
+            } else if n == 0 || n == 3 {
                 model::events(
                     json!({"type":"tool_use","id":format!("chat_{n}"),"name":"exec","input":{}}),
                     json!({"type":"input_json_delta","partial_json":json!({"code":format!("text(await tools.actions_prepare({{id:'chat-draft-{n}',destination:{{kind:'new_message',recipient:'review@example.test'}},body:'Review before sending'}}));")}).to_string()}),
@@ -210,6 +216,38 @@ fn final_request_cannot_dispatch_a_tool() -> Result<()> {
         let snapshot=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
         assert!(snapshot["actions"].as_array().unwrap().is_empty());
         assert_eq!(calls.load(Ordering::SeqCst),1);
+        Ok(())
+    }))
+}
+
+#[test]
+fn foreground_learning_uses_only_the_admitted_message() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(Box::pin(async {
+        let root=root()?; let policy=Policy::local()?;
+        let calls=Arc::new(AtomicU64::new(0)); let release=Arc::new(AtomicBool::new(true));
+        let config=launch(&policy,calls.clone(),release.clone()); let dir=root.clone();
+        let server=crate::run::AbortOnDrop(nanocode_executor::spawn(async move { super::super::server::run_with_chat(&dir,policy,None,None,Some(config)).await }));
+        let access=nanocode_platform::timeout(Duration::from_secs(15),async { loop { if let Ok(url)=nanocode_executor::fs::read_to_string(root.join("desk-url.txt")).await { break url; } nanocode_executor::yield_now().await; } }).await?;
+        let (url,token)=access.trim().split_once("/#token=").unwrap();
+        api(url,token,json!({"op":"memory_write","id":"style","request":"style","at_ms":1,"title":"Style","summary":"Personal style","document":"PINNED_PRIVATE_STYLE","kind":"preference"}),StatusCode::OK).await?;
+        let session=nanocode_platform::uuid_v4().to_string();
+        let review=api(url,token,json!({"op":"session_review","session":session,"role":"executive"}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"session_create","session":session,"role":"executive","digest":review["digest"]}),StatusCode::OK).await?;
+        let prompt="PRIVATE_MEMORY_REQUEST Please remember this. Use short replies.";
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"remember","prompt":prompt}),StatusCode::OK).await?;
+        wait(url,token,&session,1,"completed").await?;
+        let snapshot=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
+        let desk=&snapshot["desk"];
+        assert_eq!(desk["sources"].as_object().unwrap().len(),1);
+        assert_eq!(desk["sources"]["turn-remember"]["content"],prompt);
+        let candidates=desk["candidates"].as_object().unwrap();
+        assert_eq!(candidates.len(),1);
+        let proposal=candidates.values().next().unwrap();
+        assert_eq!(proposal["source"],"turn-remember");
+        assert_eq!(proposal["excerpt"],"Use short replies.");
+        assert_eq!(proposal["state"]["status"],"proposed");
+        assert_eq!(calls.load(Ordering::SeqCst),2);
+        drop(server);
         Ok(())
     }))
 }

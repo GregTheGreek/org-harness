@@ -904,6 +904,7 @@ pub async fn purge(
         "DELETE FROM org_catalog WHERE scope = $1",
         "DELETE FROM org_desk WHERE scope = $1",
         "DELETE FROM org_actions WHERE scope = $1",
+        "DELETE FROM org_action_input WHERE scope = $1",
         "DELETE FROM org_action_outbox WHERE scope = $1",
         "DELETE FROM org_task_delegations WHERE scope = $1",
         "DELETE FROM org_tasks WHERE scope = $1",

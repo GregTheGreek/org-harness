@@ -32,7 +32,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         .team
         .foreground_binding(&f.owner, &SessionId::new(session)?)
         .await?;
-    let log = ConversationLog::open(sql, binding, policy.workspace_bytes).await?;
+    let log = ConversationLog::open(sql.clone(), binding, policy.workspace_bytes).await?;
     let id = RequestId::new("request")?;
     log.admit(id.clone(),"PRIVATE_CHOICE I need to choose a time for the review. I will follow up with the team personally. Please hold off on sending anything.".into(),None,None,"host",4).await?;
     log.finish(&id, Ok("Understood.".into())).await?;
@@ -282,8 +282,81 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let again = f
         .run(34, json!({"op":"recheck","attempt":work["attempt"]}))
         .await?;
-    collect(&f, &again["work"], fresh, vec![]).await?;
+    collect(&f, &again["work"], fresh.clone(), vec![]).await?;
     let proposal = json!({"decision":"propose","source_id":super::prompt(&next)?["changes"][0]["id"],"details":{"title":"Private choice","rationale":"Sensitive","description":"Decide"}});
     assert!(f.run(35, finish(work, proposal)).await.is_err());
+    let active=f.run(36,finish(work,json!({"decision":"review","items":[{"kind":"attention","ref":1,"reason":"decision"}],"sessions":[{"kind":"quiet","session":session}]}))).await?;
+    let source = &active["last"]["review"][0]["source"];
+
+    let resolution = "01a29970-b4fd-7569-bbcb-214eb1e7e699";
+    let review = call(
+        &mut f.team,
+        &f.owner,
+        json!({"op":"session_review","session":resolution,"role":"executive","previous":null}),
+    )
+    .await?;
+    call(&mut f.team,&f.owner,json!({"op":"session_create","session":resolution,"role":"executive","previous":null,"digest":review["digest"]})).await?;
+    let binding = f
+        .team
+        .foreground_binding(&f.owner, &SessionId::new(resolution)?)
+        .await?;
+    let done = ConversationLog::open(sql, binding, policy.workspace_bytes).await?;
+    let done_id = RequestId::new("resolved")?;
+    done.admit(done_id.clone(),"PRIVATE_COMPLETE I chose and confirmed the delivery window personally. There is no remaining question about that delivery.".into(),None,None,"host",37).await?;
+    done.finish(&done_id, Ok("Understood.".into())).await?;
+    let clipped = RequestId::new("partial")?;
+    log.admit(
+        clipped.clone(),
+        "Is there anything else?".into(),
+        Some(&newer),
+        None,
+        "host",
+        38,
+    )
+    .await?;
+    log.finish(&clipped, Ok("No.".into())).await?;
+    let mut joined = p;
+    joined["recent_sessions"] = json!([session, resolution]);
+    f.run(39,json!({"op":"control","control":{"op":"enable","revision":f.read().await?["revision"],"pin":f.pin,"policy":joined}})).await?;
+    let next = f.run(40, json!({"op":"poll"})).await?;
+    let pass = collect(&f, &next["work"], fresh.clone(), vec![]).await?;
+    let work = &pass["work"];
+    let targets: Vec<Target> = serde_json::from_value(work["targets"].clone())?;
+    let digests = vec![
+        serde_json::from_value(targets[0].clone().project(&log.load().await?, None)?)?,
+        serde_json::from_value(targets[1].clone().project(&done.load().await?, None)?)?,
+    ];
+    let input = compose(work["prompt"].as_str().unwrap(), &targets, digests)?;
+    let prompt: Value = serde_json::from_str(input["prompt"].as_str().unwrap())?;
+    assert_eq!(prompt["changes"], json!([]));
+    assert_eq!(prompt["other_context"][0]["prior"], "notice");
+    assert_eq!(prompt["session_changes"], json!([session, resolution]));
+    assert_eq!(input["recent"][0]["clipped"], true);
+    let attempt = &work["attempt"];
+    f.run(
+        41,
+        json!({"op":"dispatch","attempt":attempt,"bytes":300,"recent":input["recent"]}),
+    )
+    .await?;
+    let next = f.run(42, json!({"op":"recheck","attempt":attempt})).await?;
+    collect(&f, &next["work"], fresh, vec![]).await?;
+    let retire = |citation| {
+        finish(
+            work,
+            json!({"decision":"review","items":[],"sessions":[
+        {"kind":"quiet","session":session},{"kind":"quiet","session":resolution}
+    ],"retire":[{"ref":1,"session":citation}]}),
+        )
+    };
+    for invalid in [session, "unselected"] {
+        assert!(f.run(43, retire(invalid)).await.is_err());
+        assert_eq!(f.read().await?["inbox"], active["inbox"]);
+    }
+    let closed = f.run(44, retire(resolution)).await?;
+    assert_eq!(closed["inbox"], json!({}));
+    assert_eq!(closed["last"]["retired"][0]["source"], *source);
+    assert_eq!(closed["last"]["retired"][0]["by"]["session"], resolution);
+    assert_eq!(closed["last"]["outcome"], "quiet");
+    assert!(!closed.to_string().contains("PRIVATE_COMPLETE"));
     Ok(())
 }

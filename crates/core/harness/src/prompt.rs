@@ -150,6 +150,10 @@ struct SpaceTurnContext {
     turn: SpaceTurn,
 }
 
+fn command_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
 impl TurnContext {
     pub fn new(
         binding: &SessionBinding,
@@ -269,6 +273,47 @@ impl TurnContext {
             }
         }
         Ok(context)
+    }
+
+    pub fn with_invocation(
+        mut self,
+        binding: &SessionBinding,
+        record: &crate::catalog::CatalogRecord,
+        prompt: &str,
+    ) -> Result<Self, Error> {
+        let Some(command) = prompt.trim_start_matches(command_space).strip_prefix('/') else {
+            return Ok(self);
+        };
+        let id = command.split(command_space).next().unwrap_or_default();
+        if id.is_empty()
+            || id.eq_ignore_ascii_case("compact")
+            || !binding.context().attachments().is_empty()
+        {
+            return Ok(self);
+        }
+        self.authorize(binding)?;
+        record.authorize(binding)?;
+        let mut matches = record
+            .catalog
+            .procedures
+            .iter()
+            .filter(|p| p.id.as_str().eq_ignore_ascii_case(id));
+        let Some(procedure) = matches.next() else {
+            return Ok(self);
+        };
+        if matches.next().is_some() {
+            return Err(Error::InvalidInput(
+                "ambiguous procedure command in the reviewed catalog".into(),
+            ));
+        }
+        procedure.validate(&record.catalog.available())?;
+        let invoked = if record.catalog.selected.contains(&procedure.id) {
+            serde_json::json!({"id":procedure.id,"revision":procedure.revision,"selected":true})
+        } else {
+            serde_json::to_value(procedure)?
+        };
+        self.catalog.as_mut().ok_or(Error::BindingConflict)?["invoked"] = invoked;
+        Ok(self)
     }
 
     pub fn with_preference_review(
@@ -460,6 +505,13 @@ impl TurnContext {
             .is_some_and(|catalog| catalog.get("unselected").is_some())
         {
             notes.push("For applicable catalog.unselected guides use org_procedure_read by ID and revision before acting. For further matches use org_catalog_list with kind procedures and after=next.");
+        }
+        if self
+            .catalog
+            .as_ref()
+            .is_some_and(|c| c.get("invoked").is_some())
+        {
+            notes.push("The procedure in catalog.invoked was invoked for this turn only. Use its reviewed instructions here or in the selected procedures. The rest of the message supplies arguments. Preserve the current scope, tool limits and approvals.");
         }
         if let Some(work) = &self.session_work {
             notes.push("session_work names work from this session. Use IDs directly. Reminders never start work.");

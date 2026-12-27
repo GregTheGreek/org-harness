@@ -298,6 +298,30 @@ a replacement after dismissal. Updating a question requires its current request 
 and exact task revision. Answers preserve the exact question and supplied answer,
 then atomically create a continuation event. Stale or deleted questions reject answers.
 
+### Browser help
+
+A private attached task can ask the owner to perform one browser step with
+`request_current_task_browser_action_from_user`. Supply `revision` and a
+`reason` of at most 1,000 UTF-16 units. Include `request_id` only to revise
+that same request. `delete_current_task_browser_action_request` takes the
+current revision and request ID. Neither operation can edit an ordinary
+question. Space tasks do not expose these tools.
+
+The task stays in `waiting_for_input` with `input_kind: "browser_action"`.
+Use the ordinary authenticated answer operation with the current task
+revision and request ID. Only `done` or `blocked` is accepted. The next
+turn sees the reason and the report together. Verify the underlying state
+through authorized evidence. No browser control, secret, screenshot,
+approval or completion is conveyed. Existing questions omit `input_kind`
+on the wire. Rust code constructing the variants uses `TaskInputKind::Question`.
+
+### One pending follow-up
+
+At the current revision, another scheduling request returns
+`followup_limit_reached` with `created: false`, the existing check and
+the update or cancellation route. It cannot overwrite the first check.
+Stale revisions still fail.
+
 Follow-ups contain a due time and instructions covering both possible external
 outcomes. Updating or cancelling requires the pending ID and exact task revision.
 A due check-in resumes the existing task once. Elapsed time gives no evidence about an external event.

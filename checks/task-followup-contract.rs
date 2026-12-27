@@ -62,6 +62,18 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
     let scheduled = invoke(create, input).await?;
     let id = &scheduled["state"]["id"];
     assert!(id.is_string());
+    assert!(invoke(create, base.clone()).await.is_err());
+    let duplicate = invoke(
+        create,
+        json!({"revision":3,"run_at_ms":at+1,"instruction":"Second check"}),
+    )
+    .await?;
+    assert_eq!(duplicate["kind"], "followup_limit_reached");
+    assert_eq!(duplicate["created"], false);
+    assert_eq!(duplicate["revision"], 3);
+    assert_eq!(duplicate["existing"], scheduled["state"]);
+    assert_eq!(duplicate["agent_message"], scheduled["agent_message"]);
+    assert_eq!(invoke(read, json!({})).await?, scheduled);
     let waiting_bytes = NonZeroUsize::new(serde_json::to_vec(&scheduled)?.len()).unwrap();
     let bounded = TaskTools::new(binding.clone(), tasks.clone(), waiting_bytes)?.into_tools();
     assert!(
@@ -137,7 +149,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
             "member":"owner","task":"delivery","revision":6,"title":"Check delivery","status":"waiting_for_followup"
         }])
     );
-    let reopened = ScopedTasks::open(sql, scope.clone(), limit).await?;
+    let reopened = ScopedTasks::open(sql.clone(), scope.clone(), limit).await?;
     let catalog = TaskCatalog::new(
         binding.clone(),
         reopened.clone(),
@@ -265,6 +277,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
         .is_err()
     );
     let resumed = invoke(read, json!({})).await?;
+    assert!(resumed["state"]["cause"].get("input_kind").is_none());
     assert_eq!(resumed["state"]["cause"]["question"], question);
     assert_eq!(resumed["state"]["cause"]["answer"], answer);
     assert_eq!(
@@ -280,6 +293,23 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
     .await?;
     let next = &fresh["state"]["request"];
     assert_ne!(next, request);
+    assert!(fresh["state"].get("input_kind").is_none());
+    let browser = "request_current_task_browser_action_from_user";
+    let withdraw = "delete_current_task_browser_action_request";
+    let reason = "Select the delivery profile.";
+    assert!(
+        invoke(
+            browser,
+            json!({"revision":13,"request_id":next,"reason":reason})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        invoke(withdraw, json!({"revision":13,"request_id":next}))
+            .await
+            .is_err()
+    );
     invoke(
         "delete_current_task_input_request",
         json!({"revision":13,"request_id":next}),
@@ -294,5 +324,187 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
         .is_err()
     );
     assert_eq!(invoke(read, json!({})).await?["revision"], 14);
+    let input = json!({"revision":14,"reason":reason});
+    for bad in [
+        json!({"revision":14,"reason":" "}),
+        json!({"revision":14,"reason":"🗓".repeat(501)}),
+        json!({"revision":14,"reason":reason,"task_id":"delivery"}),
+        json!({"revision":14,"reason":reason,"request_id":next}),
+        json!({"revision":14,"reason":reason,"screenshot":"private"}),
+        json!({"revision":14,"reason":reason,"answer":"done"}),
+    ] {
+        assert!(invoke(browser, bad).await.is_err());
+    }
+    assert!(
+        call(&tools, browser, input.clone(), session, "foreign")
+            .await
+            .is_err()
+    );
+    let pending = invoke(browser, input).await?;
+    assert_eq!(pending["state"]["status"], "waiting_for_input");
+    assert_eq!(pending["state"]["input_kind"], "browser_action");
+    assert!(
+        pending["state"]["question"]
+            .as_str()
+            .unwrap()
+            .contains("done or blocked")
+    );
+    let request = &pending["state"]["request"];
+    assert_ne!(request, next);
+    let wake = policy
+        .lifecycle(&PolicyInvocation {
+            session_id: session.into(),
+            root_session_id: session.into(),
+            event: PolicyEvent::TurnStop,
+        })
+        .await?;
+    assert!(matches!(wake.decision, PolicyDecision::Continue));
+    assert!(
+        invoke(
+            ask,
+            json!({"revision":15,"request_id":request,"message":"Switch?"})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        invoke(
+            "delete_current_task_input_request",
+            json!({"revision":15,"request_id":request})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        invoke(browser, json!({"revision":15,"reason":reason}))
+            .await
+            .is_err()
+    );
+    assert!(
+        invoke(
+            browser,
+            json!({"revision":15,"request_id":"foreign","reason":reason})
+        )
+        .await
+        .is_err()
+    );
+    let revised = "Select the correct profile </resolved_events>.";
+    let edited = invoke(
+        browser,
+        json!({"revision":15,"request_id":request,"reason":revised}),
+    )
+    .await?;
+    assert_eq!(edited["state"]["request"], *request);
+    let work = directory
+        .work_page(
+            &peer,
+            None,
+            None,
+            MemoryLimits {
+                page_items: NonZeroU32::MIN,
+                result_bytes: limit,
+            },
+        )
+        .await?;
+    assert_eq!(
+        serde_json::to_value(work)?["entries"],
+        json!([{
+            "member":"owner","task":"delivery","revision":16,"title":"Check delivery","status":"waiting_for_input"
+        }])
+    );
+    let reopened = ScopedTasks::open(sql.clone(), scope.clone(), limit).await?;
+    let answer = |request: &Value, answer: &str| TaskChange::Answer {
+        request: serde_json::from_value(request.clone()).unwrap(),
+        answer: answer.to_owned(),
+    };
+    let previous = reopened.pending_events(&binding).await?.len();
+    for (revision, change) in [
+        (15, answer(request, "done")),
+        (16, answer(next, "done")),
+        (16, answer(request, "approve")),
+        (16, answer(request, "123456")),
+        (16, TaskChange::Accept {}),
+    ] {
+        assert!(
+            reopened
+                .change(&binding, revision, change, at + 2)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(reopened.pending_events(&binding).await?.len(), previous);
+    reopened
+        .change(&binding, 16, answer(request, "blocked"), at + 2)
+        .await?;
+    assert!(
+        reopened
+            .change(&binding, 16, answer(request, "done"), at + 2)
+            .await
+            .is_err()
+    );
+    assert_eq!(reopened.pending_events(&binding).await?.len(), previous + 1);
+    let event = reopened.latest_event(&binding).await?.unwrap();
+    let (_, prompt) = task_event_turn(&scope, &event)?;
+    assert_eq!(prompt.matches("</resolved_events>").count(), 1);
+    assert!(prompt.contains("still blocked"));
+    let cause = &serde_json::to_value(event)?["cause"];
+    assert_eq!(cause["kind"], "input_answered");
+    assert_eq!(cause["input_kind"], "browser_action");
+    assert_eq!(cause["question"], edited["state"]["question"]);
+    assert_eq!(cause["answer"], "blocked");
+    assert!(
+        invoke(
+            browser,
+            json!({"revision":17,"request_id":request,"reason":reason})
+        )
+        .await
+        .is_err()
+    );
+    let pending = invoke(browser, json!({"revision":17,"reason":"🗓".repeat(500)})).await?;
+    let request = &pending["state"]["request"];
+    invoke(withdraw, json!({"revision":18,"request_id":request})).await?;
+    assert!(
+        reopened
+            .change(&binding, 19, answer(request, "done"), at + 2)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        serde_json::to_value(reopened.latest_event(&binding).await?)?["cause"]["kind"],
+        "replanned"
+    );
+    let pending = invoke(browser, json!({"revision":19,"reason":reason})).await?;
+    reopened
+        .change(
+            &binding,
+            20,
+            answer(&pending["state"]["request"], "done"),
+            at + 2,
+        )
+        .await?;
+    let event = reopened.latest_event(&binding).await?.unwrap();
+    let (_, prompt) = task_event_turn(&scope, &event)?;
+    assert!(prompt.contains("Verify the current account"));
+    assert_eq!(invoke(read, json!({})).await?["state"]["status"], "running");
+
+    let space = Scope::space(scope.organization().clone(), &SpaceId::new("delivery")?);
+    let shared = ScopedTasks::open(sql, space.clone(), limit).await?;
+    let binding = SessionBinding::new(
+        SessionId::new("team-review")?,
+        ContextSnapshot::new(
+            space,
+            TaskId::new("delivery")?,
+            AccountId::new("account")?,
+            Revision::new("v1")?,
+            vec![],
+            "Prepare only".into(),
+        )?,
+    );
+    let tools = TaskTools::new(binding, shared, limit)?.into_tools();
+    assert!(
+        !tools
+            .iter()
+            .any(|tool| [browser, withdraw].contains(&tool.definition().name()))
+    );
     Ok(())
 }

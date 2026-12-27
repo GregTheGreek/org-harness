@@ -456,7 +456,7 @@ fn native_task_question_answer_followup_and_user_revision_survive_restarts() -> 
         let sql = self::sql(&root)?;
         let tasks = self::tasks(&policy, sql.clone()).await?;
         let waiting = tasks.read(initial.binding().context().task()).await?;
-        let TaskState::WaitingForInput { request, question } = waiting.state() else { return Err("question not durable".into()); };
+        let TaskState::WaitingForInput { request, question, input_kind: org_harness::tasks::TaskInputKind::Question } = waiting.state() else { return Err("question not durable".into()); };
         assert!(question.contains("Which release"));
         assert!(tasks.pending_events(initial.binding()).await?.is_empty());
         assert!(tasks.change(waiting.binding(), 2, TaskChange::Answer { request: request.clone(), answer: "stale".into() }, now).await.is_err());

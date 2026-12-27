@@ -59,6 +59,59 @@ pub struct ActionWait {
     pub payload_digest: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskInputKind {
+    #[default]
+    Question,
+    BrowserAction,
+}
+
+impl TaskInputKind {
+    pub const BROWSER_REASON_MAX_UTF16: usize = 1_000;
+    const BROWSER_REPLY: &str = "\n\nUse your own browser. Reply only done or blocked. Never share a password, code or screenshot.";
+
+    pub fn browser_available(binding: &SessionBinding) -> bool {
+        !binding
+            .context()
+            .scope()
+            .principal()
+            .as_str()
+            .starts_with("space:")
+    }
+
+    fn is_question(&self) -> bool {
+        *self == Self::Question
+    }
+
+    fn validate(self, question: &str, answer: Option<&str>) -> Result<(), Error> {
+        text(question)?;
+        if let Some(answer) = answer {
+            text(answer)?;
+        }
+        if self == Self::BrowserAction {
+            let reason = question
+                .strip_suffix(Self::BROWSER_REPLY)
+                .ok_or(Error::InvalidRecord)?;
+            text(reason)?;
+            if reason.encode_utf16().count() > Self::BROWSER_REASON_MAX_UTF16 {
+                return Err(Error::InvalidInput(format!(
+                    "shorten the browser action to {} UTF-16 units",
+                    Self::BROWSER_REASON_MAX_UTF16
+                )));
+            }
+            if let Some(answer) = answer
+                && !matches!(answer, "done" | "blocked")
+            {
+                return Err(Error::InvalidInput(
+                    "reply only done or blocked without credentials or codes".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResumeCause {
@@ -80,6 +133,8 @@ pub enum ResumeCause {
     },
     Start {},
     InputAnswered {
+        #[serde(default, skip_serializing_if = "TaskInputKind::is_question")]
+        input_kind: TaskInputKind,
         request: RequestId,
         question: String,
         answer: String,
@@ -115,6 +170,8 @@ pub enum TaskState {
         cause: ResumeCause,
     },
     WaitingForInput {
+        #[serde(default, skip_serializing_if = "TaskInputKind::is_question")]
+        input_kind: TaskInputKind,
         request: RequestId,
         question: String,
     },
@@ -171,12 +228,12 @@ impl TaskState {
             Self::Running {
                 cause:
                     ResumeCause::InputAnswered {
-                        question, answer, ..
+                        input_kind,
+                        question,
+                        answer,
+                        ..
                     },
-            } => {
-                text(question)?;
-                text(answer)
-            }
+            } => input_kind.validate(question, Some(answer)),
             Self::Running {
                 cause:
                     ResumeCause::FollowupDue {
@@ -209,7 +266,11 @@ impl TaskState {
             Self::Running {
                 cause: ResumeCause::ReplyExpired { wait },
             } => wait.validate(),
-            Self::WaitingForInput { question, .. } => text(question),
+            Self::WaitingForInput {
+                input_kind,
+                question,
+                ..
+            } => input_kind.validate(question, None),
             Self::WaitingForFollowup {
                 run_at_ms,
                 instruction,
@@ -360,6 +421,21 @@ impl Task {
             return Err(Error::InvalidRecord);
         }
         self.binding.authorize(self.binding.context().scope())?;
+        if matches!(
+            self.state,
+            TaskState::WaitingForInput {
+                input_kind: TaskInputKind::BrowserAction,
+                ..
+            } | TaskState::Running {
+                cause: ResumeCause::InputAnswered {
+                    input_kind: TaskInputKind::BrowserAction,
+                    ..
+                }
+            }
+        ) && !TaskInputKind::browser_available(&self.binding)
+        {
+            return Err(Error::AccessDenied);
+        }
         self.details.validate()?;
         if let Some(message) = self.agent_message() {
             if !self.state.holds_handoff() {
@@ -431,6 +507,15 @@ pub enum TaskChange {
     DeleteInput {
         request: RequestId,
     },
+    #[serde(skip)]
+    RequestBrowserAction {
+        request: RequestId,
+        reason: String,
+    },
+    #[serde(skip)]
+    DeleteBrowserAction {
+        request: RequestId,
+    },
     Answer {
         request: RequestId,
         answer: String,
@@ -473,6 +558,32 @@ fn time(value: i64) -> Result<(), Error> {
     Ok(())
 }
 
+fn pending_input(
+    state: &TaskState,
+    input_kind: TaskInputKind,
+    request: RequestId,
+    question: String,
+) -> Result<TaskState, Error> {
+    match state {
+        TaskState::Running { .. } => {}
+        TaskState::WaitingForInput {
+            input_kind: current,
+            request: old,
+            ..
+        } if current == &input_kind && old == &request => {}
+        _ => {
+            return Err(Error::InvalidInput(
+                "read current_task_read and edit only the same pending request".into(),
+            ));
+        }
+    }
+    Ok(TaskState::WaitingForInput {
+        input_kind,
+        request,
+        question,
+    })
+}
+
 fn transition(state: &TaskState, change: TaskChange, now_ms: i64) -> Result<TaskState, Error> {
     time(now_ms)?;
     let next = match (state, change) {
@@ -512,34 +623,43 @@ fn transition(state: &TaskState, change: TaskChange, now_ms: i64) -> Result<Task
         (TaskState::Recorded {}, TaskChange::Start {}) => TaskState::Running {
             cause: ResumeCause::Start {},
         },
-        (TaskState::Running { .. }, TaskChange::RequestInput { request, message }) => {
-            TaskState::WaitingForInput {
-                request,
-                question: message,
-            }
+        (_, TaskChange::RequestInput { request, message }) => {
+            pending_input(state, TaskInputKind::Question, request, message)?
         }
-        (
-            TaskState::WaitingForInput { request: old, .. },
-            TaskChange::RequestInput { request, message },
-        ) if old == &request => TaskState::WaitingForInput {
+        (_, TaskChange::RequestBrowserAction { request, reason }) => pending_input(
+            state,
+            TaskInputKind::BrowserAction,
             request,
-            question: message,
-        },
-        (TaskState::WaitingForInput { request: old, .. }, TaskChange::DeleteInput { request })
-            if old == &request =>
-        {
-            TaskState::Running {
-                cause: ResumeCause::Replanned {},
-            }
-        }
+            reason + TaskInputKind::BROWSER_REPLY,
+        )?,
         (
             TaskState::WaitingForInput {
+                input_kind: TaskInputKind::Question,
+                request: old,
+                ..
+            },
+            TaskChange::DeleteInput { request },
+        )
+        | (
+            TaskState::WaitingForInput {
+                input_kind: TaskInputKind::BrowserAction,
+                request: old,
+                ..
+            },
+            TaskChange::DeleteBrowserAction { request },
+        ) if old == &request => TaskState::Running {
+            cause: ResumeCause::Replanned {},
+        },
+        (
+            TaskState::WaitingForInput {
+                input_kind,
                 request: old,
                 question,
             },
             TaskChange::Answer { request, answer },
         ) if old == &request => TaskState::Running {
             cause: ResumeCause::InputAnswered {
+                input_kind: *input_kind,
                 request,
                 question: question.clone(),
                 answer,

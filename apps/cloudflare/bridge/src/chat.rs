@@ -116,6 +116,13 @@ pub enum Command {
         process: String,
         request: RequestId,
     },
+    ResolutionInput {
+        process: String,
+        request: RequestId,
+        page: Box<org_harness::actions::Resolutions>,
+        status: u16,
+        body: Value,
+    },
     TaskInput {
         process: String,
         request: RequestId,
@@ -568,6 +575,33 @@ pub async fn execute(
                 budget["history"] = json!(history);
             }
             Ok(json!({"authorized":true,"budget":budget}))
+        }
+        Command::ResolutionInput {
+            process,
+            request,
+            page,
+            status,
+            body,
+        } => {
+            let run = active(&state, &log, &process, &request, true).await?;
+            if run.event.is_some()
+                || run.requests == 0
+                || run.refusal.is_some()
+                || page.request() != &request
+            {
+                return Err(Error::AccessDenied);
+            }
+            if !org_harness::prompt::confirms_resolutions(
+                state.selection.provider.name(),
+                status,
+                &body,
+                &page,
+            )? {
+                return Ok(Value::Null);
+            }
+            Ok(
+                json!({"op":"session","scope":state.binding.context().scope(),"session":state.binding.session(),"command":{"op":"resolution_input","page":page}}),
+            )
         }
         Command::TaskInput {
             process,

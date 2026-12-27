@@ -1,5 +1,7 @@
 #[path = "action-page-contract.rs"]
 mod action_page_contract;
+#[path = "action-resolution-contract.rs"]
+mod action_resolution_contract;
 #[path = "foreground-contract.rs"]
 mod foreground_contract;
 #[path = "hosted-desk-contract.rs"]
@@ -201,6 +203,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         ProjectId::new("work")?,
     );
     Box::pin(action_page_contract::verify(sql.clone())).await?;
+    Box::pin(action_resolution_contract::verify(sql.clone())).await?;
     Box::pin(foreground_contract::verify(sql.clone(), limits)).await?;
     Box::pin(followups(sql.clone(), limits)).await?;
     Box::pin(task_followup::verify(sql.clone(), bytes)).await?;
@@ -286,6 +289,36 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let brain = Arc::new(Brain::open(sql.clone(), scope.clone(), binding.clone(), limits).await?);
     brain.authorize().await?;
     let tools = brain.tools(Arc::new(Factory(binding.clone())))?;
+    for (prompt, expected) in [
+        ("/secOND now", Some("second")),
+        ("\u{feff} /second\u{a0}now", Some("second")),
+        ("/first", Some("first")),
+        ("use /second", None),
+        ("/second/more", None),
+        ("/second!", None),
+        ("/other:second", None),
+        ("/second\u{85}now", None),
+        ("/compact", None),
+    ] {
+        let foreground = Brain::open(sql.clone(), scope.clone(), binding.clone(), limits)
+            .await?
+            .with_turn(desk::CurrentTurn {
+                request: RequestId::new("private-turn")?,
+                prompt: prompt.into(),
+            })?;
+        let loaded = foreground.load(&binding).await?;
+        let invoked = serde_json::to_value(loaded)?["catalog"]["invoked"].clone();
+        assert_eq!(invoked["id"].as_str(), expected);
+        assert_eq!(
+            invoked.get("instructions").is_some(),
+            expected == Some("second")
+        );
+    }
+    assert!(
+        serde_json::to_value(brain.load(&binding).await?)?["catalog"]
+            .get("invoked")
+            .is_none()
+    );
     let policy = HarnessPolicy::from_brain(brain.clone())?.authorization(Arc::new(ExtraAuthority));
     let contracts = tools
         .iter()

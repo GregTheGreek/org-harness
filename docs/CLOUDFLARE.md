@@ -1372,9 +1372,9 @@ enter the note. This approval grants no task, connector or messaging authority.
 The connected member can request **one sample**. The default reader uses
 recent open assignments in the reviewed repository. A generic
 [account reader](#connected-account-reader) can instead supply a page of
-summaries. Once a source is configured, each member's first `read` starts
-one sample by default on the first available account of the owner's catalog:
-up to 10 items and one model request. It runs once; a refused start is not
+summaries. The automatic first `read` applies to the assignment source only.
+It attempts one sample per member on the first available account of the owner's catalog.
+The default allows up to 10 items and one model request. A refused start is not
 retried. Any other control replaces the default.
 Change `configuration` on rebind and review the new catalog. To sample by hand:
 
@@ -1434,6 +1434,16 @@ edit a personal observation and approve it separately. The generic
 catalog has no callable read tools, so it cannot install a procedure.
 The private inference session may retain submitted summaries. Review
 storage holds references, revisions and the proposed wording.
+
+A recurring pattern can produce up to three private drafts with or
+without a memory proposal. Look in
+`review.proposal.workflows`. Each requires two or more distinct records
+from the same sample. Inspect `sources`, `evidence`, the `draft` procedure
+and `run_prompt`. An optional `cadence` describes a useful interval in
+plain language. These suggestions have no executable controls. Saving a
+personal observation never installs a procedure or schedules a check.
+Use `discard` to close the review. A generic account still needs explicit
+sampling and retention consent.
 
 `running` is a single attempt. An interrupted request is never resubmitted.
 Read after expiry for `incomplete`. A reserved request may already have
@@ -1842,6 +1852,16 @@ selected evidence changes. Unchanged work skips inference. This mode
 rejects task proposals. A session can only produce a private reminder or
 a quiet decision. A pending draft still requires a verified feed parent
 and separate approval. No check can send.
+
+A later change can clear an earlier private finding during a review.
+`retire` pairs a prior context reference with a newer change judged
+`handled` or `no_reply`. With session review enabled, the model can also
+cite an unclipped, newer selected conversation judged quiet to clear
+a finding or source reminder. Rust checks the references, times, session
+revision and disposition. The model must decide whether the latest human
+message actually settles the same issue. The owner sees the references
+in `last.retired`. No task is completed and no draft is sent or dismissed.
+Changed or withdrawn feed evidence can reopen the earlier finding.
 
 Read `{"op":"attention","control":{"op":"read"}}`. The owner’s `inbox`
 maps each ID to a reason and a source reference or private session with

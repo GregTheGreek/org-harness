@@ -1,11 +1,14 @@
 use crate::{Error, RequestId, SessionBinding};
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
 use org_harness_core::tasks::{
-    ReadbackRoute, ScopedTasks, Task, TaskChange, TaskState, milliseconds,
+    ReadbackRoute, ScopedTasks, Task, TaskChange, TaskInputKind, TaskState, milliseconds,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{num::NonZeroUsize, sync::Arc};
+
+const BROWSER_REQUEST: &str = "request_current_task_browser_action_from_user";
+const BROWSER_DELETE: &str = "delete_current_task_browser_action_request";
 
 fn task_result(task: &Task) -> Value {
     let binding = task.binding();
@@ -77,7 +80,7 @@ impl TaskTools {
             ),
             (
                 "schedule_current_task_follow_up",
-                "Schedule this task's next useful external check, then stop. Give the condition, authorized sources and plan for either outcome in instruction. Optionally pass only missing state or caveats in agent_message. Omit transcripts, secrets and approvals. run_at_ms is Unix milliseconds.",
+                "Schedule the next useful check of an external event on this task, then stop. Give the condition, authorized sources and plan for either outcome in instruction. Only one check can be pending. If one exists, update or cancel it by ID instead of creating duplicate work. Put only missing state or caveats in agent_message. Omit transcripts, secrets and approvals. run_at_ms is Unix milliseconds.",
                 json!({"revision":{"type":"integer","minimum":1},"run_at_ms":{"type":"integer","minimum":0},"instruction":{"type":"string","minLength":1},"agent_message":{"type":"string","minLength":1,"maxLength":Task::AGENT_MESSAGE_MAX_UTF16}}),
             ),
             (
@@ -100,10 +103,24 @@ impl TaskTools {
                 "Only when this task explicitly depends on verified execution by a connected writer, wait on this task's exact pending action ID and revision, then stop. Never use for draft-only work or disconnected copy review. This cannot approve, send, or confirm a reply.",
                 json!({"revision":{"type":"integer","minimum":1},"action":{"type":"string"},"action_revision":{"type":"integer","minimum":1}}),
             ),
+            (
+                BROWSER_REQUEST,
+                "When only the owner can unblock an authorized step in their browser, ask them to do it there and stop. Give one short, self-contained reason. Never request credentials, codes, screenshots, approval or external effects. Omit request_id for a new request. Use the pending ID for an edit.",
+                json!({"revision":{"type":"integer","minimum":1},"reason":{"type":"string","minLength":1,"maxLength":TaskInputKind::BROWSER_REASON_MAX_UTF16},"request_id":{"type":"string"}}),
+            ),
+            (
+                BROWSER_DELETE,
+                "Withdraw only a stale browser request on this task by its exact revision and request ID. Withdrawal does not establish completion or grant access.",
+                json!({"revision":{"type":"integer","minimum":1},"request_id":{"type":"string"}}),
+            ),
         ];
-        definitions.into_iter().filter(|(name, ..)| *name != "wait_for_current_task_action" || this.readback.is_some()).map(|(name, description, properties)| {
+        definitions.into_iter().filter(|(name, ..)| match *name {
+            "wait_for_current_task_action" => this.readback.is_some(),
+            BROWSER_REQUEST | BROWSER_DELETE => TaskInputKind::browser_available(&this.binding),
+            _ => true,
+        }).map(|(name, description, properties)| {
             let required: Vec<_> = properties.as_object().into_iter().flat_map(|map| map.keys()).filter(|key| match key.as_str() {
-                "request_id" => name == "delete_current_task_input_request",
+                "request_id" => matches!(name, "delete_current_task_input_request" | BROWSER_DELETE),
                 "agent_message" => false,
                 "run_at_ms" | "instruction" => name != "update_current_task_follow_up",
                 _ => true,
@@ -138,13 +155,7 @@ impl TaskTools {
                         Self::QUESTION_MAX_UTF16
                     )));
                 }
-                let request = match (task.state(), args.request_id) {
-                    (TaskState::Running { .. }, None) => self.id(args.revision, "input")?,
-                    (TaskState::WaitingForInput { request, .. }, Some(id)) if request == &id => id,
-                    _ => return Err(Error::InvalidInput(
-                        "read current_task_read first. Only edit the pending request_id. Omit request_id for a new question on a running task".into()
-                    )),
-                };
+                let request = self.request(&task, args.revision, args.request_id, "input")?;
                 (
                     args.revision,
                     TaskChange::RequestInput {
@@ -153,14 +164,26 @@ impl TaskTools {
                     },
                 )
             }
-            "delete_current_task_input_request" => {
-                let args: Delete = serde_json::from_value(input)?;
+            BROWSER_REQUEST => {
+                let args: BrowserAction = serde_json::from_value(input)?;
+                let request = self.request(&task, args.revision, args.request_id, "browser")?;
                 (
                     args.revision,
-                    TaskChange::DeleteInput {
-                        request: args.request_id,
+                    TaskChange::RequestBrowserAction {
+                        request,
+                        reason: args.reason,
                     },
                 )
+            }
+            "delete_current_task_input_request" | BROWSER_DELETE => {
+                let args: Delete = serde_json::from_value(input)?;
+                let request = args.request_id;
+                let change = if name == BROWSER_DELETE {
+                    TaskChange::DeleteBrowserAction { request }
+                } else {
+                    TaskChange::DeleteInput { request }
+                };
+                (args.revision, change)
             }
             "wait_for_current_task_action" => {
                 let args: Wait = serde_json::from_value(input)?;
@@ -179,6 +202,22 @@ impl TaskTools {
             }
             "schedule_current_task_follow_up" => {
                 let args: Schedule = serde_json::from_value(input)?;
+                if task.revision() == args.revision
+                    && matches!(task.state(), TaskState::WaitingForFollowup { .. })
+                {
+                    let mut receipt = json!({
+                        "kind":"followup_limit_reached",
+                        "created":false,
+                        "revision":task.revision(),
+                        "existing":task.state(),
+                        "next":"Keep the current check or use update_current_task_follow_up or cancel_current_task_follow_up with its exact ID and revision."
+                    });
+                    if let Some(message) = task.agent_message() {
+                        receipt["agent_message"] = json!(message);
+                    }
+                    self.budget(&receipt)?;
+                    return Ok(receipt);
+                }
                 (
                     args.revision,
                     TaskChange::ScheduleWithHandoff {
@@ -210,8 +249,25 @@ impl TaskTools {
         };
         let preview = task.preview(expected, change.clone(), now)?;
         self.budget(&task_result(&preview))?;
-        if let TaskState::WaitingForFollowup { run_at_ms, .. } = preview.state() {
-            let wake = preview.preview(preview.revision(), TaskChange::Due {}, *run_at_ms)?;
+        let wake = match preview.state() {
+            TaskState::WaitingForFollowup { run_at_ms, .. } => {
+                Some((TaskChange::Due {}, *run_at_ms))
+            }
+            TaskState::WaitingForInput {
+                input_kind: TaskInputKind::BrowserAction,
+                request,
+                ..
+            } => Some((
+                TaskChange::Answer {
+                    request: request.clone(),
+                    answer: "blocked".into(),
+                },
+                now,
+            )),
+            _ => None,
+        };
+        if let Some((change, at)) = wake {
+            let wake = preview.preview(preview.revision(), change, at)?;
             self.budget(&task_result(&wake))?;
             crate::prompt::task_start(&wake, self.max_bytes)?;
         }
@@ -220,6 +276,22 @@ impl TaskTools {
             .change(&self.binding, expected, change, now)
             .await?;
         Ok(task_result(&next))
+    }
+    fn request(
+        &self,
+        task: &Task,
+        revision: u64,
+        id: Option<RequestId>,
+        kind: &str,
+    ) -> Result<RequestId, Error> {
+        match (task.state(), id) {
+            (TaskState::Running { .. }, None) => self.id(revision, kind),
+            (TaskState::WaitingForInput { .. }, Some(id)) => Ok(id),
+            _ => Err(Error::InvalidInput(
+                "read current_task_read first. Supply request_id only to edit a pending request"
+                    .into(),
+            )),
+        }
     }
     fn id(&self, revision: u64, kind: &str) -> Result<RequestId, Error> {
         let data = serde_json::to_vec(&(&self.binding, revision, kind))?;
@@ -261,6 +333,14 @@ struct Empty {}
 struct Question {
     revision: u64,
     message: String,
+    #[serde(default, deserialize_with = "provided")]
+    request_id: Option<RequestId>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrowserAction {
+    revision: u64,
+    reason: String,
     #[serde(default, deserialize_with = "provided")]
     request_id: Option<RequestId>,
 }

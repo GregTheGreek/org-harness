@@ -20,6 +20,8 @@ pub(super) const PROPOSE: &str = r#"If the most useful next step requires invest
 pub(super) struct Evidence {
     pub id: String,
     pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<i64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -139,7 +141,7 @@ impl Pending {
             .map(|i| i + 1)
             .ok_or_else(|| Error::AccessDenied.into())
     }
-    fn reference(&self, index: usize) -> Result<&Evidence> {
+    pub(super) fn reference(&self, index: usize) -> Result<&Evidence> {
         self.references
             .get(index.checked_sub(1).ok_or(Error::InvalidRecord)?)
             .ok_or_else(|| Error::AccessDenied.into())

@@ -124,6 +124,19 @@ try {
  await until(v=>v.conversation.turns.at(-1)?.state.status==='completed')
  const draft=await admin(tool('actions_read',{id:'review-draft'}))
  Assert.equal(JSON.parse(draft.output).state.status,'pending_review')
+ const closed=await admin(tool('actions_dismiss',{id:'review-draft',revision:1,reason:'PRIVATE_DISMISSAL_DETAIL'}))
+ Assert.equal(JSON.parse(closed.output).state.status,'dismissed')
+ await running.restart()
+ for (const [request,after] of [['resolution','draft'],['next','resolution']] as const) {
+   await fixture(id,'script',{steps:[null]})
+   await api(send(request,'Check my work',after))
+   const result=await until(v=>v.conversation.turns.at(-1)?.request===request && v.conversation.turns.at(-1).state.status!=='running')
+   Assert.equal(result.conversation.turns.at(-1).state.status,'completed')
+   const wire=JSON.stringify((await fixture(id,'requests')).at(-1))
+   Assert.doesNotMatch(wire,/PRIVATE_DISMISSAL_DETAIL/)
+   if(request==='resolution') Assert.match(wire,/<resolved_events>/)
+   else Assert.ok((wire.match(/<resolved_events>/g) ?? []).length <= 1)
+ }
  const manifest=await admin({op:'session',scope:owner,session:id,command:{op:'manifest'}})
  Assert.ok(!manifest.tools.some((t:{name:string})=>/approve|accept_task|send/.test(t.name)))
  const task=JSON.parse((await admin(tool('create_task',{request_id:'attached',details:{title:'Task',rationale:'Fixture',description:'Do not execute through foreground chat'}}))).output)
@@ -185,6 +198,19 @@ try {
  let privateRows=0
  for(const file of dbs){const db=new DatabaseSync(Path.join(dir,'storage',file),{readOnly:true});try { const tables=db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as {name:string}[]; if(tables.some(t=>t.name==='org_cloud_host')) { Assert.ok(!tables.some(t=>t.name==='org_conversations'),'chat transcript entered shared organization'); for(const table of tables.filter(t=>t.name.startsWith('org_'))) Assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM '+table.name).all()),/PRIVATE_HOSTED_PROMPT|PEER_PRIVATE_PROMPT/); } if(tables.some(t=>t.name==='org_conversations')) privateRows+=(db.prepare('SELECT COUNT(*) AS n FROM org_conversations').get() as {n:number}).n; } finally{db.close()} }
  Assert.equal(privateRows,5)
+ let receipts=0
+ for(const file of dbs) {
+   const db=new DatabaseSync(Path.join(dir,'storage',file),{readOnly:true})
+   try {
+     if(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='org_action_input'").get()){
+       const rows=db.prepare("SELECT request FROM org_action_input WHERE id='review-draft' AND revision='2'").all()
+       receipts+=rows.length
+       for(const row of rows) Assert.equal(row.request,'resolution')
+     }
+   } finally { db.close() }
+ }
+ Assert.equal(receipts,1,'one observed private action input across restart')
+
  const workspace = async (command:unknown, token='fixture-owner', status=200, extra:Record<string,string>={}) => {
    const response = await fetch(running.base+'/workspace/api',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token,...extra},body:JSON.stringify(command)})
    const value = await response.json() as any
@@ -235,6 +261,13 @@ try {
  Assert.match(follow,/Leave read-only requests/)
  Assert.doesNotMatch(follow,/UNSELECTED_BODY/)
  Assert.equal((await admin(tool('artifacts_read',{id:'workspace-report'},pending.session))).output,report.output)
+ await fixture(pending.session,'script',{steps:[null]})
+ await api(send('workspace-command','/REVISION Summarize the work.','workspace-read'),pending.session)
+ await until(v=>v.conversation.turns.at(-1)?.request==='workspace-command' && v.conversation.turns.at(-1)?.state.status==='completed',pending.session)
+ const invoked=JSON.stringify((await fixture(pending.session,'requests')).at(-1))
+ Assert.match(invoked,/UNSELECTED_BODY/)
+ Assert.match(invoked,/invoked for this turn only/)
+ Assert.match(invoked,/REVISION Summarize the work/)
  const oldDigest=creation.digest
  const newReview=await workspace({op:'new_session',choice:'executive',previous:pending.session})
  await workspace({op:'create_session',session:newReview.session,choice:newReview.choice,previous:pending.session,digest:newReview.digest})
@@ -262,7 +295,7 @@ try {
  state=await workspace({op:'read'})
  Assert.equal(state.sessions.length,2)
  Assert.equal(state.spaces[0].space.state,'archived')
- Assert.deepEqual((await api({op:'read'},pending.session)).conversation.turns.map((turn:{request:string})=>turn.request),['workspace-first','workspace-read'])
+ Assert.deepEqual((await api({op:'read'},pending.session)).conversation.turns.map((turn:{request:string})=>turn.request),['workspace-first','workspace-read','workspace-command'])
  await workspace({op:'archive_space',revision:state.revision,id:'research',archived:false})
  state=await workspace({op:'read'})
  await workspace({op:'space_member',revision:state.revision,id:'research',principal:'engineer',role:null})

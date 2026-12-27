@@ -58,6 +58,11 @@ Use your existing remote's name if it is not `origin`. The folder itself need no
 [Architecture and principles](docs/FOUNDATION.md) · [Crate map](crates/README.md) ·
 [Capability ledger](docs/IDEAS.md) · [Contributor guide](AGENTS.md)
 
+In a private chat, start with [`/procedure-id`](docs/CATALOG.md#invoking-a-procedure)
+to apply a reviewed workflow for one turn. [Draft outcomes](docs/ACTIONS.md#private-action-updates)
+return to the originating chat. An attached task can [ask for a browser step](docs/TASKS.md#browser-help)
+and wait for the owner without asking for credentials.
+
 ## Try it without credentials
 
 Use Git, the [pinned Rust toolchain](rust-toolchain.toml) with rustfmt, Clippy

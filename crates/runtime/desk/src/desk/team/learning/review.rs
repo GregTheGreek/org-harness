@@ -33,9 +33,24 @@ struct Observation {
     document: String,
 }
 
+const MAX_WORKFLOW_PROPOSALS: usize = 3;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Workflow {
+    sources: Vec<String>,
+    evidence: String,
+    draft: Guide,
+    run_prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cadence: Option<String>,
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Proposal {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    workflows: Vec<Workflow>,
     sources: Vec<String>,
     observation: Option<Observation>,
     guide: Option<Guide>,
@@ -46,7 +61,7 @@ pub(super) struct Proposal {
 #[serde(tag = "decision", rename_all = "snake_case", deny_unknown_fields)]
 enum Decision {
     Quiet,
-    Propose(Proposal),
+    Propose(Box<Proposal>),
 }
 
 pub(super) fn normalized(text: &str) -> String {
@@ -56,18 +71,27 @@ pub(super) fn normalized(text: &str) -> String {
         .to_lowercase()
 }
 
+fn supported(ids: &[String], sample: &Coverage) -> bool {
+    let unique = ids.iter().collect::<BTreeSet<_>>();
+    unique.len() >= 2
+        && unique.len() == ids.len()
+        && unique
+            .iter()
+            .all(|id| sample.references.entries().contains_key(*id))
+}
+
 pub(super) fn decide(text: &str, titles: &[String], sample: &Coverage) -> Result<Option<Proposal>> {
     let Decision::Propose(proposal) = serde_json::from_str(text)? else {
         return Ok(None);
     };
-    let sources = proposal.sources.iter().collect::<BTreeSet<_>>();
-    if sources.len() < 2
-        || sources.len() != proposal.sources.len()
-        || sources
-            .iter()
-            .any(|id| !sample.references.entries().contains_key(*id))
-        || (proposal.observation.is_none() && proposal.guide.is_none())
-        || (matches!(sample.references, References::Feed { .. }) && proposal.guide.is_some())
+    let feed = matches!(sample.references, References::Feed { .. });
+    if !supported(&proposal.sources, sample)
+        || (proposal.observation.is_none()
+            && proposal.guide.is_none()
+            && proposal.workflows.is_empty())
+        || (feed && proposal.guide.is_some())
+        || (!feed && !proposal.workflows.is_empty())
+        || proposal.workflows.len() > MAX_WORKFLOW_PROPOSALS
     {
         return Err(Error::InvalidRecord.into());
     }
@@ -78,6 +102,21 @@ pub(super) fn decide(text: &str, titles: &[String], sample: &Coverage) -> Result
     if let Some(guide) = &proposal.guide {
         fields.extend([&guide.title, &guide.description, &guide.instructions]);
     }
+    let mut names = BTreeSet::new();
+    for workflow in &proposal.workflows {
+        let draft = &workflow.draft;
+        if !supported(&workflow.sources, sample) || !names.insert(normalized(&draft.title)) {
+            return Err(Error::InvalidRecord.into());
+        }
+        fields.extend([
+            &draft.title,
+            &draft.description,
+            &draft.instructions,
+            &workflow.evidence,
+            &workflow.run_prompt,
+        ]);
+        fields.extend(&workflow.cadence);
+    }
     let titles = titles.iter().map(|t| normalized(t)).collect::<Vec<_>>();
     for field in fields {
         let text = normalized(field);
@@ -85,7 +124,7 @@ pub(super) fn decide(text: &str, titles: &[String], sample: &Coverage) -> Result
             return Err(Error::InvalidRecord.into());
         }
     }
-    Ok(Some(proposal))
+    Ok(Some(*proposal))
 }
 
 #[derive(Serialize, Deserialize)]

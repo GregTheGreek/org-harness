@@ -42,8 +42,9 @@ export async function create(options: create.Options) {
     }
     const check = async () => { await budget() }
     let inputRecorded = false
+    let resolutions: unknown
     const send: Turn.ProviderDispatch = async (request, signal, timing, before) => {
-      if (!input.event || inputRecorded || request.subagent) {
+      if ((!input.event && !resolutions) || inputRecorded || request.subagent) {
         const response = await options.dispatch(request, signal, timing, before)
         if (!input.event && !request.subagent && response.status === 413) command('payload_refused')
         return response
@@ -52,10 +53,16 @@ export async function create(options: create.Options) {
       const response = await options.dispatch({ ...request, body: bytes }, signal, timing, before)
       try {
         const body = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
-        const receipt = command('task_input', { status: response.status, body })
+        if (!input.event && response.status === 413) {
+          command('payload_refused')
+          return response
+        }
+        const receipt = input.event
+          ? command('task_input', { status: response.status, body })
+          : command('resolution_input', { status: response.status, body, page: resolutions })
         if (receipt !== null) {
           const result = await options.organization.execute(receipt) as { recorded?: boolean }
-          if (!result.recorded) throw new Error('Task input receipt unconfirmed')
+          if (!result.recorded) throw new Error('Model input receipt unconfirmed')
           inputRecorded = true
         }
         return response
@@ -67,7 +74,7 @@ export async function create(options: create.Options) {
       await check()
       const connection = await Session.connect({ organization: options.organization, ...identity,
         provider: options.configuration.provider, model: options.configuration.model, ...options.connection, budget, sourceEvent: input.event, signal: job.abort.signal,
-        ...(input.event ? {} : { turn: { request: input.request, prompt: input.prompt } }) })
+        ...(input.event ? {} : { turn: { request: input.request, prompt: input.prompt }, onResolutions(page: unknown) { resolutions = page } }) })
       report = await Native.run({
         module: options.agentModule, sql,
         session: identity.session, request: input.request, metadata: input.event ?? {}, recover: input.recover,

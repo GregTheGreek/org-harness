@@ -201,6 +201,7 @@ impl ScopedTasks {
                 | TaskChange::Notify { .. }
                 | TaskChange::Followup { .. }
                 | TaskChange::DeleteInput { .. }
+                | TaskChange::DeleteBrowserAction { .. }
                 | TaskChange::CancelFollowup { .. }
                 | TaskChange::Answer { .. }
                 | TaskChange::Due {}

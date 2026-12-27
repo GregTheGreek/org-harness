@@ -96,6 +96,13 @@ fn propose() -> Value {
         "instructions":"Check fresh issues and prepare a draft for review."}})
 }
 
+fn workflow(title: &str, sources: Value) -> Value {
+    json!({"sources":sources,"evidence":"Repeated requests to confirm release dates.",
+        "draft":{"title":title,"description":"Before a release, identify open dates.",
+                 "instructions":"Read current evidence. List outstanding dates for human review."},
+        "run_prompt":"Which dates still need confirmation?"})
+}
+
 fn finish(work: &Value, decision: Value) -> Value {
     json!({"op":"finish","attempt":work["attempt"],"titles":work["titles"],"report":{"request_id":work["attempt"],"status":"completed","ok":{"message":decision.to_string()}}})
 }
@@ -210,6 +217,9 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         draft["sources"] = invalid;
         assert!(f.run(104, finish(&work, draft)).await.is_err());
     }
+    let mut off_route = propose();
+    off_route["workflows"] = json!([workflow("Release review", json!(["I_one", "I_two"]))]);
+    assert!(f.run(104, finish(&work, off_route)).await.is_err());
     let mut copied = propose();
     copied["guide"]["instructions"] = json!("Resume private   TITLE 10 tomorrow.");
     assert!(f.run(104, finish(&work, copied)).await.is_err());
@@ -506,5 +516,99 @@ async fn feed(f: &mut Fixture) -> Result<()> {
         "personal"
     );
     assert!(!saved.to_string().contains("PRIVATE REVIEW"));
+    assert!(saved["review"]["proposal"].get("workflows").is_none());
+    f.discard().await?;
+    let grant = start(f, f.read().await?["revision"].clone());
+    let work = f.control(grant).await?["work"].clone();
+    let body = json!({"scope":work["query"]["scope"],"account":work["query"]["account"],
+        "after":null,"snapshot":"exact","total":3,"next":null,
+        "items":[message("first", "a"),message("second", "b"),message("third", "c")]});
+    let infer = f
+        .run(
+            102,
+            json!({"op":"feed_page","attempt":work["attempt"],"status":200,
+        "body":body.to_string()}),
+        )
+        .await?["work"]
+        .clone();
+    assert!(
+        infer["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("workflows")
+    );
+    f.run(
+        103,
+        json!({"op":"dispatch","attempt":work["attempt"],"bytes":400}),
+    )
+    .await?;
+    Box::pin(workflow_review(f, &infer)).await
+}
+
+async fn workflow_review(f: &mut Fixture, work: &Value) -> Result<()> {
+    let mut proposal = propose();
+    proposal["sources"] = json!(["1", "2"]);
+    proposal["guide"] = Value::Null;
+    let mut valid = workflow("Release review", json!(["2", "3"]));
+    valid["cadence"] = json!("Before each release");
+    let mut copied = valid.clone();
+    copied["run_prompt"] = json!("Review private    REVIEW third");
+    let mut action = valid.clone();
+    action["execute"] = json!(true);
+    let mut blank = valid.clone();
+    blank["draft"]["instructions"] = json!("   ");
+    let another = workflow("Check dates", json!(["1", "2"]));
+    let last = workflow("Prepare timeline", json!(["1", "3"]));
+    for invalid in [
+        json!([workflow("Review", json!(["1"]))]),
+        json!([workflow("Review", json!(["1", "1"]))]),
+        json!([workflow("Review", json!(["1", "4"]))]),
+        json!([valid, workflow("release  REVIEW", json!(["1", "3"]))]),
+        json!([valid, another, last, workflow("Extra", json!(["1", "3"]))]),
+        json!([copied]),
+        json!([blank]),
+        json!([action]),
+    ] {
+        proposal["workflows"] = invalid;
+        assert!(f.run(104, finish(work, proposal.clone())).await.is_err());
+    }
+    proposal["observation"] = Value::Null;
+    proposal["workflows"] = json!([]);
+    assert!(f.run(104, finish(work, proposal.clone())).await.is_err());
+    proposal["workflows"] = json!([valid, another, last]);
+    let pending = f.run(104, finish(work, proposal.clone())).await?;
+    assert_eq!(pending["status"], "review");
+    assert_eq!(
+        f.read().await?["review"]["proposal"]["workflows"],
+        proposal["workflows"]
+    );
+    assert!(pending["review"]["guide"].is_null());
+    assert!(pending["review"]["memory"].is_null());
+    assert!(
+        f.control(json!({"op":"approve_memory","revision":pending["revision"]}))
+            .await
+            .is_err()
+    );
+    assert!(!pending.to_string().contains("PRIVATE REVIEW"));
+    let revision = &pending["revision"];
+    assert!(
+        f.control(
+            json!({"op":"edit_guide","revision":revision,"copy":valid["draft"],"select":true})
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        f.control(json!({"op":"approve_guide","revision":revision}))
+            .await
+            .is_err()
+    );
+    f.host["reader"] = json!("https://other.invalid");
+    let blocked = f.read().await?;
+    assert_eq!(blocked["status"], "blocked");
+    assert!(blocked["review"].is_null());
+    f.host["reader"] = json!("https://reader.invalid");
+    f.discard().await?;
+    assert_eq!(f.read().await?["status"], "idle");
     Ok(())
 }

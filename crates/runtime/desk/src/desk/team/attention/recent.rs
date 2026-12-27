@@ -20,9 +20,9 @@ pub struct Target {
 pub struct Receipt {
     pub(super) target: Target,
     pub(super) revision: u64,
-    at_ms: Option<i64>,
+    pub(super) at_ms: Option<i64>,
     pub(super) included: bool,
-    clipped: bool,
+    pub(super) clipped: bool,
     interrupted: usize,
 }
 

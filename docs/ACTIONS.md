@@ -89,6 +89,29 @@ originating session and task. It survives a change of session within that scope.
 - Each transition and its minimal outbox event commit atomically. Failed event
   persistence rolls back the action. Events contain references only.
 
+## Private action updates
+
+When an action reaches `verified` or `dismissed`, its originating private
+desk chat gets a bounded `resolved_events` block on the next foreground turn.
+Scope, session, task key and account must match. The block names revisions
+and states. It leaves out message text, destinations, reasons and reviewer
+identity. A dismissal can come from a member or an authorized tool. Read
+`actions_read` for the current record before making claims.
+
+The [SQL page](../crates/core/harness/src/actions/resolutions.rs) uses the
+host's memory page size and result byte limit. `more` indicates outstanding
+events. A first item too large for the limit fails explicitly. Each batch
+has a fresh ID. The [provider check](../crates/runtime/harness/src/prompt/resolutions.rs)
+requires the full block in the expected input role and wrapper plus HTTP
+2xx. Only then does `org_action_input` record the request for each revision.
+A failed, clipped or unconfirmed batch remains eligible. After a crash a
+status may appear again. Prior context may also remain in native history.
+A receipt cannot prove that the model understood or answered the update.
+
+This path neither consumes the delivery outbox nor starts a turn.
+[Task waits](TASKS.md#verified-action-waits) require separate enrollment.
+A readback proves no reply, business outcome or permission for another write.
+
 ## Recovery and continuation
 
 After a timeout, read the canonical state and correlate the original attempt,

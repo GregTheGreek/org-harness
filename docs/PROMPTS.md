@@ -509,6 +509,11 @@ grant approval. Learning review retains its separate authorization and provenanc
 requirements. Reading history can disclose the selected text to the model under
 the operator's workspace-data authorization.
 
+A leading [procedure ID](CATALOG.md#invoking-a-procedure) in an admitted
+private message adds one reviewed invocation at turn start. A
+[private action update](ACTIONS.md#private-action-updates) is a separate
+context block with its own input receipt. Neither is a new human message.
+
 ## Draft awareness
 
 On each admitted turn the Rust brain loads the first page of `account_actions`

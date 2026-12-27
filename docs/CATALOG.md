@@ -129,6 +129,23 @@ transport and secret refresh remain host/SDK settings; expose a new setting only
 with its own effective-change check. Historical prompts/transcripts are not erased
 when a catalog or preference changes.
 
+## Invoking a procedure
+
+Start a private desk message with `/procedure-id` and optional arguments.
+For example, `/weekly-review Check this week's handoffs` uses the reviewed
+`weekly-review` procedure for this turn. The ID must be the whole leading
+token. Matching ignores ASCII case. A collision requires a catalog correction.
+Inline mentions, unknown commands, `/compact` and sessions with selected
+attachments get no procedure expansion. The original message stays intact.
+
+Rust checks the bound catalog and required capabilities. For a selected
+procedure, `catalog.invoked` identifies the existing body by ID and revision.
+For any other matching procedure in that same catalog it supplies the body
+directly, including matches beyond the discovery page. The rendered context
+still has to fit its byte budget. No session pin, model, tool grant or approval
+changes. Later turns can retain prior context in history. The host only
+injects the invocation on the requested turn.
+
 ## Discovery in the native loop
 
 All brain manifests expose three read-only structured tools:

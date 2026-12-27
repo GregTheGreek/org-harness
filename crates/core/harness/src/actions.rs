@@ -8,6 +8,8 @@ use std::sync::Arc;
 mod search;
 pub(crate) use search::Status;
 pub use search::{ActionSearch, SearchPage};
+mod resolutions;
+pub use resolutions::Resolutions;
 mod page;
 pub use page::AccountActions;
 mod writer;
@@ -240,6 +242,10 @@ impl ActionStore {
                 },
                 SqlStatement {
                     sql: search::CREATED,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: resolutions::SCHEMA,
                     params: vec![],
                 },
                 SqlStatement {

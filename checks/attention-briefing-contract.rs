@@ -64,7 +64,7 @@ pub(super) async fn verify(f: &Fixture) -> Result<()> {
     review["briefing"] = json!([lines[1], lines[2]]);
     reject(review.clone()).await;
     review["briefing"] = lines;
-    let result = f.run(15, finish(work, review)).await?;
+    let result = f.run(15, finish(work, review.clone())).await?;
     assert_eq!(result["last"]["outcome"], "needs_attention");
     assert_eq!(
         result["last"]["briefing"]["markdown"],
@@ -81,11 +81,76 @@ pub(super) async fn verify(f: &Fixture) -> Result<()> {
     assert_eq!(f.read().await?["findings"], result["findings"]);
     let stale = json!({"op":"control","control":{"op":"dismiss_finding","revision":0,"id":id}});
     assert!(f.run(16, stale).await.is_err());
-    let repeated = collect(f, &begin(f).await?, mail.clone(), queue).await?;
+    let repeated = collect(f, &begin(f).await?, mail.clone(), queue.clone()).await?;
     assert_eq!(repeated["findings"], result["findings"]);
     assert_eq!(repeated["requests"], result["requests"]);
     let gone = collect(f, &begin(f).await?, vec![], vec![]).await?;
     assert_eq!(gone["findings"], json!({}));
     assert_eq!(gone["inbox"], json!({}));
+    let repeat = collect(f, &begin(f).await?, mail.clone(), queue.clone()).await?;
+    verify_again(f, &repeat["work"], mail.clone(), queue.clone()).await?;
+    f.run(15, finish(&repeat["work"], review)).await?;
+    let mut updated = mail.clone();
+    let mut later = message("superseding", "peer", None);
+    later["at_ms"] = json!(2);
+    later["summary"] = json!("Evening capacity is no longer available.");
+    updated.push(later);
+    let pass = collect(f, &begin(f).await?, updated.clone(), queue.clone()).await?;
+    let input = prompt(&pass)?;
+    assert!(!input.to_string().contains("Evening space has opened."));
+    let old = &input["other_context"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["prior"] == "finding")
+        .unwrap()["ref"];
+    let change = |key| {
+        input["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["summary"]["source_id"] == key)
+            .unwrap()["ref"]
+            .clone()
+    };
+    let by = change("superseding");
+    let same_time = change("choose");
+    let work = &pass["work"];
+    verify_again(f, work, updated.clone(), queue.clone()).await?;
+    let retire = json!({"ref":old,"by":by});
+    let review = json!({"decision":"review","items":[
+        {"kind":"quiet","ref":by,"reason":"no_reply"},
+        {"kind":"quiet","ref":same_time,"reason":"handled"}
+    ],"retire":[retire],"briefing":[]});
+    for invalid in [
+        json!([{"ref":old,"by":same_time}]),
+        json!([{"ref":old,"by":old}]),
+        json!([{"ref":same_time,"by":by}]),
+        json!([{"ref":old,"by":by,"body":"injected"}]),
+        json!([retire, retire]),
+    ] {
+        let mut bad = review.clone();
+        bad["retire"] = invalid;
+        assert!(f.run(16, finish(work, bad)).await.is_err());
+    }
+    let mut unclear = review.clone();
+    unclear["items"][0]["reason"] = json!("unclear");
+    assert!(f.run(16, finish(work, unclear)).await.is_err());
+    assert_eq!(f.read().await?["findings"], result["findings"]);
+    let resolved = f.run(16, finish(work, review)).await?;
+    assert_eq!(resolved["findings"], json!({}));
+    assert_eq!(resolved["last"]["retired"][0]["source"], id);
+    assert_eq!(resolved["last"]["retired"][0]["kind"], "finding");
+    assert_eq!(resolved["last"]["outcome"], "quiet");
+    let repeated = collect(f, &begin(f).await?, updated, queue.clone()).await?;
+    assert_eq!(repeated["requests"], resolved["requests"]);
+    assert_eq!(repeated["findings"], json!({}));
+    let original = queue;
+    let withdrawn = collect(f, &begin(f).await?, mail.clone(), original.clone()).await?;
+    let check = prompt(&withdrawn)?;
+    assert_eq!(check["changes"][0]["id"], id);
+    assert!(!check.to_string().contains("retired"));
+    verify_again(f, &withdrawn["work"], mail, original).await?;
+    f.run(17,finish(&withdrawn["work"],json!({"decision":"review","items":[{"kind":"quiet","ref":1,"reason":"unclear"}],"briefing":[]}))).await?;
     Ok(())
 }
