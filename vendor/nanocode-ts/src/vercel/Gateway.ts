@@ -1,0 +1,95 @@
+import * as Contracts from '../Contracts.ts'
+import * as Tempo from '../machines/Tempo.ts'
+
+export type Dispatch = (
+  request: { endpoint: string; method: string; headers: [string, string][]; body: Uint8Array },
+  signal: AbortSignal,
+) => Promise<Response>
+
+export async function credential(): Promise<string> {
+  const key = process.env.AI_GATEWAY_API_KEY
+  if (key) return key
+
+  const { getVercelOidcToken } = await import('@vercel/oidc')
+  try {
+    return await getVercelOidcToken()
+  } catch (error) {
+    throw new Error(
+      `no AI Gateway credential: set AI_GATEWAY_API_KEY, or run \`vercel env pull\` for VERCEL_OIDC_TOKEN (${error instanceof Error ? error.message : String(error)})`,
+    )
+  }
+}
+
+export function dispatch(options: dispatch.Options = {}): Dispatch {
+  const read = options.credential ?? credential
+
+  return async (request, signal) => {
+    const origin = new URL(url()).origin
+    if (new URL(request.endpoint).origin !== origin)
+      throw new Error(`model request to ${request.endpoint} is not for the AI Gateway at ${origin}`)
+
+    const key = await read()
+    const headers = new Headers(request.headers)
+    headers.set('authorization', `Bearer ${key}`)
+    headers.set('x-api-key', key)
+
+    return fetch(request.endpoint, {
+      method: 'POST',
+      headers,
+      body: request.body as Uint8Array<ArrayBuffer>,
+      signal,
+      redirect: 'manual',
+    })
+  }
+}
+
+export declare namespace dispatch {
+  type Options = {
+    credential?: (() => Promise<string>) | undefined
+  }
+}
+
+export function endpoint(provider: Contracts.ModelProvider, model?: string | undefined): string {
+  if (provider === 'antigravity') return 'https://generativelanguage.googleapis.com'
+  const wire = Contracts.wireProvider(provider, model)
+  if (provider === 'claude' && wire === 'codex') return `${url()}/v1/responses`
+  if (provider === 'codex' && wire === 'claude') return `${url()}/v1`
+  return wire === 'codex' ? `${url()}/v1` : `${url()}/v1/messages`
+}
+
+export function planEndpoint(
+  provider: Contracts.ModelProvider,
+  model?: string | undefined,
+): string {
+  if (provider === 'antigravity') return 'https://daily-cloudcode-pa.googleapis.com'
+  const wire = Contracts.wireProvider(provider, model)
+  if (provider === 'claude' && wire === 'codex')
+    return 'https://chatgpt.com/backend-api/codex/responses'
+  if (provider === 'codex' && wire === 'claude') return 'https://api.anthropic.com/v1'
+  return wire === 'codex'
+    ? 'https://chatgpt.com/backend-api/codex'
+    : 'https://api.anthropic.com/v1/messages?beta=true'
+}
+
+export function walletEndpoint(
+  provider: Contracts.ModelProvider,
+  model?: string | undefined,
+): string {
+  if (provider === 'antigravity')
+    throw new Error('the Tempo gateway does not support the antigravity provider')
+  const wire = Contracts.wireProvider(provider, model)
+  if (provider === 'claude' && wire === 'codex') return `${Tempo.endpoint}/responses`
+  if (provider === 'codex' && wire === 'claude') return Tempo.endpoint
+  return wire === 'codex' ? Tempo.endpoint : Tempo.anthropic
+}
+
+export function preconnect(): Promise<void> {
+  return fetch(new URL(url()).origin, { method: 'HEAD', redirect: 'manual' }).then(
+    (response) => response.body?.cancel(),
+    () => undefined,
+  )
+}
+
+export function url(): string {
+  return process.env.AI_GATEWAY_BASE_URL ?? 'https://ai-gateway.vercel.sh'
+}

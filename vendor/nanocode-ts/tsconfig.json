@@ -1,0 +1,36 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "types": [],
+    "lib": ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
+    "skipLibCheck": true,
+    "jsx": "react-jsx"
+  },
+  "include": [
+    "src/*.ts",
+    "src/bash/*.ts",
+    "src/bash/internal/*.ts",
+    "src/bash/internal/commands/*.ts",
+    "src/client/*.ts",
+    "src/client/internal/*.ts",
+    "src/cloudflare/Sql.ts",
+    "src/cloudflare/Transport.ts",
+    "src/feedback/*.ts",
+    "src/feedback/server/*.ts",
+    "src/internal/*.ts",
+    "src/machines/*.ts",
+    "src/plans/*.ts",
+    "src/plans/internal/*.ts",
+    "src/react/*.ts",
+    "src/react/*.tsx",
+    "src/vercel/Transport.ts"
+  ],
+  "exclude": ["src/machines/vercel.ts"]
+}

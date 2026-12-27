@@ -1,0 +1,229 @@
+[package]
+name = "nanocode-wasm"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nanocodexyz/nanocode-ts"
+publish = false
+autotests = false
+autobenches = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false
+bench = false
+
+[features]
+default = ["full", "local-cells"]
+board = [
+    "dep:futures-channel",
+    "dep:futures-executor",
+    "dep:futures-util",
+    "dep:nanocode-board",
+    "dep:nanocode-durability-core",
+    "dep:nanocode-partitions",
+    "dep:nanocode-platform",
+    "dep:nanocode-turnlog",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:tracing",
+]
+code-mode = [
+    "nanocode/code-mode","dep:nanocode-code-mode"]
+agents = [
+    "dep:futures-channel",
+    "dep:futures-executor",
+    "dep:futures-util",
+    "dep:nanocode",
+    "dep:nanocode-durability-core",
+    "dep:nanocode-http",
+    "dep:nanocode-partitions",
+    "dep:nanocode-platform",
+    "dep:nanocode-sync",
+    "dep:nanocode-tool-host",
+    "dep:nanocode-turnlog",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:tracing",
+]
+resume-only = ["dep:memchr", "dep:nanocode-gatelog", "dep:nanocode-zstd"]
+antigravity = ["nanocode/antigravity"]
+codex = ["nanocode/codex"]
+pi = ["nanocode/pi"]
+log-query = ["nanocode/log-query"]
+subagents-lite = ["nanocode/subagents-lite"]
+subagents = ["subagents-lite", "nanocode/subagents"]
+front = [
+    "agents",
+    "code-mode",
+    "codex",
+    "subagents-lite",
+]
+front-claude = [
+    "agents",
+    "code-mode",
+    "subagents-lite",
+]
+front-codex = [
+    "agents",
+    "code-mode",
+    "codex",
+    "subagents-lite",
+]
+full = [
+    "front",
+    "antigravity",
+    "board",
+    "log-query",
+    "pi",
+    "subagents",
+]
+local-cells = ["code-mode", "nanocode/local-cells"]
+heap-count = ["agents"]
+
+[dependencies]
+nanocode = { path = "../nanocodex/crates/nanocode", optional = true, default-features = false }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+nanocode-board = { path = "../nanocodex/crates/runtime/board", optional = true }
+nanocode-code-mode = { path = "../nanocodex/crates/runtime/code-mode", optional = true }
+nanocode-durability-core = { path = "../nanocodex/crates/core/durability", optional = true }
+nanocode-partitions = { path = "../nanocodex/crates/core/partitions", optional = true }
+nanocode-platform = { path = "../nanocodex/crates/core/platform", optional = true }
+nanocode-sync = { path = "../nanocodex/crates/core/sync", optional = true }
+nanocode-http = { path = "../nanocodex/crates/core/http", optional = true }
+nanocode-turnlog = { path = "../nanocodex/crates/core/turnlog", optional = true }
+nanocode-tool-host = { path = "../nanocodex/crates/runtime/tool-host", optional = true }
+memchr = { version = "2", optional = true }
+nanocode-gatelog = { path = "../nanocodex/crates/core/gatelog", optional = true }
+nanocode-zstd = { path = "../nanocodex/crates/core/zstd", optional = true }
+futures-channel = { version = "0.3.31", optional = true }
+futures-executor = { version = "0.3.31", optional = true }
+futures-util = { version = "0.3.31", optional = true }
+serde = { version = "1.0.228", features = ["derive"], optional = true }
+serde_json = { version = "1.0.149", optional = true }
+tracing = { version = "0.1.44", default-features = false, features = ["max_level_off"], optional = true }
+
+[profile.dev]
+debug = false
+incremental = true
+
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+[profile.board]
+inherits = "wasm"
+
+[profile.resume]
+inherits = "wasm"
+
+[profile.resume.package.memchr]
+opt-level = 3
+
+[profile.resume.package.nanocode-gatelog]
+opt-level = "z"
+
+[profile.resume.package.nanocode-zstd]
+opt-level = "z"
+
+[profile.front]
+inherits = "wasm"
+
+[profile.front.package.memchr]
+opt-level = "z"
+
+[profile.front.package.nanocode-compression]
+opt-level = "z"
+
+[profile.front.package.nanocode-digest]
+opt-level = "z"
+
+[profile.front.package.nanocode-gatelog]
+opt-level = "z"
+
+[profile.front.package.nanocode-gates]
+opt-level = "z"
+
+[profile.front.package.nanocode-sys]
+opt-level = "z"
+
+[profile.front.package.nanocode-zstd]
+opt-level = "z"
+
+[profile.front.package.serde_json]
+opt-level = "z"
+
+[profile.gates]
+inherits = "wasm"
+
+[profile.gates.package.memchr]
+opt-level = 3
+
+[profile.gates.package.nanocode-digest]
+opt-level = "z"
+
+[profile.gates.package.nanocode-gatelog]
+opt-level = "z"
+
+[profile.gates.package.nanocode-gates]
+opt-level = "z"
+
+[profile.gates.package.nanocode-sys]
+opt-level = "z"
+
+[profile.gates.package.nanocode-zstd]
+opt-level = "z"
+
+[profile.gates.package.serde_json]
+opt-level = "z"
+
+[profile.wasm.package.djs-core]
+opt-level = 3
+
+[profile.wasm.package.memchr]
+opt-level = 3
+
+[profile.wasm.package.nanocode-compression]
+opt-level = 3
+
+[profile.wasm.package.nanocode-digest]
+opt-level = 3
+
+[profile.wasm.package.nanocode-gatelog]
+opt-level = 3
+
+[profile.wasm.package.nanocode-gates]
+opt-level = "s"
+
+[profile.wasm.package.nanocode-sys]
+opt-level = 3
+
+[profile.wasm.package.nanocode-zstd]
+opt-level = 3
+
+[profile.wasm.package.serde_json]
+opt-level = "s"
+
+[patch.crates-io]
+graviola = { path = "../nanocodex/crates/patches/graviola" }
+itoa = { path = "../nanocodex/crates/core/itoa" }
+memchr = { path = "../nanocodex/crates/core/memchr" }
+rustls = { path = "../nanocodex/crates/patches/rustls" }
+rustls-pki-types = { path = "../nanocodex/crates/patches/rustls-pki-types" }
+rustls-platform-verifier = { path = "../nanocodex/crates/patches/rustls-platform-verifier" }
+rustls-webpki = { path = "../nanocodex/crates/patches/rustls-webpki" }
+serde = { path = "../nanocodex/crates/patches/serde" }
+serde_core = { path = "../nanocodex/crates/patches/serde_core" }
+serde_derive = { path = "../nanocodex/crates/core/serde-derive" }
+serde_json = { path = "../nanocodex/crates/patches/serde_json" }
+unicode-normalization = { path = "../nanocodex/crates/core/unicode-normalization" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(nanocode_gates_only)', 'cfg(nanocode_claude_codex_only)', 'cfg(nanocode_claude_only)', 'cfg(nanocode_codex_only)'] }

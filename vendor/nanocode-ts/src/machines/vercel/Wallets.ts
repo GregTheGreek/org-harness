@@ -1,0 +1,162 @@
+import { defineDoc, type DurableSessions } from 'durable-harness'
+import type * as Gateway from '../../vercel/Gateway.ts'
+import * as Egress from '../../vercel/internal/Egress.ts'
+import * as Payment from '../Payment.ts'
+import * as Tempo from '../Tempo.ts'
+import {
+  create as createAccount,
+  type Account,
+  device,
+  json,
+  keys,
+  paying,
+  type Store,
+} from '../Account.ts'
+
+const proxies = new Set([Tempo.gateway])
+
+const forwardedHeaders =
+  /^(accept|content-type|anthropic-version|anthropic-beta|openai-beta|session-id|thread-id|x-client-request-id|x-codex-beta-features|x-codex-exclude|x-codex-exclude-stream-fields|x-codex-turn-metadata|x-codex-turn-state|x-codex-window-id|x-nanocode-hedge|x-openai-internal-codex-responses-lite|x-session-affinity)$/
+
+const walletDoc = defineDoc<{ entries: Record<string, string | number> }>({
+  kind: 'nanocode.wallet',
+  version: 1,
+  initial: () => ({ entries: {} }),
+})
+
+export function create(options: create.Options) {
+  const { deposit, servers } = Payment.resolve({ inference: 'apiKey', ...options.payment })
+  const holders = new Map<string, Account>()
+  const holder = (sessionId: string) => {
+    let found = holders.get(sessionId)
+    if (!found) {
+      found = createAccount({
+        deposit,
+        kv: options.kv,
+        store: store({ sessionId, sessions: options.sessions }),
+        secret: options.secret,
+        servers,
+        scripts: options.scripts ?? false,
+        sponsor: options.sponsor,
+        fetch: Egress.guard(),
+        ...(options.rpc ? { rpc: options.rpc } : {}),
+      })
+      holders.set(sessionId, found)
+    }
+    return found
+  }
+  const sessionOf = (request: Request) => new URL(request.url).searchParams.get('sessionId')
+  const handlers = keys<undefined>({ holder, account: sessionOf, rpc: () => options.rpc })
+
+  async function guarded(
+    request: Request,
+    run: (request: Request) => Promise<Response>,
+  ): Promise<Response> {
+    const sessionId = sessionOf(request)
+    if (!sessionId) return json({ error: 'send ?sessionId=<the chat session>' }, 400)
+    try {
+      await options.authorize?.(request, sessionId)
+    } catch (refusal) {
+      if (refusal instanceof Response) return refusal
+      throw refusal
+    }
+    try {
+      return await run(request)
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : String(error) }, 400)
+    }
+  }
+
+  return {
+    DELETE: (request: Request) =>
+      guarded(request, (request) => handlers.logout(request, undefined)),
+    GET: (request: Request) => guarded(request, (request) => handlers.me(request, undefined)),
+    POST: (request: Request) =>
+      guarded(request, (request) => handlers.register(request, undefined)),
+    device,
+    fetch: (sessionId: string) => paying(() => holder(sessionId), servers),
+    model:
+      (sessionId: string): Gateway.Dispatch =>
+      async (request, signal) => {
+        if (!proxies.has(new URL(request.endpoint).origin))
+          throw new Error(
+            `model request to ${request.endpoint} is not for the Tempo gateway at ${Tempo.gateway}`,
+          )
+        return holder(sessionId).send('model', request.endpoint, {
+          method: 'POST',
+          headers: request.headers.filter(([name]) => forwardedHeaders.test(name.toLowerCase())),
+          body: request.body as Uint8Array<ArrayBuffer>,
+          signal,
+        })
+      },
+    mcp: {
+      servers: [...servers],
+      fetch: (sessionId: string) => paying(() => holder(sessionId), servers),
+    },
+    servers,
+  }
+}
+
+export declare namespace create {
+  type Options = {
+    authorize?(request: Request, sessionId: string): Promise<void> | void
+    kv?: boolean | undefined
+    payment?: Payment.Config
+    rpc?: string
+    scripts?: boolean
+    secret: string | undefined
+    sessions(): DurableSessions
+    sponsor?: Payment.Sponsor | undefined
+  }
+}
+
+export function store(options: store.Options): Store {
+  const { sessionId, sessions } = options
+  const maxAgeMs = options.maxAgeMs ?? 1000
+  let cached: { at: number; entries: Record<string, string | number> } | undefined
+  const read = async () => {
+    if (cached && Date.now() - cached.at < maxAgeMs) return cached.entries
+    const snapshot = await sessions().doc(sessionId, walletDoc)
+    cached = { at: Date.now(), entries: { ...snapshot.value.entries } }
+    return cached.entries
+  }
+  const write = async (mutate: (entries: Record<string, string | number>) => void) => {
+    const snapshot = await sessions().updateDoc(sessionId, walletDoc, (draft) => {
+      mutate(draft.entries)
+    })
+    cached = { at: Date.now(), entries: { ...snapshot.value.entries } }
+  }
+  return {
+    get: async <T>(key: string) => (await read())[key] as T | undefined,
+    put: (key, value) =>
+      write((entries) => {
+        entries[key] = value as string | number
+      }),
+    delete: async (key) => {
+      let had = false
+      await write((entries) => {
+        had = key in entries
+        delete entries[key]
+      })
+      return had
+    },
+    list: async <T>(prefix: string) =>
+      Object.entries(await read()).filter(([key]) => key.startsWith(prefix)) as [string, T][],
+    update: async <T>(key: string, change: (value: T | undefined) => T) => {
+      let next: T | undefined
+      await write((entries) => {
+        next = change(entries[key] as T | undefined)
+        entries[key] = next as string | number
+      })
+      return next as T
+    },
+  }
+}
+
+export declare namespace store {
+  type Options = {
+    maxAgeMs?: number
+    sessionId: string
+    sessions(): DurableSessions
+  }
+}

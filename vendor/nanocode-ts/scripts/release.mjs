@@ -1,0 +1,170 @@
+import { spawnSync } from 'node:child_process'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from 'node:fs'
+import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fingerprint, outputs, repository, root, tag } from './wasm.mjs'
+
+const growthLimit = 1.1
+
+const run = (command) => {
+  const result = spawnSync(command[0], command.slice(1), { cwd: root, stdio: 'inherit' })
+  if (result.error) throw result.error
+  if (result.status !== 0) process.exit(result.status ?? 1)
+}
+const read = (command) =>
+  spawnSync(command[0], command.slice(1), { cwd: root, encoding: 'utf8' }).stdout.trim()
+
+if (spawnSync('git', ['diff', '--quiet', 'HEAD'], { cwd: root }).status !== 0) {
+  console.error('the checkout has uncommitted changes: commit and push them, then release')
+  process.exit(1)
+}
+run(['git', 'fetch', 'origin', 'master'])
+const sha = read(['git', 'rev-parse', 'HEAD'])
+if (sha !== read(['git', 'rev-parse', 'origin/master'])) {
+  console.error('release the current pushed master commit')
+  process.exit(1)
+}
+const short = sha.slice(0, 7)
+const print = fingerprint()
+const sdk = JSON.parse(readFileSync(join(root, 'sdk-revision.json'), 'utf8')).revision
+const nanocode = join(root, '..', 'nanocodex')
+const held = read(['git', '-C', nanocode, 'rev-parse', 'HEAD'])
+if (held !== sdk || spawnSync('git', ['-C', nanocode, 'diff', '--quiet', 'HEAD']).status !== 0) {
+  console.error('../nanocodex must be a clean checkout of the pinned ' + sdk + ', not ' + held)
+  process.exit(1)
+}
+const scratch = mkdtempSync(join(tmpdir(), 'nanocode-ts-'))
+
+try {
+  rmSync(join(root, 'dist'), { recursive: true, force: true })
+  run(['npm', 'ci', '--ignore-scripts'])
+  const published =
+    spawnSync('gh', ['release', 'view', tag(print), '--repo', repository], { stdio: 'ignore' })
+      .status === 0
+  if (!published) run(['node', 'scripts/build.mjs'])
+  run(['npm', 'run', 'prepare'])
+
+  const previous = read([
+    'gh',
+    'release',
+    'view',
+    '--repo',
+    repository,
+    '--json',
+    'tagName',
+    '--jq',
+    '.tagName',
+  ])
+  if (!previous) {
+    console.error('no latest release of ' + repository + ' to compare WASM sizes with')
+    process.exit(1)
+  }
+  const before = join(scratch, previous)
+  mkdirSync(before)
+  run([
+    'gh',
+    'release',
+    'download',
+    previous,
+    '--repo',
+    repository,
+    '--pattern',
+    '*.tgz',
+    '--dir',
+    before,
+  ])
+  run(['tar', '-xzf', join(before, readdirSync(before)[0]), '-C', before])
+  const grown = outputs
+    .filter((name) => name.endsWith('.wasm'))
+    .filter((name) => {
+      const was = statSync(join(before, 'package', 'dist', name), { throwIfNoEntry: false })?.size
+      const now = statSync(join(root, 'dist', name)).size
+      console.log(
+        name + ': ' + (was ?? 'absent') + ' bytes in ' + previous + ', ' + now + ' bytes now',
+      )
+      return was !== undefined && now > was * growthLimit
+    })
+  if (grown.length > 0) {
+    console.error(
+      grown.join(', ') +
+        ' grew more than ' +
+        Math.round((growthLimit - 1) * 100) +
+        '% over ' +
+        previous +
+        ': find what grew before releasing',
+    )
+    process.exit(1)
+  }
+
+  run(['node', 'scripts/measure-reopen.ts'])
+  run(['node', 'scripts/measure-reopen.ts', '--workload', 'uncompacted'])
+  run(['node', 'scripts/drill.ts'])
+
+  if (!published) run(['node', 'scripts/publish-wasm.mjs', '--upload'])
+  run(['npm', 'run', 'check:types'])
+  const tarball = join(scratch, 'nanocode-ts-' + short + '.tgz')
+  renameSync(
+    join(
+      scratch,
+      read(['npm', 'pack', '--ignore-scripts', '--silent', '--pack-destination', scratch])
+        .split('\n')
+        .pop(),
+    ),
+    tarball,
+  )
+  run([
+    'gh',
+    'release',
+    'create',
+    'build-' + short,
+    tarball,
+    '--repo',
+    repository,
+    '--target',
+    sha,
+    '--title',
+    'nanocode-ts ' + short,
+    '--notes',
+    'Built from ' +
+      sha +
+      ' against SDK ' +
+      sdk +
+      ' with WASM build ' +
+      print +
+      '. Install with `npm install https://github.com/' +
+      repository +
+      '/releases/download/build-' +
+      short +
+      '/nanocode-ts-' +
+      short +
+      '.tgz` or `npm install github:' +
+      repository +
+      '#' +
+      sha +
+      '`.\n\n' +
+      outputs
+        .filter((name) => name.endsWith('.wasm'))
+        .map(
+          (name) =>
+            '- `' +
+            name +
+            '` sha256 `' +
+            createHash('sha256')
+              .update(readFileSync(join(root, 'dist', name)))
+              .digest('hex') +
+            '`',
+        )
+        .join('\n'),
+  ])
+} finally {
+  rmSync(scratch, { recursive: true, force: true })
+}

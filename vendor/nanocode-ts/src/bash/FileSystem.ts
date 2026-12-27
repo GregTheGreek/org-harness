@@ -1,0 +1,136 @@
+export type FileKind = 'file' | 'directory'
+
+export type FileStat = {
+  kind: FileKind
+  size: number
+  mtime: number
+  mode: number
+}
+
+export type LinkStat = {
+  kind: FileKind | 'symlink'
+  size: number
+  mtime: number
+  mode: number
+  target?: string
+}
+
+export type FileSystem = {
+  stat(path: string): Promise<FileStat | null>
+  read(path: string): Promise<Uint8Array>
+  write(path: string, data: Uint8Array, append?: boolean): Promise<void>
+  list(path: string): Promise<string[]>
+  mkdir(path: string): Promise<void>
+  remove(path: string): Promise<void>
+  rename(from: string, to: string): Promise<void>
+  chmod?(path: string, mode: number): Promise<void>
+  utimes?(path: string, mtime: number): Promise<void>
+  symlink?(target: string, path: string): Promise<void>
+  readlink?(path: string): Promise<string | null>
+  lstat?(path: string): Promise<LinkStat | null>
+  link?(existing: string, path: string): Promise<void>
+  links?(path: string, follow: boolean): Promise<[number, number] | null>
+  search?(dir: string, literals: string[], every?: Conjunction): Promise<string[] | null>
+  excerpt?(path: string, literals: string[], every?: Conjunction): Promise<Uint8Array | null>
+  matches?(dir: string, literals: string[], ignoreCase: boolean): Promise<string[] | null>
+  scanLimit?(dir: string): Promise<number | null>
+  listMany?(paths: readonly string[]): Promise<(string[] | null)[]>
+  readMany?(paths: readonly string[]): Promise<(Uint8Array | null)[]>
+  removeTree?(path: string): Promise<void>
+  statMany?(paths: readonly string[]): Promise<(FileStat | null)[]>
+  sync?: SyncFileSystem
+  writeMany?(dirs: string[], files: NewFile[]): Promise<string[]>
+}
+
+export type SyncFileSystem = {
+  chmod?(path: string, mode: number): void
+  hasLinks?(): boolean
+  link?(existing: string, path: string): void
+  links?(path: string, follow: boolean): [number, number] | null
+  list(path: string): string[]
+  lstat?(path: string): LinkStat | null
+  mkdir(path: string): void
+  read(path: string): Uint8Array
+  readlink?(path: string): string | null
+  remove(path: string): void
+  rename(from: string, to: string): void
+  stat(path: string): FileStat | null
+  symlink?(target: string, path: string): void
+  utimes?(path: string, mtime: number): void
+  write(path: string, data: Uint8Array, append?: boolean): void
+}
+
+export type Conjunction = {
+  groups: string[][]
+  gaps: (number | null)[]
+}
+
+export type NewFile = {
+  path: string
+  data: Uint8Array
+  mtime: number
+  mode?: number | undefined
+  source?: string | undefined
+}
+
+export type FileInput = string | Uint8Array
+
+const messages: Record<string, string> = {
+  ENOENT: 'No such file or directory',
+  EEXIST: 'File exists',
+  ENOTDIR: 'Not a directory',
+  EISDIR: 'Is a directory',
+  ENOTEMPTY: 'Directory not empty',
+  EFBIG: 'File too large',
+  EINVAL: 'Invalid argument',
+  ELOOP: 'Too many levels of symbolic links',
+  EROFS: 'Read-only file system',
+  EXDEV: 'Invalid cross-device link',
+  EBUSY: 'Device or resource busy',
+  EPERM: 'Operation not permitted',
+}
+
+export class FsError extends Error {
+  override readonly name = 'FileSystem.FsError'
+  readonly code: string
+  constructor(code: string, path: string) {
+    super(`${path}: ${messages[code] ?? code}`)
+    this.code = code
+  }
+}
+
+function normalized(path: string): boolean {
+  const length = path.length
+  if (length === 0 || path.charCodeAt(0) !== 47) return false
+  if (length === 1) return true
+  if (path.charCodeAt(length - 1) === 47) return false
+  for (let i = 0; i < length; i++) {
+    if (path.charCodeAt(i) !== 47) continue
+    const next = path.charCodeAt(i + 1)
+    if (next === 47) return false
+    if (next === 46) {
+      const after = path.charCodeAt(i + 2)
+      if (after !== after || after === 47) return false
+      if (after === 46) {
+        const third = path.charCodeAt(i + 3)
+        if (third !== third || third === 47) return false
+      }
+    }
+  }
+  return true
+}
+
+export function normalize(path: string): string {
+  if (normalized(path)) return path
+  const parts: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
+
+export function resolvePath(cwd: string, path: string): string {
+  return normalize(path.startsWith('/') ? path : cwd + '/' + path)
+}

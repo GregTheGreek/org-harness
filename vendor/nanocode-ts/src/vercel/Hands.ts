@@ -1,0 +1,736 @@
+import type { DriveContext } from 'durable-harness'
+import type * as Contracts from '../Contracts.ts'
+import * as Remote from '../Remote.ts'
+
+type World = DriveContext['world']
+
+export type Line = {
+  brain?: string
+  catalog?: string
+  closed?: boolean
+  connection?: string
+  frames?: string[]
+}
+
+export const connectionPattern = /^[A-Za-z0-9_-]{8,64}$/
+
+export const defaultHoldMs = 240_000
+
+export type Socket = {
+  readonly readyState: number
+  send(data: Uint8Array | ArrayBuffer | string): void
+  close(code?: number, reason?: string): void
+  on(event: 'message', listener: (data: Uint8Array | string, isBinary: boolean) => void): unknown
+  on(event: 'close', listener: () => void): unknown
+  on(event: 'error', listener: (error: Error) => void): unknown
+}
+
+export type UpgradeWebSocket = (
+  handler: (socket: Socket) => void | Promise<void>,
+  options?: { headers?: Record<string, string>; maxPayload?: number },
+) => Promise<Response>
+
+type Brain = {
+  receive(frame: string): void
+  shut(code: number, reason: string): void
+  lost(hand: LocalHand): void
+  rebind(hand: LocalHand): void
+}
+
+type LocalHand = {
+  connection: string
+  catalog: string
+  socket: Socket
+  send(frame: string): void
+  brain?: Brain
+}
+
+const OPEN = 1
+
+const local: Map<string, LocalHand> = ((globalThis as { [key: symbol]: unknown })[
+  Symbol.for('nanocode-ts.vercel.hands')
+] ??= new Map()) as Map<string, LocalHand>
+
+const parked: Map<string, Brain> = ((globalThis as { [key: symbol]: unknown })[
+  Symbol.for('nanocode-ts.vercel.parked')
+] ??= new Map()) as Map<string, Brain>
+
+const encoder = new TextEncoder()
+
+const decoder = new TextDecoder()
+
+export function streams(runId: string, options: streams.Options = {}): streams.ReturnType {
+  const connection = options.connection ?? ''
+  return {
+    attach: runId + '_hand',
+    down: runId + '_hand_down_' + connection,
+    up: runId + '_hand_up_' + connection,
+  }
+}
+
+export declare namespace streams {
+  type Options = {
+    connection?: string | undefined
+  }
+
+  type ReturnType = {
+    attach: string
+    down: string
+    up: string
+  }
+}
+
+export function id(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')
+}
+
+export function append(world: World, options: append.Options): (line: Line) => Promise<void> {
+  const { name, runId } = options
+  let last = Promise.resolve()
+  return (line) => {
+    const next = last.then(() =>
+      world.streams.write(runId, name, encoder.encode(JSON.stringify(line) + '\n')),
+    )
+    last = next.catch(() => undefined)
+    return next
+  }
+}
+
+export declare namespace append {
+  type Options = {
+    name: string
+    runId: string
+  }
+}
+
+function frameWriter(
+  write: (line: Line) => Promise<void>,
+  failed: () => void,
+): (brain: string, frame: string) => void {
+  let pending: { brain: string; frames: string[] }[] = []
+  let writing = false
+  const pump = async () => {
+    while (pending.length) {
+      const lines = pending
+      pending = []
+      for (const line of lines) {
+        try {
+          await write(line)
+        } catch {
+          writing = false
+          failed()
+          return
+        }
+      }
+    }
+    writing = false
+  }
+  return (brain, frame) => {
+    const last = pending.at(-1)
+    if (last?.brain === brain) last.frames.push(frame)
+    else pending.push({ brain, frames: [frame] })
+    if (writing) return
+    writing = true
+    queueMicrotask(() => void pump())
+  }
+}
+
+export async function* tail(world: World, options: tail.Options): AsyncGenerator<[number, Line]> {
+  const { name, runId, signal } = options
+  let index = options.start
+  while (!signal.aborted) {
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+    const cancel = () => void reader?.cancel().catch(() => undefined)
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      reader = (await world.streams.get(runId, name, index)).getReader()
+      if (signal.aborted) cancel()
+      const decoder = new TextDecoder()
+      let buffered = ''
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffered += decoder.decode(value, { stream: true })
+        let end: number
+        while ((end = buffered.indexOf('\n')) >= 0) {
+          const line = buffered.slice(0, end)
+          buffered = buffered.slice(end + 1)
+          if (!line) continue
+          index++
+          yield [index, JSON.parse(line) as Line]
+        }
+      }
+      if (signal.aborted) return
+      const info = await world.streams.getInfo(runId, name).catch(() => undefined)
+      if (info?.done) return
+    } catch {
+      if (signal.aborted) return
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      try {
+        reader?.releaseLock()
+      } catch {}
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  }
+}
+
+export declare namespace tail {
+  type Options = {
+    name: string
+    runId: string
+    signal: AbortSignal
+    start: number
+  }
+}
+
+function dialLocal(
+  world: World,
+  runId: string,
+  first: LocalHand,
+  resumes: boolean,
+): Contracts.MessageSocket {
+  const listeners: Record<'close' | 'error' | 'message', ((event: any) => void)[]> = {
+    close: [],
+    error: [],
+    message: [],
+  }
+  const emit = (type: 'close' | 'error' | 'message', event: unknown) => {
+    for (const listener of listeners[type]) listener(event)
+  }
+  const inboundEncoder = new Remote.WireEncoder()
+  const outboundDecoder = new Remote.WireDecoder(4 * 1024 * 1024)
+  const emitFrame = (frame: string) => emit('message', { data: inboundEncoder.encodeOne(frame) })
+  let closed = false
+  let current: LocalHand | undefined = first
+  let catalog = first.catalog
+  let held: string[] | undefined = []
+  let queued: string[] = []
+  let watching: AbortController | undefined
+  const brain: Brain = {
+    receive(frame) {
+      if (held) held.push(frame)
+      else emitFrame(frame)
+    },
+    shut(code, reason) {
+      if (closed) return
+      closed = true
+      watching?.abort()
+      if (current?.brain === brain) current.brain = undefined
+      if (parked.get(runId) === brain) parked.delete(runId)
+      emit('close', { code, reason })
+    },
+    lost(hand) {
+      if (closed || current !== hand) return
+      if (!resumes) return brain.shut(1011, 'the hand disconnected')
+      current = undefined
+      parked.set(runId, brain)
+      watching = new AbortController()
+      void elsewhere(world, runId, watching.signal, () =>
+        brain.shut(1011, 'the hand reconnected to another instance'),
+      )
+    },
+    rebind(hand) {
+      if (closed) return
+      if (!resumes) return brain.shut(1011, 'the hand reconnected')
+      watching?.abort()
+      watching = undefined
+      if (parked.get(runId) === brain) parked.delete(runId)
+      if (current?.brain === brain) current.brain = undefined
+      current = hand
+      hand.brain = brain
+      if (held) catalog = hand.catalog
+      else emitFrame(hand.catalog)
+      const frames = queued
+      queued = []
+      for (const frame of frames) hand.send(frame)
+    },
+  }
+  parked.get(runId)?.shut(1011, 'the hand moved to a newer brain')
+  first.brain?.shut(1011, 'the hand moved to a newer brain')
+  first.brain = brain
+  setTimeout(() => {
+    const frames = held ?? []
+    held = undefined
+    if (closed) return
+    emitFrame(catalog)
+    for (const frame of frames) emitFrame(frame)
+  }, 0)
+  return {
+    send(message: string | Uint8Array | ArrayBuffer) {
+      if (closed) throw new Error('the hand disconnected')
+      const frames =
+        typeof message === 'string'
+          ? [message]
+          : outboundDecoder.decode(Remote.toBytes(message))
+      if (current?.socket.readyState === OPEN) {
+        for (const frame of frames) current.send(frame)
+      } else if (resumes) {
+        queued.push(...frames)
+      } else {
+        throw new Error('the hand disconnected')
+      }
+    },
+    close(code?: number, reason?: string) {
+      brain.shut(code ?? 1000, reason ?? '')
+    },
+    addEventListener(type: 'close' | 'error' | 'message', listener: (event: any) => void) {
+      listeners[type].push(listener)
+    },
+  }
+}
+
+async function elsewhere(
+  world: World,
+  runId: string,
+  signal: AbortSignal,
+  moved: () => void,
+): Promise<void> {
+  const attach = streams(runId).attach
+  const info = await world.streams.getInfo(runId, attach).catch(() => undefined)
+  for await (const [, line] of tail(world, {
+    name: attach,
+    runId,
+    signal,
+    start: (info?.tailIndex ?? -1) + 1,
+  })) {
+    if (line.catalog === undefined || line.connection === local.get(runId)?.connection) continue
+    moved()
+    return
+  }
+}
+
+async function find(
+  world: World,
+  runId: string,
+  signal: AbortSignal,
+): Promise<{ current?: Line; attached: AsyncGenerator<[number, Line]> } | undefined> {
+  const attach = streams(runId).attach
+  const info = await world.streams.getInfo(runId, attach).catch(() => undefined)
+  if (!info || info.tailIndex < 0) return undefined
+  const attached = tail(world, {
+    name: attach,
+    runId,
+    signal,
+    start: Math.max(0, info.tailIndex - 15),
+  })
+  let current: Line | undefined
+  for (;;) {
+    const next = await attached.next()
+    if (next.done) break
+    const [index, line] = next.value
+    if (line.closed) {
+      if (current?.connection === line.connection) current = undefined
+    } else if (
+      line.catalog !== undefined &&
+      typeof line.connection === 'string' &&
+      connectionPattern.test(line.connection)
+    )
+      current = line
+    if (index > info.tailIndex) break
+  }
+  return { ...(current ? { current } : {}), attached }
+}
+
+function handName(catalog: string): string | null {
+  try {
+    const name = (JSON.parse(catalog) as { name?: unknown }).name
+    return typeof name === 'string' ? name : null
+  } catch {
+    return null
+  }
+}
+
+export async function attached(
+  world: World,
+  options: attached.Options,
+): Promise<(string | null)[]> {
+  return (await listing(world, options)).hands
+}
+
+export declare namespace attached {
+  type Options = {
+    runId: string
+  }
+}
+
+export async function listing(
+  world: World,
+  options: attached.Options,
+): Promise<{ hands: (string | null)[]; tools_only: (string | null)[] }> {
+  const { runId } = options
+  const nearby = local.get(runId)
+  const catalog = async () => {
+    if (nearby?.socket.readyState === OPEN) return nearby.catalog
+    const stop = new AbortController()
+    try {
+      return (await find(world, runId, stop.signal))?.current?.catalog
+    } finally {
+      stop.abort()
+    }
+  }
+  const found = await catalog()
+  if (found === undefined) return { hands: [], tools_only: [] }
+  const name = handName(found)
+  return { hands: [name], tools_only: Remote.toolsOnly(found) ? [name] : [] }
+}
+
+export async function dial(world: World, options: dial.Options): Promise<Contracts.MessageSocket> {
+  const { runId, signal } = options
+  const resumes = options.resumes === true
+  const nearby = local.get(runId)
+  if (nearby && nearby.socket.readyState === OPEN) return dialLocal(world, runId, nearby, resumes)
+  const watch = new AbortController()
+  const dialing = () => watch.abort()
+  signal.addEventListener('abort', dialing, { once: true })
+  let found: { current?: Line; attached: AsyncGenerator<[number, Line]> } | undefined
+  try {
+    found = await find(world, runId, watch.signal)
+  } finally {
+    signal.removeEventListener('abort', dialing)
+  }
+  const current = found?.current
+  if (!found || !current || watch.signal.aborted) {
+    watch.abort()
+    throw new Error('no hand is attached to this session')
+  }
+  const attached = found.attached
+  let connection = current.connection!
+  const catalog = current.catalog!
+  const named = streams(runId, { connection })
+  const up = await world.streams.getInfo(runId, named.up).catch(() => ({ tailIndex: -1 }))
+  const brain = id()
+  const listeners: Record<'close' | 'error' | 'message', ((event: any) => void)[]> = {
+    close: [],
+    error: [],
+    message: [],
+  }
+  const emit = (type: 'close' | 'error' | 'message', event: unknown) => {
+    for (const listener of listeners[type]) listener(event)
+  }
+  const inboundEncoder = new Remote.WireEncoder()
+  const outboundDecoder = new Remote.WireDecoder(4 * 1024 * 1024)
+  const emitFrame = (frame: string) => emit('message', { data: inboundEncoder.encodeOne(frame) })
+  let closed = false
+  let lost = false
+  let queued: string[] = []
+  let following = new AbortController()
+  const close = (code: number, reason: string) => {
+    if (closed) return
+    closed = true
+    watch.abort()
+    following.abort()
+    void attached.return(undefined)
+    emit('close', { code, reason })
+  }
+  const writer = (to: string) =>
+    frameWriter(append(world, { name: streams(runId, { connection: to }).down, runId }), () =>
+      close(1011, 'the hand stream refused a frame'),
+    )
+  let write = writer(connection)
+  const follow = async (name: string, start: number, stop: AbortSignal) => {
+    for await (const [, line] of tail(world, { name, runId, signal: stop, start })) {
+      if (closed) return
+      if (line.brain !== brain) continue
+      for (const frame of line.frames ?? []) emitFrame(frame)
+    }
+  }
+  setTimeout(() => {
+    if (closed) return
+    emitFrame(catalog)
+    void follow(named.up, up.tailIndex + 1, following.signal)
+    void (async () => {
+      for (;;) {
+        const next = await attached.next().catch(() => ({ done: true as const, value: undefined }))
+        if (next.done || closed) return
+        const line = next.value[1]
+        if (line.closed) {
+          if (line.connection !== connection) continue
+          if (!resumes) return close(1011, 'the hand disconnected')
+          lost = true
+          continue
+        }
+        if (
+          line.catalog === undefined ||
+          typeof line.connection !== 'string' ||
+          !connectionPattern.test(line.connection) ||
+          line.connection === connection
+        )
+          continue
+        if (!resumes) return close(1011, 'the hand reconnected')
+        following.abort()
+        following = new AbortController()
+        connection = line.connection
+        write = writer(connection)
+        lost = false
+        emitFrame(line.catalog)
+        void follow(streams(runId, { connection }).up, 0, following.signal)
+        const frames = queued
+        queued = []
+        for (const frame of frames) write(brain, frame)
+      }
+    })()
+  }, 0)
+  return {
+    send(message: string | Uint8Array | ArrayBuffer) {
+      if (closed) throw new Error('the hand disconnected')
+      const frames =
+        typeof message === 'string'
+          ? [message]
+          : outboundDecoder.decode(Remote.toBytes(message))
+      if (lost) queued.push(...frames)
+      else for (const frame of frames) write(brain, frame)
+    },
+    close(code?: number, reason?: string) {
+      close(code ?? 1000, reason ?? '')
+    },
+    addEventListener(type: 'close' | 'error' | 'message', listener: (event: any) => void) {
+      listeners[type].push(listener)
+    },
+  }
+}
+
+export declare namespace dial {
+  type Options = {
+    resumes?: boolean | undefined
+    runId: string
+    signal: AbortSignal
+  }
+}
+
+function serveSocket(
+  world: World,
+  sessionId: string,
+  socket: Socket,
+  maxFrameBytes: number,
+): void {
+  const wireEncoder = new Remote.WireEncoder()
+  const wireDecoder = new Remote.WireDecoder(maxFrameBytes)
+  const sendWire = (frame: string) => {
+    if (socket.readyState === OPEN) socket.send(wireEncoder.encodeOne(frame))
+  }
+  sendWire(Remote.handAccepted)
+  const connection = id()
+  const names = streams(sessionId, { connection })
+  const attach = append(world, { name: names.attach, runId: sessionId })
+  const up = frameWriter(append(world, { name: names.up, runId: sessionId }), () =>
+    socket.close(1011, 'the hand stream refused a frame'),
+  )
+  const stop = new AbortController()
+  let hand: LocalHand | undefined
+  let brain: string | undefined
+  socket.on('message', (data, binary) => {
+    if (!binary || typeof data === 'string') {
+      return socket.close(1003, 'hand wire requires zstd-stream binary frames')
+    }
+    let decoded: string[]
+    try {
+      decoded = wireDecoder.decode(Remote.toBytes(data))
+    } catch (error) {
+      return socket.close(
+        1003,
+        (error instanceof Error ? error.message : String(error)).slice(0, 120),
+      )
+    }
+    for (const frame of decoded) {
+      if (!hand) {
+        hand = { connection, catalog: frame, send: sendWire, socket }
+        const waiting = parked.get(sessionId) ?? local.get(sessionId)?.brain
+        local.set(sessionId, hand)
+        waiting?.rebind(hand)
+        void attach({ catalog: frame, connection }).catch(() =>
+          socket.close(1011, 'the hand stream refused the catalog'),
+        )
+        void (async () => {
+          for await (const [, line] of tail(world, {
+            name: names.down,
+            runId: sessionId,
+            signal: stop.signal,
+            start: 0,
+          })) {
+            if (typeof line.brain === 'string') brain = line.brain
+            const frames = line.frames ?? []
+            if (frames.length > 0 && socket.readyState === OPEN) {
+              socket.send(wireEncoder.encodeBatch(frames))
+            }
+          }
+        })()
+        continue
+      }
+      if (hand.brain) hand.brain.receive(frame)
+      else if (brain) up(brain, frame)
+    }
+  })
+  const closed = () => {
+    if (stop.signal.aborted) return
+    stop.abort()
+    if (!hand) return
+    if (local.get(sessionId) === hand) local.delete(sessionId)
+    hand.brain?.lost(hand)
+    void attach({ closed: true, connection }).catch(() => undefined)
+  }
+  socket.on('close', closed)
+  socket.on('error', closed)
+}
+
+export function route(options: route.Options): route.ReturnType {
+  const known = new Map<string, Promise<boolean>>()
+  const admit = async (
+    url: URL,
+    bearer = '',
+  ): Promise<{ sessionId: string; channel: string } | Response> => {
+    const sessionId = url.searchParams.get('sessionId') ?? ''
+    const channel = url.searchParams.get('hand') ?? bearer
+    if (
+      !sessionId ||
+      !/^[A-Za-z0-9_-]{8,128}$/.test(sessionId) ||
+      !/^[A-Za-z0-9_-]{16,64}$/.test(channel)
+    )
+      return new Response('sessionId and hand must name a session and its hand channel', {
+        status: 400,
+      })
+    const key = sessionId + '/' + channel
+    let owned = known.get(key)
+    if (!owned) {
+      owned = options.owns(sessionId, channel).catch(() => false)
+      known.set(key, owned)
+      void owned.then((yes) => {
+        if (!yes) known.delete(key)
+      })
+    }
+    if (!(await owned))
+      return new Response('this session has no hand on that channel', { status: 404 })
+    return { sessionId, channel }
+  }
+
+  async function GET(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    const admitted = await admit(url)
+    if (admitted instanceof Response) return admitted
+    const connection = url.searchParams.get('connection') ?? ''
+    if (!connectionPattern.test(connection))
+      return new Response("connection must name the hand's connection", { status: 400 })
+    const cursor = Number(
+      url.searchParams.get('cursor') ?? request.headers.get('last-event-id') ?? 0,
+    )
+    const start = Number.isSafeInteger(cursor) && cursor >= 0 ? cursor : 0
+    const world = await options.world()
+    const name = streams(admitted.sessionId, { connection }).down
+    const stop = new AbortController()
+    const hold = setTimeout(() => stop.abort(), options.holdMs ?? defaultHoldMs)
+    request.signal.addEventListener('abort', () => stop.abort(), { once: true })
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(encoder.encode(': attached\n\n'))
+        try {
+          for await (const [index, line] of tail(world, {
+            name,
+            runId: admitted.sessionId,
+            signal: stop.signal,
+            start,
+          }))
+            controller.enqueue(
+              encoder.encode('id: ' + index + '\ndata: ' + JSON.stringify(line) + '\n\n'),
+            )
+        } catch {}
+        clearTimeout(hold)
+        try {
+          controller.close()
+        } catch {}
+      },
+      cancel() {
+        clearTimeout(hold)
+        stop.abort()
+      },
+    })
+    return new Response(body, {
+      headers: {
+        'cache-control': 'no-cache, no-transform',
+        'content-type': 'text/event-stream',
+        'x-accel-buffering': 'no',
+      },
+    })
+  }
+
+  async function POST(request: Request): Promise<Response> {
+    const admitted = await admit(new URL(request.url))
+    if (admitted instanceof Response) return admitted
+    const body = (await request.json().catch(() => undefined)) as
+      | {
+          brain?: unknown
+          catalog?: unknown
+          close?: unknown
+          connection?: unknown
+          frames?: unknown
+        }
+      | undefined
+    if (!body || typeof body.connection !== 'string' || !connectionPattern.test(body.connection))
+      return new Response("connection must name the hand's connection", { status: 400 })
+    const world = await options.world()
+    const names = streams(admitted.sessionId, { connection: body.connection })
+    if (body.close === true) {
+      await append(world, { name: names.attach, runId: admitted.sessionId })({
+        closed: true,
+        connection: body.connection,
+      })
+      return new Response(null, { status: 204 })
+    }
+    if (typeof body.catalog === 'string') {
+      await append(world, { name: names.attach, runId: admitted.sessionId })({
+        catalog: body.catalog,
+        connection: body.connection,
+      })
+      return new Response(null, { status: 204 })
+    }
+    if (
+      typeof body.brain !== 'string' ||
+      !Array.isArray(body.frames) ||
+      !body.frames.every((frame) => typeof frame === 'string')
+    )
+      return new Response('frames must be strings sent to a brain', { status: 400 })
+    await append(world, { name: names.up, runId: admitted.sessionId })({
+      brain: body.brain,
+      frames: body.frames as string[],
+    })
+    return new Response(null, { status: 204 })
+  }
+
+  async function SOCKET(request: Request, upgrade: UpgradeWebSocket): Promise<Response> {
+    const bearer = Remote.bearerToken(request)
+    const admitted = await admit(new URL(request.url), bearer)
+    if (
+      admitted instanceof Response &&
+      /^\s*bearer\s*,/.test(request.headers.get('sec-websocket-protocol') ?? '')
+    )
+      return upgrade((socket) => socket.close(1008, 'this hand token is not valid for the session'))
+    if (admitted instanceof Response) return new Response(admitted.body, { status: 403 })
+    if (Remote.negotiateWireRequest(request) !== Remote.wireProtocol) {
+      return new Response('hand requires nanocode-wire: zstd-stream', { status: 426 })
+    }
+    const world = await options.world()
+    const maxFrameBytes = options.maxFrameBytes ?? 1_048_576
+    return upgrade((socket) => serveSocket(world, admitted.sessionId, socket, maxFrameBytes), {
+      headers: Remote.wireAccepted(request),
+      maxPayload: maxFrameBytes,
+    })
+  }
+
+  return { GET, POST, SOCKET }
+}
+
+export declare namespace route {
+  type Options = {
+    holdMs?: number | undefined
+    maxFrameBytes?: number | undefined
+    owns(sessionId: string, channel: string): Promise<boolean>
+    world(): Promise<World>
+  }
+
+  type ReturnType = {
+    GET(request: Request): Promise<Response>
+    POST(request: Request): Promise<Response>
+    SOCKET(request: Request, upgrade: UpgradeWebSocket): Promise<Response>
+  }
+}

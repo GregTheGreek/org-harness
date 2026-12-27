@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import * as Esbuild from 'esbuild'
+
+const app =
+  "import { App } from 'nanocode-ts/cloudflare'\nexport default App.create({ authenticate: () => null, egress: (env) => env.AI })\n"
+
+test('nanocode-ts/cloudflare bundles only slim front and resume WASM', async () => {
+  const modules: string[] = []
+  await Esbuild.build({
+    bundle: true,
+    conditions: ['workerd', 'worker', 'browser'],
+    external: ['cloudflare:*', 'node:*'],
+    format: 'esm',
+    logLevel: 'silent',
+    platform: 'neutral',
+    plugins: [
+      {
+        name: 'wasm-modules',
+        setup(build) {
+          build.onResolve({ filter: /\.wasm$/ }, (args) => {
+            modules.push(args.path)
+            return { external: true, path: args.path }
+          })
+        },
+      },
+    ],
+    stdin: { contents: app, loader: 'ts', resolveDir: import.meta.dirname },
+    write: false,
+  })
+
+  assert.deepEqual([...new Set(modules)].sort(), [
+    'nanocode-ts/nanocode_resume.wasm',
+    'nanocode-ts/nanocode_wasm_front.wasm',
+  ])
+})
+
+test('a script holding only the session objects bundles no wasm', async () => {
+  const modules: string[] = []
+  await Esbuild.build({
+    bundle: true,
+    conditions: ['workerd', 'worker', 'browser'],
+    external: ['cloudflare:*', 'node:*'],
+    format: 'esm',
+    logLevel: 'silent',
+    platform: 'neutral',
+    plugins: [
+      {
+        name: 'wasm-modules',
+        setup(build) {
+          build.onResolve({ filter: /\.wasm$/ }, (args) => {
+            modules.push(args.path)
+            return { external: true, path: args.path }
+          })
+        },
+      },
+    ],
+    stdin: {
+      contents:
+        "import * as Objects from 'nanocode-ts/cloudflare/objects'\n" +
+        'export const { AgentSession } = Objects.create({ runner: (env) => env.RUNNER })\n' +
+        "export { HandRelay, PlanVault, RelayContainer } from 'nanocode-ts/cloudflare/objects'\n",
+      loader: 'ts',
+      resolveDir: import.meta.dirname,
+    },
+    write: false,
+  })
+
+  assert.deepEqual(modules, [])
+})
+
+test('cloudflare/sandbox and cloudflare/python bundle no wasm by default', async () => {
+  for (const contents of [
+    "import * as Sandbox from 'nanocode-ts/cloudflare/sandbox'\nexport const { SandboxRunner } = Sandbox.create({})\n",
+    "import * as Python from 'nanocode-ts/cloudflare/python'\nexport const { PythonRunner } = Python.create({ module: {} as WebAssembly.Module })\n",
+  ]) {
+    const modules: string[] = []
+    await Esbuild.build({
+      bundle: true,
+      conditions: ['workerd', 'worker', 'browser'],
+      external: ['cloudflare:*', 'node:*'],
+      format: 'esm',
+      logLevel: 'silent',
+      platform: 'neutral',
+      plugins: [
+        {
+          name: 'wasm-modules',
+          setup(build) {
+            build.onResolve({ filter: /\.wasm$/ }, (args) => {
+              modules.push(args.path)
+              return { external: true, path: args.path }
+            })
+          },
+        },
+      ],
+      stdin: { contents, loader: 'ts', resolveDir: import.meta.dirname },
+      write: false,
+    })
+    assert.deepEqual(modules, [])
+  }
+})

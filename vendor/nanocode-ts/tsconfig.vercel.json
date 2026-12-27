@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "src/machines/vercel.ts",
+    "src/machines/vercel/*.ts",
+    "src/plans/relay/*.ts",
+    "src/plans/vercel/*.ts",
+    "src/vercel/*.ts",
+    "src/vercel/internal/*.ts"
+  ]
+}

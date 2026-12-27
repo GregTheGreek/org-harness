@@ -1,0 +1,9 @@
+/node_modules/
+/target/
+/output/
+/dist/
+/.env
+/.env.*
+.wrangler/
+.dev.vars
+.workflow-data/

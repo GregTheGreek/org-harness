@@ -1,0 +1,50 @@
+{
+  "budget": {
+    "growth": 2,
+    "isolateBytes": 67108864,
+    "reopenShare": 0.5
+  },
+  "workload": {
+    "bytesPerToken": 4,
+    "compactWindowTokens": 200000,
+    "endpoint": "https://api.anthropic.com/v1/messages",
+    "epoch": "2026-11-26T12:00:00.000Z",
+    "gates": ["reopen", "reopen growth", "turn", "turn growth"],
+    "idleMs": 3600000,
+    "keys": 20,
+    "literalChars": 8000,
+    "logRestarts": 4,
+    "lookupValue": 1,
+    "lookups": 3,
+    "model": "claude-sonnet-4-6",
+    "retainedTurns": 8,
+    "outputTokens": 16,
+    "provider": "claude",
+    "scope": "s",
+    "sessionId": "5e55104e-0800-4320-8000-00000000c0de",
+    "storeChars": 30000,
+    "textChars": 4000,
+    "turns": [
+      200, 400, 600, 800, 1000, 1200, 1400, 1600, 1800, 2000, 2200, 2400, 2600, 2800, 3000, 3200
+    ],
+    "waitMs": 1
+  },
+  "world": {
+    "mathSeed": 24301,
+    "seed": 1,
+    "settleRounds": 64,
+    "skipped": 1
+  },
+  "variants": {
+    "uncompacted": {
+      "compactWindowTokens": 100000000,
+      "gates": ["reopen", "reopen growth", "turn", "turn growth"],
+      "literalChars": 1000,
+      "storeChars": 600,
+      "textChars": 400,
+      "turns": [
+        100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600
+      ]
+    }
+  }
+}
