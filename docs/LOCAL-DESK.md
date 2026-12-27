@@ -111,7 +111,9 @@ The chat receipt alone grants no learning, publication, draft approval or
 remote hand attachment authority. Explicitly enabled history review remains a separate workflow.
 The configured workspace byte budget bounds each conversation receipt log; overflow
 fails explicitly. Use `conversation_page` for bounded reads. A `waiting` receipt
-keeps the question private while the model is idle. Reply with a fresh request
+keeps the question private while the model is idle. The desk shows both human
+and browser questions in the conversation and previews them in the chat list.
+Reply with a fresh request
 and `after` set to the waiting request ID. See [receipt paging and waits](CLOUDFLARE.md#private-receipts-and-waits).
 For a single question about a file, use [`inspect-attachment`](PROMPTS.md#disposable-attachment-inspection)
 in an isolated local turn. Durable conversations still require approved retained

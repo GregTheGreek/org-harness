@@ -470,7 +470,7 @@ Only final private foreground answers can signal a handoff. A first line of
 The model run ends. Waiting consumes no active timer, holds no provider call
 and schedules no automatic resumption. Earlier waits remain historical receipts.
 Only a wait at the end of the log is pending. Stop polling that request on
-`waiting` as well as `completed` or `interrupted`. Show the question and kind.
+`waiting` as well as `completed` or `interrupted`. Show the question and retain the handoff kind.
 Waiting is a handoff. It does not certify that the requested work is complete.
 
 Reply with `conversation_send`, a fresh request ID and `after` set to the waiting
@@ -1664,9 +1664,10 @@ Within the owner's existing attention `enable` policy, use a connected
    The singular `task` remains the first handoff.
 5. Read `suggestions` for the owner's pending reviews, including the
    current task revision. A matching later sweep can replace the details,
-   labels and pending checks, or dismiss the suggestion. A direct reply
-   makes the earlier item eligible for reassessment even if the original
-   message did not change. A reply alone cannot prove completion.
+   labels and pending checks, or dismiss the suggestion. Changed evidence
+   anywhere in the same selection can put an untouched suggestion back
+   in review, even without a direct reply or a due check. The original
+   source must still be present. A reply alone cannot prove completion.
    A dismissal-only sweep reports `dismissed`.
 
 To keep one exact suggestion and end automated revisions, send the

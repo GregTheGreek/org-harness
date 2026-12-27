@@ -379,6 +379,7 @@ function latest(chat) {
   const last = chat.turns.at(-1); if (!last) return '';
   const {status, answer} = last.state, plain = text => text.replace(/[*`#]|\[([^\]]*)\]\([^)]*\)/g, '$1').trim().split('\n')[0];
   if (isRunning(chat)) return 'Agent is working…';
+  if (status === 'waiting') return plain(last.state.question);
   if (status === 'interrupted') return last.state.reason === 'cancelled' ? 'Stopped' : 'Reply failed';
   if (answer) return plain(answer);
   return last.sender && last.sender !== member ? `${nameOf(last.sender)}: ${named(plain(last.prompt))}` : chat.turns.length > 1 || isSpaceChat(chat) ? `You: ${named(plain(last.prompt))}` : '';
@@ -701,6 +702,7 @@ function render(jump = false) {
     row(turn.sender || me, turn.at_ms, [picked ? pickedLine(turn.prompt, picked.label) : messageText(turn.prompt)], picked ? null : turn.prompt);
     const shown = status === 'completed' && answer && !perfunctory(answer), reply = [];
     if (shown) { reply.push(markdown(answer)); asked = choicesOf(answer); }
+    if (status === 'waiting') reply.push(markdown(turn.state.question));
     if (status === 'starting') reply.push(working('Starting…'));
     if (status === 'running') reply.push(working('Working…'));
     if (status === 'interrupted') {

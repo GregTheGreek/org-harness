@@ -213,7 +213,7 @@ impl Team {
                 .into_iter()
                 .chain(owned.and_then(sweep::Suggestion::next))
                 .min();
-            let reconsider = state.inbox.active.contains_key(&record.id)
+            let reconsider = (owned.is_some() || state.inbox.active.contains_key(&record.id))
                 && state.completed_digest.as_ref() != Some(&coverage.digest);
             if unchanged && !reconsider && due.is_none_or(|at| at > pass.now) {
                 continue;

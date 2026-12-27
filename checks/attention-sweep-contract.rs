@@ -149,9 +149,11 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let answered_pass = read(&f, answered.clone(), queue.clone()).await?;
     let answered_input = prompt(&answered_pass)?;
     assert_eq!(change(&answered_input, "first")["inactive"], true);
-    assert_eq!(answered_input["changes"].as_array().unwrap().len(), 2);
+    assert_eq!(answered_input["changes"].as_array().unwrap().len(), 3);
+    assert_eq!(change(&answered_input, "x")["suggestion"]["id"], *other);
+    assert!(change(&answered_input, "answer")["suggestion"].is_null());
     verify_again(&f, &answered_pass["work"], answered, queue).await?;
-    f.run(15, finish(&answered_pass["work"],json!({"decision":"review","items":[{"kind":"quiet","ref":1,"reason":"handled"},{"kind":"quiet","ref":2,"reason":"handled"}],"briefing":[]}))).await?;
+    f.run(15, finish(&answered_pass["work"],json!({"decision":"review","items":[{"kind":"quiet","ref":1,"reason":"handled"},{"kind":"quiet","ref":2,"reason":"handled"},{"kind":"quiet","ref":3,"reason":"handled"}],"briefing":[]}))).await?;
     let mut changed = mail;
     changed[0]["revision"] = json!("v2");
     let closed = vec![item("resolved")];
@@ -253,6 +255,26 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     verify_again(&f, &clear["work"], vec![], vec![other.clone()]).await?;
     let yes = json!({"decision":"review","items":[task(&prompt(&clear)?["changes"][0],"Check queue")],"briefing":[{"section":"hot","refs":[1],"text":"The queue needs review."}]});
     let created = f.run(41, finish(&clear["work"], yes)).await?;
+    let mut confirmation = message("receipt", "peer", None);
+    confirmation["summary"] = json!("The window is still under review in another conversation.");
+    let alongside = read(&f, vec![confirmation.clone()], vec![other.clone()]).await?;
+    let input = prompt(&alongside)?;
+    let unchanged = change(&input, "new-queue");
+    assert_eq!(unchanged["suggestion"]["id"], created["last"]["task"]);
+    assert_eq!(unchanged["suggestion"]["checks"], json!([]));
+    let receipt = change(&input, "receipt");
+    verify_again(
+        &f,
+        &alongside["work"],
+        vec![confirmation],
+        vec![other.clone()],
+    )
+    .await?;
+    let keep = json!({"decision":"review","items":[
+        {"kind":"quiet","ref":unchanged["ref"],"reason":"unclear"},
+        {"kind":"quiet","ref":receipt["ref"],"reason":"no_reply"}
+    ],"briefing":[]});
+    f.run(41, finish(&alongside["work"], keep)).await?;
     other["event"]["status"] = json!("cancelled");
     let cancelled = read(&f, vec![], vec![other.clone()]).await?;
     verify_again(&f, &cancelled["work"], vec![], vec![other]).await?;

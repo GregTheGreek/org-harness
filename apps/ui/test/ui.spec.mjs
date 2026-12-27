@@ -51,6 +51,20 @@ test('a numbered question offers choices and a pick replies', async ({ page, ope
   await expect(card).toBeHidden()
 })
 
+for (const [kind, question, after, prompt] of [
+  ['human', 'Which city should I use?', 'o4-1', 'Athens'],
+  ['browser', 'Sign in to the portal in your browser, then let me know.', 'o5-1', 'Signed in'],
+]) test(`a ${kind} handoff shows the question and accepts a normal reply`, async ({ page, open }) => {
+  await open('/')
+  await page.locator('#chats').getByText(question, { exact: true }).click()
+  await expect(thread(page).locator('.reply')).toHaveText(question)
+  await shot(page, `waiting-${kind}`)
+  await page.locator('#message').fill(prompt)
+  const sent = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'conversation_send')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  expect((await sent).postDataJSON()).toMatchObject({ after, prompt, acknowledge: null })
+})
+
 test('a failed reply shows in the chat list and in the chat', async ({ page, open }) => {
   await open('/')
   await expect(page.locator('#chats')).toContainText('Reply failed')

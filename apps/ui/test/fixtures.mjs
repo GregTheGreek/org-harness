@@ -29,6 +29,12 @@ export function scenario(now) {
       { session: '01900000-0000-7000-8000-000000000003', turns: [
         turn('o3-1', 'Summarize the Q1 board deck', now - 26 * HOUR, { status: 'interrupted', reason: 'failed', partial: 'The deck covers three themes: revenue,' }),
       ] },
+      { session: '01900000-0000-7000-8000-000000000004', turns: [
+        turn('o4-1', 'Prepare a travel estimate', now - 27 * HOUR, { status: 'waiting', kind: 'human', question: 'Which city should I use?' }),
+      ] },
+      { session: '01900000-0000-7000-8000-000000000005', turns: [
+        turn('o5-1', 'Check the supplier portal', now - 28 * HOUR, { status: 'waiting', kind: 'browser', question: 'Sign in to the portal in your browser, then let me know.' }),
+      ] },
     ],
     maya: [
       { session: '01900000-0000-7000-8000-000000000011', turns: [
