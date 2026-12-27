@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 pub struct Hand {
     binding: SessionBinding,
-    tool: Arc<dyn Tool>,
+    tools: Vec<Arc<dyn Tool>>,
 }
 
 impl Hand {
@@ -23,13 +23,24 @@ impl Hand {
         let binding = workbench.binding.clone();
         Ok(Self {
             binding,
-            tool: Arc::new(workbench.into_tool()?),
+            tools: vec![Arc::new(workbench.into_tool()?)],
         })
+    }
+
+    /// Adds the development shell tools after the workbench, in catalog order.
+    #[must_use]
+    pub fn development(mut self, tools: Vec<nanocode_tool_host::FunctionTool>) -> Self {
+        self.tools.extend(
+            tools
+                .into_iter()
+                .map(|tool| Arc::new(tool) as Arc<dyn Tool>),
+        );
+        self
     }
 }
 impl HandHost for Hand {
     fn definitions(&self) -> HostFuture<'_, Vec<ToolDefinition>> {
-        Box::pin(async { vec![self.tool.definition()] })
+        Box::pin(async { self.tools.iter().map(|tool| tool.definition()).collect() })
     }
     fn workspace(&self) -> Option<String> {
         None
@@ -49,13 +60,16 @@ impl HandHost for Hand {
         self.binding
             .check_call(session)
             .map_err(|error| CodeModeHostError::new(error.to_string()))?;
-        if excluded
+        let tools: Vec<_> = self
+            .tools
             .iter()
-            .any(|name| name == self.tool.definition().name())
-        {
-            return Err(CodeModeHostError::new("workbench is not selected"));
+            .filter(|tool| !excluded.iter().any(|name| name == tool.definition().name()))
+            .cloned()
+            .collect();
+        if tools.is_empty() {
+            return Err(CodeModeHostError::new("no hand tool is selected"));
         }
-        Ok(Arc::new(Session(self.tool.clone())))
+        Ok(Arc::new(Session(tools)))
     }
     fn end_turn<'a>(&'a self, _: &'a str, _: &'a str, _: &'a str) -> HostFuture<'a, ()> {
         Box::pin(async {})
@@ -67,7 +81,7 @@ impl HandHost for Hand {
         nanocode_platform::spawn_local(task);
     }
 }
-struct Session(Arc<dyn Tool>);
+struct Session(Vec<Arc<dyn Tool>>);
 impl HandSession for Session {
     fn execute<'a>(
         &'a self,
@@ -77,7 +91,7 @@ impl HandSession for Session {
     ) -> HostFuture<'a, Result<CodeModeExecution, CodeModeHostError>> {
         Box::pin(async {
             Err(CodeModeHostError::new(
-                "this hand supports only workbench_run",
+                "this hand runs only its installed tools, not cells",
             ))
         })
     }
@@ -96,15 +110,14 @@ impl HandSession for Session {
         context: OwnedToolContext,
     ) -> HostFuture<'a, ToolOutput> {
         Box::pin(async move {
-            if name != self.0.definition().name() {
+            let Some(tool) = self.0.iter().find(|tool| tool.definition().name() == name) else {
                 return ToolOutput::error("tool not installed on this hand");
-            }
+            };
             let input = match serde_json::value::to_raw_value(&input) {
                 Ok(input) => input,
                 Err(error) => return ToolOutput::error(error.to_string()),
             };
-            self.0
-                .execute(ToolInput::Function(input), context.as_context())
+            tool.execute(ToolInput::Function(input), context.as_context())
                 .await
                 .unwrap_or_else(|error| ToolOutput::error(error.to_string()))
         })

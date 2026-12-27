@@ -9,7 +9,7 @@ use nanocode_websocket::{IntoClientRequest, Message};
 use org_harness::{Error, SessionBinding, prompt::TurnAuthorization};
 pub use org_harness_desk::desk::host::Connection as Phase;
 pub use org_harness_workbench::control::Grant;
-use org_harness_workbench::{Hand, Workbench};
+use org_harness_workbench::{Hand, Workbench, development};
 use std::{io::Read, sync::Arc, time::Duration};
 
 pub struct Control {
@@ -145,11 +145,13 @@ pub async fn connect(
         local,
     });
     authorization.check(&grant.binding).await?;
-    let host = Hand::new(Workbench::new(
+    let (host, shell) = host(
         grant.binding,
         authorization,
         grant.workbench,
-    )?)?;
+        grant.development,
+        std::env::var_os(development::WRAPPER),
+    )?;
     let (core, driver) = HandCore::new(
         Arc::new(host),
         ExecutorOptions {
@@ -173,7 +175,38 @@ pub async fn connect(
     };
     core.reset().await;
     driver.abort();
+    if let Some(shell) = shell {
+        shell.terminate_all().await;
+    }
     result
+}
+
+/// Builds the hand's tools from the grant. Only a grant that names development gets a shell.
+fn host(
+    binding: SessionBinding,
+    authorization: Arc<dyn TurnAuthorization>,
+    workbench: org_harness_workbench::Limits,
+    limits: Option<development::Limits>,
+    wrapper: Option<std::ffi::OsString>,
+) -> Result<(Hand, Option<Arc<development::Shell>>)> {
+    let hand = Hand::new(Workbench::new(
+        binding.clone(),
+        authorization.clone(),
+        workbench,
+    )?)?;
+    let Some(limits) = limits else {
+        return Ok((hand, None));
+    };
+    let wrapper = wrapper.filter(|value| !value.is_empty()).ok_or(
+        "the grant names development but ORG_HARNESS_DEV_WRAPPER is unset; refusing to install the shell",
+    )?;
+    let shell = Arc::new(development::Shell::new(
+        binding,
+        authorization,
+        limits,
+        wrapper.into(),
+    )?);
+    Ok((hand.development(shell.tools()?), Some(shell)))
 }
 
 async fn attach(
@@ -250,4 +283,170 @@ async fn attach(
     }.await;
     core.closed(connection.id).await;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{desk::Policy, fixture};
+    use nanocode::code_mode::remote::HandHost;
+    use nanocode_tool_host::{FunctionHandler, ToolContext};
+    use serde_json::{Value, json};
+
+    fn limits(root: &str, max_sessions: u8, output_bytes: u32) -> development::Limits {
+        development::Limits {
+            root: root.into(),
+            max_sessions,
+            output_bytes,
+            max_yield_ms: 30_000,
+        }
+    }
+
+    fn build(
+        development: Option<development::Limits>,
+        wrapper: Option<&str>,
+    ) -> Result<(Hand, Option<Arc<development::Shell>>)> {
+        host(
+            fixture::binding()?,
+            Arc::new(Lease(u64::MAX)),
+            Policy::local()?.workbench_limits()?,
+            development,
+            wrapper.map(Into::into),
+        )
+    }
+
+    fn names(hand: &Hand) -> Vec<String> {
+        nanocode_executor::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(hand.definitions())
+            .iter()
+            .map(|tool| tool.name().to_owned())
+            .collect()
+    }
+
+    async fn call(shell: &development::Shell, name: &str, input: Value) -> Result<Value, String> {
+        let context = ToolContext::new("check", fixture::SESSION, "call", &[], usize::MAX);
+        shell.call(name, input, context).await
+    }
+
+    #[test]
+    fn grant_without_development_cannot_install_the_shell() -> Result<()> {
+        let grant = json!({"token":"0".repeat(64),"binding":fixture::binding()?,
+            "workbench":Policy::local()?.workbench_limits()?,"expires_at_ms":u64::MAX});
+        let parsed: Grant = serde_json::from_value(grant.clone())?;
+        assert!(parsed.development.is_none());
+        assert!(!serde_json::to_string(&parsed)?.contains("development"));
+        let (hand, shell) = build(parsed.development, Some("/bin/sh"))?;
+        assert_eq!(names(&hand), ["workbench_run"]);
+        assert!(shell.is_none());
+        let mut unknown = grant;
+        unknown["shell"] = json!(true);
+        assert!(serde_json::from_value::<Grant>(unknown).is_err());
+        let error = build(Some(limits("/tmp", 1, 64)), None).err().unwrap();
+        assert!(error.to_string().contains(development::WRAPPER));
+        for invalid in [
+            limits("tmp", 1, 64),
+            limits("/tmp/../etc", 1, 64),
+            limits("/tmp", 9, 64),
+        ] {
+            assert!(build(Some(invalid), Some("/bin/sh")).is_err());
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn development_grant_runs_bounded_commands_only_through_the_wrapper() -> Result<()> {
+        let scratch =
+            std::env::temp_dir().join(format!("dev-hand-{}", nanocode_platform::uuid_v4()));
+        std::fs::create_dir_all(&scratch)?;
+        let owned = build(
+            Some(limits(scratch.to_str().unwrap(), 1, 64)),
+            Some("/bin/sh"),
+        );
+        assert!(
+            owned
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("must not run as the user")
+        );
+        if owns_tmp(&scratch)? {
+            return Ok(());
+        }
+        let wrapper = scratch.join("as-agent");
+        std::fs::write(
+            &wrapper,
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> \"$0.argv\"\nexec \"$@\"\n",
+        )?;
+        std::fs::set_permissions(
+            &wrapper,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )?;
+        let (hand, shell) = build(Some(limits("/tmp", 1, 64)), wrapper.to_str())?;
+        let mut expected = vec!["workbench_run".to_owned()];
+        expected.extend(development::TOOLS.map(String::from));
+        assert_eq!(names(&hand), expected);
+        let shell = shell.unwrap();
+        nanocode_executor::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(async {
+                let ran = call(&shell, "dev_exec_command", json!({"cmd":"pwd; echo done"}))
+                    .await
+                    .unwrap();
+                assert_eq!(ran["exit_code"], 0, "{ran}");
+                assert!(
+                    ran["output"].as_str().unwrap().contains("/tmp\ndone"),
+                    "{ran}"
+                );
+                let argv = std::fs::read_to_string(scratch.join("as-agent.argv")).unwrap();
+                assert_eq!(argv, "bash\n");
+                for workdir in ["/etc", "/tmp/../etc", "../etc"] {
+                    let refused = call(
+                        &shell,
+                        "dev_exec_command",
+                        json!({"cmd":"true","workdir":workdir}),
+                    )
+                    .await;
+                    assert!(refused.unwrap_err().contains("must stay under /tmp"));
+                }
+                let long = call(
+                    &shell,
+                    "dev_exec_command",
+                    json!({"cmd":"head -c 5000 /dev/zero | tr '\\0' a"}),
+                )
+                .await
+                .unwrap();
+                assert!(long["output"].as_str().unwrap().len() <= 64, "{long}");
+                let slow = call(
+                    &shell,
+                    "dev_exec_command",
+                    json!({"cmd":"sleep 30","yield_time_ms":200}),
+                )
+                .await
+                .unwrap();
+                let id = slow["session_id"].as_i64().unwrap();
+                let second = call(&shell, "dev_exec_command", json!({"cmd":"true"})).await;
+                assert!(second.unwrap_err().contains("session limit 1"));
+                let listed = call(&shell, "dev_list_sessions", json!({})).await.unwrap();
+                assert_eq!(listed["sessions"][0]["cmd"], "sleep 30");
+                let stopped = call(&shell, "dev_terminate_session", json!({"session_id":id}))
+                    .await
+                    .unwrap();
+                assert_eq!(stopped["terminated"], true);
+                let listed = call(&shell, "dev_list_sessions", json!({})).await.unwrap();
+                assert_eq!(listed["sessions"], json!([]));
+            });
+        std::fs::remove_dir_all(&scratch)?;
+        Ok(())
+    }
+
+    /// Reports whether this test user owns /tmp, which the hand would rightly refuse as its root.
+    #[cfg(unix)]
+    fn owns_tmp(scratch: &std::path::Path) -> Result<bool> {
+        use std::os::unix::fs::MetadataExt;
+        Ok(std::fs::metadata(scratch)?.uid() == std::fs::metadata("/tmp")?.uid())
+    }
 }

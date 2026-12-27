@@ -17,5 +17,11 @@ nanocode-tool-host.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+# The development hand runs commands through nanocode's native shell sessions.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+nanocode-home.workspace = true
+nanocode-process.workspace = true
+nanocode-sys.workspace = true
+
 [lints]
 workspace = true

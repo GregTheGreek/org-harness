@@ -1,4 +1,4 @@
-use crate::Limits;
+use crate::{Limits, development};
 use org_harness_runtime::{Error, Scope, SessionBinding, SessionId};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
@@ -15,6 +15,9 @@ pub struct Identity {
 pub struct Policy {
     pub provider: String,
     pub workbench: Limits,
+    /// Development shell limits. `None` means no lease from this policy installs a shell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub development: Option<development::Limits>,
     pub max_lease_ms: NonZeroU64,
 }
 
@@ -32,6 +35,9 @@ pub struct Grant {
     pub token: String,
     pub binding: SessionBinding,
     pub workbench: Limits,
+    /// Present only when the grant installs the development shell. Absent keeps old binaries valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub development: Option<development::Limits>,
     pub expires_at_ms: u64,
 }
 
@@ -42,18 +48,26 @@ pub enum Lease {
     Issued {
         expires_at_ms: u64,
         workbench: Limits,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        development: Option<development::Limits>,
     },
     Connected {
         expires_at_ms: u64,
         workbench: Limits,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        development: Option<development::Limits>,
     },
     Ready {
         expires_at_ms: u64,
         workbench: Limits,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        development: Option<development::Limits>,
     },
     Expired {
         expires_at_ms: u64,
         workbench: Limits,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        development: Option<development::Limits>,
     },
 }
 

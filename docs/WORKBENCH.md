@@ -30,6 +30,7 @@ hand before releasing data.
 | Custom hosted adapter | [Attach a reviewed lease](CLOUDFLARE.md#authenticated-computation-hand) for Claude, Codex or Antigravity. Pi fails setup on this route. |
 | Example Worker | No hand is attached. Installing the SDK or enabling a plan does not add a computation route. |
 | Periodic reviewer | Receives no computation or artifact tools. |
+| Remote development machine | A grant that names `development` adds a [real shell](#development-shell) next to `workbench_run`. |
 
 ## Relationship to evaluation
 
@@ -209,3 +210,61 @@ The local desk's direct structured hand support remains available on all four.
 Production identity, private grant issuance, deployment and human acceptance remain
 host responsibilities. Restart requires explicit reconciliation and a new grant.
 No TypeScript computation engine, host-shell fallback or automatic network grant exists.
+
+## Development shell
+
+A remote hand on a development machine can also run real commands. The
+grant must name the capability. A grant without `development` installs only
+`workbench_run`, and the hosted bridge refuses any other catalog or call.
+
+```json
+{
+  "token": "…", "binding": {}, "workbench": {},
+  "development": {
+    "root": "/home/agent", "max_sessions": 4,
+    "output_bytes": 65536, "max_yield_ms": 30000
+  },
+  "expires_at_ms": 1767000000000
+}
+```
+
+Every limit is required and has no unlimited value. `root` is absolute
+without `..`. `max_sessions` allows 1 to 8, `output_bytes` allows 1 to
+1048576, and `max_yield_ms` allows 1 to 300000. The host policy carries the
+same object, or `null` to keep the shell off. The hosted bridge copies the
+policy value into the lease and the grant.
+
+The hand installs four tools backed by nanocode `ShellSessions`:
+
+| Tool | Contract |
+| --- | --- |
+| `dev_exec_command` | Runs `cmd` with `bash -lc` in a `workdir` under `root`. It returns output so far and a `session_id` while the command runs. |
+| `dev_write_stdin` | Writes to a running session or polls it with empty `chars`. |
+| `dev_list_sessions` | Lists running sessions with command, directory and idle time. |
+| `dev_terminate_session` | Stops one session and reports whether it was running. |
+
+Commands outlive one call but not the hand. When the lease ends or the hand
+stops, every session stops. Output above `output_bytes` loses its middle,
+and the reply never exceeds that size. A new command fails while
+`max_sessions` sessions run. nanocode caps the first wait of a command at
+30 seconds, so `max_yield_ms` above that applies only to polls.
+
+### Agent user
+
+The hand refuses the shell unless `ORG_HARNESS_DEV_WRAPPER` names a wrapper
+file. Each command runs as `WRAPPER bash -lc 'cd -- DIR && CMD'`. The
+wrapper switches to the unprivileged `agent` user, for example with
+`sudo -n -u agent -H --`. The `cd` runs as `agent`, so the hand user needs
+no access to `root`.
+
+The hand refuses to start when its own user owns `root`. The `agent` user
+therefore cannot run or replace the hand. Per-session termination signals
+the process group, and the wrapper relays the signal. Stopping the hand's
+service unit removes any remaining process.
+
+### Verification
+
+`scripts/check` covers the format and the gate without credentials. A grant
+without `development` builds a workbench-only hand. A bridge lease without
+it refuses a shell catalog and every shell call. A test wrapper runs
+commands under the granted root and enforces the session and output limits.

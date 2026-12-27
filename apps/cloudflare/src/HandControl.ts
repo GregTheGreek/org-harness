@@ -2,7 +2,9 @@ import * as Body from './Body.ts'
 import type { Scope } from './Session.ts'
 
 export type Identity = { scope: Scope; session: string }
-export type Policy = { provider: string; workbench: unknown; max_lease_ms: number }
+/** Development shell limits. A grant without them installs no shell on the hand. */
+export type DevelopmentLimits = { root: string; max_sessions: number; output_bytes: number; max_yield_ms: number }
+export type Policy = { provider: string; workbench: unknown; development?: DevelopmentLimits | null; max_lease_ms: number }
 export type Command = { op: 'inspect' } | { op: 'issue'; review: string; expires_at_ms: number } | { op: 'revoke'; review: string }
 export type Target = { handUrl: string; control(command: Command): Promise<unknown> }
 

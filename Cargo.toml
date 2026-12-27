@@ -41,10 +41,12 @@ nanocode-durability-core = { path = ".deps/nanocode/crates/core/durability" }
 nanocode-executor = { path = ".deps/nanocode/crates/core/executor" }
 nanocode-gatelog = { path = ".deps/nanocode/crates/core/gatelog" }
 nanocode-gates = { path = ".deps/nanocode/crates/runtime/gates" }
+nanocode-home = { path = ".deps/nanocode/crates/core/home" }
 nanocode-http = { path = ".deps/nanocode/crates/core/http" }
 nanocode-url = { path = ".deps/nanocode/crates/core/url" }
 nanocode-log-query-runtime = { path = ".deps/nanocode/crates/runtime/log-query" }
 nanocode-platform = { path = ".deps/nanocode/crates/core/platform" }
+nanocode-process = { path = ".deps/nanocode/crates/integrations/process" }
 nanocode-shell = { path = ".deps/nanocode/crates/core/shell" }
 nanocode-store-sqlite = { path = ".deps/nanocode/crates/integrations/store-sqlite" }
 nanocode-sync = { path = ".deps/nanocode/crates/core/sync" }

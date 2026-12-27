@@ -1,7 +1,7 @@
 import { Remote } from 'nanocode-ts'
 import type { Contracts } from 'nanocode-ts'
 import * as Engine from './Engine.ts'
-import type { Identity, Policy, Command } from './HandControl.ts'
+import type { Identity, Policy, Command, DevelopmentLimits } from './HandControl.ts'
 import type { Organization } from './Session.ts'
 
 export function create(options: create.Options): create.ReturnType {
@@ -45,10 +45,10 @@ export function create(options: create.Options): create.ReturnType {
       await authorize({ op: 'session', scope: typed.context.scope, session: typed.session, command: { op: 'hand_authorize', binding } })
       execute({ op: 'bind', binding })
     },
-    async issue(expiresAtMs, workbench) {
+    async issue(expiresAtMs, workbench, development = null) {
       if (!Number.isSafeInteger(expiresAtMs)) throw new Error('hand expiry must be an exact integer timestamp')
       await authorize(execute({ op: 'authorization' }))
-      return execute({ op: 'issue', expires_at_ms: expiresAtMs, workbench })
+      return execute({ op: 'issue', expires_at_ms: expiresAtMs, workbench, development })
     },
     async revoke() {
       await authorize(execute({ op: 'authorization' }))
@@ -176,7 +176,7 @@ export declare namespace create {
   type ReturnType = {
     control(identity: Identity, policy: Policy, command: Command): Promise<unknown>
     bind(binding: unknown): Promise<void>
-    issue(expiresAtMs: number, workbench: unknown): Promise<unknown>
+    issue(expiresAtMs: number, workbench: unknown, development?: DevelopmentLimits | null): Promise<unknown>
     revoke(): Promise<void>
     fetch(request: Request): Promise<Response>
     ready(): Promise<void>

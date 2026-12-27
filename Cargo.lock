@@ -1384,9 +1384,12 @@ name = "org-harness-workbench"
 version = "0.1.0"
 dependencies = [
  "nanocode-code-mode",
+ "nanocode-home",
  "nanocode-platform",
+ "nanocode-process",
  "nanocode-shell",
  "nanocode-sync",
+ "nanocode-sys",
  "nanocode-tool-host",
  "nanocode-workspace",
  "nanocode-workspace-fs",

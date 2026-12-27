@@ -3,7 +3,7 @@ use crate::Limits;
 use nanocode_code_mode::remote::{RemoteCatalog, RemoteContext, RemoteFrame, RemoteOperation};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use org_harness::{Error, SessionBinding};
-use org_harness_workbench::{Limits as WorkbenchLimits, control};
+use org_harness_workbench::{Limits as WorkbenchLimits, control, development};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -25,6 +25,8 @@ pub enum Command {
     Issue {
         expires_at_ms: u64,
         workbench: WorkbenchLimits,
+        #[serde(default)]
+        development: Option<development::Limits>,
     },
     Redeem {
         token: String,
@@ -86,6 +88,26 @@ enum Attachment {
 struct Lease {
     expires_at_ms: u64,
     workbench: WorkbenchLimits,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    development: Option<development::Limits>,
+}
+
+impl Lease {
+    /// Returns the exact tool catalog this lease installs, in hand order.
+    fn tools(&self) -> Result<Vec<nanocode_tool_host::ToolDefinition>, Error> {
+        let mut tools = vec![org_harness_workbench::definition(self.workbench)?];
+        if let Some(limits) = &self.development {
+            tools.extend(development::definitions(limits)?);
+        }
+        Ok(tools)
+    }
+    fn names(&self) -> Result<Vec<String>, Error> {
+        Ok(self
+            .tools()?
+            .iter()
+            .map(|tool| tool.name().to_owned())
+            .collect())
+    }
 }
 
 impl Attachment {
@@ -151,6 +173,9 @@ pub async fn execute(
         } => {
             control_identity(&state, &identity)?;
             org_harness_workbench::definition(policy.workbench)?;
+            if let Some(limits) = &policy.development {
+                development::definitions(limits)?;
+            }
             let current = control_view(&state, policy.clone())?;
             let command = match command {
                 control::Command::Inspect {} => return Ok(json!({"view":current,"grant":null})),
@@ -173,6 +198,7 @@ pub async fn execute(
                     Command::Issue {
                         expires_at_ms,
                         workbench: policy.workbench,
+                        development: policy.development.clone(),
                     }
                 }
                 control::Command::Revoke { review } => {
@@ -200,6 +226,7 @@ pub async fn execute(
         Command::Issue {
             expires_at_ms,
             workbench,
+            development,
         } => {
             let now = nanocode_platform::unix_millis();
             if expires_at_ms <= now
@@ -213,21 +240,27 @@ pub async fn execute(
                     "close the current attachment before issuing a future-dated lease".into(),
                 ));
             }
-            org_harness_workbench::definition(workbench)?;
+            let lease = Lease {
+                expires_at_ms,
+                workbench,
+                development,
+            };
+            lease.tools()?;
             advance(&mut state)?;
             let token = format!(
                 "{}{}",
                 nanocode_platform::uuid_v4().simple(),
                 nanocode_platform::uuid_v4().simple()
             );
+            let mut grant = json!({"token":token,"binding":state.binding,"workbench":workbench,"expires_at_ms":expires_at_ms});
+            if let Some(limits) = &lease.development {
+                grant["development"] = json!(limits);
+            }
             state.attachment = Attachment::Issued {
                 token_hash: digest(&token),
-                lease: Lease {
-                    expires_at_ms,
-                    workbench,
-                },
+                lease,
             };
-            json!({"token":token,"binding":state.binding,"workbench":workbench,"expires_at_ms":expires_at_ms})
+            grant
         }
         Command::Redeem { token } => {
             let Attachment::Issued { token_hash, lease } = state.attachment else {
@@ -253,7 +286,7 @@ pub async fn execute(
             let Attachment::Connected { lease, .. } = state.attachment else {
                 return Err(Error::AccessDenied);
             };
-            let catalog = catalog_frame(&catalog, lease.workbench, limits.state_bytes.get())?;
+            let catalog = catalog_frame(&catalog, &lease, limits.state_bytes.get())?;
             state.attachment = Attachment::Ready {
                 connection,
                 lease,
@@ -276,13 +309,18 @@ pub async fn execute(
                 return Err(Error::AccessDenied);
             }
             let lease = state.attachment.check(&connection)?;
-            let tool = org_harness_workbench::definition(lease.workbench)?;
+            let tools: Vec<Value> = lease.tools()?.iter().map(|tool| json!({
+                "name":tool.name(),"description":tool.description(),"parameters":tool.parameters(),"effect":"external"
+            })).collect();
+            let names = lease.names()?;
+            let mut instructions = "An authenticated offline workbench is attached. Invoke it inside Code Mode with tools.workbench_run({hand: \"workbench\", script, files, outputs}). It is a tools-only hand, not a JavaScript execution host. Direct host invocation is not supported. Pass exact artifact revisions in files and use save for a private output receipt, or verify inline output before using artifacts_write. This attachment grants no access to host files, network, other sessions, shared-memory publication, action approval or task acceptance.".to_owned();
+            if lease.development.is_some() {
+                instructions.push_str(" The owner also attached a development machine shell on the same hand. Invoke tools.dev_exec_command({hand: \"workbench\", cmd, workdir}) and continue long commands with dev_write_stdin, dev_list_sessions and dev_terminate_session. Commands run as an unprivileged user under the granted root and stop when the lease ends. A running shell is not approval to publish, deploy or act externally.");
+            }
             return Ok(
-                json!({"authorization":authorization(&state.binding),"tools":[{
-                    "name":tool.name(),"description":tool.description(),"parameters":tool.parameters(),"effect":"external"
-                }],"instructions":"An authenticated offline workbench is attached. Invoke it inside Code Mode with tools.workbench_run({hand: \"workbench\", script, files, outputs}). It is a tools-only hand, not a JavaScript execution host. Direct host invocation is not supported. Pass exact artifact revisions in files and use save for a private output receipt, or verify inline output before using artifacts_write. This attachment grants no access to host files, network, other sessions, shared-memory publication, action approval or task acceptance.","configuration":{
+                json!({"authorization":authorization(&state.binding),"tools":tools,"instructions":instructions,"configuration":{
                     "provider":provider,"hands":true,"code_mode":true,"host_cells":true,"claude_orchestration":"code_mode","codex_orchestration":"code_mode","attached_hands":[{"connection":connection,"hand":"workbench"}],
-                    "hand_tools":{"claude":{"include":["workbench_run"]},"codex":{"include":["workbench_run"]}}
+                    "hand_tools":{"claude":{"include":names},"codex":{"include":names}}
                 }}),
             );
         }
@@ -294,12 +332,13 @@ pub async fn execute(
             let mut stages = vec![];
             let mut sent = vec![];
             for (index, text) in frames.into_iter().enumerate() {
-                let frame = outgoing(&state.binding, &text, limits.state_bytes.get())?;
+                let frame = outgoing(&state.binding, lease, &text, limits.state_bytes.get())?;
                 if let RemoteFrame::Request {
                     id,
-                    operation: RemoteOperation::Call { input, .. },
+                    operation: RemoteOperation::Call { name, input, .. },
                     ..
                 } = &frame
+                    && name == "workbench_run"
                     && org_harness_workbench::artifacts::requested(input)
                 {
                     stages.push(json!({"index":index,"key":id.to_string(),"route":transfer::route(&state,lease)}));
@@ -390,22 +429,27 @@ fn control_view(state: &State, policy: control::Policy) -> Result<control::View,
                 .lease()
                 .is_some_and(|lease| lease.expires_at_ms <= nanocode_platform::unix_millis()) =>
         {
+            let lease = attachment.lease().ok_or(Error::NotFound)?;
             control::Lease::Expired {
-                expires_at_ms: attachment.lease().ok_or(Error::NotFound)?.expires_at_ms,
-                workbench: attachment.lease().ok_or(Error::NotFound)?.workbench,
+                expires_at_ms: lease.expires_at_ms,
+                workbench: lease.workbench,
+                development: lease.development.clone(),
             }
         }
         Attachment::Issued { lease, .. } => control::Lease::Issued {
             expires_at_ms: lease.expires_at_ms,
             workbench: lease.workbench,
+            development: lease.development.clone(),
         },
         Attachment::Connected { lease, .. } => control::Lease::Connected {
             expires_at_ms: lease.expires_at_ms,
             workbench: lease.workbench,
+            development: lease.development.clone(),
         },
         Attachment::Ready { lease, .. } => control::Lease::Ready {
             expires_at_ms: lease.expires_at_ms,
             workbench: lease.workbench,
+            development: lease.development.clone(),
         },
     };
     Ok(control::View {
@@ -422,20 +466,19 @@ fn authorization(binding: &SessionBinding) -> Value {
     json!({"op":"session","scope":binding.context().scope(),"session":binding.session(),"command":{"op":"hand_authorize","binding":binding}})
 }
 
-fn catalog_frame(frame: &str, limits: WorkbenchLimits, max: usize) -> Result<String, Error> {
+fn catalog_frame(frame: &str, lease: &Lease, max: usize) -> Result<String, Error> {
     let catalog = RemoteCatalog::decode(frame, max).map_err(wire_error)?;
-    let expected = org_harness_workbench::definition(limits)?;
+    let expected = lease.tools()?;
     if !catalog.tools_only
         || !catalog.tool_selection
-        || catalog.definitions.len() != 1
-        || serde_json::to_value(&catalog.definitions[0])? != serde_json::to_value(&expected)?
+        || serde_json::to_value(&catalog.definitions)? != serde_json::to_value(&expected)?
     {
         return Err(Error::InvalidInput(
-            "hand must offer exactly the approved tools-only workbench catalog".into(),
+            "hand must offer exactly the tools-only catalog its grant approved".into(),
         ));
     }
     RemoteFrame::Catalog {
-        definitions: vec![expected],
+        definitions: expected,
         name: Some("workbench".into()),
         workspace: None,
         runtime_id: catalog.runtime_id,
@@ -469,7 +512,12 @@ fn context(binding: &SessionBinding, context: &RemoteContext) -> Result<(), Erro
     Ok(())
 }
 
-fn outgoing(binding: &SessionBinding, text: &str, max: usize) -> Result<RemoteFrame, Error> {
+fn outgoing(
+    binding: &SessionBinding,
+    lease: &Lease,
+    text: &str,
+    max: usize,
+) -> Result<RemoteFrame, Error> {
     let mut frame = RemoteFrame::decode(text, max).map_err(wire_error)?;
     match &mut frame {
         RemoteFrame::Ack { .. } => {}
@@ -489,7 +537,16 @@ fn outgoing(binding: &SessionBinding, text: &str, max: usize) -> Result<RemoteFr
                 } if name == "workbench_run" => {
                     context(binding, call)?;
                     org_harness_workbench::artifacts::validate_invocation(input)?;
-                    *selected_tools = Some(vec!["workbench_run".into()]);
+                    *selected_tools = Some(lease.names()?);
+                }
+                RemoteOperation::Call {
+                    name,
+                    context: call,
+                    selected_tools,
+                    ..
+                } if lease.development.is_some() && development::TOOLS.contains(&name.as_str()) => {
+                    context(binding, call)?;
+                    *selected_tools = Some(lease.names()?);
                 }
                 RemoteOperation::BeginTurn { session_id }
                 | RemoteOperation::DetachTurn { session_id }
@@ -538,4 +595,106 @@ async fn load(sql: &dyn Sql) -> Result<(State, String), Error> {
         .and_then(Option::as_ref)
         .ok_or(Error::NotFound)?;
     Ok((serde_json::from_str(encoded)?, encoded.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use org_harness::{
+        AccountId, ContextSnapshot, OrganizationId, PrincipalId, ProjectId, Revision, Scope,
+        SessionId, TaskId,
+    };
+
+    const SESSION: &str = "019b0000-0000-7000-8000-000000000001";
+    const MAX: usize = 1 << 20;
+
+    fn binding() -> SessionBinding {
+        let scope = Scope::new(
+            OrganizationId::new("org").unwrap(),
+            PrincipalId::new("owner").unwrap(),
+            ProjectId::new("project").unwrap(),
+        );
+        let context = ContextSnapshot::new(
+            scope,
+            TaskId::new("task").unwrap(),
+            AccountId::new("account").unwrap(),
+            Revision::new("v1").unwrap(),
+            vec![],
+            "Operating policy.".into(),
+        )
+        .unwrap();
+        SessionBinding::new(SessionId::new(SESSION).unwrap(), context)
+    }
+
+    fn lease(development: bool) -> Lease {
+        let workbench = serde_json::from_value(json!({"request_bytes":65536,"result_bytes":65536,
+            "file_bytes":65536,"workspace_bytes":1048576,"paths":64,"path_bytes":1024,"fuel":1000000,
+            "operations":10000,"depth":32,"memory_bytes":16777216,"timeout_ms":5000,"slice":1000}))
+        .unwrap();
+        Lease {
+            expires_at_ms: u64::MAX,
+            workbench,
+            development: development.then(|| development::Limits {
+                root: "/home/agent".into(),
+                max_sessions: 4,
+                output_bytes: 65536,
+                max_yield_ms: 30_000,
+            }),
+        }
+    }
+
+    fn catalog(lease: &Lease) -> String {
+        RemoteFrame::Catalog {
+            definitions: lease.tools().unwrap(),
+            name: Some("workbench".into()),
+            workspace: None,
+            runtime_id: None,
+            max_frame_bytes: None,
+            resumable: false,
+            tool_selection: true,
+            cancels_calls: false,
+            caches_local_tools: false,
+            job_notices: false,
+            environment: None,
+            capabilities: vec![],
+            tools_only: true,
+            version: None,
+            host: None,
+        }
+        .encode(MAX)
+        .unwrap()
+    }
+
+    fn call(name: &str) -> String {
+        json!({"type":"request","id":7,"operation":{"Call":{"name":name,"input":{"cmd":"true"},
+            "context":{"model":"m","session_id":SESSION,"call_id":"c","turn_id":"t",
+            "output_token_budget":1000,"instruction_revision":null,"host_context":null}}}})
+        .to_string()
+    }
+
+    #[test]
+    fn lease_without_development_refuses_shell_catalog_and_calls() {
+        let (plain, dev) = (lease(false), lease(true));
+        assert!(catalog_frame(&catalog(&plain), &plain, MAX).is_ok());
+        assert!(catalog_frame(&catalog(&dev), &dev, MAX).is_ok());
+        assert!(catalog_frame(&catalog(&dev), &plain, MAX).is_err());
+        assert!(catalog_frame(&catalog(&plain), &dev, MAX).is_err());
+        for name in development::TOOLS {
+            assert!(outgoing(&binding(), &plain, &call(name), MAX).is_err());
+            let RemoteFrame::Request {
+                operation: RemoteOperation::Call { selected_tools, .. },
+                ..
+            } = outgoing(&binding(), &dev, &call(name), MAX).unwrap()
+            else {
+                panic!("call frame expected");
+            };
+            assert_eq!(selected_tools.unwrap(), dev.names().unwrap());
+        }
+        let mut stored = serde_json::to_value(&plain).unwrap();
+        assert!(stored.get("development").is_none());
+        stored["development"] = json!({"root":"/home/agent/../root","max_sessions":4,
+            "output_bytes":65536,"max_yield_ms":30000});
+        let tampered: Lease = serde_json::from_value(stored).unwrap();
+        assert!(tampered.tools().is_err());
+    }
 }
