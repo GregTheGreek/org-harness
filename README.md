@@ -47,11 +47,17 @@ from selected messages and reviewed notes. [Confirm your time zone](docs/PROMPTS
 to interpret local deadlines.
 
 Check the [receipt for one request](docs/CLOUDFLARE.md#private-receipts-and-waits)
-to see whether it needs a reply. A hosted reply can resume after a restart.
+to see whether it needs a reply. A [managed host](docs/CLOUDFLARE.md#api-admission-and-recovery)
+can resume the same request after a restart with a matching handoff.
+Without one, the partial reply stays available for review.
 If the model may have missed your [correction](docs/CLOUDFLARE.md#private-receipts-and-waits),
 the host leaves the turn interrupted for review. If a request is too large, review a
 [clean continuation](docs/LOCAL-DESK.md#clean-continuation-after-an-oversized-request)
 before sending a new instruction.
+
+[Recording a task](docs/TASKS.md#tracking-work-from-an-operator-turn) leaves it
+unstarted by default. Use `start:true` on creation only when the person asks for
+immediate work. Sending or publishing still requires separate approval.
 
 **Repository:** `odyslam/remorse`, formerly `odyslam/org-harness`.
 Crates, Rust imports, commands, state directories and deployment identifiers retain their

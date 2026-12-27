@@ -274,7 +274,7 @@ account, policy, task or scope fails instead of silently replacing its authority
 Host-only commands include member administration, an exact authorized memory
 correction, task attachment, and explicit human task transitions. They are separate
 from the model tool manifest. The [task catalog](TASKS.md#tracking-work-from-an-operator-turn)
-can start newly requested work. Record-only proposals stay unstarted.
+records work by default. Only a new request with `start:true` can start work on creation.
 A reviewable outcome still requires separate acceptance and gives no permission to send.
 
 Every command runs inside a synchronous Durable Object transaction. SQL errors,
@@ -1277,27 +1277,33 @@ acknowledgment of the interrupted turn. Cancellation cannot undo dispatched work
 is an error, never a silent fresh session. Existing unmanaged native logs require an
 explicit migration rather than automatic adoption.
 
-A release or any other restart of the session object does not end a running private
-chat or space reply. The new instance resumes it at its first command, or at the
-object's alarm, which stays due every minute while a turn runs. Rust hands the turn
-to the new process, and the [chat host](../apps/cloudflare/src/Chat.ts) drives the
-same native request from the saved gates. Only the model call that the restart cut
-off runs again. A tool call that already ran keeps its saved result. A result that
-was not saved yet reaches the model as an unknown outcome, never as a second run.
-The turn keeps its deadline and request budget. The resumed turn takes back its
-sender, development machine and pending wake. A machine still held for the session
-attaches again with a new grant. If native resume fails, an ordinary turn without
-dispatched corrections can start once more in the same reply under a new native
-request after the SDK cancels the old one. The host interrupts a corrected turn
-when delivery is unconfirmed or the same native request cannot resume. The [workerd check](../apps/cloudflare/checks/chat.ts) kills the host during a
-streamed answer and after a tool call.
+A restart preserves the submitted input and the last partial reply. Recovery
+depends on who owns the running turn.
 
-Task turns, automatic status updates, background research and routed turns still end
-as `host_restarted`. So does a reply that waits on a member's [tool question](TASKS.md#tool-questions):
-the SDK would answer the waiting call as an unknown outcome and lose the question, so
-the question stays answerable for the next turn instead. Only a separately admitted, acknowledged new message opens the
-native session again and may cancel the single acknowledged entry. Unrelated or
-multiple pending entries stop execution for review.
+| Evidence after restart | Next step |
+| --- | --- |
+| No matching host handoff, including markers from an older host | Keep `host_restarted` and the partial text. A read or duplicate submission cannot launch a model call. |
+| A prior completed turn and a valid native checkpoint | After an interruption the member can acknowledge the exact request and submit a new message. The SDK may cancel only the identified pending work. |
+| First reply interrupted and no usable native checkpoint | Acknowledgment alone cannot recreate the session. Review a replacement session. |
+| Matching host handoff for an eligible ordinary reply | Resume the same native request within its original deadline and remaining budget. |
+
+The [session object](../apps/cloudflare/host/SessionObject.ts) persists the
+request ID, process ID and deadline supplied to `waitUntil` alongside its sender,
+machine and wake. A host that supplies no saved `handoff` to `Chat.create`
+gets explicit recovery. The [Rust bridge](../apps/cloudflare/bridge/src/chat.rs)
+matches all three fields to the running SQL turn before restoring any context.
+The next authorized command or alarm can resume it. A held machine needs a new
+grant. The original tool result or an unknown outcome goes back to the model.
+A failed resume can start a replacement request only before native input
+acceptance, any request charge and any correction dispatch.
+
+Task turns, automatic updates, research, routed turns, unanswered
+[tool questions](TASKS.md#tool-questions) and unconfirmed corrections remain
+interrupted. An unanswered question stays available for the next turn.
+Unrelated or multiple pending entries require inspection.
+The [workerd checks](../apps/cloudflare/checks/chat.ts) cover managed recovery
+during a streamed answer and after a tool call. The [frozen cases](IDEAS.md#offline-evaluation-coverage)
+exercise both interruption paths without a persisted handoff.
 
 On the private read path, `host.turn_evidence` reports the latest observed
 phase for a request, including input acceptance, model activity, tool starts

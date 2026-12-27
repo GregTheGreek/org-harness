@@ -202,23 +202,28 @@ upper bound exclusive. Use whole nonnegative Unix milliseconds within
 JavaScript's safe integer range. Omit the time bounds to include unscheduled
 work. The page limit cannot exceed the host limit. Use `read_task` for details.
 
-`create_task` accepts `request_id` and `details` (title, rationale, description).
+`create_task` accepts `request_id`, `details` (title, rationale, description) and an optional boolean `start`.
 The host supplies scope, account, department policy and a new attached session.
 The request ID is stable within the originating session: identical retries return
-the same canonical task, including after reopening the operator. Changed creation
-arguments conflict instead of overwriting. Different sessions or request IDs are
+the same canonical task, including after reopening the operator. Changed task
+details conflict instead of overwriting. Different sessions or request IDs are
 not semantic deduplication; list and reconcile first. New tasks use the current
 version-2 role pack, including when recorded by a legacy foreground session.
 The task records the calling session as its origin in the same transaction, so
 the desk's `activity` read can show which chat or task started it. Tasks created
 another way have no origin.
 
-In a host with automatic start, `create_task` starts newly requested work
-as the member who asked. A space uses the sender of its open turn. The task
-records the member in `started_by`. If the user only wants to track work or
-has left timing unclear, pass `"start": false`. Omitting the flag allows
-the host to start it. This distinction depends on the caller interpreting
-the request. Check the returned status before claiming work began.
+| Request on first creation | Result |
+| --- | --- |
+| Omit `start` or set it to `false` | Record a task for later. Use this when timing is unclear. |
+| Set `start` to `true` | Request immediate execution. The host must be able to bind the requester. |
+| Scheduled suggestion | Leave the suggestion unstarted. This path has no start switch. |
+
+For immediate work the host uses the private member or the sender of the open
+space turn and records that member in `started_by`. Check the returned state
+before reporting a start. If creation succeeded but execution did not start,
+inspect the existing task and use the authorized start transition at its
+current revision.
 
 A retry returns the existing task. Changing the flag on a retry cannot
 start an existing record. A recorded task has no continuation event and

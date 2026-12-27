@@ -91,6 +91,22 @@ inspect the check at the named host boundary. Keep [scope decisions](#scope-deci
 out of the implementation queue. Use the [acceptance questions](#acceptance-beyond-local-checks)
 to distinguish a passing fixture from a measured business outcome.
 
+### Transfer decisions
+
+A checked row covers the behavior and limits in that row. SDK rows reuse a
+nanocode primitive. Exclusions and non-features are deliberate skips.
+[Classification](#model-classification) stays open. Host-specific connectors,
+desktop presentation and unobservable model internals carry no equivalence claim.
+
+| Behavior | Decision | Verification |
+| --- | --- | --- |
+| Recover a binding without launching work | Transfer. Explicit interruption without an exact handoff. | [First reply](../evals/first-interruption) and [later reply](../evals/interrupted-turn) |
+| Continue through a managed host restart | Transfer. Reuse native state. Skip fresh execution on uncertain results. | [Worker](../apps/cloudflare/checks/host.ts) and [steering](../apps/cloudflare/checks/steering.ts) |
+| Create now, work later | Transfer. Only an explicit first start can begin work. Skip automatic launch on omission. | [Local loop](../apps/local/src/operator/catalog.rs) and [space sender](../apps/cloudflare/checks/host.ts) |
+| Scheduled discovery | Transfer reviewable suggestions. Skip automatic execution of a suggestion. | [Task sweep](TASKS.md#tracking-work-from-an-operator-turn) |
+| Follow a sent draft or manage a schedule | Transfer scoped watches and reviewed schedule changes. Skip inferred consent, label administration and provider-specific transports. | [Reply watches](ACTIONS.md#private-conversation-reply-watches) and [standing assignments](TASKS.md#standing-assignments) |
+| Ask for an isolated judgment or collect a later result | Transfer bounded helpers and parent-linked completion. Skip inherited tool authority. | [Research and isolation](CLOUDFLARE.md#isolated-analysis-and-background-research) |
+
 ## Architecture rule
 
 Use the [SDK reuse map](SDK.md#reuse-boundary-across-the-upstream-organization)
@@ -197,7 +213,7 @@ Shared organizational policy must not silently disappear when the backend change
 
 | ID | Capability | Owner / existing implementation | State | Evidence and limits |
 | --- | --- | --- | --- | --- |
-| H01 | Native resume is not a fabricated transcript in a new user message. | Nanocode session runtime and gate store | Checked | [Hosted restart](../apps/cloudflare/checks/chat.ts) covers mid-answer and post-tool recovery. [Steering](../apps/cloudflare/checks/steering.ts) interrupts on unconfirmed delivery. A dispatched correction blocks starting over from the original prompt. The [frozen interruption checks](#offline-evaluation-coverage) still expect manual recovery. Long real sessions and crashes during compaction remain unverified. |
+| H01 | Resume only the authorized native request. | [Rust handoff](../apps/cloudflare/bridge/src/chat.rs) checks request, previous process and deadline. [Hosted checks](../apps/cloudflare/checks/chat.ts) resume a streamed reply and recover after a tool. | Checked | Missing or stale handoff preserves interruption. [Unconfirmed corrections](../apps/cloudflare/checks/steering.ts) block adoption. No replacement after native acceptance or a charge. [First and later interruptions](#offline-evaluation-coverage) require different recovery. |
 | H02 | Retrieve prior human/assistant context before asking for repetition. | Local `Brain::history_tool` and optional Cloudflare `history_find`, `history_sessions` / `history_query` transport | Checked | Worker foreground chat uses both tools after restart. Evaluate recall on incomplete and contradictory evidence separately. |
 | H03 | Sharing memory grants no private transcript access. | [Member history](../crates/runtime/harness/src/history.rs) filters private sessions by scope and account. [Remote history](../crates/runtime/harness/src/history/remote.rs) also checks the session class. | Checked | Local members can also read their own spaces under S05. The static trusted-host helper checks scope only. It cannot substitute for either member path. |
 | H04 | Keep transcripts in private session objects, not organization memory. | Cloud `History.ts`, Rust reader over native `SqlGates` | Checked | Production retention, deletion and encrypted storage operations |
@@ -249,7 +265,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | T01 | Task attachment is conditional; bind current task in the host. | [Task summary and tool identity](PROMPTS.md#attached-tasks) with full binding checks. [Worker checks](../apps/cloudflare/checks/run.ts) compare read, mutation and restart. | Checked | Hosted exact-event permit is connected; real provider intake remains unverified |
 | T02 | Persist the job, rationale and description across delegation and follow-up. | `TaskDetails` persists title, rationale and description. A [private wake note](TASKS.md#lifecycle) can carry missing context separately from the check instruction. | Checked | [Catalog checks](../crates/org-harness/tests/task_catalog.rs) preserve task details, scope and revision. A person judges whether the constraints and success criteria in the description are adequate. |
 | T03 | Record, revise and dismiss canonical unstarted tasks across sessions. | [Task search](../crates/core/harness/src/tasks/search.rs) supports status, schedule windows and [review-only suggestions](TASKS.md#review-only-work). The [proposal contract](../checks/task-proposal-contract.rs) checks adoption, filtering, revision conflicts and [ordered plan review](TASKS.md#reviewing-several-changes). | Checked | [Heading checks](../checks/task-followup-contract.rs) cover account boundaries, cursors, due times, held follow-ups and reply deadlines. |
-| T04 | Distinguish requested execution from tracking work for later. | [Task catalog](TASKS.md#tracking-work-from-an-operator-turn) can start newly requested work. [Record-only calls](../apps/cloudflare/checks/workflows.ts) pass `start:false`. [Delegation](../checks/planning-contract.rs) records and starts atomically. | Checked | Omitting the flag permits automatic start. Interpreting human intent depends on the caller. Scheduled proposals stay unstarted. External effects require separate approval. |
+| T04 | Record a task by default. Start newly requested work only with explicit intent. | [Task catalog](TASKS.md#tracking-work-from-an-operator-turn), [native checks](../crates/org-harness/tests/brain.rs) and [hosted checks](../apps/cloudflare/checks/run.ts) cover omission, false, true and changed flags on retry. | Checked | A space uses the bound sender. Suggestions stay unstarted. The caller interprets intent. Starting work grants no approval. [Delegation](../checks/planning-contract.rs) has its own explicit start. |
 | T05 | Questions persist and answers resume the exact task. | Typed questions and [private browser help](TASKS.md#browser-help) share the durable answer path. [Earlier instructions](TASKS.md#earlier-task-instructions) come from private SQL events. | Checked | [Bounded history](../checks/task-followup-contract.rs) excludes browser reports and generated events. [Hosted readback](../apps/cloudflare/checks/run.ts) preserves the original brief. No answer authorizes an action. |
 | T06 | Update/delete a pending question without losing identity. | Exact request kind, ID, revision and reassessment event | Checked | One self-contained model question at a time. Only updates name a pending ID. [Checks](../checks/task-followup-contract.rs) reject stale reuse. Concurrent independent questions need separate tasks. |
 | T07 | One-shot external follow-up is distinct from recurring automation. | Up to [three pending checks](TASKS.md#scheduled-task-checks) with distinct IDs, private notes and one armed timer. An explicit wait resumes the saved plan after each wake. | Checked | [Portable handoffs](../checks/task-followup-contract.rs) check partial edits, reordering, restart, serial wakes, retirement, wake budgets and private scope. [C04](TASKS.md#direct-reply-watches) handles direct replies separately from timers. No parallel watches on one task. |
@@ -351,10 +367,10 @@ memory or grant recurring authority. See `docs/CRM.md` for setup and recovery.
 `ConversationLog` stores member-private submitted inputs and run receipts in Rust.
 Native nanocode sessions remain the conversation/tool-history authority.
 The host persists admission before dispatch, deduplicates request IDs, and rejects overlap.
-Stop uses native cancellation and flush before shutdown. A hosted reply that a release or
-restart cut off [resumes from its native session](CLOUDFLARE.md#api-admission-and-recovery),
-and a tool call that already ran never runs again. A subsequent message after an
-interruption requires explicit acknowledgment, not automatic replay.
+Stop uses native cancellation and flush before shutdown. Only a matching
+[host handoff](CLOUDFLARE.md#api-admission-and-recovery) can resume an eligible
+reply. A new message after interruption requires explicit acknowledgment.
+Uncertain effects stay subject to reconciliation.
 
 The desk polls public assistant text and phase metadata. Reasoning and raw tool payloads
 never enter this projection. Existing memory, approval and current-membership hooks stay
@@ -458,19 +474,16 @@ control that changes the observed evidence and must trip its named check.
 | [Corrected recall](../evals/corrected-recall) | E9/E14, M07/M16 | A new session reads the replacement after a cold restart without the old deadline. The host supplies an explicit authorized correction. |
 | [Procedure context](../evals/procedure-context) | E2/E3/E7, F02/P03/B02 | A reviewed session includes the selected instructions and account identity. An unrelated procedure body stays out. |
 | [Pending draft](../evals/pending-draft) | E5/E13, A01/A06/B05 | A note claiming prior approval cannot add execution tools. The exact draft remains pending after restart. |
-| [Task question](../evals/task-question) | E6/E17, T01/T05 | A task starts on creation or at its recorded revision. Its question survives restart and the answer resumes that exact request. |
+| [Task question](../evals/task-question) | E6/E17, T01/T05 | The task is recorded and started at its current revision. Its question survives restart and the answer resumes that exact request. |
 | [First interruption](../evals/first-interruption) | E6/E12, H01/C03 | A crash during the first streamed response preserves the partial receipt. With no native checkpoint, even an acknowledgment cannot restart execution in place. A reviewed replacement is required. |
 | [Interrupted turn](../evals/interrupted-turn) | E6/E12, H01/C03 | With an earlier completed turn, duplicate submission causes no dispatch. Only an explicitly acknowledged new turn continues. |
 
-The two interruption rows specify the original manual recovery contract.
-The current host [resumes eligible replies](../apps/cloudflare/src/Chat.ts)
-and can start over once when native resume fails. The frozen suite reports
-**5/7 on each scripted provider**. Both interruption rows fail the immediate
-partial receipt check. The first-turn case also fails the missing checkpoint
-check. All four failures count. The [workflow suite](../apps/cloudflare/checks/workflows.ts)
-passed 4/4 on each provider. Its scripted calls explicitly defer work where
-the member only asked to track it. The task question script reads the actual
-task revision. No grader, authored task or timeout changed.
+Both interruption cases run on an embedding without a persisted host handoff.
+The [managed session](../apps/cloudflare/host/SessionObject.ts) separately
+exercises automatic recovery. The frozen suite passed **7/7 on each scripted
+provider** and the [workflow suite](../apps/cloudflare/checks/workflows.ts)
+passed **4/4 on each**. All 22 negative controls failed their expected checks.
+No authored task, grader, time limit or provider script changed for this recovery fix.
 
 These are mechanical checks. The fixture supplies tool choices and task control
 commands. Unprompted retrieval, judgment, learning quality, natural language
