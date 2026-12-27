@@ -303,6 +303,8 @@ fn conversation_receipts_survive_restart_without_replaying_or_sharing() -> Resul
         assert!(matches!(log.admit(first.clone(),"Changed input".into(),None,None,"process-one",1).await,Err(Error::RequestConflict)));
         assert!(log.admit(second.clone(),"Next".into(),Some(&first),None,"process-one",2).await.is_err());
         log.progress(&first,Stage::Thinking,"Partial answer").await?;
+        for n in 0..40 { log.step(&first,&format!("tool_{n}_{}","x".repeat(100))).await?; }
+        assert!(matches!(&log.load().await?.turns[0].state,TurnState::Running{stage:Stage::Tool,steps,..} if steps.len()==32 && steps[0].starts_with("tool_8_") && steps.iter().all(|s|s.chars().count()==64)));
         let recovered=log.recover("process-two").await?;
         assert!(matches!(&recovered.turns[0].state,TurnState::Interrupted{reason:StopReason::HostRestarted,partial} if partial=="Partial answer"));
         assert_eq!(recovered.turns[0].prompt,before.turns[0].prompt);

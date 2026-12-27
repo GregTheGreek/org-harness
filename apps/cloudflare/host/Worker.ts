@@ -324,7 +324,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   if (op === 'space_messages' && typeof space === 'string')
     Images.label((reply.ok as { messages: { request: string }[] }).messages, await Images.store(env, { space }).attachedImages())
   if (live) for (const message of (reply.ok as { messages: { request: string; reply?: unknown }[] }).messages)
-    if (message.request === live.request) message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial, ...(live.question ? { question: live.question } : {}) }
+    if (message.request === live.request) message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial, ...(Array.isArray(live.state.steps) && live.state.steps.length ? { steps: live.state.steps } : {}), ...(live.question ? { question: live.question } : {}) }
   // Once no reply runs, the agent answers the newest mention that came in while it was busy, for its sender. That reply's
   // prompt holds every message since the last reply, so it covers the earlier ones too. A repeated start is a replay.
   if (op === 'space_messages' && typeof space === 'string' && !live) {

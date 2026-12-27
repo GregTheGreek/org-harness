@@ -1185,7 +1185,11 @@ pub async fn execute(
                             .as_str()
                             .ok_or(Error::InvalidRecord)?,
                     ),
-                    Some("tool.call") => (Stage::Tool, ""),
+                    Some("tool.call") => {
+                        let tool = event["payload"]["tool"].as_str().unwrap_or("tool");
+                        log.step(&request, tool).await?;
+                        continue;
+                    }
                     Some("model.compaction.started") => (Stage::Compacting, ""),
                     Some("model.call.started") => (Stage::Thinking, ""),
                     _ => continue,

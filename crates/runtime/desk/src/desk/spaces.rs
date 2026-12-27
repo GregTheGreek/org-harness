@@ -627,15 +627,31 @@ pub async fn messages(
                 refusals.get(&message.request),
                 reply.map(|(_, state)| state),
             ) {
-                (_, Some(TurnState::Running { stage, partial, .. })) if busy => {
-                    json!({"status":"running","stage":stage,"partial":partial})
+                (
+                    _,
+                    Some(TurnState::Running {
+                        stage,
+                        partial,
+                        steps,
+                        ..
+                    }),
+                ) if busy => {
+                    json!({"status":"running","stage":stage,"partial":partial,"steps":steps})
                 }
                 (_, Some(state)) if busy => serde_json::to_value(state)?,
                 _ if busy && covered() => json!({"status":"completed"}),
                 _ if busy => json!({"status":"queued"}),
                 (Some(reason), _) => json!({"status":"unavailable","reason":reason}),
-                (None, Some(TurnState::Running { stage, partial, .. })) => {
-                    json!({"status":"running","stage":stage,"partial":partial})
+                (
+                    None,
+                    Some(TurnState::Running {
+                        stage,
+                        partial,
+                        steps,
+                        ..
+                    }),
+                ) => {
+                    json!({"status":"running","stage":stage,"partial":partial,"steps":steps})
                 }
                 (None, Some(state)) => serde_json::to_value(state)?,
                 // The host posts a mention before it opens the reply, so a
@@ -650,9 +666,15 @@ pub async fn messages(
             // A reply the agent chose to give looks like any other. One that
             // failed stays out of the conversation, since nobody asked for it.
             match state {
-                TurnState::Running { stage, partial, .. } => {
+                TurnState::Running {
+                    stage,
+                    partial,
+                    steps,
+                    ..
+                } => {
                     item["reply_session"] = json!(session);
-                    item["reply"] = json!({"status":"running","stage":stage,"partial":partial});
+                    item["reply"] =
+                        json!({"status":"running","stage":stage,"partial":partial,"steps":steps});
                 }
                 TurnState::Completed { .. } => {
                     item["reply_session"] = json!(session);

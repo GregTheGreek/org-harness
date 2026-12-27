@@ -124,7 +124,7 @@ const handlers = {
     const chat = chatOf(p, session)
     if (!chat.turns.some(t => t.request === request)) {
       const ids = store(`chat/${session}`, images)
-      const t = { request, prompt, ...withImages(ids), at_ms: Date.now(), state: { status: 'running', process: 'mock', stage: 'thinking', partial: '' } }
+      const t = { request, prompt, ...withImages(ids), at_ms: Date.now(), state: { status: 'running', process: 'mock', stage: 'thinking', partial: '', steps: ['memory_search'] } }
       chat.turns.push(t)
       // "ask me …" makes the agent stop mid-reply with a question, as the hosted request_member_input tool does; "which" offers choices.
       if (/^ask me\b/i.test(prompt)) later(() => { if (t.state.status === 'running') state.questions.push({ session, ...question(request, prompt) }) })

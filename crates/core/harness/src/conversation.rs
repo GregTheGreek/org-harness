@@ -44,6 +44,9 @@ pub const HANDOFF_GUIDANCE: &str = "\n\nWhen progress requires the person to dec
 pub const REPLIES_GUIDANCE: &str = "\n\nWhen the final response ends by offering a next step or asking the person to choose, end it with a line holding only [replies], then one to three short replies the person would likely send next, one per line, such as Push or Keep it local. Each reply must be complete and true as sent, at most 80 characters. The app shows them as buttons and hides the block. Leave the block out otherwise.";
 const REPLIES: &str = "[replies]";
 const MAX_SUGGESTIONS: usize = 3;
+/// A running reply keeps the names of its latest tool calls so readers can follow it.
+pub const MAX_STEPS: usize = 32;
+const STEP_CHARS: usize = 64;
 const SUGGESTION_CHARS: usize = 80;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -64,6 +67,9 @@ pub enum TurnState {
         process: String,
         stage: Stage,
         partial: String,
+        /// Names of the tools the reply has called, oldest first, at most the last [MAX_STEPS].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        steps: Vec<String>,
     },
     Waiting {
         kind: Handoff,
@@ -459,6 +465,7 @@ impl ConversationLog {
                 process: process.into(),
                 stage: Stage::Starting,
                 partial: String::new(),
+                steps: Vec::new(),
             },
         });
         self.save_checked(&old, &mut next, promotion).await?;
@@ -481,6 +488,23 @@ impl ConversationLog {
             } => {
                 *current = stage;
                 partial.push_str(delta);
+            }
+            _ => return Err(Error::RevisionConflict),
+        }
+        self.save(&old, &mut next).await
+    }
+
+    /// Records that the running reply called a tool. Only the tool's name is kept, never its arguments or result.
+    pub async fn step(&self, request: &RequestId, tool: &str) -> Result<(), Error> {
+        let old = self.load().await?;
+        let mut next = old.clone();
+        match &mut Self::active(&mut next, request)?.state {
+            TurnState::Running { stage, steps, .. } => {
+                *stage = Stage::Tool;
+                if steps.len() >= MAX_STEPS {
+                    steps.remove(0);
+                }
+                steps.push(tool.chars().take(STEP_CHARS).collect());
             }
             _ => return Err(Error::RevisionConflict),
         }

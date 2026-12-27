@@ -1105,6 +1105,9 @@ function render(jump = false) {
     else if (status === 'running') {
       // A running reply shows what the harness reports: its stage and the text streamed so far.
       reply.push(working(STAGE[turn.state.stage] || 'Working…'));
+      // Tool calls show by name only, latest last; repeats of one tool in a row fold into "×n".
+      const steps = (turn.state.steps || []).reduce((runs, name) => { const last = runs.at(-1); if (last?.name === name) last.n++; else runs.push({name, n: 1}); return runs; }, []);
+      if (steps.length) { const list = node('ol', 'steps'); list.append(...steps.slice(-8).map(({name, n}) => node('li', undefined, n > 1 ? name + ' ×' + n : name))); reply.push(list); }
       if (turn.state.partial?.trim()) { const live = node('div', 'live'); live.append(markdown(turn.state.partial)); reply.push(live); }
     }
     if (status === 'interrupted') {

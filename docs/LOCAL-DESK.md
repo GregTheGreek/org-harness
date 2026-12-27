@@ -374,8 +374,10 @@ with the next message from the box, or skips it. Stop still stops the reply.
 
 A running reply shows the stage the desk records (Thinking…, Using a tool…,
 Compacting the conversation…, or Working… before the first step) and the text it
-has streamed so far. The local desk records both; the hosted Worker does not yet,
-so hosted replies still show Working…. The composer's mic button dictates into the
+has streamed so far, with the names of the tools it called (the last eight,
+repeats folded as ×n). The local desk and the hosted Worker record the stage, text
+and up to 32 tool names on the running turn; tool arguments, results and model
+reasoning are never recorded there. Space members see these for space replies. The composer's mic button dictates into the
 message box with the browser's speech recognition, which may run on the browser
 vendor's servers; browsers without it hide the button. A pick shows as one ✓ line. A completed reply
 that only acknowledges, such as "Got it" or "Sure, thanks", is not shown. A stopped

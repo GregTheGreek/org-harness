@@ -126,7 +126,17 @@ impl operator::ConversationOutput for Output {
                         .map(|delta| delta.text.into_owned())
                         .unwrap_or_default(),
                 ),
-                AgentEventKind::ToolCall => (Stage::Tool, String::new()),
+                AgentEventKind::ToolCall => {
+                    #[derive(serde::Deserialize)]
+                    struct Call {
+                        tool: String,
+                    }
+                    let tool = event
+                        .decode_payload::<Call>()
+                        .map_or_else(|_| "tool".to_owned(), |call| call.tool);
+                    self.log.step(&self.request, &tool).await?;
+                    return Ok(());
+                }
                 AgentEventKind::ModelCompactionStarted => (Stage::Compacting, String::new()),
                 AgentEventKind::ModelCallStarted => (Stage::Thinking, String::new()),
                 _ => return Ok(()),
