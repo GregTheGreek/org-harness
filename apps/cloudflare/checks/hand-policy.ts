@@ -123,6 +123,18 @@ Assert.equal(inspected.view.lease.phase, 'issued')
 control({ op: 'revoke', review: inspected.view.review })
 run({ op: 'redeem', token: issued.grant.token }, false)
 control({ op: 'revoke', review: inspected.view.review }, {}, false)
+const stored = JSON.parse(state()!)
+stored.binding.context.task = binding.session
+stored.binding.recovery = { evidence: { source: 'previous', revision: 2, source_digest: 'previous-digest', omitted_turns: 0,
+  recent: [{ request: 'old', at_ms: 1, text: 'PRIVATE_PRIOR_MESSAGE', omitted_chars: 0 }] }, omitted_attachments: 0, artifacts: [] }
+write(stored)
+const clean = control({ op: 'inspect' })
+Assert.deepEqual(run({ op: 'control_authorization', identity }).command.binding, stored.binding)
+const next = control({ op: 'issue', review: clean.view.review, expires_at_ms: Date.now() + 600000 })
+Assert.doesNotMatch(JSON.stringify([clean, next]), /PRIVATE_PRIOR_MESSAGE|recovery/)
+Assert.deepEqual(next.grant.binding, { session: binding.session, context: stored.binding.context })
+Assert.deepEqual(next.view.binding, next.grant.binding)
+Assert.deepEqual(JSON.parse(state()!).binding, stored.binding)
 await Fs.writeFile(Path.join(dir, 'trace.json'), JSON.stringify(trace, null, 2))
 if (process.env.HAND_POLICY_NATIVE) {
   const native = spawnSync(process.env.HAND_POLICY_NATIVE, [Path.join(dir, 'native.sqlite')], { input: JSON.stringify(trace), encoding: 'utf8' })

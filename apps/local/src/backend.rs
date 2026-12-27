@@ -9,7 +9,7 @@ use std::{
     num::{NonZeroU32, NonZeroU64, NonZeroUsize},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -544,10 +544,50 @@ pub(crate) struct Budget {
 impl Layer for Budget {
     fn send<'a>(
         &'a self,
-        mut request: Request,
+        request: Request,
         next: Next<'a>,
     ) -> BoxFuture<'a, std::result::Result<Response, Error>> {
+        self.dispatch(request, next, None)
+    }
+}
+
+struct Observed(Budget, Arc<AtomicBool>, Arc<AtomicBool>);
+impl Layer for Observed {
+    fn send<'a>(
+        &'a self,
+        request: Request,
+        next: Next<'a>,
+    ) -> BoxFuture<'a, std::result::Result<Response, Error>> {
+        self.0.dispatch(request, next, Some(self))
+    }
+}
+
+impl Budget {
+    pub(crate) fn observe_refusals(
+        self,
+        refused: Arc<AtomicBool>,
+        exhausted: Arc<AtomicBool>,
+    ) -> impl Layer {
+        Observed(self, refused, exhausted)
+    }
+
+    fn dispatch<'a>(
+        &'a self,
+        mut request: Request,
+        next: Next<'a>,
+        refused: Option<&'a Observed>,
+    ) -> BoxFuture<'a, std::result::Result<Response, Error>> {
         Box::pin(async move {
+            if refused.is_some_and(|observed| observed.1.load(Ordering::SeqCst)) {
+                return Err(
+                    Error::new("prior model request exceeded the payload limit").unsent(true)
+                );
+            }
+            let too_large = || {
+                if let Some(observed) = refused {
+                    observed.1.store(true, Ordering::SeqCst);
+                }
+            };
             let (endpoint, field) = match &self.wire {
                 Wire::Claude => ("https://api.anthropic.com/v1/messages", "max_tokens"),
                 Wire::ClaudeSubscription => (
@@ -565,6 +605,7 @@ impl Layer for Budget {
             }
             let body = request.body.collect().await?;
             if body.len() > self.bytes.get() {
+                too_large();
                 return Err(Error::new("model request exceeds caller byte budget").unsent(true));
             }
             let mut value: serde_json::Value = serde_json::from_slice(&body)
@@ -587,6 +628,7 @@ impl Layer for Budget {
             let body =
                 serde_json::to_vec(&value).map_err(|e| Error::new(e.to_string()).unsent(true))?;
             if body.len() > self.bytes.get() {
+                too_large();
                 return Err(
                     Error::new("encoded model request exceeds caller byte budget").unsent(true),
                 );
@@ -601,10 +643,17 @@ impl Layer for Budget {
                     }
                 })
                 .map_err(|_| {
+                    if let Some(observed) = refused {
+                        observed.2.store(true, Ordering::SeqCst);
+                    }
                     Error::new("model request limit reached; no further request dispatched")
                         .unsent(true)
                 })?;
-            next.send(request).await
+            let response = next.send(request).await?;
+            if response.status.as_u16() == 413 {
+                too_large();
+            }
+            Ok(response)
         })
     }
 }

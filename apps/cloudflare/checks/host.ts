@@ -428,6 +428,48 @@ async function verify() {
       Assert.ok(r?.status === 'starting' || r?.status === 'running' || r?.status === 'completed', JSON.stringify(r))
       return r?.status === 'completed' ? r : undefined
     })).answer, 'Space answer')
+    const oversized = await api({ op: 'session_new', role: 'executive' })
+    const session = oversized.session
+    await api({ op: 'session_create', session, role: 'executive', digest: oversized.digest })
+    await api({ op: 'conversation_send', session, request: 'size', prompt: 'CHECK_OVERSIZED_REQUEST' })
+    const refused = await until(async () => {
+      const receipt = await api({ op: 'conversation_receipt', session, request: 'size' })
+      return receipt.poll ? undefined : receipt
+    })
+    Assert.deepEqual(refused.state, { status: 'interrupted', reason: 'request_too_large' })
+    const destination = '0190a3f4-0000-7000-8000-000000000005'
+    const command = { destination, request: 'size', revision: refused.revision, attachments: [], artifacts: [] }
+    const recovery = { op: 'conversation_recovery', session, command }
+    await api(recovery, member, 409)
+    const hostConfig = Path.join(dir, 'config.capnp')
+    const installed = await Fs.readFile(hostConfig, 'utf8')
+    const rotate = async (config: string) => {
+      await stop()
+      await Fs.writeFile(hostConfig, config)
+      proc = spawn()
+      base = await listen()
+    }
+    await rotate(installed.replace(text('MODEL', 'claude-haiku-5-5'), text('MODEL', 'claude-sonnet-4-6')))
+    Assert.deepEqual(await api({ op: 'conversation_receipt', session, request: 'size' }), refused)
+    await api({ op: 'conversation_receipt', session, request: 'size' }, member, 409)
+    await api({ op: 'conversation_send', session, request: 'other', prompt: 'No migration', after: 'size', acknowledge: 'size' }, owner, 409)
+    const preview = await api(recovery)
+    await rotate(installed)
+    await configure({ claude: { state: 'authenticated' } })
+    Assert.equal(preview.recovery.evidence.recent[0].text, 'CHECK_OVERSIZED_REQUEST')
+    await api({ ...recovery, command: { ...command, digest: 'tampered' } }, owner, 409)
+    const confirm = { ...recovery, command: { ...command, digest: preview.digest } }
+    Assert.equal((await api(confirm)).created, true)
+    Assert.equal((await api(confirm)).created, true)
+    Assert.deepEqual((await api({ op: 'conversation', session: destination })).conversation.turns, [])
+    await api({ op: 'conversation_send', session: destination, request: 'new', prompt: 'CHECK_NEW_SESSION_CLEAN' })
+    const resumed = await until(async () => {
+      const receipt = await api({ op: 'conversation_receipt', session: destination, request: 'new' })
+      return receipt.poll ? undefined : receipt
+    })
+    Assert.equal(resumed.state.answer, 'Fresh request', JSON.stringify(resumed))
+    Assert.deepEqual(await api({ op: 'conversation_receipt', session, request: 'size' }), refused)
+    console.log('PASS hosted oversized recovery, owner review, fresh request and original receipt retained')
     await configure({ claude: { state: 'signed_out' } })
     console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, private chat kept out of the space, a reply still starting reads as starting')
   }
@@ -557,6 +599,14 @@ async function verify() {
     }
     const window = { limit: 1 }
     const receipts = { op: 'conversation_page', session, window }
+    const exact = { op: 'conversation_receipt', session, request: 'first' }
+    const observed = await api(exact)
+    Assert.equal(observed.poll, false)
+    Assert.equal(observed.latest, false)
+    Assert.equal(observed.request, 'first')
+    await api(exact, member, 409)
+    await api({ ...exact, request: 'missing' }, owner, 409)
+    await api({ ...exact, principal: 'owner' }, owner, 400)
     const firstPage = await api(receipts)
     Assert.equal(firstPage.total, 2)
     Assert.equal(firstPage.turns.length, 1)

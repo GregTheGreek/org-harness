@@ -142,6 +142,14 @@ pub enum Operation {
     Conversation {
         session: SessionId,
     },
+    ConversationReceipt {
+        session: SessionId,
+        request: RequestId,
+    },
+    ConversationRecovery {
+        session: SessionId,
+        command: Box<conversation::RecoveryCommand>,
+    },
     ConversationPage {
         session: SessionId,
         window: conversation::ReceiptWindow,
@@ -209,6 +217,9 @@ pub enum Operation {
     },
     HandDisconnect {
         id: String,
+    },
+    MemberClock {
+        command: clock::Command,
     },
     ArtifactList {
         after: Option<ArtifactId>,
@@ -463,6 +474,7 @@ impl Backend {
 
     pub async fn handle(&mut self, op: Operation) -> Result<Value> {
         match op {
+            Operation::MemberClock { command } => Ok(self.desk.member_clock(command).await?),
             Operation::ArtifactList { after } => Ok(serde_json::to_value(
                 self.artifacts
                     .list(after.as_ref(), self.page_items, self.max_bytes)
@@ -520,6 +532,8 @@ impl Backend {
             | Operation::SettingsSignIn {}
             | Operation::SettingsSignOut {}
             | Operation::Conversation { .. }
+            | Operation::ConversationReceipt { .. }
+            | Operation::ConversationRecovery { .. }
             | Operation::ConversationPage { .. }
             | Operation::ConversationQueue { .. }
             | Operation::ConversationSend { .. }

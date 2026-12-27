@@ -103,6 +103,7 @@ impl Item {
 impl Policy {
     pub(super) fn briefing(&self) -> bool {
         self.task_mode().is_some()
+            || self.preparation().is_some()
             || self
                 .feeds
                 .as_ref()
@@ -210,6 +211,17 @@ impl Pending {
                 json!({"source":key,"reference":candidate.url,"revision":candidate.updated});
             if lines.is_some() {
                 receipt["ref"] = json!(index);
+            }
+            if grant.policy.preparation().is_some() {
+                if !matches!(
+                    item,
+                    Item::Quiet { .. } | Item::Attention { .. } | Item::Finding { .. }
+                ) {
+                    return Err(Error::AccessDenied.into());
+                }
+                let proof = state.preparation.get(key).ok_or(Error::InvalidRecord)?;
+                receipt["preparation"] = json!(proof);
+                proof.guard(&mut writes);
             }
             if !matches!(item, Item::Later { .. }) {
                 state

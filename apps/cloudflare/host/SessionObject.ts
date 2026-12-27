@@ -95,6 +95,27 @@ export class SessionObject extends DurableObject<Env> {
     return History.create({ module: organizationModule, storage: this.ctx.storage, organization: Host.organization(this.env),
       chat: true, limits: Host.limits, sqlValueBytes: Host.sqlValueBytes })
   }
+  #storedChat() {
+    return Engine.bind({ module: organizationModule, storage: this.ctx.storage, limits: Host.limits, sqlValueBytes: Host.sqlValueBytes }, 'chat')
+  }
+  async receipt(binding: Setup['binding'], request: string) {
+    const setup = await this.#setup()
+    if (JSON.stringify(setup.binding) !== JSON.stringify(binding)) throw new Error('Session binding changed')
+    const identity = { scope: binding.context.scope, session: binding.session }
+    const command = { op: 'receipt' as const, request }
+    const { execute } = this.#storedChat()
+    const check = () => Chat.authorizeTurn(Host.organization(this.env), execute, identity)
+    if (!this.#chat) await check()
+    if (this.#chat) return (await (await this.#chat).control(identity, command)).conversation
+    const result = execute({ op: 'control', identity, process: crypto.randomUUID(), policy: Host.chatPolicy, active: null, command }) as { conversation: unknown }
+    await check()
+    return result.conversation
+  }
+  async recoveryEvidence(binding: Setup['binding']) {
+    const setup = await this.#setup()
+    const { execute } = this.#storedChat()
+    return execute({ op: 'recovery_evidence', binding, selection: { provider: setup.provider, model: setup.model } })
+  }
   async attentionDigest(attempt: string, target: SourceTurn.Target, revision?: number) {
     const command = SourceTurn.bind(this.env, 'attention', Host.taskMember)
     const check = async () => {

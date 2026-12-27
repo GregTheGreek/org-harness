@@ -216,6 +216,25 @@ impl Team {
         Ok(binding)
     }
 
+    pub async fn recover_session(
+        &self,
+        principal: &PrincipalId,
+        session: SessionId,
+        command: conversation::RecoveryCommand,
+        evidence: conversation::RecoveryEvidence,
+    ) -> Result<Value> {
+        let source = self.foreground_binding(principal, &session).await?;
+        super::sessions::recover(
+            self.sql.clone(),
+            &self.policy,
+            principal,
+            source,
+            command,
+            evidence,
+        )
+        .await
+    }
+
     pub async fn action_readback(
         &self,
         principal: &PrincipalId,
@@ -564,7 +583,24 @@ impl Team {
                 }
                 result
             }
+            Operation::ConversationRecovery { session, command } => {
+                if matches!(self.admission, Admission::Hosted) {
+                    return Err(Error::AccessDenied.into());
+                }
+                let source = self.foreground_binding(principal, &session).await?;
+                let evidence = conversation::ConversationLog::open(
+                    self.sql.clone(),
+                    source,
+                    self.policy.workspace_bytes,
+                )
+                .await?
+                .recovery_evidence()
+                .await?;
+                self.recover_session(principal, session, *command, evidence)
+                    .await
+            }
             Operation::Conversation { .. }
+            | Operation::ConversationReceipt { .. }
             | Operation::ConversationPage { .. }
             | Operation::ConversationQueue { .. }
             | Operation::ConversationSend { .. }

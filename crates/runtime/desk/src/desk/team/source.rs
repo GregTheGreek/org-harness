@@ -65,6 +65,7 @@ pub(super) async fn save(
 
 #[derive(Default)]
 pub(super) struct Writes {
+    pub notes: BTreeMap<MemoryId, String>,
     pub drafts: Vec<actions::PendingInsert>,
     pub tasks: Vec<tasks::StagedProposal>,
 }
@@ -100,6 +101,13 @@ pub(super) async fn save_review(
         },
         params: vec![&key, &revision, &record, &prior],
     }];
+    let space = serde_json::to_string(&MemorySpace::organization(&team.policy.scope))?;
+    for (id, expected) in &writes.notes {
+        statements.push(SqlStatement {
+            sql: "UPDATE org_attention SET revision=(SELECT $1 FROM org_memory WHERE space=$2 AND id=$3 AND revision=$4 AND state='active') WHERE scope=$5",
+            params: vec![&revision, &space, id.as_str(), expected, &key],
+        });
+    }
     let receipt = result.map(|r| serde_json::to_string(&r)).transpose()?;
     if let Some(receipt) = &receipt {
         statements.push(SqlStatement {

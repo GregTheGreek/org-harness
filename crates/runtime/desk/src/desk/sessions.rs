@@ -68,6 +68,59 @@ pub async fn review(
     attachments: &[String],
     expected: Option<String>,
 ) -> Result<Value> {
+    selection(
+        sql,
+        policy,
+        principal,
+        session,
+        role,
+        previous,
+        attachments,
+        expected,
+        None,
+    )
+    .await
+}
+
+pub async fn recover(
+    sql: Arc<dyn Sql + Send + Sync>,
+    policy: &Policy,
+    principal: &PrincipalId,
+    source: SessionBinding,
+    command: conversation::RecoveryCommand,
+    evidence: conversation::RecoveryEvidence,
+) -> Result<Value> {
+    let store = roles::open(sql.clone(), policy).await?;
+    let role = roles::for_binding(&store, &source).await?.id;
+    selection(
+        sql,
+        policy,
+        principal,
+        command.destination.clone(),
+        role,
+        Some(source.session().clone()),
+        &command.attachments,
+        command.digest.clone(),
+        Some((&command, evidence)),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn selection(
+    sql: Arc<dyn Sql + Send + Sync>,
+    policy: &Policy,
+    principal: &PrincipalId,
+    session: SessionId,
+    role: RoleId,
+    previous: Option<SessionId>,
+    attachments: &[String],
+    expected: Option<String>,
+    recovery: Option<(
+        &conversation::RecoveryCommand,
+        conversation::RecoveryEvidence,
+    )>,
+) -> Result<Value> {
     let parsed = nanocode_platform::Uuid::parse_str(session.as_str())
         .map_err(|_| "New sessions require a canonical UUID")?;
     if parsed.to_string() != session.as_str() {
@@ -76,7 +129,7 @@ pub async fn review(
     let (scope, records, revision) = profile(sql.clone(), policy, principal).await?;
     let registry = SessionRegistry::open(sql.clone()).await?;
     let role_store = roles::open(sql.clone(), policy).await?;
-    if let Some(previous) = &previous {
+    let predecessor = if let Some(previous) = &previous {
         if previous == &session {
             return Err("A replacement must have a new session ID".into());
         }
@@ -84,11 +137,20 @@ pub async fn review(
         if !roles::is_operator_binding(&role_store, &old).await? {
             return Err("Task sessions cannot be rebound as foreground sessions".into());
         }
+        Some(old)
+    } else {
+        None
+    };
+    if recovery.is_some() && parsed.get_version_num() != 7 {
+        return Err(Error::InvalidInput("clean continuation requires a new UUIDv7".into()).into());
     }
-    if let Some(expected) = &expected {
+    if let Some(expected) = &expected
+        && recovery.is_none()
+    {
         match registry.load(&scope, &session).await {
             Ok(existing) => {
-                if existing.context_digest()? != *expected
+                if existing.recovery().is_some()
+                    || existing.context_digest()? != *expected
                     || !existing
                         .context()
                         .attachments()
@@ -136,6 +198,28 @@ pub async fn review(
         session.clone(),
         catalog.prepare(context, policy.request_bytes).await?,
     );
+    let binding = if let Some((command, evidence)) = recovery {
+        let source = predecessor.ok_or(Error::InvalidRecord)?;
+        let files = artifacts::ScopedArtifacts::open(
+            sql.clone(),
+            scope.clone(),
+            binding.context().read_account().clone(),
+            policy.request_bytes,
+        )
+        .await?;
+        let candidate = binding
+            .with_recovery(&source, evidence, command, &files)
+            .await?;
+        match registry.load(&scope, &session).await {
+            Ok(existing) if existing == candidate && expected.is_some() => (),
+            Ok(_) => return Err(Error::BindingConflict.into()),
+            Err(Error::NotFound) => (),
+            Err(error) => return Err(error.into()),
+        }
+        candidate
+    } else {
+        binding
+    };
     let digest = binding.context_digest()?;
     if let Some(expected) = expected {
         if expected != digest {
@@ -153,10 +237,11 @@ pub async fn review(
         registry.prepare(&binding).await?;
         Ok(json!({"created":true,"session":session,"digest":digest}))
     } else {
-        bounded(
-            json!({"session":session,"previous":previous,"role":role,"digest":digest,"preferences":records,"attachments":binding.context().attachments(),"catalog":catalog.read().await?,"scope":scope,"account":"local-imports","prompt_revision":pinned.revision}),
-            policy,
-        )
+        let mut value = json!({"session":session,"previous":previous,"role":role,"digest":digest,"preferences":records,"attachments":binding.context().attachments(),"catalog":catalog.read().await?,"scope":scope,"account":"local-imports","prompt_revision":pinned.revision});
+        if let Some(handoff) = binding.recovery() {
+            value["recovery"] = json!(handoff);
+        }
+        bounded(value, policy)
     }
 }
 

@@ -6,7 +6,7 @@ mod store;
 mod types;
 pub use learning::{correction_id, inference_id};
 
-pub use store::DeskStore;
+pub use store::{DeskStore, clock};
 pub use types::*;
 
 use crate::{Error, MemoryId, PrincipalId, RequestId, memory::*};

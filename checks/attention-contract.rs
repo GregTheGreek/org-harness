@@ -1,3 +1,5 @@
+#[path = "time-contract.rs"]
+mod time_contract;
 #[path = "attention-multi-contract.rs"]
 pub mod multi;
 #[path = "attention-recent-contract.rs"]
@@ -101,6 +103,7 @@ async fn fixture(
 }
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    Box::pin(time_contract::verify(sql.clone())).await?;
     let (mut f, policy, store, catalog) = fixture(sql.clone(), "attention").await?;
     assert_eq!(f.read().await?["status"], "paused");
     assert!(

@@ -239,11 +239,15 @@ impl Chat {
     ) -> Result<()> {
         let config = self.launch.as_ref().ok_or("No model is connected")?;
         permit.check(&binding).await?;
+        let payload_refused = Arc::new(AtomicBool::new(false));
+        let exhausted = Arc::new(AtomicBool::new(false));
+        let budget = config.model.budget()?;
+        let requests = (budget.limit, budget.requests.clone());
         let client =
             (config.client)()?.with_http_layer(org_harness::prompt::AuthorizedRequests::new(
                 binding.clone(),
                 permit.clone(),
-                config.model.budget()?,
+                budget.observe_refusals(payload_refused.clone(), exhausted.clone()),
             ));
         let socket = crate::run::policy(
             config.model.timeout_ms.get(),
@@ -302,7 +306,8 @@ impl Chat {
         });
         let input = operator::Execution::Conversation {
             session: Some(binding.session().clone()),
-            history: conversation.interrupted_goal(&request),
+            history: conversation.foreground_history(&request),
+            budget: requests,
             role,
             prompt,
             request: request.as_str().into(),
@@ -333,6 +338,10 @@ impl Chat {
             .await;
             let reason = if permit.stopped.load(Ordering::SeqCst) {
                 StopReason::Cancelled
+            } else if space.is_none() && payload_refused.load(Ordering::SeqCst) {
+                StopReason::RequestTooLarge
+            } else if space.is_none() && exhausted.load(Ordering::SeqCst) {
+                StopReason::BudgetExhausted
             } else {
                 StopReason::Failed
             };
@@ -579,6 +588,7 @@ impl Chat {
     pub(crate) async fn handle(&mut self, principal: &PrincipalId, op: Operation) -> Result<Value> {
         let session = match &op {
             Operation::Conversation { session }
+            | Operation::ConversationReceipt { session, .. }
             | Operation::ConversationPage { session, .. }
             | Operation::ConversationQueue { session, .. }
             | Operation::ConversationSend { session, .. }
@@ -661,6 +671,9 @@ impl Chat {
                     host["vision_grounding"] = observation;
                 }
                 Ok(json!({"conversation":current,"host":host}))
+            }
+            Operation::ConversationReceipt { request, .. } => {
+                Ok(current.receipt(&request, self.policy.request_bytes)?)
             }
             Operation::ConversationPage { window, .. } => {
                 let page = current.page(

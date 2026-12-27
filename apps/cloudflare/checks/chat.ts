@@ -73,6 +73,13 @@ try {
  await new Promise(r=>setTimeout(r,100))
  await running.restart()
  const page={op:'page',window:{limit:1}}
+ const exact={op:'receipt',request:'peer-first'}
+ const handoff=(await api(exact,peer,'fixture-engineer')).conversation
+ Assert.equal(handoff.poll,false)
+ Assert.equal(handoff.latest,true)
+ Assert.deepEqual(handoff.state,waiting.conversation.turns[0].state)
+ Assert.doesNotMatch(JSON.stringify(handoff),/PEER_PRIVATE_PROMPT/)
+ await api(exact,peer,'fixture-owner',409)
  const parked=await api(page,peer,'fixture-engineer')
  Assert.deepEqual(parked.conversation.turns,waiting.conversation.turns)
  Assert.equal(parked.conversation.next,null)
@@ -170,6 +177,8 @@ try {
  await api({op:'read'},peer,'fixture-engineer',409)
  Assert.equal((await fixture(peer,'requests')).length,2)
  Assert.match(JSON.stringify((await fixture(peer,'requests')).at(-1)),/Sign in on the provider site/)
+ Assert.match(JSON.stringify((await fixture(peer,'requests')).at(-1)),/Previous private handoff/)
+ await api(exact,peer,'fixture-engineer',409)
  console.log('PASS private browser wait, restart, stale pages, scoped continuation and revocation '+provider)
  const files = await Fs.readdir(Path.join(dir,'storage'),{recursive:true})
  const dbs = files.filter(p=>p.endsWith('.sqlite'))

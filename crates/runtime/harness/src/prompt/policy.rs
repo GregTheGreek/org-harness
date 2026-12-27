@@ -2,12 +2,18 @@ use super::{TurnAuthorization, TurnContextSource};
 use nanocode_tool_host::embedded::HostFuture;
 use org_harness_core::{
     Error, SessionBinding,
-    conversation::InterruptedGoal,
+    conversation::{ForegroundHistory, InterruptedGoal},
     prompt::ForegroundTools,
     tasks::{ResumeCause, ScopedTasks, Task, TaskState, TaskSummary},
 };
 use serde::{Deserialize, Serialize};
-use std::{num::NonZeroUsize, sync::Arc};
+use std::{
+    num::{NonZeroU64, NonZeroUsize},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 #[derive(Serialize)]
 struct TaskStart<'a> {
@@ -87,7 +93,7 @@ pub struct PolicyHooks {
 #[derive(Clone)]
 enum Mode {
     Standard,
-    Foreground(Option<InterruptedGoal>),
+    Foreground(Option<ForegroundHistory>),
     Task(ScopedTasks, NonZeroUsize),
 }
 
@@ -101,6 +107,7 @@ pub struct HarnessPolicy {
     foreground_tools: ForegroundTools,
     authorization: Option<Arc<dyn TurnAuthorization>>,
     mode: Mode,
+    budget: Option<(NonZeroU64, Arc<AtomicU64>)>,
     context: Option<(Arc<dyn TurnContextSource>, NonZeroUsize)>,
 }
 
@@ -115,6 +122,7 @@ impl HarnessPolicy {
             foreground_tools: ForegroundTools::default(),
             context: None,
             mode: Mode::Standard,
+            budget: None,
             authorization: None,
         })
     }
@@ -144,6 +152,11 @@ impl HarnessPolicy {
             policy.catalog = Some(record.catalog.clone());
         }
         Ok(policy)
+    }
+
+    pub fn request_budget(mut self, limit: NonZeroU64, requests: Arc<AtomicU64>) -> Self {
+        self.budget = Some((limit, requests));
+        self
     }
 
     pub fn turn_context(
@@ -218,7 +231,11 @@ impl HarnessPolicy {
         self.foreground_with_history(None)
     }
 
-    pub fn foreground_with_history(mut self, history: Option<InterruptedGoal>) -> Self {
+    pub fn foreground_with_history(self, history: Option<InterruptedGoal>) -> Self {
+        self.foreground_with_context(history.map(ForegroundHistory::Interrupted))
+    }
+
+    pub fn foreground_with_context(mut self, history: Option<ForegroundHistory>) -> Self {
         if matches!(self.mode, Mode::Standard) {
             self.mode = Mode::Foreground(history);
         }
@@ -431,12 +448,28 @@ impl nanocode_agent_core::loop_guard::LoopGuard for HarnessPolicy {
                         nanocode_agent_core::NanocodeError::InvalidRequest(error.to_string())
                     })?;
             }
-            Ok(match result.decision {
+            let decision = match result.decision {
                 PolicyDecision::Continue => GuardDecision::Continue {
                     context: result.additional_context,
                 },
                 PolicyDecision::Block(reason) => GuardDecision::Block { reason },
-            })
+            };
+            let Some((limit, requests)) = &self.budget else {
+                return Ok(decision);
+            };
+            let remaining = limit
+                .get()
+                .checked_sub(requests.load(Ordering::SeqCst))
+                .ok_or_else(|| {
+                    nanocode_agent_core::NanocodeError::InvalidRequest(
+                        "invalid request count".into(),
+                    )
+                })?;
+            Ok(super::guard_requests(
+                remaining,
+                &invocation.event,
+                decision,
+            ))
         })
     }
 }

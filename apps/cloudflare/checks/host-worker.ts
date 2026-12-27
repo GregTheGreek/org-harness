@@ -189,6 +189,12 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (!toolResult) return Provider.response({ name: 'memory_search', input: { query: 'launch' } }, 'claude')
       return Provider.response(null, 'claude', 'Space answer')
     }
+    if (body.includes('CHECK_NEW_SESSION_CLEAN')) {
+      if (!body.includes('New private session after an oversized request') || !body.includes('CHECK_OVERSIZED_REQUEST') || body.includes('CLAUDE_PRIVATE_SENTINEL'))
+        throw new Error('Unexpected clean handoff')
+      return Provider.response(null, 'claude', 'Fresh request')
+    }
+    if (body.includes('CHECK_OVERSIZED_REQUEST')) return new Response('Oversized', { status: 413 })
     if (!body.includes('CLAUDE_PRIVATE_SENTINEL')) throw new Error('Unexpected Claude request')
     return Provider.response(null, 'claude', 'Private answer')
   }

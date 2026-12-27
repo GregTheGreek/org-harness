@@ -1,3 +1,4 @@
+pub mod clock;
 use super::*;
 use crate::{AccountId, Scope};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
@@ -25,10 +26,16 @@ impl DeskStore {
         sql.run(
             SqlAccess::Schema,
             "desk.schema",
-            &[SqlStatement {
-                sql: SCHEMA,
-                params: vec![],
-            }],
+            &[
+                SqlStatement {
+                    sql: SCHEMA,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: clock::SCHEMA,
+                    params: vec![],
+                },
+            ],
         )
         .await?;
         Ok(Self {

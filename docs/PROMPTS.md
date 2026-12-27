@@ -96,6 +96,51 @@ was recorded. This heuristic can miss relevant tools or match ordinary
 words. It cannot establish that a file was read correctly. It never
 changes the model prompt, blocks a turn or confers approval.
 
+### Confirmed member time
+
+Use the authenticated desk's `member_clock` operation to read, confirm or
+clear a zone for your current organization, member and project. The client
+supplies no identity. An unset clock starts at revision zero. Only confirm
+a zone the member chose. No model tool can change this setting.
+
+```json
+{"op":"member_clock","command":{"op":"read"}}
+```
+
+```json
+{"op":"member_clock","command":{"op":"confirm","revision":0,"zone":"America/New_York"}}
+```
+
+Use the returned revision for subsequent commands. A stale revision
+requires a fresh read. Use `UTC` or an exact IANA name with a slash.
+The [portable clock](../crates/core/harness/src/desk/store/clock.rs)
+uses the same bundled time-zone rules on native and WASM. It never reads
+the server's zone. The next private turn and attention review include
+`observed_at_local` with the weekday, local date and time, UTC offset in
+seconds, zone and revision for that observation. A zone change invalidates
+the result of an in-flight review. A clock change does not grant a run.
+
+Resolve a wall time against the rules for that date before using an
+absolute deadline. This read does not schedule anything.
+
+```json
+{"op":"member_clock","command":{"op":"resolve","revision":1,"local":"2024-11-03T01:30:00"}}
+```
+
+- `result.status` is `resolved` with `at_ms` for one valid instant.
+- A repeated time, as above, returns `ambiguous` with `earlier_ms` and
+  `later_ms`. Ask which occurrence the member means.
+- A skipped time returns `nonexistent`. Ask for a valid time.
+
+```json
+{"op":"member_clock","command":{"op":"clear","revision":1}}
+```
+
+Clearing removes the current zone. Fresh snapshots report `cleared` and
+direct the model to disregard earlier clocks. Earlier private messages can
+still contain the old zone. Clearing does not rewrite history, move existing
+deadlines or change approvals. See the [clock contract](../checks/time-contract.rs).
+
 ## Session continuity
 
 After an acknowledged private interruption caused by restart, failure

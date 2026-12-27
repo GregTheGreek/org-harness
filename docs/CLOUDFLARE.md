@@ -30,7 +30,7 @@ task and approval decisions. The host supplies identity and transport.
 | [Scheduled attention](#scheduled-attention) | Owner-only `attention` with `read`, `enable` or `pause`. | Local workerd and scripted Codex. Multiple accounts, pending reply, edited copy, dismissal, separate task start, selected chat and stale result refusal. |
 | Team `tasks` | Record, start or explicitly delegate, [wait for a signal](TASKS.md#one-shot-event-waits), [resume on readback](#verified-writer-results), [watch a direct reply](TASKS.md#direct-reply-watches), answer the exact question, inspect outcomes and accept. Hosted callers cannot run `admit` or `tick`. Only the configured owner gets automatic execution. | Scripted Codex traverses the authenticated route, Rust loop and workerd alarms. The optional [`TASK_QUOTA` binding](TASKS.md#hosted-task-quota) meters the owner across sessions. Source-specific webhook verification and deployed recovery remain open. |
 | [Team operations](../crates/runtime/desk/src/desk/backend.rs) | `snapshot`, `draft`, `copy_preview`, `revise`, `revise_reply`, `endorse`, `dismiss_action`, [private artifact inspection and downloads](DELIVERABLES.md#opaque-binary-delivery), `morning` planning, attributed space messages, [shared proposal review](LOCAL-DESK.md#space-learning), [space documents](DELIVERABLES.md#space-documents) and [task decisions](TASKS.md#space-task-decisions) | [Desk checks](../checks/desk-contract.rs) reject peer and stale endorsements and verify `send_authorized: false`. The [Worker HTTP check](../apps/cloudflare/checks/host.ts) edits, endorses, restarts and dismisses a draft. A member can [suppress and restore](LOCAL-DESK.md#quiet-unchanged-work) a proposal through Worker HTTP. Other planning controls have portable checks. [Space agent replies](#hosted-workspace-api) run on the host Worker. |
-| Private [session object](../apps/cloudflare/host/SessionObject.ts) | `conversation`, `conversation_page`, `conversation_send`, `conversation_stop` and `memory_review` for eligible foreground sessions | Review starts paused. The host checks exercise private continuation, pending proposals and alarm recovery. Publishing a saved copy requires separate approval. |
+| Private [session object](../apps/cloudflare/host/SessionObject.ts) | `conversation`, `conversation_page`, `conversation_receipt`, `conversation_recovery`, `conversation_send`, `conversation_stop` and `memory_review` for eligible foreground sessions | Review starts paused. The host checks exercise private continuation, pending proposals and alarm recovery. Publishing a saved copy requires separate approval. |
 
 For a custom host, `Workspace.create` offers `new_session`, `review_session`,
 `create_session` and `open_session` with host-configured choices and space
@@ -456,6 +456,17 @@ promotion can admit that text as a new user turn.
 
 ### Private receipts and waits
 
+For a single request use `{"op":"conversation_receipt","session":"…","request":"…"}`.
+The private session adapter calls this `{"op":"receipt","request":"…"}` and
+returns the receipt under `conversation`. The desk returns it directly.
+The receipt identifies the request, current log revision and whether it is
+`latest`. Poll only while `poll` is true. Display `state.answer` on completion,
+`state.question` on a wait or `state.reason` on interruption. Earlier requests
+remain addressable. A historical wait is no longer an open question.
+The receipt omits submitted text, partial output and process identity.
+The hosted desk can read it after a host model change. Sending on the old
+binding still requires the original model.
+
 On the local desk or example Worker, post
 `{"op":"conversation_page","session":"…","window":{"limit":5}}`.
 On the private session adapter use `{"op":"page","window":{"limit":5}}`
@@ -471,7 +482,9 @@ The model run ends. Waiting consumes no active timer, holds no provider call
 and schedules no automatic resumption. Earlier waits remain historical receipts.
 Only a wait at the end of the log is pending. Stop polling that request on
 `waiting` as well as `completed` or `interrupted`. Show the question and retain the handoff kind.
-Waiting is a handoff. It does not certify that the requested work is complete.
+A marker without a question interrupts the turn as a missing final answer.
+On the immediate next turn the Rust guard supplies the question as historical
+context. It cannot authorize work or certify a result.
 
 Reply with `conversation_send`, a fresh request ID and `after` set to the waiting
 request ID. Existing membership, session, model, budget and approval checks still
@@ -975,7 +988,7 @@ to inspect its result. Earlier writes and pending approvals survive.
 | Interrupted reason | What to do |
 | --- | --- |
 | `budget_exhausted` | The next model request exceeded `requests_per_turn`. Inspect existing work. Submit a fresh, scoped message with the interrupted ID in both `after` and `acknowledge` if more work is needed. |
-| `request_too_large` | The unsent request exceeded `request_bytes`. Review context size before continuing. A new message alone may exceed the same limit. |
+| `request_too_large` | The host rejected the request size or the provider returned HTTP 413. Inspect earlier effects and [review a clean continuation](LOCAL-DESK.md#clean-continuation-after-an-oversized-request). The session and organization objects check the source snapshot and current permissions. Concurrent work can advance the original session. |
 | `recovery_required` | A continuation stopped before the host observed native admission or a model request. Inspect native pending state and receipts. Preserve the session for review. |
 
 For local budget refusal the bridge records the cause, then signals
@@ -1628,6 +1641,14 @@ between reads. It cannot guarantee a simultaneous view of several services.
   Only a separately authorized writer can dispatch an action.
 - Old paired-provider schedules stop as incomplete. Review and enable a
   new selection explicitly. For a single legacy issue listing omit `feeds`.
+
+### Timed preparation
+
+Use [preparation mode](TASKS.md#preparing-for-upcoming-work) to join selected
+work revisions, stable correspondent IDs and reviewed organization notes.
+It shares the existing attention grant, reader and alarm. No source integration
+is implicit. [Member time](PROMPTS.md#confirmed-member-time) supplies local
+context for an observation. Window selection still uses absolute instants.
 
 ### Task sweeps
 

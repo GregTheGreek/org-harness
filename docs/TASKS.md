@@ -55,6 +55,56 @@ claim without starting work. A human edit, start or cancellation also
 invalidates the original claim. Labels, check instructions, account
 references and handoff details stay out of `organization_work`.
 
+### Preparing for upcoming work
+
+Use a read-only [attention grant](CLOUDFLARE.md#connected-account-reader) to
+ask what changed before a scheduled decision, handoff or meeting. Supply
+this `feeds` selection inside the owner's policy, with enough pages for
+each account and a review interval that reaches the preparation window.
+
+```json
+{
+  "feeds": {
+    "accounts": [{"account": "work"}, {"account": "inbox"}],
+    "mode": {
+      "kind": "preparation",
+      "commitments": [{
+        "work": {"account": "work", "id": "handoff"},
+        "revision": "v3",
+        "messages_since_ms": 1800000000000,
+        "prepare_at_ms": 1800043200000,
+        "starts_at_ms": 1800046800000,
+        "correspondents": [{"account": "inbox", "thread": "delivery", "author": "contact-42"}],
+        "memory": [{"id": "release-rule", "revision": 2}]
+      }]
+    }
+  }
+}
+```
+
+1. The owner binds a confirmed time and correspondence to an exact open
+   `work` record. Times are Unix milliseconds. Preparation starts at
+   `prepare_at_ms` and ends just before `starts_at_ms`. A changed open
+   revision needs a new grant. A resolved or cancelled item is skipped.
+2. The reader supplies stable account, thread and author IDs. Each tuple
+   belongs to one selected commitment. Only matching `message` summaries
+   observed since `messages_since_ms` are considered. A matching name
+   carries no authority. With no match, that item consumes no inference.
+3. Select exact organization note revisions with human review provenance.
+   Use `memory: []` to omit knowledge. Personal notes, private session
+   excerpts and unselected conversations stay out. The owner supplies
+   the association and schedule. The reader must authenticate its IDs
+   and change the work revision when the schedule changes.
+4. The [Rust review](../crates/runtime/desk/src/desk/team/attention/preparation.rs)
+   can stay quiet, flag personal attention or offer a private finding.
+   Read `last.review[].preparation` for the source identities, revisions
+   and window. The [portable check](../checks/attention-preparation-contract.rs)
+   exercises stale evidence, withdrawal, expiration and SQL rollback.
+   A second read checks selected evidence after inference. A stale memory
+   revision blocks the write. Recheck sources before relying on an earlier
+   briefing. No task, draft, send, publication or additional alarm is
+   authorized by this mode.
+
 ### Reviewing several changes
 
 When asked to suggest a plan, first inspect a compact `list_tasks`

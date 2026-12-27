@@ -4,6 +4,7 @@ mod history;
 use history::Occupied;
 mod inbox;
 mod judgment;
+mod preparation;
 pub mod recent;
 mod sources;
 mod sweep;
@@ -230,6 +231,8 @@ struct State {
     drafts: BTreeMap<String, SessionId>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     draft_checks: BTreeMap<String, judgment::DraftCheck>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    preparation: BTreeMap<String, preparation::Proof>,
     #[serde(default)]
     inbox: inbox::Inbox,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -429,12 +432,12 @@ impl Team {
                 control: Control::Read,
             } => {
                 self.refresh_suggestions(&scope, &mut state).await?;
-                let mut reply = state.status();
-                if let Some(task) = state.handoff.as_ref().and_then(|h| h["task"].as_str()) {
+                let mut reply = state.visible(self, &scope, now).await;
+                if let Some(task) = reply["handoff"]["task"].as_str() {
                     let current = self.attention_context(&scope, now).await?;
                     let tasks = current["tasks"].as_array().ok_or(Error::InvalidRecord)?;
                     let actions = current["actions"].as_array().ok_or(Error::InvalidRecord)?;
-                    let ids = state.handoff.as_ref().and_then(|h| h["tasks"].as_array());
+                    let ids = reply["handoff"]["tasks"].as_array();
                     let included =
                         |id: &Value| id == task || ids.is_some_and(|list| list.contains(id));
                     reply["execution"] = json!({
@@ -443,9 +446,8 @@ impl Team {
                         "actions":actions.iter().filter(|a| included(&a["task"])).collect::<Vec<_>>()
                     });
                 }
-                if let Some(handoff) = &state.handoff
-                    && !handoff["action"].is_null()
-                {
+                let handoff = &reply["handoff"];
+                if !handoff["action"].is_null() {
                     let store = actions::ActionStore::open(self.sql.clone())
                         .await?
                         .scoped(scope.clone());
@@ -552,7 +554,8 @@ impl Team {
                     || policy.timeout_ms.get() > i32::MAX as u32
                     || (policy.review_sessions == Some(true)
                         && (policy.feeds.is_none() || policy.recent_sessions.is_empty()))
-                    || (policy.task_mode().is_some() && !policy.recent_sessions.is_empty())
+                    || ((policy.task_mode().is_some() || policy.preparation().is_some())
+                        && !policy.recent_sessions.is_empty())
                     || (policy.feeds.is_none() && policy.page_items.get() > 100)
                     || policy.request_bytes.get() as usize > self.policy.request_bytes.get()
                 {
@@ -563,6 +566,9 @@ impl Team {
                 }
 
                 self.attention_targets(&scope, &pin, &policy).await?;
+                if let Some(settings) = policy.preparation() {
+                    settings.authorize(self, &scope).await?;
+                }
                 let reset = state.route.as_ref() != Some(&authority.route);
                 state.inbox.select(&policy, reset);
                 if reset {
@@ -570,6 +576,7 @@ impl Team {
                     state.completed_digest = None;
                     state.coverage = None;
                     state.findings.clear();
+                    state.preparation.clear();
                     state.reviewed.clear();
                     state.covered.clear();
                     state.revisit.clear();
@@ -625,7 +632,7 @@ impl Team {
                 }
                 other => {
                     state.phase = other;
-                    return Ok(state.status());
+                    return Ok(state.visible(self, &scope, now).await);
                 }
             },
             other => {
@@ -659,6 +666,9 @@ impl Team {
                         .attention_authority(&scope, &host, &grant.policy)
                         .await?;
                     authority.check(&grant)?;
+                    if !matches!(&stage, Stage::Reading { recheck: None, .. }) {
+                        state.verify_preparation(self, &scope, now).await?;
+                    }
                     match (other, stage) {
                         (Command::Check { target, .. }, stage) => {
                             if let Some(target) = target
@@ -870,7 +880,7 @@ impl Team {
             }
         }
         source::save_review(self, &scope, state.revision, &state, &writes, result).await?;
-        let mut reply = state.status();
+        let mut reply = state.visible(self, &scope, now).await;
         reply["work"] = json!(work);
         Ok(reply)
     }

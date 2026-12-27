@@ -85,6 +85,19 @@ impl Selection {
                 return Err(Error::RequestConflict.into());
             }
         }
+        if let Some(settings) = self.preparation() {
+            if self.briefing == Some(false)
+                || self.draft_limit.is_some()
+                || !self.links.is_empty()
+                || self.accounts.iter().any(|a| a.drafts)
+            {
+                return Err(Error::InvalidInput(
+                    "Preparation requires read-only accounts and no other links".into(),
+                )
+                .into());
+            }
+            settings.validate(&accounts)?;
+        }
         let mut keys = BTreeSet::new();
         for pair in &self.links {
             for key in [&pair.primary, &pair.other] {
@@ -289,6 +302,7 @@ pub(super) struct Pointer {
 }
 
 pub(super) struct Snapshot {
+    pub preparation: BTreeMap<String, preparation::Proof>,
     pub observations: BTreeMap<String, Vec<Pointer>>,
     pub coverage: Checkpoint,
     pub records: Vec<CompactRecord>,
@@ -301,7 +315,7 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    fn new(
+    pub(super) fn new(
         records: Vec<CompactRecord>,
         open: BTreeSet<String>,
         pages: usize,
@@ -320,6 +334,7 @@ impl Snapshot {
         };
         Ok(Self {
             coverage,
+            preparation: BTreeMap::new(),
             observations: BTreeMap::new(),
             records,
             open,
@@ -359,6 +374,9 @@ impl Snapshot {
                 key,
             ))
         };
+        if let Some(settings) = selected.preparation() {
+            return settings.project(&all, identity, pass.now, pages);
+        }
         let mut observations = BTreeMap::<String, Vec<Pointer>>::new();
         let mut handled = BTreeMap::new();
         let mut records = BTreeMap::new();

@@ -130,10 +130,67 @@ See [session operations](../crates/runtime/desk/src/desk/sessions.rs).
 Creation makes no model request. A stale digest requires fresh review. For
 a lost creation response, use the same ID and digest. The first start is
 claimed once. If the native state is missing, inspect the existing work
-before opening a replacement. A new session can see current authorized
+before opening a replacement. An ordinary new session can see current authorized
 memory. Its binding carries no old transcript, task identity, approval,
 hand or credential. [Catalog refresh](CATALOG.md#compose-and-refresh)
 and [memory drift](PROMPTS.md#pinned-memory-drift) have different rules.
+
+Use [request receipts](CLOUDFLARE.md#private-receipts-and-waits) for private
+foreground turns. The local desk uses the same nanocode turn and pre-tool
+guards as the Worker to reserve the last provider request for an answer.
+It blocks a tool if no further request could review the result. Inspect
+earlier work before acknowledging `budget_exhausted`.
+
+### Clean continuation after an oversized request
+
+A private foreground turn can end with `request_too_large` after the host
+rejects the encoded request size or the provider returns HTTP 413. Read the
+latest `conversation_receipt` and inspect effects of any earlier tool calls.
+Keep the original session for its records. A regular new session starts
+without any recovery excerpts.
+
+1. For a reviewed handoff, get a fresh destination UUIDv7 from `session_new`.
+   Leave that ID uncreated. Preview the following operation using the old
+   session, its interrupted request ID and its receipt revision. The local
+   desk and authenticated Worker accept the same fields.
+
+   ```json
+   {
+     "op": "conversation_recovery",
+     "session": "01938a21-7200-7100-8100-000000000001",
+     "command": {
+       "destination": "01938a21-7200-7100-8100-000000000002",
+       "request": "review",
+       "revision": 8,
+       "attachments": ["renewal-terms"],
+       "artifacts": [{"id":"draft","revision":2}]
+     }
+   }
+   ```
+
+2. Choose up to 20 stored references in total. Use sorted, unique IDs
+   from the old session’s pinned documents and exact current revisions of
+   artifacts written in that session. Use empty lists to omit all files.
+   Review the new preferences, role, account, catalog, pins and
+   `recovery.evidence.recent`. Up to three submitted prompts appear in
+   chronological order. Each excerpt normalizes whitespace and fits 500
+   Unicode characters. Counts show omitted turns, characters and pins.
+   Treat pasted text as private data when deciding whether to proceed.
+3. Repeat that operation with the preview digest in `command.digest`.
+   Confirmation rechecks the evidence and selected files and creates one
+   destination per failed request. An identical confirmation with unchanged
+   inputs is safe to repeat. Concurrent work can advance the source after
+   the Worker reads its receipt. The handoff is a snapshot, so recheck the
+   source before resuming.
+4. Send a fresh instruction with `conversation_send` in the new session.
+   Only its first turn receives the reviewed history. No request is replayed
+   and no attachment body, tool record, queued message, task binding,
+   approval, hand or credential is copied. Hand grants and status views
+   omit the private handoff. Document reads recheck the pin.
+   Artifact references identify historical versions. Check the current
+   version separately before relying on one. Both use ordinary authorized
+   reads. Task sessions, spaces and another recovery from this destination
+   are ineligible.
 
 ## Standalone operator
 

@@ -32,6 +32,11 @@ pub enum Request {
     Binding {
         session: SessionId,
     },
+    Recovery {
+        session: SessionId,
+        command: Box<org_harness::conversation::RecoveryCommand>,
+        evidence: Box<org_harness::conversation::RecoveryEvidence>,
+    },
     /// One step of a space agent turn that the host runs in the space session's own object.
     SpaceAgent {
         space: org_harness::SpaceId,
@@ -113,6 +118,13 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             snapshot = matches!(*operation, Operation::Snapshot {});
             team.handle_with_space_writers(&command.principal, *operation, space_writers.as_deref())
                 .await
+        }
+        Request::Recovery {
+            session,
+            command: selection,
+            evidence,
+        } => {
+            Box::pin(team.recover_session(&command.principal, session, *selection, *evidence)).await
         }
         Request::Binding { session } => team
             .foreground_binding(&command.principal, &session)

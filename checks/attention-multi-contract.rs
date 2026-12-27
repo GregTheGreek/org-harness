@@ -8,6 +8,8 @@ mod history;
 mod inbox;
 #[path = "attention-judgment-contract.rs"]
 mod judgment;
+#[path = "attention-preparation-contract.rs"]
+mod preparation;
 #[path = "attention-sweep-contract.rs"]
 mod sweep;
 use super::*;
@@ -166,6 +168,7 @@ async fn revisit(f: &Fixture) -> Result<()> {
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     Box::pin(history::verify(sql.clone())).await?;
     Box::pin(sweep::verify(sql.clone())).await?;
+    Box::pin(preparation::verify(sql.clone())).await?;
     Box::pin(evidence_contract::verify(sql.clone())).await?;
     Box::pin(inbox::verify(sql.clone())).await?;
     Box::pin(judgment::verify(sql.clone())).await?;

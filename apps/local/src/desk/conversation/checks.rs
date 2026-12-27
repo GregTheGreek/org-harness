@@ -22,8 +22,25 @@ impl HttpTransport for Script {
             let n = self.calls.fetch_add(1, Ordering::SeqCst);
             let wire = request.body;
             assert!(wire.contains("Executive operation"));
-            assert!(wire.contains("PINNED_PRIVATE_STYLE"));
+            if wire.contains("RECOVERY_FIXTURE") {
+                if n == 0 {
+                    return Ok(HttpResponse::new(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        HeaderMap::new(),
+                        Box::pin(nanocode_sync::stream::once(async {
+                            Ok(b"oversized".to_vec())
+                        })),
+                    ));
+                }
+                assert!(wire.contains("New private session after an oversized request"));
+                assert!(wire.contains("FRESH_INSTRUCTION"));
+            } else {
+                assert!(wire.contains("PINNED_PRIVATE_STYLE"));
+            }
             assert!(!wire.contains("FOREIGN_TRANSCRIPT"));
+            if wire.contains("LAST_REQUEST") {
+                assert!(wire.contains("Model requests available this turn including this one: 1."));
+            }
             if n == 2 {
                 assert!(wire.contains("First desk answer"));
                 assert!(wire.contains("Remember this draft"));
@@ -147,6 +164,57 @@ async fn wait(url: &str, token: &str, session: &str, count: usize, status: &str)
     .await?
 }
 #[test]
+fn oversized_recovery_requires_review_and_a_fresh_turn() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(Box::pin(async {
+        let root=root()?; let policy=Policy::local()?;
+        let calls=Arc::new(AtomicU64::new(0)); let release=Arc::new(AtomicBool::new(true));
+        let config=launch(&policy,calls.clone(),release); let dir=root.clone();
+        let _server=crate::run::AbortOnDrop(nanocode_executor::spawn(async move { super::super::server::run_with_chat(&dir,policy,None,None,Some(config)).await }));
+        let access=nanocode_platform::timeout(Duration::from_secs(15),async { loop { if let Ok(url)=nanocode_executor::fs::read_to_string(root.join("desk-url.txt")).await { break url; } nanocode_executor::yield_now().await; } }).await?;
+        let (url,token)=access.trim().split_once("/#token=").unwrap();
+        let session=nanocode_platform::uuid_v4().to_string();
+        let review=api(url,token,json!({"op":"session_review","session":session,"role":"executive"}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"session_create","session":session,"role":"executive","digest":review["digest"]}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"first","prompt":"RECOVERY_FIXTURE"}),StatusCode::OK).await?;
+        let failed = wait(url,token,&session,1,"interrupted").await?;
+        assert_eq!(failed["conversation"]["turns"][0]["state"]["reason"],"request_too_large");
+        let destination="0190a3f4-0000-7000-8000-000000000045";
+        let mut op=json!({"op":"conversation_recovery","session":session,"command":{"destination":destination,"request":"first","revision":failed["conversation"]["revision"],"attachments":[],"artifacts":[]}});
+        let preview=api(url,token,op.clone(),StatusCode::OK).await?;
+        op["command"]["digest"]=preview["digest"].clone();
+        assert_eq!(api(url,token,op,StatusCode::OK).await?["created"],true);
+        assert_eq!(calls.load(Ordering::SeqCst),1);
+        api(url,token,json!({"op":"conversation_send","session":destination,"request":"followup","prompt":"FRESH_INSTRUCTION"}),StatusCode::OK).await?;
+        wait(url,token,destination,1,"completed").await?;
+        assert_eq!(calls.load(Ordering::SeqCst),2);
+        Ok(())
+    }))
+}
+
+#[test]
+fn final_request_cannot_dispatch_a_tool() -> Result<()> {
+    nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(Box::pin(async {
+        let root=root()?; let policy=Policy::local()?;
+        let calls=Arc::new(AtomicU64::new(0)); let release=Arc::new(AtomicBool::new(true));
+        let mut config=launch(&policy,calls.clone(),release.clone()); config.model.requests=NonZeroU64::MIN; let dir=root.clone();
+        let _server=crate::run::AbortOnDrop(nanocode_executor::spawn(async move { super::super::server::run_with_chat(&dir,policy,None,None,Some(config)).await }));
+        let access=nanocode_platform::timeout(Duration::from_secs(15),async { loop { if let Ok(url)=nanocode_executor::fs::read_to_string(root.join("desk-url.txt")).await { break url; } nanocode_executor::yield_now().await; } }).await?;
+        let (url,token)=access.trim().split_once("/#token=").unwrap();
+        api(url,token,json!({"op":"memory_write","id":"style","request":"style","at_ms":1,"title":"Style","summary":"Personal style","document":"PINNED_PRIVATE_STYLE","kind":"preference"}),StatusCode::OK).await?;
+        let session=nanocode_platform::uuid_v4().to_string();
+        let review=api(url,token,json!({"op":"session_review","session":session,"role":"executive"}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"session_create","session":session,"role":"executive","digest":review["digest"]}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"conversation_send","session":session,"request":"last","prompt":"LAST_REQUEST"}),StatusCode::OK).await?;
+        let stopped=wait(url,token,&session,1,"interrupted").await?;
+        assert_eq!(stopped["conversation"]["turns"][0]["state"]["reason"],"budget_exhausted");
+        let snapshot=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
+        assert!(snapshot["actions"].as_array().unwrap().is_empty());
+        assert_eq!(calls.load(Ordering::SeqCst),1);
+        Ok(())
+    }))
+}
+
+#[test]
 fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Result<()> {
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(Box::pin(async {
         let root=root()?; let policy=Policy::local()?;
@@ -187,6 +255,13 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         assert!(second["host"].get("vision_grounding").is_none());
         assert_eq!(second["conversation"]["turns"][1]["state"]["kind"],"human");
         assert_eq!(second["host"]["turn_evidence"]["phase"],"handoff");
+        let receipt=|id:&str|json!({"op":"conversation_receipt","session":session,"request":id});
+        let decision=api(url,token,receipt("second"),StatusCode::OK).await?;
+        assert_eq!(decision["poll"],false);
+        assert_eq!(decision["latest"],true);
+        assert_eq!(decision["state"],second["conversation"]["turns"][1]["state"]);
+        assert_eq!(api(url,token,receipt("first"),StatusCode::OK).await?["latest"],false);
+        api(url,token,receipt("unknown"),StatusCode::CONFLICT).await?;
         let page=api(url,token,json!({"op":"conversation_page","session":session,"window":{"limit":1}}),StatusCode::OK).await?;
         assert_eq!(page["turns"][0]["request"],"first");
         assert_eq!(page["total"],2);
@@ -234,6 +309,7 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         let team=api(url,token,json!({"op":"team"}),StatusCode::OK).await?;
         let invited=api(url,token,json!({"op":"team_invite","revision":team["revision"],"principal":"colleague"}),StatusCode::OK).await?;
         let foreign=invited["token"].as_str().unwrap();
+        api(url,foreign,receipt("second"),StatusCode::CONFLICT).await?;
         api(url,foreign,json!({"op":"conversation","session":session}),StatusCode::CONFLICT).await?;
         api(url,foreign,json!({"op":"conversation_stop","session":session,"request":"fourth"}),StatusCode::CONFLICT).await?;
         drop(server); Ok(())

@@ -16,6 +16,7 @@ For a specific expected external event set up to three checks in increasing futu
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Mode {
     Communication,
+    Preparation(preparation::Settings),
     Tasks(Settings),
 }
 
@@ -46,7 +47,7 @@ impl Policy {
     pub(super) fn task_mode(&self) -> Option<&Settings> {
         match self.feeds.as_ref()?.mode.as_ref()? {
             Mode::Tasks(settings) => Some(settings),
-            Mode::Communication => None,
+            Mode::Communication | Mode::Preparation(_) => None,
         }
     }
 }

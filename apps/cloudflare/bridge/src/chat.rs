@@ -52,6 +52,9 @@ pub enum Input {
     Queue {
         command: QueueCommand,
     },
+    Receipt {
+        request: RequestId,
+    },
     Page {
         window: ReceiptWindow,
     },
@@ -73,6 +76,14 @@ pub enum Input {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    RecoveryEvidence {
+        binding: Box<SessionBinding>,
+        selection: Selection,
+    },
+    PayloadRefused {
+        process: String,
+        request: RequestId,
+    },
     AttentionDigest {
         target: recent::Target,
         binding: Box<SessionBinding>,
@@ -175,7 +186,7 @@ impl Refusal {
 pub struct TurnBudget {
     remaining: u32,
     recovering: bool,
-    history: Option<org_harness::conversation::InterruptedGoal>,
+    history: Option<org_harness::conversation::ForegroundHistory>,
 }
 
 impl TurnBudget {
@@ -185,24 +196,15 @@ impl TurnBudget {
         mut decision: nanocode::loop_guard::GuardDecision,
     ) -> nanocode::loop_guard::GuardDecision {
         use nanocode::loop_guard::{GuardDecision, GuardEvent};
-        if let GuardDecision::Continue { context } = &mut decision {
-            match event {
-                GuardEvent::TurnStart => {
-                    context.push(format!("Model requests available this turn including this one: {}. Each tool round needs another request. Reserve the last for a final answer without tools. Prioritize required evidence and verification. If short, report confirmed progress, gaps and the next safe step.", self.remaining));
-                    if self.recovering {
-                        context.push("The previous turn was interrupted. Check relevant receipts before continuing. Never replay an uncertain write or treat acknowledgment as approval.".into());
-                        if let Some(history) = self.history {
-                            context.push(history.context());
-                        }
-                    }
-                }
-                GuardEvent::BeforeTool { .. } if self.remaining == 0 => {
-                    return GuardDecision::Block {
-                        reason: "No request remains to review a tool result. Tool was not run."
-                            .into(),
-                    };
-                }
-                _ => {}
+        decision = org_harness::prompt::guard_requests(u64::from(self.remaining), event, decision);
+        if let GuardDecision::Continue { context } = &mut decision
+            && matches!(event, GuardEvent::TurnStart)
+        {
+            if self.recovering {
+                context.push("The previous turn was interrupted. Check relevant receipts before continuing. Never replay an uncertain write or treat acknowledgment as approval.".into());
+            }
+            if let Some(history) = self.history {
+                context.push(history.context());
             }
         }
         decision
@@ -271,6 +273,25 @@ pub async fn execute(
     let log = ConversationLog::open(sql.clone(), state.binding.clone(), limits.state_bytes).await?;
     match command {
         Command::Bind { .. } | Command::AttentionPrompt { .. } => unreachable!(),
+        Command::RecoveryEvidence { binding, selection } => {
+            if *binding != state.binding
+                || selection != state.selection
+                || state.execution.is_some()
+            {
+                return Err(Error::BindingConflict);
+            }
+            Ok(serde_json::to_value(log.recovery_evidence().await?)?)
+        }
+        Command::PayloadRefused { process, request } => {
+            active(&state, &log, &process, &request, true).await?;
+            let run = state.execution.as_mut().ok_or(Error::InvalidRecord)?;
+            if run.event.is_some() || run.requests == 0 || run.refusal.is_some() {
+                return Err(Error::AccessDenied);
+            }
+            run.refusal = Some(Refusal::Bytes);
+            save(&*sql, limits, &state).await?;
+            Ok(json!({"recorded":true}))
+        }
         Command::AttentionDigest {
             target,
             binding,
@@ -376,6 +397,12 @@ pub async fn execute(
             match command {
                 Input::Queue { .. } => return Err(Error::InvalidRecord),
                 Input::Read {} => (),
+                Input::Receipt { request } => {
+                    let receipt = conversation.receipt(&request, limits.result_bytes)?;
+                    return Ok(
+                        json!({"conversation":receipt,"host":{},"dispatch":null,"stop":null}),
+                    );
+                }
                 Input::Page { window } => {
                     let page = conversation.page(window, limits.page_items, limits.result_bytes)?;
                     return Ok(json!({"conversation":page,"host":{},"dispatch":null,"stop":null}));
@@ -534,10 +561,9 @@ pub async fn execute(
                 .checked_sub(run.requests)
                 .ok_or(Error::InvalidRecord)?;
             let mut budget = json!({"remaining":remaining,"recovering":run.recovering});
-            if run.recovering
-                && run.event.is_none()
+            if run.event.is_none()
                 && run.requests == 0
-                && let Some(history) = log.load().await?.interrupted_goal(&request)
+                && let Some(history) = log.load().await?.foreground_history(&request)
             {
                 budget["history"] = json!(history);
             }
@@ -702,7 +728,7 @@ pub async fn execute(
                     .starts_with("space:");
             let completed = answer
                 .as_ref()
-                .is_ok_and(|text| shared || !text.trim().is_empty());
+                .is_ok_and(|text| shared || org_harness::conversation::has_foreground_answer(text));
             if shared {
                 log.finish(&request, answer).await?;
             } else {

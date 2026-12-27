@@ -7,10 +7,17 @@ import * as Session from './Session.ts'
 export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
-export type Command = { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown } | { op: 'stop'; request: string }
+export type Command = { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown } | { op: 'stop'; request: string }
 type Dispatch = { request: string; prompt: string; deadline_ms: number; recover: string | null; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
 type Active = { request: string; abort: AbortController; done: Promise<void> }
+
+export async function authorizeTurn(organization: Session.Organization, execute: ReturnType<typeof Engine.bind>['execute'], who: Identity, event?: unknown) {
+  const command = execute({ op: 'authorization', identity: who, ...(event ? { event } : {}) })
+  const result = await organization.execute(command) as { authorized?: boolean; started_at_ms?: number }
+  if (result.authorized !== true) throw new Error('Conversation authority was not confirmed')
+  return result.started_at_ms
+}
 
 export async function create(options: create.Options) {
   options = { ...options, configuration: structuredClone(options.configuration), binding: structuredClone(options.binding), policy: structuredClone(options.policy), limits: { ...options.limits } }
@@ -19,12 +26,7 @@ export async function create(options: create.Options) {
   const { sql, execute } = Engine.bind(options, 'chat')
   const process = crypto.randomUUID()
   const identity: Identity = { scope: options.binding.context.scope, session: options.binding.session }
-  const authorize = async (who = identity, event?: unknown) => {
-    const command = execute({ op: 'authorization', identity: who, ...(event ? { event } : {}) })
-    const result = await options.organization.execute(command) as { authorized?: boolean; started_at_ms?: number }
-    if (result.authorized !== true) throw new Error('Conversation authority was not confirmed')
-    return result.started_at_ms
-  }
+  const authorize = (who = identity, event?: unknown) => authorizeTurn(options.organization, execute, who, event)
   execute({ op: 'bind', binding: options.binding, selection: { provider: options.configuration.provider, model: options.configuration.model } })
   await authorize(identity, options.event)
   await Session.connect({ organization: options.organization, ...identity, provider: options.configuration.provider, model: options.configuration.model, ...options.connection, sourceEvent: options.event })
@@ -41,7 +43,11 @@ export async function create(options: create.Options) {
     const check = async () => { await budget() }
     let inputRecorded = false
     const send: Turn.ProviderDispatch = async (request, signal, timing, before) => {
-      if (!input.event || inputRecorded || request.subagent) return options.dispatch(request, signal, timing, before)
+      if (!input.event || inputRecorded || request.subagent) {
+        const response = await options.dispatch(request, signal, timing, before)
+        if (!input.event && !request.subagent && response.status === 413) command('payload_refused')
+        return response
+      }
       const bytes = request.body instanceof Uint8Array ? request.body : new Uint8Array(await new Response(request.body).arrayBuffer())
       const response = await options.dispatch({ ...request, body: bytes }, signal, timing, before)
       try {

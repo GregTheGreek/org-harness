@@ -43,6 +43,8 @@ impl Team {
             .filter(|(_, s)| s.active(now))
             .map(|(key, _)| key)
             .collect::<Vec<_>>();
-        Ok(json!({"tasks":tasks,"actions":actions,"suppressed":suppressed}))
+        let mut context = json!({"tasks":tasks,"actions":actions,"suppressed":suppressed});
+        desk::clock::review_context(&*self.sql, scope, &mut context).await?;
+        Ok(context)
     }
 }

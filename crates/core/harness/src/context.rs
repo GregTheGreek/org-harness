@@ -392,11 +392,20 @@ pub async fn assemble_context(
 pub struct SessionBinding {
     session: SessionId,
     context: ContextSnapshot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) recovery: Option<Box<crate::conversation::CleanHandoff>>,
 }
 
 impl SessionBinding {
     pub fn new(session: SessionId, context: ContextSnapshot) -> Self {
-        Self { session, context }
+        Self {
+            session,
+            context,
+            recovery: None,
+        }
+    }
+    pub fn recovery(&self) -> Option<&crate::conversation::CleanHandoff> {
+        self.recovery.as_deref()
     }
     pub fn session(&self) -> &SessionId {
         &self.session
@@ -406,14 +415,20 @@ impl SessionBinding {
     }
 
     pub fn context_digest(&self) -> Result<String, Error> {
-        Ok(nanocode_digest::blake3(&serde_json::to_vec(&self.context)?)
-            .to_hex()
-            .to_string())
+        let data = if self.recovery.is_some() {
+            serde_json::to_vec(self)?
+        } else {
+            serde_json::to_vec(&self.context)?
+        };
+        Ok(nanocode_digest::blake3(&data).to_hex().to_string())
     }
 
     pub fn authorize(&self, scope: &Scope) -> Result<(), Error> {
         if self.context.scope() != scope {
             return Err(Error::NotFound);
+        }
+        if let Some(recovery) = self.recovery() {
+            recovery.validate(self)?;
         }
         self.context.validate()
     }

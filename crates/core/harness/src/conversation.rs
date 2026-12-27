@@ -3,8 +3,12 @@ use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use serde::{Deserialize, Serialize};
 mod grounding;
 mod phase;
+mod receipt;
+pub use receipt::ForegroundHistory;
 mod queue;
+mod recovery;
 pub use queue::{Promotion, QueueCommand, QueueReply};
+pub use recovery::{CleanHandoff, RecoveryCommand, RecoveryEvidence, RecoveryFile};
 use std::{
     num::{NonZeroU32, NonZeroUsize},
     sync::Arc,
@@ -204,14 +208,23 @@ impl Conversation {
     }
 }
 
-fn foreground_wait(answer: &str) -> Option<TurnState> {
-    let (header, question) = answer.split_once('\n')?;
+pub fn has_foreground_answer(answer: &str) -> bool {
+    let content = handoff(answer).map_or(answer, |(_, question)| question);
+    !content.trim().is_empty()
+}
+
+fn handoff(answer: &str) -> Option<(Handoff, &str)> {
+    let (header, question) = answer.split_once('\n').unwrap_or((answer, ""));
     let kind = match header.trim_end_matches('\r') {
         "[waiting:human]" => Handoff::Human,
         "[waiting:browser]" => Handoff::Browser,
         _ => return None,
     };
-    (!question.trim().is_empty()).then(|| TurnState::Waiting {
+    Some((kind, question))
+}
+
+fn foreground_wait(answer: &str) -> Option<TurnState> {
+    handoff(answer).map(|(kind, question)| TurnState::Waiting {
         kind,
         question: question.into(),
     })
@@ -405,7 +418,10 @@ impl ConversationLog {
         request: &RequestId,
         answer: Result<String, StopReason>,
     ) -> Result<(), Error> {
-        let answer = if answer.as_ref().is_ok_and(|text| text.trim().is_empty()) {
+        let answer = if answer
+            .as_ref()
+            .is_ok_and(|text| !has_foreground_answer(text))
+        {
             let _ = self.mark(request, "empty_final", "").await;
             Err(StopReason::Failed)
         } else {

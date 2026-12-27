@@ -252,7 +252,7 @@ pub async fn execute(
                 nanocode_platform::uuid_v4().simple(),
                 nanocode_platform::uuid_v4().simple()
             );
-            let mut grant = json!({"token":token,"binding":state.binding,"workbench":workbench,"expires_at_ms":expires_at_ms});
+            let mut grant = json!({"token":token,"binding":hand_binding(&state.binding),"workbench":workbench,"expires_at_ms":expires_at_ms});
             if let Some(limits) = &lease.development {
                 grant["development"] = json!(limits);
             }
@@ -416,6 +416,10 @@ fn control_identity(state: &State, identity: &control::Identity) -> Result<(), E
     state.binding.check_call(identity.session.as_str())
 }
 
+fn hand_binding(binding: &SessionBinding) -> SessionBinding {
+    SessionBinding::new(binding.session().clone(), binding.context().clone())
+}
+
 fn control_view(state: &State, policy: control::Policy) -> Result<control::View, Error> {
     let review = digest(&serde_json::to_string(&(
         &state.binding,
@@ -453,7 +457,7 @@ fn control_view(state: &State, policy: control::Policy) -> Result<control::View,
         },
     };
     Ok(control::View {
-        binding: state.binding.clone(),
+        binding: hand_binding(&state.binding),
         available: control::provider(&policy.provider).is_ok(),
         policy,
         revision: state.revision,

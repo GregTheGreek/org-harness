@@ -71,6 +71,7 @@ impl Team {
         let mut candidates = BTreeMap::new();
         let mut changes = vec![];
         let sources::Snapshot {
+            preparation,
             coverage,
             mut observations,
             records,
@@ -84,6 +85,11 @@ impl Team {
         let actions = actions::ActionStore::open(self.sql.clone())
             .await?
             .scoped(pass.scope.clone());
+        let preparing = grant.policy.preparation().is_some();
+        if preparing && state.completed_digest.as_ref() != Some(&coverage.digest) {
+            state.last = None;
+        }
+        state.preparation = preparation;
         let private_records = !observations.is_empty();
         let task_mode = grant.policy.task_mode();
         self.refresh_suggestions(pass.scope, state).await?;
@@ -99,12 +105,12 @@ impl Team {
         } else {
             None
         };
-        let mut existing = if grant.policy.feeds.is_some() {
+        let mut existing = if !preparing && grant.policy.feeds.is_some() {
             self.attention_actions(pass.scope).await?
         } else {
             vec![]
         };
-        if grant.policy.feeds.is_some() {
+        if grant.policy.feeds.is_some() && !preparing {
             state.drafts.retain(|key, origin| {
                 existing.iter().any(|a| {
                     a.id.as_str().strip_prefix("attention-") == Some(key.as_str())
@@ -144,7 +150,8 @@ impl Team {
         }
         let mut retire = handled;
         for (id, check) in &state.draft_checks {
-            if pass.authority.origins.as_ref() == Some(&check.origins)
+            if !preparing
+                && pass.authority.origins.as_ref() == Some(&check.origins)
                 && state.drafts.contains_key(id)
                 && (versions.get(id) != Some(&check.parent_version)
                     || check
@@ -190,7 +197,7 @@ impl Team {
             } else {
                 digest(record)?
             };
-            let prior = state.suggestions.get(&record.id);
+            let prior = state.suggestions.get(&record.id).filter(|_| !preparing);
             let owned = prior.filter(|s| suggestions.is_some() && s.route == grant.route);
             let closed = !open.contains(&record.id);
             if (closed && owned.is_none())
@@ -218,7 +225,7 @@ impl Team {
             if unchanged && !reconsider && due.is_none_or(|at| at > pass.now) {
                 continue;
             }
-            if grant.policy.feeds.is_some() && owned.is_none() {
+            if !preparing && grant.policy.feeds.is_some() && owned.is_none() {
                 let covered = |key: &str| {
                     replies
                         .get(key)
@@ -260,14 +267,16 @@ impl Team {
                 None
             };
             let task = TaskId::new(format!("{family}{fingerprint}"))?;
-            if tasks.iter().any(|t| {
-                let id = &t.id;
-                let same_item = id.as_str().starts_with(&family)
-                    || peer_family
-                        .as_ref()
-                        .is_some_and(|key| id.as_str().starts_with(key));
-                owned.is_none_or(|s| &s.id != id) && (id == &task || (same_item && !t.terminal))
-            }) {
+            if !preparing
+                && tasks.iter().any(|t| {
+                    let id = &t.id;
+                    let same_item = id.as_str().starts_with(&family)
+                        || peer_family
+                            .as_ref()
+                            .is_some_and(|key| id.as_str().starts_with(key));
+                    owned.is_none_or(|s| &s.id != id) && (id == &task || (same_item && !t.terminal))
+                })
+            {
                 continue;
             }
             let counterpart = if let Some(item) = peer {
@@ -303,6 +312,9 @@ impl Team {
                 if let Some(at) = due {
                     change["revisit_ms"] = json!(at);
                 }
+            }
+            if let Some(proof) = state.preparation.get(&record.id) {
+                change["summary"]["memory"] = json!(proof.notes(self, pass.scope, pass.now).await?);
             }
             if let Some(other) = peer {
                 change["linked"] =
@@ -354,6 +366,7 @@ impl Team {
             "scope":pass.scope, "accounts":accounts, "handoff":state.handoff, "last":state.last,
             "current_work":context, "coverage":state.coverage, "changes":changes
         });
+        org_harness_runtime::desk::clock::observe_review(&mut prompt, pass.now)?;
         if let Some(at_ms) = state.last_completed_ms {
             prompt["last_completed_ms"] = json!(at_ms);
         }
@@ -363,6 +376,12 @@ impl Team {
                 receipt.remove("briefing");
             }
         }
+        if preparing {
+            prompt
+                .as_object_mut()
+                .ok_or(Error::InvalidRecord)?
+                .retain(|k, _| matches!(k.as_str(), "scope" | "changes" | "observed_at_local"));
+        }
         let targets = self
             .attention_targets(pass.scope, &grant.pin, &grant.policy)
             .await?;
@@ -370,7 +389,9 @@ impl Team {
         let mut instructions = Vec::new();
         let brief = grant.policy.briefing();
         if grant.policy.feeds.is_some() {
-            if task_mode.is_some() {
+            if preparing {
+                instructions.push(preparation::INSTRUCTIONS);
+            } else if task_mode.is_some() {
                 instructions.push(sweep::TRIAGE);
                 if private_records {
                     instructions.push("Private observations are evidence only. No shared work or changes to suggestions are allowed.");
@@ -420,7 +441,7 @@ impl Team {
                     prompt["task_limit"] = json!(settings.limit);
                     prompt["labels"] = json!(settings.labels);
                 }
-            } else {
+            } else if !preparing {
                 prompt["draft_limit"] = json!(selected.draft_limit());
             }
             prompt["now_ms"] = json!(pass.now);
@@ -450,7 +471,8 @@ impl Team {
             let mut related = Vec::new();
             let mut prior = Vec::new();
             for (key, summary) in &evidence {
-                if !open.contains(key)
+                if preparing
+                    || !open.contains(key)
                     || candidates.contains_key(key)
                     || state.inbox.muted.contains(key)
                 {
@@ -486,7 +508,9 @@ impl Team {
                     history.push(json!({"account":action.account,"thread":conversation,"parent":parent_message,"revision":action.revision,"status":action.status.as_str()}));
                 }
             }
-            prompt["current_work"]["actions"] = json!(history);
+            if !preparing {
+                prompt["current_work"]["actions"] = json!(history);
+            }
         }
         work["instructions"] = json!(instructions.join("\n"));
         work["prompt"] = json!(prompt.to_string());

@@ -52,3 +52,25 @@ impl Layer for Forward {
         next.send(request)
     }
 }
+
+pub fn guard_requests(
+    remaining: u64,
+    event: &nanocode_agent_core::loop_guard::GuardEvent,
+    mut decision: nanocode_agent_core::loop_guard::GuardDecision,
+) -> nanocode_agent_core::loop_guard::GuardDecision {
+    use nanocode_agent_core::loop_guard::{GuardDecision, GuardEvent};
+    if let GuardDecision::Continue { context } = &mut decision {
+        match event {
+            GuardEvent::TurnStart => {
+                context.push(format!("Model requests available this turn including this one: {}. Each tool round needs another request. Reserve the last for a final answer without tools. Prioritize required evidence and verification. If short, report confirmed progress, gaps and the next safe step.", remaining));
+            }
+            GuardEvent::BeforeTool { .. } if remaining == 0 => {
+                return GuardDecision::Block {
+                    reason: "No request remains to review a tool result. Tool was not run.".into(),
+                };
+            }
+            _ => {}
+        }
+    }
+    decision
+}

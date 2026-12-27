@@ -10,6 +10,13 @@ const RETIRED: &str = "CREATE TABLE IF NOT EXISTS org_retired_space_sessions (se
 const INSERT: &str = "INSERT INTO org_harness_sessions (session_id, binding) SELECT $1,$2 WHERE NOT EXISTS (SELECT 1 FROM org_retired_space_sessions WHERE session_id=$1) ON CONFLICT (session_id) DO NOTHING";
 const SELECT: &str = "SELECT binding FROM org_harness_sessions WHERE session_id = $1";
 const LIST: &str = "SELECT binding FROM org_harness_sessions ORDER BY session_id";
+const RECOVERY: &str = "CREATE TABLE IF NOT EXISTS org_session_recoveries (
+    source TEXT NOT NULL, request TEXT NOT NULL, destination TEXT NOT NULL UNIQUE,
+    PRIMARY KEY(source,request))";
+const CLAIM: &str = "INSERT INTO org_session_recoveries(source,request,destination)
+    VALUES ($1,$2,(SELECT session_id FROM org_harness_sessions WHERE session_id=$3 AND binding=$4))
+    ON CONFLICT(source,request) DO UPDATE SET destination=CASE
+        WHEN org_session_recoveries.destination=excluded.destination THEN excluded.destination END";
 const FORMAT: u32 = 1;
 
 #[derive(Serialize, Deserialize)]
@@ -38,12 +45,33 @@ impl SessionRegistry {
             format: FORMAT,
             binding: binding.clone(),
         })?;
-        let rows = self.sql.transaction("org_prepare", &[
-            SqlStatement { sql: "INSERT INTO org_session_starts (session_id, state) SELECT $1, 'prepared' WHERE NOT EXISTS (SELECT 1 FROM org_harness_sessions WHERE session_id = $1) AND NOT EXISTS (SELECT 1 FROM org_retired_space_sessions WHERE session_id = $1) ON CONFLICT(session_id) DO NOTHING", params: vec![binding.session().as_str()] },
-            SqlStatement { sql: INSERT, params: vec![binding.session().as_str(), &encoded] },
-            SqlStatement { sql: SELECT, params: vec![binding.session().as_str()] },
+        let mut statements = vec![
+            SqlStatement {
+                sql: "INSERT INTO org_session_starts (session_id, state) SELECT $1, 'prepared' WHERE NOT EXISTS (SELECT 1 FROM org_harness_sessions WHERE session_id = $1) AND NOT EXISTS (SELECT 1 FROM org_retired_space_sessions WHERE session_id = $1) ON CONFLICT(session_id) DO NOTHING",
+                params: vec![binding.session().as_str()],
+            },
+            SqlStatement {
+                sql: INSERT,
+                params: vec![binding.session().as_str(), &encoded],
+            },
+            SqlStatement {
+                sql: SELECT,
+                params: vec![binding.session().as_str()],
+            },
             recall::index(&scope, binding, &encoded),
-        ]).await?;
+        ];
+        if let Some(clean) = binding.recovery() {
+            statements.push(SqlStatement {
+                sql: CLAIM,
+                params: vec![
+                    clean.source().as_str(),
+                    clean.request()?.as_str(),
+                    binding.session().as_str(),
+                    &encoded,
+                ],
+            });
+        }
+        let rows = self.sql.transaction("org_prepare", &statements).await?;
         let stored = rows
             .get(2)
             .and_then(|r| r.first())
@@ -193,6 +221,7 @@ impl SessionRegistry {
         let schema = [
             SCHEMA,
             RETIRED,
+            RECOVERY,
             "CREATE TABLE IF NOT EXISTS org_session_starts (session_id TEXT PRIMARY KEY, state TEXT NOT NULL)",
             recall::INDEX,
             recall::PROGRESS,
@@ -204,6 +233,16 @@ impl SessionRegistry {
 
     pub async fn register(&self, binding: &SessionBinding) -> Result<(), Error> {
         binding.authorize(binding.context().scope())?;
+        if binding.recovery().is_some() {
+            if self
+                .load(binding.context().scope(), binding.session())
+                .await?
+                != *binding
+            {
+                return Err(Error::BindingConflict);
+            }
+            return Ok(());
+        }
         let scope = serde_json::to_string(binding.context().scope())?;
         let encoded = serde_json::to_string(&Record {
             format: FORMAT,

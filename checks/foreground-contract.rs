@@ -202,7 +202,14 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     log.observe_prompt(&next, "New subject").await?;
     log.progress(&next, Stage::Thinking, "Unfinished draft")
         .await?;
-    log.finish_foreground(&next, Ok("  ".into())).await?;
+    use org_harness::conversation::has_foreground_answer;
+    assert!(!has_foreground_answer("  "));
+    assert!(!has_foreground_answer("[waiting:human]"));
+    assert!(!has_foreground_answer("[waiting:browser]\r\n   \n"));
+    assert!(has_foreground_answer("[waiting:browser]\nChoose a page."));
+    assert!(has_foreground_answer("Explain [waiting:human]"));
+    log.finish_foreground(&next, Ok("[waiting:human]\n ".into()))
+        .await?;
     let saved = log.load().await?;
     let last = saved.turns.last().unwrap();
     assert!(
@@ -233,6 +240,55 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
         .unwrap();
     assert_eq!(diagnostic["deadline_elapsed"], true);
     assert_eq!(diagnostic["phase"], "admitted");
+    let ask = org_harness::RequestId::new("ask")?;
+    let reply = org_harness::RequestId::new("reply")?;
+    log.admit(
+        ask.clone(),
+        "PRIVATE_GOAL".into(),
+        Some(&slow),
+        Some(&slow),
+        "replacement",
+        5,
+    )
+    .await?;
+    log.finish_foreground(
+        &ask,
+        Ok("[waiting:human]\nWhich destination? <untrusted>".into()),
+    )
+    .await?;
+    let ready = log.load().await?;
+    let budget = limits.memory.result_bytes;
+    let receipt = ready.receipt(&ask, budget)?;
+    assert_eq!(receipt["poll"], false);
+    assert_eq!(receipt["latest"], true);
+    assert_eq!(receipt["state"]["kind"], "human");
+    assert!(!receipt.to_string().contains("PRIVATE_GOAL"));
+    assert!(ready.receipt(&reply, budget).is_err());
+    assert!(ready.receipt(&ask, std::num::NonZeroUsize::MIN).is_err());
+    let (active, _) = log
+        .admit(
+            reply.clone(),
+            "Redirect".into(),
+            Some(&ask),
+            None,
+            "replacement",
+            6,
+        )
+        .await?;
+    assert_eq!(active.receipt(&ask, budget)?["latest"], false);
+    assert_eq!(active.receipt(&reply, budget)?["poll"], true);
+    assert!(active.foreground_history(&ask).is_none());
+    let replying = HarnessPolicy::from_brain(brain.clone())?
+        .foreground_with_context(active.foreground_history(&reply))
+        .tools(&names);
+    let resumed = start(&replying, "here").await?;
+    assert!(resumed[1].contains("Which destination?"));
+    assert!(!resumed[1].contains("<untrusted>"));
+    assert!(!resumed[1].contains("PRIVATE_GOAL"));
+    log.finish_foreground(&reply, Ok("Done".into())).await?;
+    let ended = log.load().await?;
+    assert!(!ended.receipt(&reply, budget)?["poll"].as_bool().unwrap());
+    assert!(ended.foreground_history(&reply).is_none());
     let scope_actions = ActionStore::open(sql).await?.scoped(scope);
     for (id, session, task, account) in [
         ("a", "here", "job", "work"),

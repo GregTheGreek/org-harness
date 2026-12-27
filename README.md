@@ -35,9 +35,15 @@ Hosts authenticate members and supply resources. Optional workflows do not defin
 
 A [task sweep](docs/CLOUDFLARE.md#task-sweeps) can turn changes across
 selected accounts into a short private briefing and proposals for review.
-You can take over a proposal without starting it. If a foreground turn
-breaks, inspect its [last observed activity](docs/CLOUDFLARE.md#api-admission-and-recovery)
-before deciding whether to continue.
+You can take over a proposal without starting it. For upcoming work,
+[prepare a private briefing](docs/TASKS.md#preparing-for-upcoming-work)
+from selected messages and reviewed notes. [Confirm your time zone](docs/PROMPTS.md#confirmed-member-time)
+to interpret local deadlines.
+
+Check the [receipt for one request](docs/CLOUDFLARE.md#private-receipts-and-waits)
+to see whether it needs a reply. If a request is too large, review a
+[clean continuation](docs/LOCAL-DESK.md#clean-continuation-after-an-oversized-request)
+before sending a new instruction.
 
 **Repository:** `odyslam/remorse`, formerly `odyslam/org-harness`.
 Crates, Rust imports, commands, state directories and deployment identifiers retain their

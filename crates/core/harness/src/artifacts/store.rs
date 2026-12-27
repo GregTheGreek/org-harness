@@ -200,6 +200,26 @@ impl ScopedArtifacts {
         Ok(self.read_revision(id, revision).await?.0)
     }
 
+    pub(crate) async fn head(&self, id: &ArtifactId) -> Result<ArtifactInfo, Error> {
+        let scope = serde_json::to_string(&self.scope)?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "artifacts.current",
+                &[SqlStatement {
+                    sql: CURRENT,
+                    params: vec![&scope, self.account.as_str(), id.as_str()],
+                }],
+            )
+            .await?;
+        let info = self.decode_info(first(&rows)?)?;
+        if &info.id != id {
+            return Err(Error::InvalidRecord);
+        }
+        Ok(info)
+    }
+
     pub async fn read_revision(
         &self,
         id: &ArtifactId,
@@ -211,21 +231,7 @@ impl ScopedArtifacts {
             Some(0) => return Err(Error::InvalidInput("revision must be positive".into())),
             Some(revision) => revision,
             None => {
-                let rows = self
-                    .sql
-                    .run(
-                        SqlAccess::Read,
-                        "artifacts.current",
-                        &[SqlStatement {
-                            sql: CURRENT,
-                            params: vec![&scope, self.account.as_str(), id.as_str()],
-                        }],
-                    )
-                    .await?;
-                let info = self.decode_info(first(&rows)?)?;
-                if &info.id != id {
-                    return Err(Error::InvalidRecord);
-                }
+                let info = self.head(id).await?;
                 let revision = info.revision;
                 current = Some(info);
                 revision

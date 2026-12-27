@@ -115,6 +115,16 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   const organization = Host.organization(env)
   const desk = (request: unknown) => organization.desk({ policy, principal: who.principal, automatic: Host.taskMember, request })
   try {
+    if (op === 'conversation_recovery') {
+      if (!('session' in operation) || typeof operation.session !== 'string' || !operation.command || Object.keys(operation).length !== 3)
+        return json(400, { error: 'Session and recovery selection required' })
+      const session = operation.session
+      const source = await desk({ kind: 'binding', session })
+      if (!('ok' in source)) return json(source.denied ? 401 : 409, { error: source.error })
+      const evidence = await Host.session(env, session).recoveryEvidence(source.ok as Setup['binding'])
+      const result = await desk({ kind: 'recovery', session, command: operation.command, evidence })
+      return 'ok' in result ? json(200, result.ok) : json(result.denied ? 401 : 409, { error: result.error })
+    }
     if (op === 'source_correction') {
       if (!('control' in operation) || Object.keys(operation).length !== 2) return json(400, { error: 'Correction control required' })
       return json(200, await GitHub.review(env, who.principal, operation.control, request.signal))
@@ -159,7 +169,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages model sign-in.' })
       return json(200, await Settings.control(Model.account(env), { input: operation, provider: Model.configuration(env).provider }))
     }
-    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_queue' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk })
+    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk })
     if (op === 'development_hand') return await developmentHand(operation as { op: string }, { env, who, url })
     if (op === 'space_stop') {
       const { space, request } = operation as { space?: unknown; request?: unknown }
@@ -307,6 +317,8 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
       Object.keys(operation).some(key => !['op', 'session', 'command'].includes(key)))) return json(400, { error: 'Session and queue command required' })
   if (operation.op === 'memory_review' && (!operation.command || typeof operation.session !== 'string' ||
       Object.keys(operation).some(key => !['op', 'session', 'command'].includes(key)))) return json(400, { error: 'Session and review command required' })
+  if (operation.op === 'conversation_receipt' && (typeof operation.session !== 'string' || typeof operation.request !== 'string' ||
+      Object.keys(operation).some(key => !['op', 'session', 'request'].includes(key)))) return json(400, { error: 'Session and request ID required' })
   if (operation.op === 'conversation_page' && (typeof operation.session !== 'string' || !operation.window ||
       Object.keys(operation).some(key => !['op', 'session', 'window'].includes(key)))) return json(400, { error: 'Session and receipt window required' })
   const session = String(operation.session ?? ''), request = String(operation.request ?? '')
@@ -316,6 +328,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   if (!('ok' in found)) return json(found.denied ? 401 : 409, { error: found.error })
   const stub = Host.session(env, session)
   const binding = found.ok as Setup['binding']
+  if (operation.op === 'conversation_receipt') return json(200, await stub.receipt(binding, request))
   await stub.provision({ binding, provider: env.MODEL_PROVIDER, model: env.MODEL })
   const identity = { scope: binding.context.scope, session }
   if (operation.op === 'memory_review') return json(200, await stub.review(identity, operation.command!))
