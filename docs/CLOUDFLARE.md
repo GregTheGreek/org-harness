@@ -2567,7 +2567,7 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
   machine gets one. A session keeps the machine it holds, and a dropped or
   failed attachment of it is settled and started again. Otherwise it reuses a
   free machine, then an idle automatic attachment of a session that runs no
-  turn, and while the pool is under `max_machines` (default 3) it restores a
+  turn, and while the pool is under `max_machines` (default 5) it restores a
   fresh machine from the `template` snapshot (default `org-harness-template`). The agent's
   `dev_machine_attach({fresh: true})` forks first, for work that should not
   share a machine. Fresh machines are named after the person they serve and

@@ -244,7 +244,7 @@ const main :Workerd.Worker = (
     text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)), text('FIXTURE_BOXD', boxd), text('FIXTURE_GIT', githubGit),
     text('GITHUB_APP', JSON.stringify({ client_id: 'Iv-fixture', repository: 'odyslam/remorse' })), text('GITHUB_APP_SECRET', 'synthetic-app-secret'),
     text('MEMBERS', JSON.stringify({ 'member@example.test': { principal: 'member', project: 'engineering' } })),
-    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ endpoint: boxd, root: '/usr', lease_minutes: 10, idle_seconds: 5 })),
+    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ endpoint: boxd, root: '/usr', lease_minutes: 10, idle_seconds: 5, max_machines: 3 })),
     '(name = "LOADER", workerLoader = (id = "machine-cells"))',
     '(name = "ORGANIZATIONS", durableObjectNamespace = (className = "OrganizationObject"))',
     '(name = "SESSIONS", durableObjectNamespace = (className = "SessionObject"))',
