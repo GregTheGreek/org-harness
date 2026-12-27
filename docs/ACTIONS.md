@@ -170,8 +170,13 @@ after verification. An idle completed conversation can resume on that signal.
 Busy conversations wait for settlement and give queued human input priority.
 Scope, session, task key and account must match. The block names revisions
 and states. It leaves out message text, destinations, reasons and reviewer
-identity. A dismissal can come from a member or an authorized tool. Read
-`actions_read` for the current record before making claims.
+identity. A dismissal can come from a member or an authorized tool.
+
+A verified send establishes that the exact payload passed a separate writer
+approval and matched provider readback. A previous request to prepare copy
+did not grant that authority. The automatic update can explain this sequence
+without attributing the approval to a person. Use `actions_read` in a
+foreground turn to inspect the current record before any further work.
 
 The [SQL page](../crates/core/harness/src/actions/resolutions.rs) uses the
 host's memory page size and result byte limit. `more` indicates outstanding

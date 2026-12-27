@@ -141,13 +141,19 @@ no background extraction, connector access or scheduling in this flow.
    {"op":"edit","revision":2,"copy":{"id":"period-report","title":"Closed period report","description":"Report the last closed period","inputs":{"period":"Closed period","account":"Account to review"},"required":[],"steps":["Check the period has closed before reporting."],"output":"Account, period and total","checks":["Compare the total to the closed ledger."]}}
    ```
 
-   Choose a fresh ID and sorted, unique, available capability IDs. The
-   procedure must ask for any missing variable. Review the rendered
-   `review.procedure`. Editing again invalidates prior rehearsal.
+   Choose a fresh ID and sorted, unique, available capability IDs. Separate
+   the reusable method from incidental work. Say which result needs each
+   input, when optional steps apply and what the corrected output must
+   exclude. Review `review.procedure`. The revision binds the copy and
+   rendered instructions. Editing again invalidates prior rehearsal.
+   Already installed versions stay pinned. If an older pending review no
+   longer matches the rendered instructions, edit and rehearse it again
+   before approving the new copy.
 
 3. Rehearse with fresh values for every variable and new sample facts.
-   Only the method, inputs and facts enter this request. Rust holds back
-   the expected and forbidden text and compares exact substrings.
+   The model gets the title, description, method, required capabilities,
+   sample inputs and facts. The catalog ID, revision, expected text and
+   forbidden text stay out of the request. Rust compares exact substrings.
 
    ```json
    {"op":"rehearse","revision":3,"sample":{"inputs":{"period":"Q3","account":"Beta"},"facts":"Beta closed Q3 at 90.","contains":["Beta","Q3","90"],"excludes":["Q4"]}}
@@ -368,6 +374,12 @@ For example, `/weekly-review Check this week's handoffs` uses the reviewed
 token. Matching ignores ASCII case. A collision requires a catalog correction.
 Inline mentions, unknown commands, `/compact` and sessions with selected
 attachments get no procedure expansion. The original message stays intact.
+
+A bare invocation requests the full method. A narrower request selects the
+work to do this turn. For example, `/weekly-review List only overdue handoffs`
+uses the relevant evidence and exclusions. It should skip drafting messages
+and asking for recipients when those steps serve a different output. Ask
+only for information essential to the requested result.
 
 Rust checks the bound catalog and required capabilities. For a selected
 procedure, `catalog.invoked` identifies the existing body by ID and revision.

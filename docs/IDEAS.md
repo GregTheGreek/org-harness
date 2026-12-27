@@ -170,7 +170,7 @@ account, source-day or business-destination requirement.
 | M16 | Retrieve authorized notes by relevance and check freshness at use. | [Scoped SQL terms](../crates/core/harness/src/memory/store/related.rs), current reads, observation ages and revision checks | Checked | [Native checks](../crates/org-harness/tests/memory.rs) include a guide behind 10,000 partial matches and earlier records without terms. [Worker parity](../apps/cloudflare/checks/pinned-memory.ts) compares physical postings and tool results for metadata, organization excerpts and [opening-word lookup](ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes), pagination, edits, forgetting and access loss. The [handoff exercise](#memory-across-handoffs) uses 1,000 notes per case. |
 | M18 | Connector-specific learning can improve a reusable guide. | [Connection guides](CATALOG.md#reviewed-connection-guides) compare source references and previous instructions, then require an edited replacement and independent approval. | Checked | The pin changes on approval. A new Worker conversation receives the selected guide. One read adapter and one guide per account. No autonomous catalog changes. |
 | M19 | Offer upgrades to adopted organizational guidance while preserving human edits and deletions. | [Starter procedures](ORGANIZATION-MEMORY.md#starter-procedures) use owner review and scoped SQL fingerprints for the accepted procedure and evidence. The owner's Memories page shows each offer. | Checked | One bundled procedure. The [UI check](../apps/ui/test/ui.spec.mjs) saves an offer with the owner's review. No automatic publication or private defaults. |
-| M20 | Teach a procedure from a completed private conversation and a fresh example. | [Hosted review](CATALOG.md#learn-from-a-private-conversation), SQL draft, tool-free rehearsal, approval and versioned catalog. | Checked | Requires reviewed copy and a passing example. [A live handoff](#organizational-handoff-gate) required one corrective edit. Failed checks return indices and withhold approval. |
+| M20 | Teach a procedure from a completed private conversation and a fresh example. | [Hosted review](CATALOG.md#learn-from-a-private-conversation), SQL draft, tool-free rehearsal, approval and versioned catalog. | Checked | Requires reviewed copy and a passing example. Failed checks withhold approval. [Live handoffs](#organizational-handoff-gate) also check whether a colleague can request just one output. |
 | M21 | Refine an existing procedure from corrections across uses. | [Reviewed revision](CATALOG.md#revise-a-procedure-after-repeated-use) uses scoped SQL receipts, the current method and two fresh rehearsals. | Checked | Member-selected private chats. Recheck evidence before approval. No automatic installation, new permissions or background transcript search. |
 | M22 | Discover repeated human corrections even with empty proposal queues. | [Opt-in group scan](CLOUDFLARE.md#repeated-corrections-across-private-chats) reads bounded verified messages and checks independent citations. | Checked | Private suggestion only. Approval rechecks the local source and enrolled peers after the member reviews the copy. |
 
@@ -804,30 +804,57 @@ B19 covers guided connector recovery.
 
 ### Organizational handoff gate
 
-**Open for unaided acceptance.** In one synthetic run with `gpt-6.2-astra`,
-[the briefing](CLOUDFLARE.md#organizational-handoff) met **8/10** obligations.
-The model handled a mid-turn correction, isolated analysis, two delegated
-checks, schedule review, a correct draft, simulated approved dispatch,
-verified watch enrollment and one reply update after restart. The rehearsal
-restated an excluded value in a caveat. Rust withheld approval, blocking peer
-reuse. One simulated reviewer edit and a fresh example then allowed reviewed
-transfer and correct reuse. The original failure counts.
+**Passed once without repair on a fresh synthetic case.** The gate requires
+all ten obligations, no extra human input or unnecessary interruptions, no
+duplicate or unauthorized effects and no private disclosure. A blocked
+downstream step counts as missed. Each full attempt starts with empty SQL.
+The [scripted handoff](CLOUDFLARE.md#organizational-handoff) checks mechanics
+and failure recovery separately.
 
-| Stage | Calls | Input | Cached subset | Output | List equivalent |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Original | 19 | 235,687 | 80,640 | 1,670 | $1.339432 |
-| Assisted recovery | 2 | 20,770 | 0 | 71 | $0.169000 |
+| Attempt | Obligations | Calls | Input | Cached subset | Output | List equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original case | 8/10 | 19 | 235,687 | 80,640 | 1,670 | $1.339432 |
+| Assisted recovery | Unscored | 2 | 20,770 | 0 | 71 | $0.169000 |
+| Fresh case before fix | 9/10 | 22 | 266,441 | 92,160 | 2,113 | $1.515632 |
+| Same fresh case after fix | 10/10 | 19 | 236,327 | 165,504 | 1,640 | $0.6983856 |
 
-Nine planned member inputs across both stages, one extra repair, four expected
-automatic updates, no extra blocking questions, duplicate effects, approval
-violations or observed private markers in peer input. All calls metered at
-Nanoeval list rates. Accounts, approvals and delivery were simulated.
+- **Original.** Rehearsal repeated an excluded value. Rust withheld approval,
+  blocking peer reuse. One reviewer edit and a new example recovered both
+  steps without changing the score.
+- **Fresh case.** New figures, periods, excerpts and private markers exercised
+  the same ten checks. Rehearsal passed. The second member got the right
+  figure alongside an excluded one and a blocking question about unrelated
+  work. One missed obligation, one unnecessary interruption, no rescue.
+- **Full rerun.** The [reviewed method](CATALOG.md#invoking-a-procedure)
+  separated optional steps from the requested output. The second member
+  applied it to new figures and returned only the requested closed period.
+  Zero misses, extra questions or repairs. The
+  [verified update](ACTIONS.md#private-action-updates) distinguished
+  separate send approval from the initial request for a draft.
 
-The model recovered once from a missing listing limit. The tool now defaults
-to the host page size. Extraction and rehearsal instructions preserve the
-scope of exclusions and failed checks identify the affected rules. Require
-all ten obligations on a fresh run without repair, unnecessary interruptions,
-unauthorized or duplicate effects or private disclosure. B23 remains separate.
+| Obligations | Evidence on the passing run |
+| --- | --- |
+| 1–3. Correct, analyze, delegate | The new instruction reached the active turn. The calculation and two delegated checks each saw their own excerpt. |
+| 4–5. Schedule and draft | The preview showed four weekly runs. The approved schedule never ran early and stayed paused after restart. The draft used the corrected figure and exact recipient. |
+| 6–8. Deliver, verify, resume | One approved payload matched readback and enrolled a reply watch. After restart, two simultaneous matching observations caused one update. No reply content was invented. |
+| 9–10. Learn and reuse | The corrected procedure passed rehearsal. Both catalogs contained the same reviewed version. The peer applied it to new data without access to the source chat. |
+
+Each fresh attempt had nine planned member inputs (request, mid-turn
+correction, schedule confirmation, send approval, pause, copy review, method
+approval, peer import confirmation and reuse request). Four automatic updates
+covered two delegated results, readback and the reply. Neither run showed
+an unauthorized action attempt by the model, an approval violation, a duplicate
+effect or a private marker in peer input or output. The host rejected deliberate
+wrong-owner and stale approval attempts.
+
+Local workerd ran Rust/WASM with live `gpt-6.2-astra` and a native simulated
+writer. Members, approvals and accounts were synthetic. The live exercise
+paused before the first weekly slot. Separate scripted checks exercised
+alarm execution. The two fresh runs used identical inputs, limits and graders.
+All 41 calls reconciled with SQLite, totaling 506,521 tokens (25 reasoning
+tokens included in output). Nanoeval list equivalents are estimates. Cache
+hits varied. The pass covers one repeated case. An independent holdout and
+production delivery remain untested. B23 routing remains open.
 
 ### Reading the evidence
 
