@@ -195,6 +195,10 @@ with tempfile.TemporaryDirectory(prefix='sdk-subtrees-', dir=root/'output') as t
     assert not git(app, 'status', '--porcelain')
     assert content.read_text() == 'resolved local and upstream edits\n'
     assert script('sdk-upstream', 'update', 'all', 'master', ok=False).returncode != 0
+    peer = state/'peer'
+    run(state, 'git', 'clone', '-q', str(app), str(peer))
+    (peer/'peer-change').write_text('concurrent Remorse work')
+    commit(peer, 'concurrent application change')
     ts = state/'nanocode-ts'
     (ts/'wrapper-update').write_text('upstream wrapper improvement')
     wrapper_revision = commit(ts, 'wrapper update')
@@ -204,6 +208,12 @@ with tempfile.TemporaryDirectory(prefix='sdk-subtrees-', dir=root/'output') as t
     assert (app/'vendor/nanocode-ts/fork-only').exists()
     assert json.loads(wrapper.read_text())['revision'] == conflicted
     commit(app, 'accept wrapper integration')
+    expected_source = source()
+    run(app, 'git', 'fetch', '-q', str(peer), 'master')
+    run(app, 'git', 'rebase', '--rebase-merges', '-Xsubtree', 'FETCH_HEAD')
+    assert (app/'peer-change').read_text() == 'concurrent Remorse work'
+    assert source() == expected_source
+    assert not git(app, 'status', '--porcelain')
     unrelated = state/'unrelated'
     init(unrelated)
     (unrelated/'content').write_text('unrelated')
@@ -217,4 +227,4 @@ with tempfile.TemporaryDirectory(prefix='sdk-subtrees-', dir=root/'output') as t
 
 print('PASS SDK subtrees: exact imports, ordinary clone, shared Rust source, index preservation, '
       'local/staged/mode fingerprints, hidden-source refusal, ignored output, stale receipts, malformed metadata, '
-      'nested repository/gitlink/dirty/unrelated refusal, no-op, fork preservation, export, conflicts, continue and cancel')
+      'nested repository/gitlink/dirty/unrelated refusal, no-op, fork preservation, export, concurrent rebase, conflicts, continue and cancel')

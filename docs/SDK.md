@@ -115,8 +115,17 @@ scripts/sdk-upstream continue
 To abandon an active merge, use `git merge --abort`, then
 `scripts/sdk-upstream cancel`. Cancel removes only pending update metadata;
 earlier completed merge commits remain. Inspect and revert those explicitly
-if needed. Never reset unrelated work. Rebase with `--rebase-merges` when
-integrating concurrent Remorse commits, preserving subtree ancestry.
+if needed. Never reset unrelated work. Before pushing, commit the integration
+fixes, fetch Remorse, and rebase with both subtree handling and preserved merges:
+
+```sh
+git fetch origin
+git rebase --rebase-merges -Xsubtree origin/master
+```
+
+Rerun affected checks after the rebase. Never flatten subtree merges with a plain
+rebase or squash. The local fixture gate checks that concurrent application
+changes preserve both SDK trees and their imported ancestry.
 
 New SDK changes need no fork push. If an upstream contribution is required,
 `git subtree split --prefix=vendor/nanocode` (or `vendor/nanocode-ts`) exports
