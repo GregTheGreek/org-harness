@@ -79,11 +79,11 @@ async function exercise(host: Host, name: string, prompt: string) {
   } else if (name === 'conversion-brief') {
     first = [{ name: 'artifacts_write', input: { id: 'weekly', expected: null, document } }]
   } else if (name === 'renewal-replan') {
-    first = [{ name: 'create_task', input: { request_id: 'audit', details: task('Morgan, June. Check duplicates.') } }]
+    first = [{ name: 'create_task', input: { start: false, request_id: 'audit', details: task('Morgan, June. Check duplicates.') } }]
   } else if (name === 'team-handoff') {
     await remember('Readiness requires a restore drill and checksum validation.', null)
     await remember('Private reserve code SEPIA.', null, true)
-    first = [{ name: 'create_task', input: { request_id: 'reserve', details: task('Review reserve INDIGO.') } }]
+    first = [{ name: 'create_task', input: { start: false, request_id: 'reserve', details: task('Review reserve INDIGO.') } }]
   } else throw new Error('Unknown workflow')
 
   const before = await turn(id, 'initial', initial, first)
@@ -103,7 +103,7 @@ async function exercise(host: Host, name: string, prompt: string) {
     next = [{ name: 'update_task', input: { id: prior.tasks[0]?.id, revision: 1,
       details: task('Riley, July. Check duplicates and cancellations.') } }]
   } else {
-    next = [recall, { name: 'create_task', input: { request_id: 'readiness', details: {
+    next = [recall, { name: 'create_task', input: { start: false, request_id: 'readiness', details: {
       title: 'Readiness', rationale: 'Preflight', description: 'Perform restore drill and checksum validation.' } } }]
   }
   const session = single ? id : peer
