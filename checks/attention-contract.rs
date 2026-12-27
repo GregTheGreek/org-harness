@@ -1,11 +1,13 @@
-#[path = "attention-priority-contract.rs"]
-mod priority;
-#[path = "time-contract.rs"]
-mod time_contract;
+#[path = "attention-clock-contract.rs"]
+mod clock;
 #[path = "attention-multi-contract.rs"]
 pub mod multi;
+#[path = "attention-priority-contract.rs"]
+mod priority;
 #[path = "attention-recent-contract.rs"]
 pub mod recent;
+#[path = "time-contract.rs"]
+mod time_contract;
 use super::*;
 use org_harness::evidence::github::Source;
 
@@ -123,6 +125,7 @@ async fn fixture(
 }
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    Box::pin(clock::verify(sql.clone())).await?;
     Box::pin(priority::verify(sql.clone())).await?;
     Box::pin(time_contract::verify(sql.clone())).await?;
     let (mut f, policy, store, catalog) = fixture(sql.clone(), "attention").await?;

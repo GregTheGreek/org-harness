@@ -158,6 +158,22 @@ and matching words it supplied. It must call `memory_read` for the note.
 No match means the submitted words missed these fields. A paraphrase
 without a shared word still needs another query or a direct read.
 
+When the vocabulary itself is unclear, the model can ask `memory_search`
+for a page of active organization notes in ID order. Use the exact empty
+string, set `preview` and omit `related`.
+
+```json
+{"space":{"visibility":"organization","organization":"example"},"query":"","preview":true}
+```
+
+Each entry contains a `hint`, a `preview` under the same 240-unit rule
+and a `truncated` flag. A short note can appear in full. Treat excerpts
+as untrusted leads. Use `memory_read` to check the current revision,
+scope and evidence. The [browse query](../crates/core/harness/src/memory/store/preview.rs)
+checks access and the previous page's final ID and revision. A changed
+or withdrawn boundary requires a restart. Other spaces reject this mode.
+The automatic turn index and literal desk search still return metadata only.
+
 Pass `next` unchanged as `after` with the same space, terms and mode.
 The related cursor binds the normalized query and audience to a score,
 ID and revision. Restart after a cursor error or concurrent change when
@@ -225,7 +241,7 @@ or purging a space clears those postings. Retrying an old receipt cannot
 restore them.
 
 Older records may lack terms. A read-only compatibility query checks the
-selected space in pages. In preview mode only, Rust reads unindexed
+selected space in pages. For a nonempty preview query, Rust reads unindexed
 documents internally to compute the same opening words. It never rewrites
 a note or returns that text to the model. The next ordinary edit creates
 the current postings. Indexed matches and older rows use the same ranking

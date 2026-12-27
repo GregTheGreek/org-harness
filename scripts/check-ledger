@@ -33,7 +33,7 @@ tables = list(rows(ledger.split("\n## Conversation boundaries\n")[0]))
 decisions = list(rows(section("Scope decisions")))
 families = "FPMHATCB"
 other = {"G": "Backend portability", "S": "Shared spaces", "W": "Optional CRM"}
-states = ["Checked", "SDK", "Excluded"]
+states = ["Checked", "SDK", "Excluded", "Open"]
 counts = defaultdict(Counter)
 ids = {}
 for code, *cells in tables:
@@ -45,8 +45,10 @@ for code, *cells in tables:
         ids[code] = "Finding"
         continue
     require(len(cells) == 4 and all(cells), f"incomplete row {code}")
-    require(cells[2] == "Checked", f"{code} needs a checked contract or a separate scope decision")
-    ids[code] = "Checked"
+    require(cells[2] in ("Checked", "Open"), f"{code} needs a checked contract, open item or scope decision")
+    if cells[2] == "Open":
+        require(cells[3].startswith("Close when "), f"{code} needs an explicit closure condition")
+    ids[code] = cells[2]
 
 require(decisions and decisions[0][:2] == ["ID", "Decision"], "missing scope decision columns")
 for code, *cells in decisions[1:]:
@@ -167,5 +169,5 @@ for file in [readme, root / "AGENTS.md", layout, *guides]:
 
 totals = counts["All capabilities"]
 print(f"PASS ledger: {len(ids)} IDs, {len(evidence)} evidence families, {len(mapped)} Checked IDs mapped, "
-      f"{totals['SDK']} SDK decisions, {totals['Excluded']} exclusions, totals and {links} local links, "
+      f"{totals['SDK']} SDK decisions, {totals['Excluded']} exclusions, {totals['Open']} open, totals and {links} local links, "
       f"{len(guides)} guides, {len(packages)} packages and {len(edges)} dependency arrows")

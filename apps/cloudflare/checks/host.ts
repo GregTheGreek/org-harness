@@ -43,6 +43,7 @@ const codex = decision || process.argv.includes('--codex')
 const vault = codex ? 'PlanVault' : 'MockPlans'
 const bindings = [
   ...(decision ? [text('TASK_WRITER_READBACK', JSON.stringify({ scope: { organization: 'org', principal: 'owner', project: 'executive' }, account: 'local-imports', connection_revision: 'fixture' }))] : []),
+  text('MODEL_ROUTING', JSON.stringify({ base: codex ? 'gpt-6.2-astra' : 'claude-haiku-5-5', alternate: codex ? 'gpt-6.3-astra' : 'claude-opus-5-6', context_window: 200000, max_tokens: 1024, timeout_ms: 5000 })),
   text('TASK_QUOTA', JSON.stringify({ window_ms: 3600000, turns: 8, requests: 24 })),
   text('PLAN_SECRET', 'synthetic-fixture-not-a-credential'), text('ACCESS_ISSUER', issuer), text('ACCESS_AUDIENCE', audience),
   text('OWNER_EMAIL', 'owner@example.test'), text('ORGANIZATION', 'org'), text('OWNER_PROJECT', 'executive'), text('READ_ACCOUNT', 'business'),
@@ -1549,6 +1550,32 @@ async function verify() {
       Assert.equal((await learn({ op: 'discard', revision: approved.revision })).status, 'idle')
       Assert.doesNotMatch(JSON.stringify(await api({ op: 'organization_work' }, member)), /Confirming cutoffs|mail:north|SAMPLE_REVIEW/)
       console.log('PASS selected account sample, consent, private citations, explicit personal approval, no procedure')
+      const topics = await learn({ ...sampling, revision: (await learn({ op: 'read' })).revision, policy: { ...sampling.policy, items: 14 } })
+      Assert.equal(topics.status, 'review', JSON.stringify(topics))
+      Assert.equal(topics.review.observations.length, 2)
+      Assert.doesNotMatch(JSON.stringify(topics), /SAMPLE_TOPICS/)
+      const { sources, ...recap } = topics.review.proposal.observations[1]
+      Assert.deepEqual(sources, ['3', '4'])
+      const edit = { op: 'edit_observation', revision: topics.revision, index: 1,
+        copy: { ...copy, ...recap, document: 'Offer a concise recap after a meeting.' } }
+      await learn({ ...edit, copy: { ...edit.copy, audience: 'organization' } }, 409)
+      const revised = await learn(edit)
+      const selected = revised.review.observations[1].memory.copy
+      Assert.match(selected.evidence, /item:2/)
+      Assert.match(selected.evidence, /item:3/)
+      Assert.doesNotMatch(selected.evidence, /item:[01]|untrusted/)
+      const save = { op: 'approve_observation', revision: revised.revision, index: 1 }
+      await learn({ ...save, index: 0 }, 409)
+      await learn({ ...save, revision: topics.revision }, 409)
+      await learn({ op: 'approve_memory', revision: revised.revision }, 409)
+      const savedTopic = await learn(save)
+      Assert.equal(savedTopic.review.observations[1].memory.status, 'saved')
+      Assert.deepEqual(savedTopic.review.observations[0], topics.review.observations[0])
+      Assert.deepEqual(await learn({ op: 'read' }), savedTopic)
+      await learn({ ...save, revision: savedTopic.revision }, 409)
+      Assert.equal((await learn({ op: 'discard', revision: savedTopic.revision })).status, 'idle')
+      Assert.doesNotMatch(JSON.stringify(await api({ op: 'organization_work' }, member)), /SAMPLE_TOPICS|Written follow-up|Requesting agendas/)
+      console.log('PASS independent observations, selected citations, stale and cross-index approvals denied')
       const brief = { ...grant, revision: withdrawn.revision, policy: { ...grant.policy, page_items: 12,
         feeds: { accounts: [{ account: 'one' }], briefing: true } } }
       await attention(brief)
@@ -1575,7 +1602,31 @@ async function verify() {
       Assert.equal(repeat.requests, digest.requests)
       Assert.deepEqual(repeat.findings, {})
       console.log('PASS private sourced briefing, distinct finding, organization sees only status, owner dismissal and suppression')
-      const sweep = { ...grant, revision: repeat.revision, policy: { ...grant.policy, page_items: 13,
+      const clock = (command: object) => api({ op: 'member_clock', command })
+      const revision = (await clock({ op: 'confirm', zone: 'UTC', revision: (await clock({ op: 'read' })).revision })).revision
+      const next = new Date()
+      next.setUTCDate(next.getUTCDate() + 2)
+      next.setUTCHours(7, 0, 0, 0)
+      const schedule = { revision, zone: 'UTC', cron: `0 7 * * ${next.getUTCDay()}`, gap: 'skip', fold: 'earlier' }
+      const locally = { ...brief, revision: repeat.revision, policy: { ...brief.policy, schedule, attempts: 2 } }
+      await attention(locally, 409)
+      const scheduled = await attention({ ...locally, policy: { ...locally.policy, interval_ms: undefined } })
+      const until = Date.now() + 30000
+      let afterSlot = await attention(readAttention)
+      while (afterSlot.alarm_ms !== next.getTime() && Date.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, 50))
+        afterSlot = await attention(readAttention)
+      }
+      Assert.equal(afterSlot.status, 'scheduled', JSON.stringify(afterSlot))
+      Assert.equal(afterSlot.alarm_ms, next.getTime())
+      Assert.equal(afterSlot.last.outcome, 'quiet')
+      Assert.equal(afterSlot.requests, repeat.requests)
+      Assert.equal(afterSlot.attempts, repeat.attempts + 1)
+      Assert.deepEqual(afterSlot.last.occurrence.timing, { earliest_due_ms: scheduled.alarm_ms, scheduled_ms: null })
+      const stopped = await attention({ op: 'pause', revision: afterSlot.revision })
+      Assert.equal(stopped.alarm_ms, null)
+      console.log('PASS immediate hosted briefing, unchanged sources quiet, next confirmed local slot and pause')
+      const sweep = { ...grant, revision: stopped.revision, policy: { ...grant.policy, page_items: 13,
         feeds: { accounts: [{ account: 'one' }], mode: { kind: 'tasks', limit: 2, labels: ['ops'] } } } }
       await attention({ ...sweep, policy: { ...sweep.policy,
         feeds: { ...sweep.policy.feeds, accounts: [{ account: 'one', drafts: true }] } } }, 409)

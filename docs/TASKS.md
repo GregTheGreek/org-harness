@@ -340,8 +340,18 @@ in `additional` when distinct decisions need different times. Each additional
 entry takes its own `run_at_ms`, `instruction` and optional `agent_message`.
 Rust saves the whole plan at one revision or rejects it. The earliest check
 owns the timer. Equal times keep submission order. `current_task_read` shows
-the others in `queued_followups`. Only the next deadline appears in the task
-catalog.
+the others in `queued_followups`. By default, only the next deadline
+appears in the task catalog.
+
+To include later checks, pass `include_queued` inside `list_tasks.search`.
+A task matches when its next deadline or any held check falls inside the
+window. Each matching heading can include `queued_at_ms` with the held
+times. A task appears once even if several times match. The query stays
+on the bound account, omits instructions and leaves all timers unchanged.
+
+```json
+{"search":{"include_queued":true,"scheduled_at_from_ms":1800000000000,"scheduled_at_before_ms":1800086400000}}
+```
 
 Adding to an existing wait requires `append: true`. An unmarked second
 request or a fourth check returns `followup_limit_reached` and `created: false`.

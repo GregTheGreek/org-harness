@@ -198,7 +198,10 @@ A member archives or deletes only their own private chat; task sessions
 belong to their task and are refused. `archive_session` marks the chat
 archived, or not, and `sessions` reports `archived` on each entry. It keeps
 the chat whole and still writable through the API; the client shows it
-read-only until it is unarchived.
+read-only until it is unarchived. The Worker also [holds automatic
+continuations](CLOUDFLARE.md#automatic-status-updates) while archived.
+In-flight work can settle. Reopen and explicitly promote queued messages
+before continuing.
 
 ```json
 {"op":"archive_session","session":"01900000-0000-7000-8000-000000000001","archived":true}
@@ -292,7 +295,8 @@ uses the same commands. First list the queue to get its revision.
 
 The local development host supports saved drafts and explicit promotion.
 The [hosted desk](CLOUDFLARE.md#correct-a-running-conversation) also supports
-sending next and steering the active turn.
+sending next, staging images and steering the active turn with exact
+saved text.
 
 A saved draft does not steer the running model or enter conversation
 history. To remove it, send `{"op":"delete","revision":1,"request":"follow-up"}`
@@ -305,7 +309,7 @@ if it was interrupted. Re-read the queue if another edit changed the revision.
 ```
 
 Promotion uses normal foreground admission, identity and budget checks.
-There is no automatic dispatch on completion or restart. Use the private
+A saved `enqueue` draft waits for explicit promotion. Use the private
 conversation receipt to check admission if the response is lost.
 
 ## Preview the chat UI

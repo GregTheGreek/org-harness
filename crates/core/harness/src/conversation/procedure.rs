@@ -188,14 +188,7 @@ impl Window {
         }
         for turn in slice {
             if !nonempty(&turn.prompt)
-                || [
-                    "org-task-",
-                    "org-action-",
-                    "org-machine-",
-                    nanocode_durability_core::COMPLETION_REQUEST_PREFIX,
-                ]
-                .iter()
-                .any(|prefix| turn.request.as_str().starts_with(prefix))
+                || turn.programmatic()
                 || !matches!(
                     turn.state,
                     TurnState::Completed { .. } | TurnState::Waiting { .. }

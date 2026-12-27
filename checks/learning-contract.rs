@@ -217,6 +217,19 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         draft["sources"] = invalid;
         assert!(f.run(104, finish(&work, draft)).await.is_err());
     }
+    let mut wrong_route = finding(1);
+    wrong_route["sources"] = json!(["I_one", "I_two"]);
+    assert!(
+        f.run(
+            104,
+            finish(
+                &work,
+                json!({"decision":"propose","observations":[wrong_route]})
+            )
+        )
+        .await
+        .is_err()
+    );
     let mut off_route = propose();
     off_route["workflows"] = json!([workflow("Release review", json!(["I_one", "I_two"]))]);
     assert!(f.run(104, finish(&work, off_route)).await.is_err());
@@ -518,31 +531,38 @@ async fn feed(f: &mut Fixture) -> Result<()> {
     assert!(!saved.to_string().contains("PRIVATE REVIEW"));
     assert!(saved["review"]["proposal"].get("workflows").is_none());
     f.discard().await?;
-    let grant = start(f, f.read().await?["revision"].clone());
-    let work = f.control(grant).await?["work"].clone();
-    let body = json!({"scope":work["query"]["scope"],"account":work["query"]["account"],
+    for grouped in [false, true] {
+        let grant = start(f, f.read().await?["revision"].clone());
+        let work = f.control(grant).await?["work"].clone();
+        let body = json!({"scope":work["query"]["scope"],"account":work["query"]["account"],
         "after":null,"snapshot":"exact","total":3,"next":null,
         "items":[message("first", "a"),message("second", "b"),message("third", "c")]});
-    let infer = f
-        .run(
-            102,
-            json!({"op":"feed_page","attempt":work["attempt"],"status":200,
+        let infer = f
+            .run(
+                102,
+                json!({"op":"feed_page","attempt":work["attempt"],"status":200,
         "body":body.to_string()}),
+            )
+            .await?["work"]
+            .clone();
+        assert!(
+            infer["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("workflows")
+        );
+        f.run(
+            103,
+            json!({"op":"dispatch","attempt":work["attempt"],"bytes":400}),
         )
-        .await?["work"]
-        .clone();
-    assert!(
-        infer["instructions"]
-            .as_str()
-            .unwrap()
-            .contains("workflows")
-    );
-    f.run(
-        103,
-        json!({"op":"dispatch","attempt":work["attempt"],"bytes":400}),
-    )
-    .await?;
-    Box::pin(workflow_review(f, &infer)).await
+        .await?;
+        if grouped {
+            Box::pin(observation_review(f, &infer)).await?;
+        } else {
+            Box::pin(workflow_review(f, &infer)).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn workflow_review(f: &mut Fixture, work: &Value) -> Result<()> {
@@ -610,5 +630,111 @@ async fn workflow_review(f: &mut Fixture, work: &Value) -> Result<()> {
     f.host["reader"] = json!("https://reader.invalid");
     f.discard().await?;
     assert_eq!(f.read().await?["status"], "idle");
+    Ok(())
+}
+
+fn finding(i: usize) -> Value {
+    json!({"sources":if i == 1 { ["2","3"] } else { ["1","2"] },
+        "title":format!("Concept {i}"),"summary":"Repeated work",
+        "document":format!("Check pattern {i}"),"uncertainty":"Limited sample"})
+}
+
+async fn observation_review(f: &mut Fixture, work: &Value) -> Result<()> {
+    let propose = |items: Value| json!({"decision":"propose","observations":items});
+    let observations = (0..7).map(finding).collect::<Vec<_>>();
+    let mut mixed = propose(json!(observations));
+    mixed["observation"] = json!(null);
+    assert!(f.run(104, finish(work, mixed)).await.is_err());
+    for bad in [json!([]), json!((0..8).map(finding).collect::<Vec<_>>())] {
+        assert!(f.run(104, finish(work, propose(bad))).await.is_err());
+    }
+    for (key, value) in [
+        ("sources", json!(["2"])),
+        ("sources", json!(["2", "2"])),
+        ("sources", json!(["1", "4"])),
+        ("title", json!("CONCEPT  0")),
+        ("summary", json!("   ")),
+        ("document", json!("CHECK pattern 0")),
+        ("uncertainty", json!("Private Review THIRD")),
+        ("approve", json!(true)),
+    ] {
+        let mut bad = finding(1);
+        bad[key] = value;
+        assert!(
+            f.run(104, finish(work, propose(json!([finding(0), bad]))))
+                .await
+                .is_err()
+        );
+    }
+    let mut valid = propose(json!(observations));
+    valid["workflows"] = json!([workflow("Check dates", json!(["1", "3"]))]);
+    let pending = f.run(104, finish(work, valid)).await?;
+    assert_eq!(
+        pending["review"]["proposal"]["observations"],
+        json!(observations)
+    );
+    assert_eq!(
+        pending["review"]["observations"].as_array().unwrap().len(),
+        7
+    );
+    assert!(pending["review"]["memory"].is_null());
+    assert!(!pending.to_string().contains("PRIVATE REVIEW"));
+    let revision = &pending["revision"];
+    let copy = json!({"audience":"personal","kind":"observation","title":"Reviewed","summary":"Personal pattern","document":"Check again.","target":null,"uncertainty":"Not verified","evidence":"invented"});
+    let edit = |index: usize, rev: &Value, copy: &Value| json!({"op":"edit_observation","index":index,"revision":rev,"copy":copy});
+    let approve = |index: usize, rev: &Value| json!({"op":"approve_observation","index":index,"revision":rev});
+    let mut public = copy.clone();
+    public["audience"] = json!("organization");
+    for control in [
+        approve(1, revision),
+        edit(7, revision, &copy),
+        edit(1, revision, &public),
+        json!({"op":"edit_memory","copy":copy,"revision":revision}),
+        json!({"op":"approve_memory","revision":revision}),
+        json!({"op":"approve_observation","revision":revision}),
+    ] {
+        assert!(f.control(control).await.is_err());
+    }
+    let edited = f.control(edit(1, revision, &copy)).await?;
+    let evidence = edited["review"]["observations"][1]["memory"]["copy"]["evidence"]
+        .as_str()
+        .unwrap();
+    assert!(evidence.contains("record:second") && evidence.contains("record:third"));
+    assert!(!evidence.contains("record:first") && !evidence.contains("invented"));
+    assert!(f.control(approve(1, revision)).await.is_err());
+    assert!(f.control(approve(0, &edited["revision"])).await.is_err());
+    let approval = approve(1, &edited["revision"]);
+    f.host["reader"] = json!("https://other.invalid");
+    assert_eq!(f.read().await?["status"], "blocked");
+    assert!(f.control(approval.clone()).await.is_err());
+    f.host["reader"] = json!("https://reader.invalid");
+    let first = f.control(approval.clone()).await?;
+    let saved = &first["review"]["observations"][1]["memory"];
+    assert_eq!(saved["status"], "saved");
+    assert_eq!(saved["receipt"]["space"]["visibility"], "personal");
+    assert_eq!(
+        f.read().await?["review"]["observations"][1]["memory"],
+        *saved
+    );
+    assert!(f.control(approval).await.is_err());
+    assert!(f.control(edit(1, &first["revision"], &copy)).await.is_err());
+    assert_eq!(
+        first["review"]["observations"][0]["memory"]["status"],
+        "editing"
+    );
+    let mut second = copy;
+    second["title"] = json!("Another personal pattern");
+    second["document"] = json!("Different conditions");
+    let second = f.control(edit(0, &first["revision"], &second)).await?;
+    let second = f.control(approve(0, &second["revision"])).await?;
+    let states = &second["review"]["observations"];
+    assert_eq!(states[1]["memory"], *saved);
+    assert_ne!(states[0]["memory"]["receipt"]["id"], saved["receipt"]["id"]);
+    assert_ne!(
+        states[0]["memory"]["receipt"]["request"],
+        saved["receipt"]["request"]
+    );
+    assert_eq!(states[6]["memory"]["status"], "editing");
+    f.discard().await?;
     Ok(())
 }

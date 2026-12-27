@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 mod branch;
 pub use branch::{Branch, BranchCommand, BranchCut};
 mod corrections;
-pub use corrections::{Correction, CorrectionStatus};
+pub use corrections::{Correction, CorrectionInput, CorrectionStatus};
 mod grounding;
 mod phase;
 pub mod procedure;
@@ -133,6 +133,10 @@ impl InterruptedGoal {
 
 impl Turn {
     pub fn programmatic(&self) -> bool {
+        Self::generated_request(&self.request)
+    }
+
+    fn generated_request(request: &RequestId) -> bool {
         [
             "org-action-",
             "org-machine-",
@@ -140,7 +144,7 @@ impl Turn {
             nanocode_durability_core::COMPLETION_REQUEST_PREFIX,
         ]
         .iter()
-        .any(|prefix| self.request.as_str().starts_with(prefix))
+        .any(|prefix| request.as_str().starts_with(prefix))
     }
 }
 

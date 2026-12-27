@@ -103,7 +103,11 @@ The model can [search metadata](PROMPTS.md#draft-awareness) across its
 sessions on the bound account. Check the exact draft with `actions_read`
 before revising it. Include historical statuses when a recipient may have
 already received a reply. A rejected or uncertain attempt still needs
-inspection. Discovery grants no writer authority.
+inspection. The recipient filter matches an addressed reply by thread,
+primary recipient or selected copy. Removing a copy removes that match
+on the next search. Returned headings omit the envelope, including
+unselected participants and attachment references. Discovery grants
+no writer authority.
 
 ## Writer lifecycle
 

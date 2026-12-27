@@ -216,7 +216,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages model sign-in.' })
       return json(200, await Settings.control(Model.account(env), { input: operation, provider: Model.configuration(env).provider }))
     }
-    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_question' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_steer' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk, url })
+    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_question' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_steer' || op === 'conversation_promote_now' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk, url })
     if (op === 'development_hand') return await developmentHand(operation as { op: string }, options)
     if (op === 'model_roles') {
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner picks models.' })
@@ -424,15 +424,18 @@ async function githubConnect(url: URL, env: Env, who: SignedIn): Promise<Respons
   return new Response(null, { status: 302, headers: { location: '/', 'cache-control': 'no-store' } })
 }
 
-type ChatOperation = { op: string; window?: unknown; command?: Review.Command; session?: unknown; request?: unknown; prompt?: unknown; after?: unknown; acknowledge?: unknown; images?: unknown }
+type ChatOperation = { op: string; revision?: unknown; window?: unknown; command?: Review.Command; session?: unknown; request?: unknown; prompt?: unknown; after?: unknown; acknowledge?: unknown; images?: unknown }
 /** A desk conversation. The organization returns the session's registered binding; the session object runs the turn. */
 async function deskChat(operation: ChatOperation, options: deskChat.Options): Promise<Response> {
   const { env, desk } = options
+  if (operation.op === 'conversation_promote_now' && (typeof operation.session !== 'string' || typeof operation.request !== 'string' ||
+      typeof operation.after !== 'string' || typeof operation.revision !== 'number' || !Number.isSafeInteger(operation.revision) || operation.revision < 1 ||
+      Object.keys(operation).some(key => !['op', 'session', 'request', 'after', 'revision'].includes(key)))) return json(400, { error: 'Session, active request, queued ID and queue revision required' })
   if (operation.op === 'conversation_steer' && (typeof operation.session !== 'string' || typeof operation.request !== 'string' ||
       typeof operation.after !== 'string' || typeof operation.prompt !== 'string' ||
       Object.keys(operation).some(key => !['op', 'session', 'request', 'after', 'prompt'].includes(key)))) return json(400, { error: 'Session, active request, correction ID and text required' })
   if ((operation.op === 'conversation_question' || operation.op === 'conversation_queue') && (!operation.command || typeof operation.session !== 'string' ||
-      Object.keys(operation).some(key => !['op', 'session', 'command'].includes(key)))) return json(400, { error: 'Session and command required' })
+      Object.keys(operation).some(key => !['op', 'session', 'command'].includes(key) && !(operation.op === 'conversation_queue' && key === 'images')))) return json(400, { error: 'Session and command required' })
   if (operation.op === 'memory_review' && (!operation.command || typeof operation.session !== 'string' ||
       Object.keys(operation).some(key => !['op', 'session', 'command'].includes(key)))) return json(400, { error: 'Session and review command required' })
   if (operation.op === 'conversation_receipt' && (typeof operation.session !== 'string' || typeof operation.request !== 'string' ||
@@ -442,7 +445,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   const session = String(operation.session ?? ''), request = String(operation.request ?? '')
   if (operation.op === 'conversation_send' && (request.startsWith('org-action-') || request.startsWith('org-machine-')))
     return json(409, { error: 'Generated request ID is reserved' })
-  const images = operation.op === 'conversation_send' ? await Images.read(operation.images) : []
+  const images = operation.op === 'conversation_send' || operation.op === 'conversation_queue' ? await Images.read(operation.images) : []
   if ('error' in images) return json(400, { error: images.error })
   // Session objects authorize each turn against the organization's cloud owner record. This call is idempotent.
   await Host.organization(env).execute({ op: 'initialize', owner: Host.owner(env) })
@@ -457,6 +460,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   if (operation.op === 'memory_review') return json(200, await stub.review(identity, operation.command!))
   const text = (value: unknown) => typeof value === 'string' ? value : null
   const command: Chat.Command = operation.op === 'conversation' ? { op: 'read' }
+    : operation.op === 'conversation_promote_now' ? { op: 'promote_now', request, after: String(operation.after), revision: Number(operation.revision) }
     : operation.op === 'conversation_steer' ? { op: 'steer', request, after: String(operation.after), prompt: String(operation.prompt) }
     : operation.op === 'conversation_question' ? { op: 'question', command: operation.command }
     : operation.op === 'conversation_queue' ? { op: 'queue', command: operation.command }
@@ -465,7 +469,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
     : { op: 'send', request, prompt: String(operation.prompt ?? ''), after: text(operation.after), acknowledge: text(operation.acknowledge) }
   const machine = command.op === 'send' && binding.context.scope.principal === 'owner' && Host.devMachine(env) ? Host.handUrl(session, options.url) : undefined
   const result = await stub.converse(identity, command, { machine, images, sender: binding.context.scope.principal, ...(machine && command.op === 'send' ? { wake: command.prompt } : {}) }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
-  if (command.op === 'question' || command.op === 'page' || command.op === 'queue' || command.op === 'steer') return json(200, result.conversation)
+  if (command.op === 'question' || command.op === 'page' || command.op === 'queue' || command.op === 'steer' || command.op === 'promote_now') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })
   Images.label(result.conversation.turns ?? [], await stub.attachedImages())

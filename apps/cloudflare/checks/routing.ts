@@ -75,6 +75,21 @@ for (const provider of ['codex', 'claude']) {
     const count = (await requests()).length
     await h.api(h.send('drift', 'New work', after), h.id, 'fixture-owner', 409)
     Assert.equal((await requests()).length, count)
+    await h.fixture(h.id, 'setup', { binding, provider, model, routing: 'configured' })
+    await h.restart()
+    await h.fixture(h.id, 'script', { steps: [null], answer: 'Continued without a selector' })
+    await h.api(h.send('configured', 'Give me the next step.', after))
+    const resumed = await h.until(v => v.conversation.turns.at(-1).state.status !== 'running')
+    const pinned = codex ? alternate : model
+    Assert.equal(resumed.conversation.turns.at(-1).state.answer, 'Continued without a selector')
+    Assert.deepEqual(resumed.host.routing, { model: pinned, request: 'configured', reason: 'configured_model', charged: false, ...(codex ? { thinking: 'low' } : {}) })
+    const continued = (await requests()).slice(count)
+    Assert.deepEqual(continued.map(r => r.model), [pinned])
+    if (codex) {
+      const body = continued[0]
+      const last = body.input.filter((item: { type: string }) => item.type === 'configuration_update').at(-1)
+      Assert.equal(last?.reasoning?.effort ?? body.reasoning?.effort, 'low')
+    }
     const peer = h.binding(h.peer)
     await h.admin({ op: 'register', scope: h.owner, binding: peer })
     await h.fixture(h.peer, 'setup', { binding: peer, provider, model, routing, policy: { requests_per_turn: codex ? 2 : 1 } })

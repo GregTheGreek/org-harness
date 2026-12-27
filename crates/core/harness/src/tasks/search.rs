@@ -6,39 +6,48 @@ const SEARCH: [&str; 2] = [
     "WITH headings AS (
        SELECT id,revision,json_extract(record,'$.details.title') AS title,
               json_extract(record,'$.state.status') AS status,
+              CASE WHEN $1='yes' THEN (SELECT json_group_array(json_extract(value,'$.run_at_ms')) FROM json_each(record,'$.queued')) END AS queued,
               CASE WHEN EXISTS (SELECT 1 FROM org_task_proposals p WHERE p.scope=org_tasks.scope AND p.id=org_tasks.id AND p.revision=org_tasks.revision)
                    THEN 'yes' ELSE 'no' END AS review_only,
               CASE json_extract(record,'$.state.status')
                    WHEN 'waiting_for_followup' THEN json_extract(record,'$.state.run_at_ms')
                    WHEN 'waiting_for_reply' THEN json_extract(record,'$.state.wait.expires_at_ms') END AS due
-       FROM org_tasks WHERE scope=$1 AND json_extract(record,'$.binding.context.read_account')=$2 AND id>$3
+       FROM org_tasks WHERE scope=$2 AND json_extract(record,'$.binding.context.read_account')=$3 AND id>$4
      ), selected AS (
        SELECT * FROM headings
-       WHERE ($4='' OR status=$4) AND ($5='' OR due>=CAST($5 AS INTEGER)) AND ($6='' OR due<CAST($6 AS INTEGER))
-         AND ($7='' OR review_only=$7)
-       ORDER BY id LIMIT CAST($8 AS INTEGER)
+       WHERE ($5='' OR status=$5)
+         AND ((($6='' OR due>=CAST($6 AS INTEGER)) AND ($7='' OR due<CAST($7 AS INTEGER)))
+           OR EXISTS (SELECT 1 FROM json_each(queued)
+             WHERE ($6='' OR value>=CAST($6 AS INTEGER)) AND ($7='' OR value<CAST($7 AS INTEGER))))
+         AND ($8='' OR review_only=$8)
+       ORDER BY id LIMIT CAST($9 AS INTEGER)
      ), sized AS (
        SELECT *,sum(length(CAST(title AS BLOB))) OVER (ORDER BY id) AS total FROM selected
      )
-     SELECT id,revision,status,review_only,CAST(due AS TEXT),CASE WHEN total<=CAST($9 AS INTEGER) THEN title END,CAST(total AS TEXT) FROM sized ORDER BY id",
+     SELECT id,revision,status,review_only,CAST(due AS TEXT),queued,CASE WHEN total<=CAST($10 AS INTEGER) THEN title END,CAST(total AS TEXT) FROM sized ORDER BY id",
     r#"WITH headings AS (
        SELECT id COLLATE "C" AS id,revision,record::jsonb#>>'{details,title}' AS title,
               record::jsonb#>>'{state,status}' AS status,
+              CASE WHEN $1='yes' THEN (SELECT jsonb_agg((item->>'run_at_ms')::bigint ORDER BY pos)
+                FROM jsonb_array_elements(record::jsonb->'queued') WITH ORDINALITY AS q(item,pos)) END AS queued,
               CASE WHEN EXISTS (SELECT 1 FROM org_task_proposals p WHERE p.scope=org_tasks.scope AND p.id=org_tasks.id AND p.revision=org_tasks.revision)
                    THEN 'yes' ELSE 'no' END AS review_only,
               CASE record::jsonb#>>'{state,status}'
                    WHEN 'waiting_for_followup' THEN (record::jsonb#>>'{state,run_at_ms}')::bigint
                    WHEN 'waiting_for_reply' THEN (record::jsonb#>>'{state,wait,expires_at_ms}')::bigint END AS due
-       FROM org_tasks WHERE scope=$1 AND record::jsonb#>>'{binding,context,read_account}'=$2 AND id COLLATE "C">$3
+       FROM org_tasks WHERE scope=$2 AND record::jsonb#>>'{binding,context,read_account}'=$3 AND id COLLATE "C">$4
      ), selected AS (
        SELECT * FROM headings
-       WHERE ($4='' OR status=$4) AND ($5='' OR due>=NULLIF($5,'')::bigint) AND ($6='' OR due<NULLIF($6,'')::bigint)
-         AND ($7='' OR review_only=$7)
-       ORDER BY id LIMIT $8::text::bigint
+       WHERE ($5='' OR status=$5)
+         AND ((($6='' OR due>=NULLIF($6,'')::bigint) AND ($7='' OR due<NULLIF($7,'')::bigint))
+           OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(queued)
+             WHERE ($6='' OR value::bigint>=NULLIF($6,'')::bigint) AND ($7='' OR value::bigint<NULLIF($7,'')::bigint)))
+         AND ($8='' OR review_only=$8)
+       ORDER BY id LIMIT $9::text::bigint
      ), sized AS (
        SELECT *,sum(octet_length(title)) OVER (ORDER BY id) AS total FROM selected
      )
-     SELECT id,revision,status,review_only,due::text,CASE WHEN total<=$9::text::numeric THEN title END,total::text FROM sized ORDER BY id"#,
+     SELECT id,revision,status,review_only,due::text,queued::text,CASE WHEN total<=$10::text::numeric THEN title END,total::text FROM sized ORDER BY id"#,
 ];
 
 #[derive(Debug, Default, Deserialize)]
@@ -46,6 +55,8 @@ const SEARCH: [&str; 2] = [
 pub struct TaskSearch {
     status: Option<String>,
     review_only: Option<bool>,
+    #[serde(default)]
+    include_queued: bool,
     plans: Option<Vec<serde_json::Value>>,
     #[serde(default, deserialize_with = "milliseconds::optional")]
     scheduled_at_from_ms: Option<i64>,
@@ -107,6 +118,8 @@ struct Heading {
     review_only: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     scheduled_at_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    queued_at_ms: Vec<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -156,6 +169,7 @@ impl ScopedTasks {
                 &[SqlStatement {
                     sql: self.sql.dialect().pick(&SEARCH),
                     params: vec![
+                        if search.include_queued { "yes" } else { "no" },
                         &scope,
                         binding.context().read_account().as_str(),
                         after.map_or("", TaskId::as_str),
@@ -186,6 +200,7 @@ impl ScopedTasks {
                 Some(status),
                 Some(review_only),
                 due,
+                queued,
                 title,
                 Some(size),
             ] = row.as_slice()
@@ -223,6 +238,11 @@ impl ScopedTasks {
                     "no" => false,
                     _ => return Err(Error::InvalidRecord),
                 },
+                queued_at_ms: queued
+                    .as_deref()
+                    .map(serde_json::from_str)
+                    .transpose()?
+                    .unwrap_or_default(),
                 scheduled_at_ms: due
                     .as_deref()
                     .map(str::parse)

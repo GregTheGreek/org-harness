@@ -40,7 +40,7 @@ impl ActionTools {
         if let Some(limit) = this.page_items {
             tools.push(FunctionTool::new(
                 "actions_page",
-                "Discover metadata on this account across sessions. Omit search for all actions in ID order. Set search to {} for outstanding work newest first, or select statuses for history. Recipient matches part of a recipient or reply conversation, ignoring case. since_hours uses creation time and includes legacy entries with unknown time (null) last. Pass next as after with the same search until absent, even on empty pages. Pages can change. Read the canonical action by ID before relying on its contents, destination or status.",
+                "Discover metadata on this account across sessions. Omit search for all actions in ID order. Set search to {} for outstanding work newest first, or select statuses for history. Recipient matches part of a recipient, selected copy or reply conversation, ignoring case. since_hours uses creation time and includes legacy entries with unknown time (null) last. Pass next as after with the same search until absent, even on empty pages. Pages can change. Read the canonical action by ID before relying on its contents, destination or status.",
                 json!({"type":"object","properties":{
                     "after":{"type":"string"},
                     "search":{"type":"object","properties":{

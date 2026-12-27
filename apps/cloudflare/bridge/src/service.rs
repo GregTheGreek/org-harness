@@ -133,6 +133,7 @@ pub enum SessionCommand {
     ConversationWake {},
     ConversationAuthorize {
         binding: Box<SessionBinding>,
+        request: Option<org_harness::RequestId>,
     },
     ResolutionInput {
         page: Box<org_harness::actions::Resolutions>,
@@ -421,10 +422,8 @@ pub async fn execute(
         } => {
             let current = directory.load().await?;
             current.authorize_scope(&scope)?;
-            let binding = SessionRegistry::open(sql.clone())
-                .await?
-                .load(&scope, &session)
-                .await?;
+            let registry = SessionRegistry::open(sql.clone()).await?;
+            let binding = registry.load(&scope, &session).await?;
             let mut brain = Brain::open(sql.clone(), owner, binding.clone(), limits.into()).await?;
             let space = current.space_of(&scope);
             // Hand management between turns, which no turn's policy covers.
@@ -617,10 +616,25 @@ pub async fn execute(
                     let page = brain
                         .resolutions(org_harness::RequestId::new("pending-readback")?)
                         .await?;
-                    Ok(json!(page.as_ref().and_then(|page| page.wake_event())))
+                    let status = if registry.archived(&scope, &session).await? {
+                        crate::chat::Wake::Archived
+                    } else {
+                        crate::chat::Wake::Ready(
+                            page.as_ref().and_then(|page| page.wake_event()).cloned(),
+                        )
+                    };
+                    Ok(json!(status))
                 }
-                SessionCommand::ConversationAuthorize { binding: attached } => {
+                SessionCommand::ConversationAuthorize {
+                    binding: attached,
+                    request,
+                } => {
                     brain.authorize().await?;
+                    if request.is_some_and(|id| id.as_str().starts_with("org-machine-"))
+                        && registry.archived(&scope, &session).await?
+                    {
+                        return Err(Error::AccessDenied);
+                    }
                     if *attached != binding {
                         return Err(Error::BindingConflict);
                     }

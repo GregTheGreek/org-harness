@@ -196,6 +196,15 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
           summary: 'MATERIAL_CHANGE The schedule now includes an evening session. No response necessary.',
           event: { kind: 'message', thread: 'event', author: 'broadcast' } }] })
     }
+    if (limit === 14) {
+      if (account.id !== 'one') throw new Error('Expected the selected sample account')
+      const summaries = ['SAMPLE_TOPICS Asked the organizer for an agenda ahead of Monday.',
+        'SAMPLE_TOPICS Requested the agenda for a budget session.', 'SAMPLE_TOPICS Sent a recap to the planning group.',
+        'SAMPLE_TOPICS Shared the written follow-up after a site visit.']
+      return Response.json({ scope, account, after, snapshot: 'topics', total: summaries.length, next: null,
+        items: summaries.map((summary, i) => ({ id: 'topic-' + i, reference: 'item:' + i, revision: 'r2', at_ms: 2400 + i, summary,
+          event: { kind: 'message', thread: 'topic-' + i, author: 'me-one' } })) })
+    }
     if (limit === 11) {
       if (account.id !== 'one') throw new Error('Sample account')
       return Response.json({ scope, account, after, snapshot: 'sample', total: 17, next: 'unread',
@@ -379,6 +388,16 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       return Provider.response(null, 'codex', JSON.stringify({ decision: 'review', items: [{ kind: 'finding', ref: 1 }],
         briefing: [{ section: 'heads_up', refs: [1], text: 'An evening slot has been added.' }] }))
     }
+    if (body.includes('SAMPLE_TOPICS')) {
+      if (payload.store !== false || payload.tools?.length || !body.includes('observations') ||
+          /SAMPLE_REVIEW|PRIVATE_|CONFIRM_SOURCE|memory_read/.test(body)) throw new Error('Topic sample scope')
+      return Provider.response(null, 'codex', JSON.stringify({ decision: 'propose', observations: [
+        { sources: ['1', '2'], uncertainty: 'Two meetings only.', title: 'Requesting agendas',
+          summary: 'Agendas help prepare.', document: 'Ask whether there is a written plan before a meeting.' },
+        { sources: ['3', '4'], uncertainty: 'Only two examples.', title: 'Written follow-up',
+          summary: 'Recaps help teammates.', document: 'Consider preparing a short recap after an event.' },
+      ], workflows: [] }))
+    }
     if (body.includes('SAMPLE_REVIEW')) {
       if (payload.store !== false || payload.tools?.length || !body.includes('SAMPLE_REVIEW north') ||
           !body.includes('SAMPLE_REVIEW south') || /PRIVATE_|REVIEW_MY_CHOICE|EARLY_CONTROL_|CONFIRM_SOURCE|actions_prepare|memory_read/.test(body))
@@ -488,6 +507,9 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         release = undefined
         return Provider.response(null, 'codex', 'Finished.')
       }
+      const expected = latest.includes('WAKE_CORRECTION') ? 1 : latest.includes('WAKE_SECOND Keep it internal.') ? 2 : 0
+      if (expected && latest.split('data:image/png;base64,iVBORw0KGgo').length !== expected + 1)
+        throw new Error('Wrong queued images on the current user input')
       if (latest.includes('WAKE_SECOND')) return Provider.response(null, 'codex', 'Applied both corrections.')
       const correction = latest.includes('WAKE_CORRECTION')
       if (!correction && payload.tools?.length) throw new Error('Automatic wake advertised tools')

@@ -16,9 +16,23 @@ pub struct Correction {
     pub prompt: String,
     pub status: CorrectionStatus,
     token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    queue_revision: Option<u64>,
+}
+
+pub enum CorrectionInput {
+    Text(String),
+    Queued { revision: u64 },
 }
 
 impl Correction {
+    pub fn matches(&self, input: &CorrectionInput) -> bool {
+        match input {
+            CorrectionInput::Text(text) => self.queue_revision.is_none() && self.prompt == *text,
+            CorrectionInput::Queued { revision } => self.queue_revision == Some(*revision),
+        }
+    }
+
     pub fn input(&self) -> String {
         format!("Member correction ({})\n{}", self.token, self.prompt)
     }
@@ -40,6 +54,26 @@ impl ConversationLog {
         ready: bool,
         allowed: usize,
     ) -> Result<Correction, Error> {
+        self.offer_correction_input(
+            after,
+            request,
+            CorrectionInput::Text(prompt),
+            limit,
+            ready,
+            allowed,
+        )
+        .await
+    }
+
+    pub async fn offer_correction_input(
+        &self,
+        after: &RequestId,
+        request: RequestId,
+        input: CorrectionInput,
+        limit: NonZeroU32,
+        ready: bool,
+        allowed: usize,
+    ) -> Result<Correction, Error> {
         let old = self.load().await?;
         if self
             .binding
@@ -48,20 +82,28 @@ impl ConversationLog {
             .principal()
             .as_str()
             .starts_with("space:")
-            || ["org-action-", "org-machine-", "org-task-"]
-                .iter()
-                .any(|prefix| {
-                    after.as_str().starts_with(prefix) || request.as_str().starts_with(prefix)
-                })
+            || Turn::generated_request(after)
+            || Turn::generated_request(&request)
         {
             return Err(Error::AccessDenied);
         }
+        let (prompt, queue_revision, promotion) = match input {
+            CorrectionInput::Text(text) => {
+                if self.queued(&request).await? {
+                    return Err(Error::RequestConflict);
+                }
+                (text, None, None)
+            }
+            CorrectionInput::Queued { revision } => {
+                let promotion = self.queued_correction(after, &request, revision).await?;
+                (promotion.input().1, Some(revision), Some(promotion))
+            }
+        };
         if prompt.trim().is_empty()
             || old
                 .turns
                 .iter()
                 .any(|t| t.request == request || t.correction(&request).is_some())
-            || self.queued(&request).await?
         {
             return Err(Error::RequestConflict);
         }
@@ -87,13 +129,15 @@ impl ConversationLog {
                 CorrectionStatus::Retained
             },
             token: nanocode_platform::uuid_v7().to_string(),
+            queue_revision,
         };
         let required = correction.input().len();
         if required > allowed {
             return Err(Error::BudgetExceeded { required, allowed });
         }
         turn.corrections.push(correction.clone());
-        self.save(&old, &mut next).await?;
+        self.save_checked(&old, &mut next, promotion.as_ref())
+            .await?;
         Ok(correction)
     }
 

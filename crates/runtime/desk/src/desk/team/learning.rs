@@ -37,6 +37,15 @@ pub enum Control {
     ApproveMemory {
         revision: u64,
     },
+    EditObservation {
+        revision: u64,
+        index: u32,
+        copy: Box<ReviewedCopy>,
+    },
+    ApproveObservation {
+        revision: u64,
+        index: u32,
+    },
     EditGuide {
         revision: u64,
         copy: Guide,

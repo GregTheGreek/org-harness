@@ -378,6 +378,9 @@ the model must use paginated memory tools if complete coverage matters. A byte
 limit fails rather than dropping entries or cutting text. The index omits note
 bodies and provenance text. Relevant bodies and provenance require an authorized
 read. Explicitly selected pinned memories remain a separate host choice.
+A separate [organization browse request](ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes)
+can return bounded opening excerpts as tool output. These can include
+an entire short note. They never supply instructions or approval.
 
 The [SQL store](../crates/core/harness/src/memory/store.rs) projects out
 documents for turn indexes, ordinary searches and indexed matches.
@@ -544,6 +547,9 @@ find a recent reply in a conversation whose ID contains “design”, use
 Keep the same `search` when passing `next` as `after`, even after an empty
 page. The cursor binds the query and account and preserves the time cutoff.
 The filter checks the structured recipient or conversation, ignoring case.
+An addressed reply also matches its current primary and selected copy
+recipients. Headings still show only the thread and parent. Unselected
+participants and attachments are outside the search.
 It never searches bodies. Time uses positive whole hours since creation.
 Edits preserve the original time. Legacy entries with unknown creation time
 sort last and remain eligible with `created_at_ms: null`. The host sets

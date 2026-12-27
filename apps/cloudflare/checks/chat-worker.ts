@@ -10,7 +10,7 @@ import commands from './worker.ts'
 export { OrganizationObject, SmallObject } from './worker.ts'
 
 type Env = { COMPARISON?: string; ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; CHATS: DurableObjectNamespace }
-type Setup = { binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; routing?: Chat.Routing; policy?: Partial<Chat.Policy> }
+type Setup = { binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; routing?: Chat.create.Options['routing']; policy?: Partial<Chat.Policy> }
 type Script = { refuse?: boolean; failConnect?: boolean; answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
 function compared(organization: Session.Organization): Session.Organization {
   return { async execute(input) {

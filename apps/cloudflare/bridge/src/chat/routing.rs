@@ -22,17 +22,25 @@ struct Effort {
     light: Thinking,
 }
 
+impl Selection {
+    fn route_family(&self) -> Result<(HarnessFamily, &'static str), Error> {
+        match self.provider {
+            Provider::Claude => Ok((HarnessFamily::Claude, "claude-")),
+            Provider::Codex => Ok((HarnessFamily::Codex, "gpt-")),
+            _ => Err(Error::InvalidInput(
+                "adaptive routing requires a supported plan".into(),
+            )),
+        }
+    }
+
+    fn default_thinking(&self, model: &str) -> Result<Thinking, Error> {
+        Ok(ModelSelection::new(self.route_family()?.0, model).default_thinking())
+    }
+}
+
 impl Config {
     pub(super) fn validate(&self, base: &Selection) -> Result<(), Error> {
-        let (family, prefix) = match base.provider {
-            Provider::Claude => (HarnessFamily::Claude, "claude-"),
-            Provider::Codex => (HarnessFamily::Codex, "gpt-"),
-            _ => {
-                return Err(Error::InvalidInput(
-                    "adaptive routing requires a supported plan".into(),
-                ));
-            }
-        };
+        let (family, prefix) = base.route_family()?;
         if self.alternate == base.model || self.timeout_ms.get() > i32::MAX as u32 {
             return Err(Error::InvalidInput(
                 "routing requires distinct models and a valid deadline".into(),
@@ -99,6 +107,7 @@ impl Config {
 pub(super) enum Phase {
     #[default]
     Disabled,
+    Configured,
     Pending,
     Selecting,
     Charged,
@@ -159,22 +168,33 @@ impl Router {
     pub(super) fn admit(
         &self,
         config: Option<&Config>,
+        configured_only: bool,
         hand: bool,
         policy: &Policy,
     ) -> Result<(), Error> {
-        if config != Some(&self.config)
-            || hand
-                && self
-                    .last
-                    .as_ref()
-                    .is_some_and(|r| r.model == self.config.alternate)
-        {
+        self.check_hand(hand)?;
+        if configured_only {
+            return Ok(());
+        }
+        if config != Some(&self.config) {
             return Err(Error::BindingConflict);
         }
         if self.config.timeout_ms >= policy.timeout_ms {
             return Err(Error::InvalidInput(
                 "selector timeout must leave time for execution".into(),
             ));
+        }
+        Ok(())
+    }
+
+    fn check_hand(&self, hand: bool) -> Result<(), Error> {
+        if hand
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|r| r.model == self.config.alternate)
+        {
+            return Err(Error::BindingConflict);
         }
         Ok(())
     }
@@ -218,14 +238,7 @@ impl Router {
     ) -> Result<Plan, Error> {
         let (current, previous) = history.turns.split_last().ok_or(Error::InvalidRecord)?;
         let context = history.binding.context();
-        if hand
-            && self
-                .last
-                .as_ref()
-                .is_some_and(|r| r.model == self.config.alternate)
-        {
-            return Err(Error::BindingConflict);
-        }
+        self.check_hand(hand)?;
         let mut turn = Turn {
             text: current.prompt.clone(),
             attachments: context
@@ -315,11 +328,13 @@ impl Router {
         } else {
             "verify"
         };
-        let thinking = self
-            .config
-            .effort
-            .as_ref()
-            .map(|e| if light { e.light } else { e.base });
+        let thinking = match &self.config.effort {
+            None => None,
+            Some(_) if decision.reason == Reason::ConfiguredModel => {
+                Some(base.default_thinking(model)?)
+            }
+            Some(effort) => Some(if light { effort.light } else { effort.base }),
+        };
         let receipt = Receipt {
             request: run.request.clone(),
             model: model.clone(),
@@ -389,7 +404,22 @@ pub(super) async fn advance(
             let receipt = router.last.as_mut().ok_or(Error::InvalidRecord)?;
             receipt.model = model;
             run.route = Phase::Ready { charged: false };
+            if receipt.reason == Reason::ConfiguredModel && receipt.thinking.is_some() {
+                receipt.thinking = Some(state.selection.default_thinking(&receipt.model)?);
+                return Ok(json!({"authorized":true, "thinking":receipt.thinking}));
+            }
             Ok(json!({"authorized":true}))
+        }
+        Step::Plan { hand, .. } if matches!(run.route, Phase::Configured) => {
+            router.check_hand(hand)?;
+            router.settle(
+                &state.selection,
+                run,
+                Decision {
+                    action: Action::Base,
+                    reason: Reason::ConfiguredModel,
+                },
+            )
         }
         Step::Plan {
             hand,

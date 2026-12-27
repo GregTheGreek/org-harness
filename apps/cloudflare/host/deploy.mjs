@@ -17,6 +17,8 @@ const required = ['name', 'hostname', 'accessIssuer', 'accessAudience', 'ownerEm
 async function settings(file = Path.join(root, 'deploy.local.json')) {
   const value = JSON.parse(await Fs.readFile(file, 'utf8'))
   for (const key of required) if (typeof value[key] !== 'string' || !value[key]) throw new Error(`${Path.basename(file)}: "${key}" required`)
+  if ('modelRouting' in value || 'MODEL_ROUTING' in value)
+    console.warn('Automatic model selection is paused. The Worker uses the conversation model. Remove modelRouting from the host settings.')
   if ('relaySecret' in value || 'RELAY_SECRET' in value) throw new Error('Put RELAY_SECRET in host/.secrets.json only')
   if ('attentionReaderToken' in value || 'ATTENTION_READER_TOKEN' in value) throw new Error('Put ATTENTION_READER_TOKEN in host/.secrets.json only')
   if ('attentionReader' in value) {
@@ -37,7 +39,6 @@ async function settings(file = Path.join(root, 'deploy.local.json')) {
 
 /** The Worker's plain settings. None of them is a secret. */
 const variables = value => ({
-  ...('modelRouting' in value ? { MODEL_ROUTING: JSON.stringify(value.modelRouting) } : {}),
   ...(value.attentionReader ? { ATTENTION_READER: value.attentionReader } : {}),
   ...(value.githubIssues ? { GITHUB_ISSUES: JSON.stringify(value.githubIssues) } : {}),
   ...(value.githubApp ? { GITHUB_APP: JSON.stringify(value.githubApp) } : {}),

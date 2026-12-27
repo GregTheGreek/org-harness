@@ -251,7 +251,8 @@ export class SessionObject extends DurableObject<Env> {
     return this.#chat ??= (async () => {
       const setup = await this.#setup()
       const local = this.#history()
-      return Chat.create({ ...this.#options(setup), routing: Model.routing(this.env, setup), toolQuestions: true,
+      return Chat.create({ ...this.#options(setup), routing: 'configured', toolQuestions: true,
+        takeImages: (request, ids) => this.#takeImages(request, ids),
         // A space's agent never uses a member's connectors.
         ...this.#handOptions({ ...(setup.binding.context.scope.principal.startsWith('space:') ? {} : GitHub.connection(this.env, this.ctx.storage)), history: {
           bind: local.bind,
@@ -320,14 +321,26 @@ export class SessionObject extends DurableObject<Env> {
       if (identity.scope.principal.startsWith('space:') && !options.machine) this.#handLive = false
       else await this.#handReady()
     }
-    const next = command.op === 'queue' && (command.command as { op: string }).op === 'send_next'
+    const queue = command.op === 'queue' ? (command.command as { op: string }).op : undefined
     const chat = await this.#open()
-    if (next && this.#busy) await this.#armConversation()
+    if (queue === 'send_next' && this.#busy) await this.#armConversation()
     const { images } = options
-    const result = command.op === 'send' && images
-      ? await chat.control(identity, { ...command, images: images.map(Images.dataUrl) }, undefined,
-          fresh => this.#attachImages(command.request, images, fresh))
-      : await chat.control(identity, command)
+    let result
+    if (command.op === 'send' && images) {
+      result = await chat.control(identity, { ...command, images: images.map(Images.dataUrl) }, undefined,
+        fresh => this.#attachImages(command.request, images, fresh))
+    } else if (command.op === 'queue' && (images?.length || queue === 'delete')) {
+      const { request } = command.command as { request: string }
+      result = await chat.control(identity, { ...command, images: (images ?? []).map(image => image.id) }, undefined, () => {
+        const sql = this.#pendingImages()
+        if (queue === 'delete') sql.exec('DELETE FROM chat_queued_images WHERE request = ?', request)
+        else images?.forEach((image, ord) => sql.exec(
+          'INSERT INTO chat_queued_images (request, ord, id, type, bytes) VALUES (?, ?, ?, ?, ?)', request, ord, image.id, image.type, image.bytes))
+      })
+    } else {
+      result = await chat.control(identity, command)
+    }
+    if (queue === 'promote') await this.resumeConversation()
     if (command.op === 'read' && await this.ctx.storage.get('chatBlocked'))
       return { ...result, host: { ...result.host as object, continuation: 'review_required' } }
     if (command.op === 'send') this.ctx.waitUntil(this.#reviewByDefault(identity).catch(error =>
@@ -353,6 +366,23 @@ export class SessionObject extends DurableObject<Env> {
   }
   // Images members attached to the chat's messages (see Images.store). `seq` is a space message's place in the space,
   // and `delivered` marks the images a space reply has received.
+  #pendingImages() {
+    const sql = this.ctx.storage.sql
+    sql.exec('CREATE TABLE IF NOT EXISTS chat_queued_images (request TEXT NOT NULL, ord INTEGER NOT NULL, id TEXT NOT NULL, type TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (request, ord))')
+    return sql
+  }
+  #takeImages(request: string, ids: string[]): string[] {
+    const sql = this.#pendingImages()
+    const rows = sql.exec<{ id: string; type: string; bytes: ArrayBuffer }>(
+      'SELECT id, type, bytes FROM chat_queued_images WHERE request = ? ORDER BY ord', request).toArray()
+    if (rows.length !== ids.length || rows.length > Host.imagePolicy.images ||
+        rows.some((row, i) => row.id !== ids[i] || row.bytes.byteLength > Host.imagePolicy.bytes))
+      throw new Error('Queued images missing or outside current limits')
+    const images = rows.map(row => ({ ...row, bytes: new Uint8Array(row.bytes) }))
+    this.#attachImages(request, images, true)
+    sql.exec('DELETE FROM chat_queued_images WHERE request = ?', request)
+    return images.map(Images.dataUrl)
+  }
   #images() {
     const sql = this.ctx.storage.sql
     sql.exec('CREATE TABLE IF NOT EXISTS chat_images (id TEXT PRIMARY KEY, type TEXT NOT NULL, bytes BLOB NOT NULL)')
@@ -515,7 +545,7 @@ export class SessionObject extends DurableObject<Env> {
         this.#machineUrl = sender === Host.taskMember && origin && Host.devMachine(this.env) ? Host.handUrl(setup.binding.session, new URL(origin)) : undefined
         if (this.#machineUrl) await Host.autoHand(this.env, setup.binding.session, this.#machineUrl, task.prompt)
         await this.#handReady()
-        const chat = await Chat.create({ ...this.#options(setup), routing: Model.routing(this.env, setup), dispatch: taskDispatch, event: task.event,
+        const chat = await Chat.create({ ...this.#options(setup), routing: 'configured', dispatch: taskDispatch, event: task.event,
           ...this.#handOptions({ ...GitHub.connection(this.env, this.ctx.storage),
             readback: this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : undefined }, true),
           finished: (_request, report) => { outcome.report = report as { status?: string } | null },

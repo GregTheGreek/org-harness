@@ -49,15 +49,24 @@ pub struct Policy {
     pub request_bytes: NonZeroU32,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wake {
+    Archived,
+    Ready(Option<org_harness::actions::ActionEvent>),
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Input {
     Drain {
-        verified: Option<org_harness::actions::ActionEvent>,
+        verified: Wake,
     },
     Read {},
     Queue {
         command: QueueCommand,
+        #[serde(default)]
+        images: Vec<String>,
     },
     Receipt {
         request: RequestId,
@@ -172,6 +181,7 @@ pub enum Command {
     },
     Authorization {
         identity: Identity,
+        request: Option<RequestId>,
         /// The admitted event of a task turn that has no stored execution yet.
         #[serde(default)]
         event: Option<Box<TaskEvent>>,
@@ -181,6 +191,8 @@ pub enum Command {
         process: String,
         policy: Policy,
         routing: Option<Box<routing::Config>>,
+        #[serde(default)]
+        configured_model_only: bool,
         #[serde(default)]
         hand: bool,
         active: Option<RequestId>,
@@ -562,7 +574,11 @@ pub async fn execute(
             }
             target.project(&log.load().await?, revision)
         }
-        Command::Authorization { identity, event } => {
+        Command::Authorization {
+            identity,
+            event,
+            request,
+        } => {
             identity_check(&state, &identity)?;
             // A task turn is authorized for its admitted event only. Any other use of the session is a conversation.
             let event = event.or_else(|| state.execution.as_ref().and_then(|e| e.event.clone()));
@@ -570,7 +586,9 @@ pub async fn execute(
                 Some(event) => {
                     json!({"op":"task_turn_authorize","binding":state.binding,"event":event})
                 }
-                None => json!({"op":"conversation_authorize","binding":state.binding}),
+                None => {
+                    json!({"op":"conversation_authorize","binding":state.binding,"request":request})
+                }
             };
             Ok(
                 json!({"op":"session","scope":identity.scope,"session":identity.session,"command":command}),
@@ -581,11 +599,15 @@ pub async fn execute(
             process,
             policy,
             routing,
+            configured_model_only,
             hand,
             active,
             command,
         } => {
             identity_check(&state, &identity)?;
+            if configured_model_only && routing.is_some() {
+                return Err(Error::BindingConflict);
+            }
             if policy.timeout_ms.get() > i32::MAX as u32 {
                 return Err(Error::InvalidInput(
                     "deadline exceeds host timer range".into(),
@@ -630,6 +652,9 @@ pub async fn execute(
                 {
                     return Err(Error::AccessDenied);
                 }
+                let Wake::Ready(verified) = verified else {
+                    return Ok(idle());
+                };
                 let Some(last) = conversation.turns.last() else {
                     return Ok(idle());
                 };
@@ -640,7 +665,10 @@ pub async fn execute(
                     return Ok(idle());
                 }
                 if let Some(command) = log.next_input(&last.request).await? {
-                    Input::Queue { command }
+                    Input::Queue {
+                        command,
+                        images: vec![],
+                    }
                 } else if let Some(event) = verified
                     && matches!(last.state, TurnState::Completed { .. })
                 {
@@ -672,9 +700,9 @@ pub async fn execute(
             } else {
                 command
             };
-            let (command, promotion) = if let Input::Queue { command } = command {
+            let (command, promotion) = if let Input::Queue { command, images } = command {
                 match log
-                    .queue(command, limits.page_items, limits.result_bytes)
+                    .queue_with_images(command, limits.page_items, limits.result_bytes, images)
                     .await?
                 {
                     QueueReply::List(queue) => {
@@ -695,7 +723,8 @@ pub async fn execute(
                                 acknowledge,
                                 event: None,
                                 started_at_ms: None,
-                                attached: 0,
+                                attached: u32::try_from(pending.images().len())
+                                    .map_err(|_| Error::InvalidRecord)?,
                             },
                             Some(pending),
                         )
@@ -749,7 +778,9 @@ pub async fn execute(
                     started_at_ms,
                     attached,
                 } => {
-                    if request.as_str().starts_with("org-action-") != automatic.is_some() {
+                    if request.as_str().starts_with("org-action-") != automatic.is_some()
+                        || request.as_str().starts_with("org-task-") != event.is_some()
+                    {
                         return Err(Error::AccessDenied);
                     }
                     if prompt.trim().is_empty() && attached == 0 {
@@ -801,7 +832,12 @@ pub async fn execute(
                             return Err(Error::RevisionConflict);
                         }
                         if let Some(router) = &state.router {
-                            router.admit(routing.as_deref(), hand, &policy)?;
+                            router.admit(
+                                routing.as_deref(),
+                                configured_model_only,
+                                hand,
+                                &policy,
+                            )?;
                         }
                         if conversation.turns.len() >= policy.max_turns.get() as usize {
                             return Err(Error::InvalidInput(
@@ -866,10 +902,10 @@ pub async fn execute(
                             request_bytes: policy.request_bytes.get(),
                             stopping: false,
                             native_started: false,
-                            route: if state.router.is_some() {
-                                routing::Phase::Pending
-                            } else {
-                                routing::Phase::Disabled
+                            route: match (&state.router, configured_model_only) {
+                                (None, _) => routing::Phase::Disabled,
+                                (Some(_), true) => routing::Phase::Configured,
+                                (Some(_), false) => routing::Phase::Pending,
                             },
                             recovering: recover.is_some(),
                             refusal: None,
@@ -883,9 +919,13 @@ pub async fn execute(
                             && automatic.is_none()
                             && attached == 0
                             && log.procedure_candidate(&prompt);
-                        dispatch = Some(
-                            json!({"request":request,"prompt":prompt,"procedure":procedure,"deadline_ms":deadline,"event":event,"automatic":automatic,"recover":recover,"recover_steers":recover_steers,"hedge":{"cap_percent":0},"route":state.router.is_some()}),
-                        );
+                        let mut job = json!({"request":request,"prompt":prompt,"procedure":procedure,"deadline_ms":deadline,"event":event,"automatic":automatic,"recover":recover,"recover_steers":recover_steers,"hedge":{"cap_percent":0},"route":state.router.is_some()});
+                        if let Some(pending) =
+                            promotion.as_ref().filter(|item| !item.images().is_empty())
+                        {
+                            job["queued_images"] = json!(pending.images());
+                        }
+                        dispatch = Some(job);
                     }
                 }
             }

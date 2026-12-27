@@ -26,7 +26,13 @@ const SEARCH: [&str; 2] = [
 ), candidates AS (
     SELECT id,stamp,metadata FROM eligible
     WHERE (stamp<CAST($6 AS INTEGER) OR (stamp=CAST($6 AS INTEGER) AND id>$7))
-          AND ($8='' OR instr(lower(target),$8)>0 OR length(target)<>length(CAST(target AS BLOB)))
+          AND ($8='' OR instr(lower(target),$8)>0 OR length(target)<>length(CAST(target AS BLOB))
+               OR EXISTS (
+                   SELECT 1 FROM (
+                       SELECT value FROM json_each(eligible.metadata,'$.destination.envelope.source.to')
+                       UNION ALL SELECT value FROM json_each(eligible.metadata,'$.destination.envelope.cc')
+                   ) WHERE instr(lower(value),$8)>0 OR length(value)<>length(CAST(value AS BLOB))
+               ))
     ORDER BY stamp DESC,id LIMIT $9
 ), sized AS (
     SELECT *,sum(length(CAST(metadata AS BLOB))) OVER (ORDER BY stamp DESC,id) AS total FROM candidates
@@ -46,7 +52,12 @@ SELECT CASE WHEN total<=CAST($10 AS INTEGER) THEN metadata END, CAST(total AS TE
 ), candidates AS (
     SELECT id,stamp,metadata FROM eligible
     WHERE (stamp<$6::text::bigint OR (stamp=$6::text::bigint AND id>$7))
-          AND ($8='' OR strpos(lower(target COLLATE "C"),$8)>0 OR char_length(target)<>octet_length(target))
+          AND ($8='' OR strpos(lower(target COLLATE "C"),$8)>0 OR char_length(target)<>octet_length(target)
+               OR EXISTS (
+                   SELECT 1 FROM jsonb_array_elements_text((metadata::jsonb#>'{destination,envelope,source,to}') ||
+                       (metadata::jsonb#>'{destination,envelope,cc}')) AS recipient(value)
+                   WHERE strpos(lower(value COLLATE "C"),$8)>0 OR char_length(value)<>octet_length(value)
+               ))
     ORDER BY stamp DESC,id LIMIT $9::text::bigint
 ), sized AS (
     SELECT *,sum(octet_length(metadata)) OVER (ORDER BY stamp DESC,id) AS total FROM candidates
@@ -226,13 +237,19 @@ impl ScopedActions {
                 break;
             };
             let mut entry: Entry = serde_json::from_str(record)?;
-            entry.destination = entry.destination.heading();
-            let target = match &entry.destination {
-                Destination::NewMessage { recipient } => recipient,
-                Destination::Reply { conversation, .. }
-                | Destination::AddressedReply { conversation, .. } => conversation,
+            let contains = |s: &String| s.to_lowercase().contains(&needle);
+            let matched = match &entry.destination {
+                Destination::NewMessage { recipient } => contains(recipient),
+                Destination::Reply { conversation, .. } => contains(conversation),
+                Destination::AddressedReply {
+                    conversation,
+                    envelope,
+                    ..
+                } => {
+                    contains(conversation) || envelope.to().iter().chain(&envelope.cc).any(contains)
+                }
             };
-            let matched = target.to_lowercase().contains(&needle);
+            entry.destination = entry.destination.heading();
             let next = if index + 1 < rows.len() {
                 Some(
                     Cursor {

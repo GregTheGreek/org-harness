@@ -1,19 +1,19 @@
 use super::*;
-use org_harness::conversation::{Correction, CorrectionStatus};
+use org_harness::conversation::{Correction, CorrectionInput, CorrectionStatus};
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Input {
-    op: Operation,
-    after: RequestId,
-    request: RequestId,
-    prompt: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Operation {
-    Steer,
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Input {
+    Steer {
+        after: RequestId,
+        request: RequestId,
+        prompt: String,
+    },
+    PromoteNow {
+        after: RequestId,
+        request: RequestId,
+        revision: u64,
+    },
 }
 
 fn receipt(after: &RequestId, correction: &Correction) -> Value {
@@ -28,15 +28,21 @@ pub(super) async fn offer(
     input: Input,
     ready: bool,
 ) -> Result<Value, Error> {
-    let Input {
-        op: Operation::Steer,
-        after,
-        request,
-        prompt,
-    } = input;
+    let (after, request, source) = match input {
+        Input::Steer {
+            after,
+            request,
+            prompt,
+        } => (after, request, CorrectionInput::Text(prompt)),
+        Input::PromoteNow {
+            after,
+            request,
+            revision,
+        } => (after, request, CorrectionInput::Queued { revision }),
+    };
     for turn in log.load().await?.turns {
         if let Some(correction) = turn.correction(&request) {
-            if turn.request != after || correction.prompt != prompt {
+            if turn.request != after || !correction.matches(&source) {
                 return Err(Error::RequestConflict);
             }
             return Ok(json!({"receipt":receipt(&after,correction)}));
@@ -52,10 +58,10 @@ pub(super) async fn offer(
         && run.route.resolved()
         && run.requests < run.requests_limit - run.route.cost();
     let correction = log
-        .offer_correction(
+        .offer_correction_input(
             &after,
             request,
-            prompt,
+            source,
             limits.page_items,
             available,
             run.request_bytes as usize,

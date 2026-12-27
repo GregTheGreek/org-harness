@@ -140,6 +140,23 @@ for (const provider of ['codex', 'claude']) {
     previous = model
     after = 'resume'
     await turn('fifth', '/brief', null, model)
+    await h.fixture(h.id, 'setup', { binding, provider, model, routing: 'configured' })
+    await h.restart()
+    const beforeFixed = (await requests()).length
+    await h.fixture(h.id, 'script', { steps: [null], answer: 'Still pending review' })
+    await h.api(h.send('configured', 'What is the draft waiting for?', after))
+    const fixed = await h.until(v => v.conversation.turns.at(-1).state.status !== 'running')
+    Assert.equal(fixed.conversation.turns.at(-1).state.answer, 'Still pending review')
+    Assert.deepEqual(fixed.host.routing, { model, reason: 'configured_model', request: 'configured', charged: false, ...(codex ? { thinking: 'low' } : {}) })
+    const fixedRequests = (await requests()).slice(beforeFixed)
+    Assert.deepEqual(fixedRequests.map(r => r.model), [model])
+    if (codex) {
+      const body = fixedRequests[0]
+      const last = body.input.filter((item: { type: string }) => item.type === 'configuration_update').at(-1)
+      Assert.equal(last?.reasoning?.effort ?? body.reasoning?.effort, 'low')
+    }
+    Assert.ok(JSON.stringify(fixedRequests).includes(opening))
+    Assert.doesNotMatch(JSON.stringify(fixedRequests), /Judge whether a smaller model/)
     const result = await h.admin({ op: 'session', scope: h.owner, session: h.id, command: {
       op: 'tool', root_session_id: h.id, name: 'actions_list', input: {}, context: { session_id: h.id, turn_id: 'probe',
         call_id: 'review', model: 'scripted', instruction_revision: null, origin: null, subagent: null } } })
@@ -171,6 +188,39 @@ for (const provider of ['codex', 'claude']) {
     const calls = await h.fixture(h.peer, 'requests')
     Assert.deepEqual(calls.map((body: any) => body.model), [...Array(13).fill(model), alternate, alternate])
     Assert.doesNotMatch(JSON.stringify(calls.at(-2)), /Private attempted edit|actions_revise|March renewal/)
+    await h.fixture(h.peer, 'setup', { binding: other, provider, model, routing: 'configured' })
+    await h.restart()
+    await h.fixture(h.peer, 'script', { steps: [null], answer: 'Configured discussion model' })
+    await h.api(h.send('restore-base', 'Continue the discussion.', prior), h.peer)
+    const migrated = await h.until(v => v.conversation.turns.at(-1).state.status !== 'running', h.peer)
+    Assert.equal(migrated.conversation.turns.at(-1).state.answer, 'Configured discussion model')
+    Assert.deepEqual(migrated.host.routing, { model, previous_model: alternate, reason: 'configured_model', request: 'restore-base', charged: false, ...(codex ? { thinking: 'low' } : {}) })
+    Assert.deepEqual((await h.fixture(h.peer, 'requests')).slice(calls.length).map((r: any) => r.model), [model])
+    if (codex) {
+      const id = '01a29970-b4fd-7569-bbcb-214eb1e7e5be'
+      const binding = h.binding(id)
+      await h.admin({ op: 'register', scope: h.owner, binding })
+      const alternate = 'gpt-6-luna'
+      await h.fixture(id, 'setup', { binding, provider, model, routing: { ...routing, alternate } })
+      await h.fixture(id, 'script', { steps: [null, null], answer: 'Opened', verdict: '{"difficulty":"easy"}' })
+      await h.api(h.send('first', 'Shorten the draft.'), id)
+      await h.until(v => v.conversation.turns.at(-1)?.state.status === 'completed', id)
+      await h.fixture(id, 'script', { steps: [null], failConnect: true, verdict: '{"difficulty":"hard"}' })
+      await h.api(h.send('outage', 'Evaluate the new proposal.', 'first'), id)
+      await h.until(v => v.conversation.turns.at(-1)?.state.status === 'interrupted', id)
+      await h.fixture(id, 'setup', { binding, provider, model, routing: 'configured' })
+      await h.restart()
+      await h.fixture(id, 'script', { steps: [null], answer: 'Acknowledged' })
+      await h.api(h.send('recover', 'Check existing work.', 'outage', 'outage'), id)
+      const restored = await h.until(v => v.conversation.turns.at(-1)?.state.status !== 'running', id)
+      Assert.equal(restored.conversation.turns.at(-1).state.answer, 'Acknowledged')
+      Assert.deepEqual(restored.host.routing, { model: alternate, request: 'recover', reason: 'configured_model', charged: false, thinking: 'medium' })
+      const calls = await h.fixture(id, 'requests')
+      Assert.deepEqual(calls.map((body: any) => body.model), [alternate, alternate, alternate, alternate])
+      const body = calls.at(-1)
+      const update = body.input.filter((item: { type: string }) => item.type === 'configuration_update').at(-1)
+      Assert.equal(update?.reasoning?.effort ?? body.reasoning?.effort, 'medium')
+    }
     console.log('PASS per-turn model changes, pending review and bounded failure history across restarts', provider)
   } finally {
     await h.stop()

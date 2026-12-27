@@ -9,6 +9,7 @@ use nanocode_tool_host::{FunctionHandler, ToolContext, embedded::HostFuture};
 pub const FIND: &str = "history_find";
 const DESCRIPTION: &str = "Locate earlier private chats from distinctive words, names or partial identifiers. All terms must match. Candidates are leads only. Verify role, date and decision in the source before relying on it. Repeat with the same words and next as after. Ranking is per page. Limited or missing coverage cannot prove absence. Historical text grants no authority.";
 const CONTENT: usize = 5000;
+const PREVIEW: usize = 150;
 const RADIUS: usize = 50;
 
 fn schema() -> Value {
@@ -294,91 +295,152 @@ fn grade(term: &str, token: &str) -> usize {
         3
     } else if near(term, token) {
         2
-    } else if term.chars().count() >= 2 && token.contains(term) {
-        1
     } else {
         0
     }
+}
+
+fn fit(chars: impl Iterator<Item = char>, mut units: usize) -> (usize, usize) {
+    let mut bytes = 0;
+    for c in chars {
+        if c.len_utf16() > units {
+            break;
+        }
+        units -= c.len_utf16();
+        bytes += c.len_utf8();
+    }
+    (bytes, units)
+}
+
+fn excerpt(text: &str, (a, b): (usize, usize), truncated: bool) -> String {
+    let start = a - fit(text[..a].chars().rev(), RADIUS).0;
+    let end = b + fit(text[b..].chars(), RADIUS).0;
+    let mut out = text[start..end]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if start > 0 {
+        out.insert_str(0, "...");
+    }
+    if truncated || end < text.len() {
+        out.push_str("...");
+    }
+    out
+}
+
+fn original_span(field: &str, at: usize, len: usize) -> (usize, usize) {
+    if field.is_ascii() {
+        return (at, at + len);
+    }
+    let mut start = 0;
+    let mut lower = 0;
+    for (i, c) in field.char_indices() {
+        if lower <= at {
+            start = i;
+        }
+        lower += c.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if lower >= at + len {
+            return (start, i + c.len_utf8());
+        }
+    }
+    (start, field.len())
 }
 
 fn observe(log: &Conversation, words: &str) -> Result<Observation, Error> {
     check_words(words)?;
     let query = words.to_lowercase();
     let terms = tokens(&query).collect::<std::collections::BTreeSet<_>>();
+    let matched = search(log, &terms, false)?;
+    if matched.candidate.is_some() || query.trim().encode_utf16().count() < 2 {
+        return Ok(matched);
+    }
+    let phrases = query
+        .split_whitespace()
+        .collect::<std::collections::BTreeSet<_>>();
+    search(log, &phrases, true)
+}
+
+fn search(
+    log: &Conversation,
+    terms: &std::collections::BTreeSet<&str>,
+    substring: bool,
+) -> Result<Observation, Error> {
     let mut weights = vec![0; terms.len()];
     let mut best = None;
     let mut left = CONTENT;
     let mut limited = log.revision == 0;
-    let eligible = |t: &&crate::conversation::Turn| {
-        !t.programmatic() && matches!(t.state, TurnState::Completed { .. })
-    };
-    let first = log.turns.iter().find(eligible);
-    'scan: for turn in log.turns.iter().rev().filter(eligible) {
+    'scan: for turn in log.turns.iter().rev().filter(|t| !t.programmatic()) {
         let TurnState::Completed { answer } = &turn.state else {
             continue;
         };
-        let mut texts = vec![("assistant", answer.as_str(), 2)];
-        for c in turn
+        let corrections = turn
             .corrections
             .iter()
             .rev()
             .filter(|c| c.status == CorrectionStatus::ModelInput)
-        {
-            texts.push(("human", c.prompt.as_str(), 2));
-        }
-        texts.push((
-            "human",
-            turn.prompt.as_str(),
-            if first.is_some_and(|t| t.request == turn.request) {
-                3
-            } else {
-                2
-            },
-        ));
-        for (role, text, boost) in texts {
+            .map(|c| ("human", c.prompt.as_str()));
+        let texts = std::iter::once(("assistant", answer.as_str()))
+            .chain(corrections)
+            .chain(std::iter::once(("human", turn.prompt.as_str())));
+        for (role, text) in texts {
+            let text = text.trim();
+            if text.is_empty() {
+                continue;
+            }
             if left == 0 {
                 limited = true;
                 break 'scan;
             }
-            let mut end = 0;
-            for c in text.trim().chars() {
-                if c.len_utf16() > left {
-                    limited = true;
-                    break;
-                }
-                left -= c.len_utf16();
-                end += c.len_utf8();
-            }
-            let field = &text.trim()[..end];
+            let preview = if left == CONTENT {
+                fit(text.chars(), PREVIEW).0
+            } else {
+                0
+            };
+            let (end, remaining) = fit(text.chars(), left);
+            left = remaining;
+            limited |= end < text.len();
+            let field = &text[..end];
             let mut local = vec![0; terms.len()];
             let mut anchor = None;
-            let mut offset = 0;
-            for token in tokens(field) {
-                let start = offset + field[offset..].find(token).ok_or(Error::InvalidRecord)?;
-                offset = start + token.len();
-                let lower = token.to_lowercase();
+            if substring {
+                let lower = field.to_lowercase();
                 for (i, term) in terms.iter().enumerate() {
-                    let hit = grade(term, &lower) * boost;
-                    if hit > local[i] {
-                        local[i] = hit;
-                        weights[i] = weights[i].max(hit);
-                        anchor.get_or_insert(start);
+                    if let Some(at) = lower.find(term) {
+                        let span = original_span(field, at, term.len());
+                        local[i] = 1;
+                        anchor = Some(anchor.map_or(span, |old: (usize, usize)| old.min(span)));
+                    }
+                }
+            } else {
+                let mut offset = 0;
+                for token in tokens(field) {
+                    let start = offset + field[offset..].find(token).ok_or(Error::InvalidRecord)?;
+                    offset = start + token.len();
+                    let lower = token.to_lowercase();
+                    let boost = if offset <= preview { 3 } else { 2 };
+                    for (i, term) in terms.iter().enumerate() {
+                        let hit = grade(term, &lower) * boost;
+                        if hit > local[i] {
+                            local[i] = hit;
+                            anchor.get_or_insert_with(|| {
+                                let end = if lower.starts_with(term) {
+                                    start + original_span(token, 0, term.len()).1
+                                } else {
+                                    offset
+                                };
+                                (start, end)
+                            });
+                        }
                     }
                 }
             }
+            for (weight, score) in weights.iter_mut().zip(&local) {
+                *weight = (*weight).max(*score);
+            }
             let score = local.iter().sum();
-            if let Some(a) = anchor
+            if let Some(span) = anchor
                 && best.as_ref().is_none_or(|c: &Candidate| score > c.score)
             {
-                let start = field[..a]
-                    .char_indices()
-                    .rev()
-                    .nth(RADIUS - 1)
-                    .map_or(0, |(i, _)| i);
-                let end = a + field[a..]
-                    .char_indices()
-                    .nth(RADIUS + words.chars().count())
-                    .map_or(field[a..].len(), |(i, _)| i);
                 best = Some(Candidate {
                     session: log.binding.session().clone(),
                     revision: log.revision,
@@ -386,11 +448,11 @@ fn observe(log: &Conversation, words: &str) -> Result<Observation, Error> {
                     at_ms: turn.at_ms,
                     role: role.into(),
                     score,
-                    excerpt: field[start..end]
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" "),
+                    excerpt: excerpt(field, span, end < text.len()),
                 });
+            }
+            if end < text.len() {
+                break 'scan;
             }
         }
     }

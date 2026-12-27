@@ -136,6 +136,29 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         assert_eq!(value["entries"][0]["destination"]["kind"], "reply");
         assert!(!value.to_string().contains("@example.org"));
     }
+    let find = |recipient: &str| {
+        store.search(
+            &binding,
+            serde_json::from_value(json!({"kind":"reply","recipient":recipient})).unwrap(),
+            None,
+            NonZeroU32::MIN,
+            bytes,
+        )
+    };
+    for (needle, expected) in [
+        ("THREAD", 1),
+        ("DESK@", 1),
+        ("Extra@", 1),
+        ("LAST@", 1),
+        ("AUTHOR@", 0),
+        ("ME@", 0),
+        ("reviewed", 0),
+        ("parent", 0),
+    ] {
+        let result = serde_json::to_value(find(needle).await?)?;
+        assert_eq!(result["entries"].as_array().unwrap().len(), expected);
+        assert!(!result.to_string().contains("@example.org"));
+    }
     let headings = org_harness::work_history::WorkHistory::new(sql.clone(), scope.clone(), bytes)
         .actions()
         .await?;
@@ -173,6 +196,12 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             .await
             .is_err()
     );
+    for needle in ["extra@", "last@", "other@", "memo"] {
+        assert_eq!(
+            serde_json::to_value(find(needle).await?)?["entries"],
+            json!([])
+        );
+    }
     let fresh = store.writer_preview(&id, edited.revision, &auth, 2).await?;
     let mut changed = fresh.clone();
     if let Destination::AddressedReply { envelope, .. } = &mut changed.message.destination {

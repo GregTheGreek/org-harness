@@ -47,6 +47,8 @@ struct Message {
     prompt: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     send_next: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    images: Vec<String>,
 }
 
 pub enum QueueReply {
@@ -64,6 +66,10 @@ pub struct Promotion {
 }
 
 impl Promotion {
+    pub fn images(&self) -> &[String] {
+        &self.message.images
+    }
+
     pub fn input(&self) -> (RequestId, String, RequestId, Option<RequestId>) {
         (
             self.message.request.clone(),
@@ -148,6 +154,37 @@ impl ConversationLog {
         }
     }
 
+    pub(super) async fn queued_correction(
+        &self,
+        after: &RequestId,
+        request: &RequestId,
+        revision: u64,
+    ) -> Result<Promotion, Error> {
+        let mut queue = self.read_queue().await?;
+        if queue.revision != revision {
+            return Err(Error::RevisionConflict);
+        }
+        let index = queue
+            .items
+            .iter()
+            .position(|m| &m.request == request)
+            .ok_or(Error::NotFound)?;
+        let before = serde_json::to_string(&queue)?;
+        let message = queue.items.remove(index);
+        if &message.after != after || !message.images.is_empty() {
+            return Err(Error::RequestConflict);
+        }
+        queue.revision = queue.revision.checked_add(1).ok_or(Error::InvalidRecord)?;
+        Ok(Promotion {
+            binding: Box::new(self.binding.clone()),
+            message,
+            after: after.clone(),
+            acknowledge: None,
+            before,
+            next: serde_json::to_string(&queue)?,
+        })
+    }
+
     pub(super) async fn queued(&self, id: &RequestId) -> Result<bool, Error> {
         Ok(self
             .read_queue()
@@ -177,6 +214,30 @@ impl ConversationLog {
         limit: NonZeroU32,
         bytes: NonZeroUsize,
     ) -> Result<QueueReply, Error> {
+        self.queue_with_images(command, limit, bytes, Vec::new())
+            .await
+    }
+
+    pub async fn queue_with_images(
+        &self,
+        command: QueueCommand,
+        limit: NonZeroU32,
+        bytes: NonZeroUsize,
+        images: Vec<String>,
+    ) -> Result<QueueReply, Error> {
+        if !images.is_empty()
+            && (!matches!(
+                command,
+                QueueCommand::Enqueue { .. } | QueueCommand::SendNext { .. }
+            ) || images.iter().any(|id| {
+                id.len() != 64
+                    || !id
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            }))
+        {
+            return Err(Error::InvalidRecord);
+        }
         let session = self.binding.session();
         if self
             .binding
@@ -224,15 +285,15 @@ impl ConversationLog {
                     .iter()
                     .any(|t| t.request == request || t.correction(&request).is_some())
                     || queue.items.iter().any(|m| m.request == request)
-                    || request.as_str().starts_with("org-action-")
-                    || request.as_str().starts_with("org-machine-")
+                    || Turn::generated_request(&request)
                     || queue.items.len() >= limit.get() as usize
-                    || prompt.trim().is_empty()
+                    || (prompt.trim().is_empty() && images.is_empty())
                 {
                     return Err(Error::RequestConflict);
                 }
                 active = Some((self.encode(&current)?, after.clone()));
                 queue.items.push(Message {
+                    images,
                     send_next,
                     request,
                     after,

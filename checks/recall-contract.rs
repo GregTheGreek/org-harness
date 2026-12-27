@@ -303,6 +303,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
                         .to_string()
                         .contains("earlier")
             );
+            Box::pin(discovery(sql.clone(), &remote, &log, wider)).await?;
         }
         registry.prepare(&child).await?;
         let isolated = open(child.clone(), bytes);
@@ -408,4 +409,85 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     Ok(
         json!({"compacted_before":root,"first":first,"last":last,"turns":query,"entries":entries,"through":after}),
     )
+}
+
+async fn discovery(
+    sql: Arc<dyn Sql + Send + Sync>,
+    remote: &RemoteHistory,
+    log: &ConversationLog,
+    limits: BrainLimits,
+) -> Result<()> {
+    async fn locate(
+        remote: &RemoteHistory,
+        sql: Arc<dyn Sql + Send + Sync>,
+        limits: BrainLimits,
+        words: &str,
+    ) -> Result<Value> {
+        let page = remote.find(json!({"words":words}), limits).await?;
+        assert_eq!(page.reads.len(), 1);
+        let item = page.reads[0]
+            .project(sql, limits, limits.state_bytes, None)
+            .await?;
+        remote
+            .rank(page, vec![serde_json::from_value(item["output"].clone())?])
+            .await
+            .map_err(Into::into)
+    }
+    let update = RequestId::new("corrected")?;
+    log.admit(
+        update.clone(),
+        "Check again".into(),
+        Some(&RequestId::new("cut")?),
+        None,
+        "host",
+        2,
+    )
+    .await?;
+    let text = format!(
+        "The question was resolved Tuesday. {}corroborate {}bond878{}",
+        "📝".repeat(60),
+        "a".repeat(160),
+        "z".repeat(180)
+    );
+    log.finish_foreground(&update, Ok(text)).await?;
+    let current = locate(remote, sql.clone(), limits, "question").await?;
+    let candidate = &current["candidates"][0];
+    assert_eq!(candidate["request"], "corrected");
+    assert_eq!(candidate["role"], "assistant");
+    let snippet = candidate["excerpt"].as_str().unwrap();
+    assert!(snippet.contains("resolved Tuesday"));
+    assert!(snippet.ends_with("..."));
+    assert!(snippet.encode_utf16().count() <= "The question".len() + 50 + 3);
+    let body = locate(remote, sql.clone(), limits, "corroborate").await?;
+    assert!(
+        candidate["score"].as_u64().unwrap() > body["candidates"][0]["score"].as_u64().unwrap()
+    );
+    let infix = locate(remote, sql.clone(), limits, "bond878").await?;
+    let snippet = infix["candidates"][0]["excerpt"].as_str().unwrap();
+    assert!(snippet.contains("bond878") && snippet.starts_with("...") && snippet.ends_with("..."));
+    assert!(snippet.encode_utf16().count() <= 113);
+    let mixed = locate(remote, sql.clone(), limits, "bond878 queston").await?;
+    assert_eq!(mixed["candidates"], json!([]));
+    let literal = locate(remote, sql.clone(), limits, "bond878 question").await?;
+    assert_eq!(literal["candidates"][0]["request"], "corrected");
+    let filler = RequestId::new("long")?;
+    log.admit(
+        filler.clone(),
+        "Read the record".into(),
+        Some(&update),
+        None,
+        "host",
+        3,
+    )
+    .await?;
+    log.finish_foreground(&filler, Ok(format!("{}gate 🌊secret", "👋".repeat(2498))))
+        .await?;
+    let edge = locate(remote, sql.clone(), limits, "gate").await?;
+    assert_eq!(edge["limited"], json!(["earlier"]));
+    let text = edge["candidates"][0]["excerpt"].as_str().unwrap();
+    assert!(text.ends_with("gate...") && !text.contains("secret"));
+    let clipped = locate(remote, sql, limits, "question").await?;
+    assert_eq!(clipped["limited"], json!(["earlier"]));
+    assert_eq!(clipped["candidates"], json!([]));
+    Ok(())
 }

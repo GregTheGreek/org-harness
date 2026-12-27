@@ -456,7 +456,13 @@ impl Pending {
         if task_ids.is_empty() && !writes.tasks.is_empty() {
             task_ids.extend(writes.tasks.iter().map(|task| task.id().clone()));
         }
-        state.complete(grant, pass.now, outcome, task_ids.first())?;
+        state.complete(
+            grant,
+            pass.now,
+            &pass.authority.cadence,
+            outcome,
+            task_ids.first(),
+        )?;
         let last = state.last.as_mut().ok_or(Error::InvalidRecord)?;
         if !task_ids.is_empty() {
             last["tasks"] = json!(task_ids);

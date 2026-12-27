@@ -43,10 +43,7 @@ fn reserved(request: &str) -> Option<&'static str> {
         return Some("subagent_completion");
     }
     for (prefix, kind) in [("org-task-", "task_event"), ("org-action-", "action_event")] {
-        if request.strip_prefix(prefix).is_some_and(|s| {
-            s.len() == nanocode_durability_core::DIGEST_BYTES * 2
-                && s.bytes().all(|b| b.is_ascii_hexdigit())
-        }) {
+        if request.starts_with(prefix) {
             return Some(kind);
         }
     }

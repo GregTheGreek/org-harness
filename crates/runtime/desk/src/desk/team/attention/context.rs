@@ -640,7 +640,7 @@ impl Team {
                         .into_iter()
                         .map(|(id, c)| (id, c.fingerprint)),
                 );
-                state.complete(grant, pass.now, "quiet", None)?;
+                state.complete(grant, pass.now, &pass.authority.cadence, "quiet", None)?;
                 return Ok(writes);
             }
             Decision::Propose {
@@ -675,7 +675,13 @@ impl Team {
                             revision: existing.revision,
                         },
                     );
-                    state.complete(grant, pass.now, "possible_duplicate", Some(&existing.id))?;
+                    state.complete(
+                        grant,
+                        pass.now,
+                        &pass.authority.cadence,
+                        "possible_duplicate",
+                        Some(&existing.id),
+                    )?;
                 } else {
                     candidate.ground(&mut details, grant.policy.feeds.is_some());
                     writes.tasks.push(
@@ -692,7 +698,13 @@ impl Team {
                     state
                         .suggestions
                         .insert(source_id.clone(), sweep::Suggestion::new(staged, &grant));
-                    state.complete(grant, pass.now, "proposed", Some(&candidate.task))?;
+                    state.complete(
+                        grant,
+                        pass.now,
+                        &pass.authority.cadence,
+                        "proposed",
+                        Some(&candidate.task),
+                    )?;
                     state
                         .reviewed
                         .insert(source_id, candidate.fingerprint.clone());

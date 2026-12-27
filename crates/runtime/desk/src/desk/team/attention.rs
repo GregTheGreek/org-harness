@@ -10,6 +10,7 @@ pub mod recent;
 mod sources;
 mod sweep;
 use super::*;
+use desk::clock::recurrence::{Calendar, Schedule};
 use discovery::Discovery;
 use org_harness_runtime::{
     catalog::{CatalogPin, CatalogRecord},
@@ -30,7 +31,18 @@ use super::source::{self, Pin, digest};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
-    interval_ms: NonZeroU32,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "supplied"
+    )]
+    interval_ms: Option<NonZeroU32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "supplied"
+    )]
+    schedule: Option<Box<Schedule>>,
     attempts: NonZeroU32,
     timeout_ms: NonZeroU32,
     pages: NonZeroU32,
@@ -128,7 +140,15 @@ pub enum Command {
 }
 
 #[derive(Serialize, Deserialize)]
+struct Timing {
+    earliest_due_ms: i64,
+    scheduled_ms: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize)]
 struct Grant {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timing: Option<Timing>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     retry_of: Option<SessionId>,
     pin: CatalogPin,
@@ -261,7 +281,13 @@ struct State {
 
 impl State {
     fn occurrence(&self) -> Option<Value> {
-        let Phase::Running { attempt, stage, .. } = &self.phase else {
+        let Phase::Running {
+            attempt,
+            stage,
+            grant,
+            ..
+        } = &self.phase
+        else {
             return None;
         };
         let stage = match stage {
@@ -275,7 +301,11 @@ impl State {
             Stage::Ready(_) => "ready",
             Stage::Sent(_) => "request_reserved",
         };
-        Some(json!({"attempt":attempt,"number":self.attempts,"stage":stage}))
+        let mut occurrence = json!({"attempt":attempt,"number":self.attempts,"stage":stage});
+        if let Some(timing) = &grant.timing {
+            occurrence["timing"] = json!(timing);
+        }
+        Some(occurrence)
     }
 
     fn follow_ups(&self) -> impl Iterator<Item = i64> + '_ {
@@ -326,7 +356,13 @@ impl State {
         self.phase = Phase::Incomplete;
     }
 
-    fn unavailable(&mut self, now: i64, mut grant: Grant, attempt: SessionId) -> Result<()> {
+    fn unavailable(
+        &mut self,
+        now: i64,
+        cadence: &Cadence,
+        mut grant: Grant,
+        attempt: SessionId,
+    ) -> Result<()> {
         self.stop(now, "reader_unavailable");
         if grant.remaining > 0
             && grant.retry_of.is_none()
@@ -337,10 +373,9 @@ impl State {
                 .is_some_and(|f| f.retry_unavailable == Some(true))
         {
             grant.retry_of = Some(attempt);
+            grant.timing = None;
             self.phase = Phase::Waiting {
-                due: now
-                    .checked_add(i64::from(grant.policy.interval_ms.get()))
-                    .ok_or(Error::InvalidRecord)?,
+                due: cadence.after(now)?,
                 grant,
             };
         }
@@ -351,11 +386,13 @@ impl State {
         &mut self,
         grant: Grant,
         now: i64,
+        cadence: &Cadence,
         outcome: &str,
         task: Option<&TaskId>,
     ) -> Result<()> {
         let mut grant = grant;
         grant.retry_of = None;
+        grant.timing = None;
         self.last_completed_ms = Some(now);
         self.completed_digest = self.coverage.as_ref().map(|c| c.digest.clone());
         self.last = Some(json!({"at_ms":now,"outcome":outcome,"task":task}));
@@ -363,9 +400,7 @@ impl State {
             Phase::Exhausted
         } else {
             Phase::Waiting {
-                due: now
-                    .checked_add(i64::from(grant.policy.interval_ms.get()))
-                    .ok_or(Error::InvalidRecord)?,
+                due: cadence.after(now)?,
                 grant,
             }
         };
@@ -373,7 +408,30 @@ impl State {
     }
 }
 
+fn supplied<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
+enum Cadence {
+    Interval(NonZeroU32),
+    Local(Box<Calendar>),
+}
+
+impl Cadence {
+    fn after(&self, now: i64) -> Result<i64> {
+        Ok(match self {
+            Self::Interval(interval) => now
+                .checked_add(i64::from(interval.get()))
+                .ok_or(Error::InvalidRecord)?,
+            Self::Local(calendar) => calendar.after(now)?,
+        })
+    }
+}
+
 struct Authority<'a> {
+    cadence: Cadence,
     priority: Option<priority::Selected>,
     source: Option<&'a Source>,
     origins: Option<String>,
@@ -422,7 +480,20 @@ impl Team {
         if !desk.attention_enabled {
             return Err(Error::AccessDenied.into());
         }
+        let cadence = match (policy.interval_ms, &policy.schedule) {
+            (Some(interval), None) => Cadence::Interval(interval),
+            (None, Some(schedule)) => {
+                Cadence::Local(Box::new(schedule.confirmed(&*self.sql, scope).await?))
+            }
+            _ => {
+                return Err(Error::InvalidInput(
+                    "Supply either interval_ms or a confirmed schedule".into(),
+                )
+                .into());
+            }
+        };
         Ok(Authority {
+            cadence,
             priority: policy.priority(self, scope).await?,
             origins,
             source,
@@ -623,6 +694,7 @@ impl Team {
                 }
                 state.phase = Phase::Waiting {
                     grant: Grant {
+                        timing: None,
                         retry_of: None,
                         pin,
                         route: authority.route,
@@ -639,6 +711,13 @@ impl Team {
                         self.attention_authority(&scope, &host, &grant.policy).await
                         && authority.check(&grant).is_ok()
                     {
+                        if let Cadence::Local(calendar) = &authority.cadence {
+                            let latest = calendar.latest(now)?;
+                            grant.timing = Some(Timing {
+                                earliest_due_ms: due,
+                                scheduled_ms: (latest >= due).then_some(latest),
+                            });
+                        }
                         let attempt = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
                         let deadline = now
                             .checked_add(i64::from(grant.policy.timeout_ms.get()))
@@ -826,7 +905,7 @@ impl Team {
                                         && matches!(status, 502..=504)
                                         && grant.policy.feeds.is_some() =>
                                 {
-                                    state.unavailable(now, grant, attempt)?
+                                    state.unavailable(now, &authority.cadence, grant, attempt)?
                                 }
                                 Err(_) => state.stop(now, "unavailable_or_inconsistent_source"),
                                 Ok(Progress::Incomplete(reason)) => state.stop(now, reason),
@@ -869,7 +948,13 @@ impl Team {
                                             stage: Stage::Ready(pending),
                                         };
                                     } else {
-                                        state.complete(grant, now, "quiet", None)?;
+                                        state.complete(
+                                            grant,
+                                            now,
+                                            &authority.cadence,
+                                            "quiet",
+                                            None,
+                                        )?;
                                     }
                                 }
                             }
@@ -886,7 +971,7 @@ impl Team {
                             {
                                 return Err(Error::RevisionConflict.into());
                             }
-                            state.complete(grant, now, "quiet", None)?;
+                            state.complete(grant, now, &authority.cadence, "quiet", None)?;
                         }
                         (Command::Dispatch { bytes, recent, .. }, Stage::Ready(mut pending))
                             if bytes <= grant.policy.request_bytes =>

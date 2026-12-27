@@ -59,6 +59,7 @@ run({op:'bind',binding,selection,routing:{...routing,effort:{base:'low',light:'h
 run({op:'bind',binding,selection,routing})
 run({op:'bind',binding,selection})
 control({op:'read'},true,{routing:null})
+control({op:'send',request:'conflict',prompt:'No overrides'},false,{configured_model_only:true})
 control({op:'send',request:'first',prompt:'forbidden'},false,{routing:{...routing,per_turn:false}})
 control({op:'send',request:'first',prompt:'forbidden'},false,{routing:null})
 control({op:'send',request:'first',prompt:'forbidden'},false,{policy:{...policy,timeout_ms:routing.timeout_ms}})
@@ -106,7 +107,14 @@ Assert.equal(check().budget.remaining,0)
 const queue=(command:unknown,allowed=true)=>control({op:'queue',command},allowed)?.conversation
 const entry={request:'next',after:'first',prompt:'PRIVATE_QUEUE'}
 queue({op:'enqueue',revision:0,...entry,event:{task:'session'}},false)
-Assert.deepEqual(queue({op:'enqueue',revision:0,...entry}),{revision:1,items:[entry]})
+const staged={op:'enqueue',revision:0,...entry,prompt:''}
+const images=['a'.repeat(64),'b'.repeat(64)]
+for (const invalid of [[], ['raw'], ['A'.repeat(64)]]) control({op:'queue',command:staged,images:invalid},false)
+control({op:'queue',command:{op:'list'},images},false)
+control({op:'queue',command:{...staged,request:'org-task-event'},images},false)
+Assert.deepEqual(control({op:'queue',command:staged,images}).conversation,{revision:1,items:[{...entry,prompt:'',images}]})
+run({op:'steer',identity,process:'host-one',ready:true,input:{op:'promote_now',after:'first',request:entry.request,revision:1}},false)
+Assert.deepEqual(queue({op:'list'}),{revision:1,items:[{...entry,prompt:'',images}]})
 queue({op:'delete',request:'next',revision:0},false)
 Assert.deepEqual(queue({op:'delete',request:'next',revision:1}),{revision:2,items:[]})
 queue({op:'enqueue',revision:2,...entry})

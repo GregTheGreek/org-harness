@@ -2,6 +2,8 @@
 mod intent;
 #[path = "tool-question-contract.rs"]
 mod questions;
+#[path = "queued-correction-contract.rs"]
+mod queued;
 #[path = "recall-contract.rs"]
 mod recall;
 use nanocode::{
@@ -546,9 +548,17 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert_eq!(paused["state"]["pending"], previous["pending"]);
     let dismissed=command(&sql,json!({"op":"control","identity":who,"command":{"op":"dismiss","revision":paused["state"]["revision"],"id":finished["state"]["pending"][0]["id"]}})).await?;
     assert!(dismissed["state"]["pending"].as_array().unwrap().is_empty());
-    let provenance = intent::verify(&sql, &log, &who, &policy, &dismissed["state"]).await?;
+    let provenance = Box::pin(intent::verify(
+        &sql,
+        &log,
+        &who,
+        &policy,
+        &dismissed["state"],
+    ))
+    .await?;
     copy_freshness(&sql, &log, &who).await?;
     Box::pin(questions::verify(sql.clone())).await?;
+    Box::pin(queued::verify(sql.clone())).await?;
     Ok(
         json!({"tool_questions":true,"input_provenance":provenance,"copy_freshness":true,"private_recall":recall,"roles_and_provenance":true,"native_provider_privacy":true,"plain_and_framed_chunk_bounds":true,"missing_retained_gate_refused":true,"unsupported_context_not_empty":true,"reasoning_and_tools_excluded":true,"private_scope":true,"unfinished_window_visible":true,"explicit_opt_in":true,"no_duplicate_dispatch":true,"guards_and_source_required":true,"human_grounded_proposals":true,"read_memory_first":true,"typed_correction_rechecked":true,"joint_comparison":true,"additional_peers":true,"completion_receipt":true,"durable_request_budget":true,"pause_and_review_cas":true,"explicit_audience_copy":true,"correction_conflict_rereview":true,"publication_receipt_recovery":true,"private_proposal_retry":true,"distinct_reviewed_additions":true,"idempotent_explicit_retry":true,"shared_index_readback":true,"legacy_review_migration":true}),
     )

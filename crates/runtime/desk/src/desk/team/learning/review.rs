@@ -34,10 +34,11 @@ struct Observation {
 }
 
 const MAX_WORKFLOW_PROPOSALS: usize = 3;
+const MAX_OBSERVATIONS: usize = 7;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Workflow {
+pub(super) struct Workflow {
     sources: Vec<String>,
     evidence: String,
     draft: Guide,
@@ -48,13 +49,34 @@ struct Workflow {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Proposal {
+pub(super) struct Single {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     workflows: Vec<Workflow>,
     sources: Vec<String>,
     observation: Option<Observation>,
     guide: Option<Guide>,
     uncertainty: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Finding {
+    sources: Vec<String>,
+    uncertainty: String,
+    title: String,
+    summary: String,
+    document: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum Proposal {
+    Single(Single),
+    Feed {
+        observations: Vec<Finding>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        workflows: Vec<Workflow>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -85,25 +107,61 @@ pub(super) fn decide(text: &str, titles: &[String], sample: &Coverage) -> Result
         return Ok(None);
     };
     let feed = matches!(sample.references, References::Feed { .. });
-    if !supported(&proposal.sources, sample)
-        || (proposal.observation.is_none()
-            && proposal.guide.is_none()
-            && proposal.workflows.is_empty())
-        || (feed && proposal.guide.is_some())
-        || (!feed && !proposal.workflows.is_empty())
-        || proposal.workflows.len() > MAX_WORKFLOW_PROPOSALS
-    {
+    let mut fields = vec![];
+    let workflows = match proposal.as_ref() {
+        Proposal::Single(single) => {
+            if !supported(&single.sources, sample)
+                || (single.observation.is_none()
+                    && single.guide.is_none()
+                    && single.workflows.is_empty())
+                || (feed && single.guide.is_some())
+                || (!feed && !single.workflows.is_empty())
+            {
+                return Err(Error::InvalidRecord.into());
+            }
+            fields.push(&single.uncertainty);
+            if let Some(note) = &single.observation {
+                fields.extend([&note.title, &note.summary, &note.document]);
+            }
+            if let Some(guide) = &single.guide {
+                fields.extend([&guide.title, &guide.description, &guide.instructions]);
+            }
+            &single.workflows
+        }
+        Proposal::Feed {
+            observations,
+            workflows,
+        } => {
+            if !feed
+                || observations.len() > MAX_OBSERVATIONS
+                || (observations.is_empty() && workflows.is_empty())
+            {
+                return Err(Error::InvalidRecord.into());
+            }
+            let mut names = BTreeSet::new();
+            let mut documents = BTreeSet::new();
+            for item in observations {
+                if !supported(&item.sources, sample)
+                    || !names.insert(normalized(&item.title))
+                    || !documents.insert(normalized(&item.document))
+                {
+                    return Err(Error::InvalidRecord.into());
+                }
+                fields.extend([
+                    &item.title,
+                    &item.summary,
+                    &item.document,
+                    &item.uncertainty,
+                ]);
+            }
+            workflows
+        }
+    };
+    if workflows.len() > MAX_WORKFLOW_PROPOSALS {
         return Err(Error::InvalidRecord.into());
     }
-    let mut fields = vec![&proposal.uncertainty];
-    if let Some(note) = &proposal.observation {
-        fields.extend([&note.title, &note.summary, &note.document]);
-    }
-    if let Some(guide) = &proposal.guide {
-        fields.extend([&guide.title, &guide.description, &guide.instructions]);
-    }
     let mut names = BTreeSet::new();
-    for workflow in &proposal.workflows {
+    for workflow in workflows {
         let draft = &workflow.draft;
         if !supported(&workflow.sources, sample) || !names.insert(normalized(&draft.title)) {
             return Err(Error::InvalidRecord.into());
@@ -155,10 +213,28 @@ enum GuideReview {
 }
 
 #[derive(Serialize, Deserialize)]
+struct ObservationReview {
+    evidence: String,
+    memory: MemoryReview,
+}
+
+impl MemoryReview {
+    fn pending() -> Self {
+        Self::Editing {
+            copy: None,
+            conflict: false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 pub(super) struct Review {
     pub(super) grant: Grant,
     sample: Coverage,
     proposal: Proposal,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    observations: Vec<ObservationReview>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     evidence: String,
     previous: Option<Procedure>,
     memory: Option<MemoryReview>,
@@ -180,35 +256,49 @@ impl Review {
             .iter()
             .find(|p| p.id == id)
             .cloned();
-        let references = proposal
-            .sources
-            .iter()
-            .map(|id| sample.references.entries()[id].join(" "))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let kind = match sample.references {
-            References::Feed { .. } => "independent summaries",
-            References::Assignments { .. } => "open assignments",
+        let evidence_for = |ids: &[String]| {
+            let references = ids
+                .iter()
+                .map(|id| sample.references.entries()[id].join(" "))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let kind = match sample.references {
+                References::Feed { .. } => "independent summaries",
+                References::Assignments { .. } => "open assignments",
+            };
+            format!(
+                "Sample of {kind} from {} at configuration {}, observed at {} ms. Metadata only. {}",
+                grant.account.as_str(),
+                grant.configuration.as_str(),
+                sample.at_ms,
+                references
+            )
         };
-        let evidence = format!(
-            "Sample of {kind} from {} at configuration {}, observed at {} ms. Metadata only. {}",
-            grant.account.as_str(),
-            grant.configuration.as_str(),
-            sample.at_ms,
-            references
-        );
-        let memory = proposal
-            .observation
-            .as_ref()
-            .map(|_| MemoryReview::Editing {
-                copy: None,
-                conflict: false,
-            });
-        let guide = proposal.guide.as_ref().map(|_| GuideReview::Proposed);
+        let (evidence, memory, guide, observations) = match &proposal {
+            Proposal::Single(single) => (
+                evidence_for(&single.sources),
+                single.observation.as_ref().map(|_| MemoryReview::pending()),
+                single.guide.as_ref().map(|_| GuideReview::Proposed),
+                vec![],
+            ),
+            Proposal::Feed { observations, .. } => (
+                String::new(),
+                None,
+                None,
+                observations
+                    .iter()
+                    .map(|item| ObservationReview {
+                        evidence: evidence_for(&item.sources),
+                        memory: MemoryReview::pending(),
+                    })
+                    .collect(),
+            ),
+        };
         Ok(Self {
             grant,
             sample,
             proposal,
+            observations,
             evidence,
             previous,
             memory,
@@ -225,12 +315,26 @@ impl Review {
         control: Control,
     ) -> Result<()> {
         let memory = team.memory.scoped(MemoryAccess::personal(scope.clone()));
+        let selected = match &control {
+            Control::EditObservation { index, .. } | Control::ApproveObservation { index, .. } => {
+                self.observations
+                    .get_mut(*index as usize)
+                    .map(|item| (&mut item.memory, &item.evidence))
+            }
+            _ => self.memory.as_mut().map(|state| (state, &self.evidence)),
+        };
         match control {
-            Control::EditMemory { revision, mut copy } if current == revision => {
-                let Some(MemoryReview::Editing {
-                    copy: edited,
-                    conflict,
-                }) = &mut self.memory
+            Control::EditMemory { revision, mut copy }
+            | Control::EditObservation {
+                revision, mut copy, ..
+            } if current == revision => {
+                let Some((
+                    MemoryReview::Editing {
+                        copy: edited,
+                        conflict,
+                    },
+                    evidence,
+                )) = selected
                 else {
                     return Err(Error::RevisionConflict.into());
                 };
@@ -247,16 +351,19 @@ impl Review {
                         return Err(Error::RevisionConflict.into());
                     }
                 }
-                copy.evidence = self.evidence.clone();
+                copy.evidence = evidence.clone();
                 copy.mutation(scope)?;
                 *edited = Some(*copy);
                 *conflict = false;
             }
-            Control::ApproveMemory { revision } if current == revision => {
-                let Some(MemoryReview::Editing {
+            Control::ApproveMemory { revision } | Control::ApproveObservation { revision, .. }
+                if current == revision =>
+            {
+                let (state, _) = selected.ok_or(Error::RevisionConflict)?;
+                let MemoryReview::Editing {
                     copy: Some(copy),
                     conflict: false,
-                }) = &self.memory
+                } = state
                 else {
                     return Err(Error::RevisionConflict.into());
                 };
@@ -279,7 +386,7 @@ impl Review {
                 )
                 .await?;
                 publication.finish(&request, serde_json::from_value(result)?)?;
-                self.memory = Some(match publication {
+                *state = match publication {
                     publication::Publication::Saved { receipt, .. } => {
                         MemoryReview::Saved { receipt }
                     }
@@ -289,7 +396,7 @@ impl Review {
                     publication::Publication::Writing { .. } => {
                         return Err(Error::InvalidRecord.into());
                     }
-                });
+                };
             }
             Control::EditGuide {
                 revision,

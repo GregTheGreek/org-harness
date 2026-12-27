@@ -115,6 +115,9 @@ pub async fn verify(
             json!({"action":"a","task":"task","session":"source","revision":3,"status":"approved"}),
         ),
         ("subagent-completion:child", Value::Null),
+        ("org-task-legacy", Value::Null),
+        ("org-action-legacy", json!({})),
+        ("org-machine-legacy", Value::Null),
         (&format!("org-task-{}", "a".repeat(64)), Value::Null),
         (&format!("org-action-{}", "b".repeat(64)), json!({})),
     ] {
@@ -143,6 +146,9 @@ pub async fn verify(
             "timer_event",
             "action_event",
             "subagent_completion",
+            "task_event",
+            "action_event",
+            "machine_event",
             "task_event",
             "action_event"
         ]

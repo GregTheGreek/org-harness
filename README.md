@@ -28,14 +28,16 @@ the customer message stays pending until someone separately authorizes it.
 Active members can find [new task titles, progress and attention results](docs/TASKS.md#organization-work)
 with `organization_work`. New [reviewed knowledge](docs/ORGANIZATION-MEMORY.md#what-crosses-a-boundary)
 defaults to the organization. Personal preferences, private conversations and drafts stay with their owners.
+The model can [browse opening excerpts](docs/ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes)
+when titles are vague, [find later follow-ups](docs/TASKS.md#scheduled-task-checks)
+and [check sources at local times](docs/CLOUDFLARE.md#scheduled-attention).
 
 **One model loop. The committee declined a second.** Nanocode runs inference and durable recovery.
 Portable Rust adds organizational memory, context, learning, task continuity and approval boundaries.
-Hosts authenticate members and supply resources. Optional [adaptive routing](docs/CLOUDFLARE.md#adaptive-model-routing)
-checks up to 24 recent entries locally before asking a tool-free selector to judge up to eight.
-The selector looks for the hardest part of the turn. With per-turn routing,
-a direct rewrite can use the lighter model. When the selector is unsure,
-execution returns to the base model with the same pending approvals.
+Hosts authenticate members and supply resources. Conversations use the
+[configured model](docs/CLOUDFLARE.md#adaptive-model-routing) without a
+selector call. [Automatic model classification](docs/IDEAS.md#model-classification)
+remains open. Experiments run separately from the hosted desk.
 
 A [task sweep](docs/CLOUDFLARE.md#task-sweeps) can turn changes across
 selected accounts into a short private briefing and proposals for review.

@@ -9,11 +9,11 @@ import * as ToolQuestions from './ToolQuestions.ts'
 export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
-export type Command = { op: 'question'; command: unknown } | { op: 'steer'; request: string; after: string; prompt: string } | { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown; images?: readonly string[] } | { op: 'stop'; request: string }
+export type Command = { op: 'question'; command: unknown } | { op: 'steer'; request: string; after: string; prompt: string } | { op: 'promote_now'; request: string; after: string; revision: number } | { op: 'queue'; command: unknown; images?: string[] } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown; images?: readonly string[] } | { op: 'stop'; request: string }
 export type Routing = { alternate: string; per_turn?: boolean; context_window: number; timeout_ms: number; max_tokens: number; effort?: { base: Contracts.Thinking; light: Contracts.Thinking } }
 type Routed = { action: 'run'; resume_model?: Contracts.AgentConfiguration['resume_model']; route: { model: string; thinking?: Contracts.Thinking } }
 type Selector = { action: 'classify'; instructions: string; prompt: string; model: string; timeout_ms: number; max_tokens: number }
-type Dispatch = { automatic?: unknown; procedure?: boolean; route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; recover_steers: readonly string[]; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
+type Dispatch = { queued_images?: string[]; automatic?: unknown; procedure?: boolean; route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; recover_steers: readonly string[]; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
 type Active = {
   request: string
@@ -24,8 +24,8 @@ type Active = {
   observeCorrection?: boolean
 }
 
-export async function authorizeTurn(organization: Session.Organization, execute: ReturnType<typeof Engine.bind>['execute'], who: Identity, event?: unknown) {
-  const command = execute({ op: 'authorization', identity: who, ...(event ? { event } : {}) })
+export async function authorizeTurn(organization: Session.Organization, execute: ReturnType<typeof Engine.bind>['execute'], who: Identity, event?: unknown, request?: string) {
+  const command = execute({ op: 'authorization', identity: who, request, ...(event ? { event } : {}) })
   const result = await organization.execute(command) as { authorized?: boolean; started_at_ms?: number }
   if (result.authorized !== true) throw new Error('Conversation authority was not confirmed')
   return result.started_at_ms
@@ -35,13 +35,15 @@ export async function create(options: create.Options) {
   options = { ...options, routing: structuredClone(options.routing), configuration: structuredClone(options.configuration), binding: structuredClone(options.binding), policy: structuredClone(options.policy), limits: { ...options.limits } }
   if (!Number.isSafeInteger(options.configuration.max_tokens) || options.configuration.max_tokens <= 0)
     throw new Error('Positive provider output-token policy required')
-  if (options.routing && (options.configuration.resume_model || options.routing.per_turn && options.configuration.escalate))
+  const configured = options.routing === 'configured'
+  const routing = options.routing === 'configured' ? undefined : options.routing
+  if (options.routing && (options.configuration.resume_model || (configured || routing?.per_turn) && options.configuration.escalate))
     throw new Error('Conflicting model routing settings')
   const { sql, execute } = Engine.bind(options, 'chat')
   const process = crypto.randomUUID()
   const identity: Identity = { scope: options.binding.context.scope, session: options.binding.session }
-  const authorize = (who = identity, event?: unknown) => authorizeTurn(options.organization, execute, who, event)
-  const bound = execute({ op: 'bind', binding: options.binding, routing: options.routing, selection: { provider: options.configuration.provider, model: options.configuration.model } }) as { transcript?: Contracts.AgentConfiguration['inherited_transcript'] }
+  const authorize = (who = identity, event?: unknown, request?: string) => authorizeTurn(options.organization, execute, who, event, request)
+  const bound = execute({ op: 'bind', binding: options.binding, routing, selection: { provider: options.configuration.provider, model: options.configuration.model } }) as { transcript?: Contracts.AgentConfiguration['inherited_transcript'] }
   const questions = ToolQuestions.create()
   const inputTools = options.toolQuestions ? execute({ op: 'question_tools' }) as Contracts.HostTool[] : []
   await authorize(identity, options.event)
@@ -143,6 +145,7 @@ export async function create(options: create.Options) {
         } else routed = plan
       }
       const { route, resume_model } = routed
+      const settings = route.thinking ? { thinking: route.thinking } : undefined
       const questionTools = !job.automatic && !input.event ? inputTools : []
       const connection = await Session.connect({ organization: options.organization, ...identity, questionTools,
         provider: base.provider, model: route.model, ...host, budget, sourceEvent: input.event, signal: job.abort.signal,
@@ -159,7 +162,7 @@ export async function create(options: create.Options) {
         module: options.agentModule, sql,
         session: identity.session, request: input.request, metadata: input.event ?? input.automatic ?? {}, recover: input.recover, recoverSteers: input.recover_steers,
         prompt: input.prompt, images: input.images, check, signal: job.abort.signal,
-        ...(route.thinking ? { settings: { thinking: route.thinking } } : {}),
+        ...(settings ? { settings } : {}),
         published(events) {
           if (job.abort.signal.aborted) return
           try { command('events', { events }) }
@@ -174,7 +177,8 @@ export async function create(options: create.Options) {
         runtime: {
           ...connection.options,
           ...(resume_model === 'observe' ? { opened({ session_id, model }: { session_id: string; model: string }) {
-            command('route', { step: { step: 'reopened', session_id, model, hand: !!host.hand } })
+            const observed = command('route', { step: { step: 'reopened', session_id, model, hand: !!host.hand } }) as { thinking?: Contracts.Thinking }
+            if (settings && observed.thinking) settings.thinking = observed.thinking
           } } : {}),
           ...(options.cells && !job.automatic ? { cells: options.cells } : {}),
           tools: { call: async (name, value, signal, context) => {
@@ -213,15 +217,12 @@ export async function create(options: create.Options) {
   return {
     async drain(): Promise<boolean> {
       if (active) return true
-      const started = generation
-      await authorize()
-      const verified = await options.organization.execute({ op: 'session', ...identity, command: { op: 'conversation_wake' } })
-      const result = await this.control(identity, { op: 'drain', verified }, started)
+      const result = await this.control(identity, { op: 'drain' }, generation)
       return result.conversation !== null
     },
-    async control(who: Identity, command: Command | { op: 'drain'; verified: unknown }, started?: number, attachments?: (fresh: boolean) => void) {
+    async control(who: Identity, command: Command | { op: 'drain' }, started?: number, attachments?: (fresh: boolean) => void) {
       const event = command.op === 'read' || command.op === 'send' ? command.event : undefined
-      const started_at_ms = await authorize(who, event)
+      const started_at_ms = await authorize(who, event, command.op === 'send' ? command.request : undefined)
       if (command.op === 'question') {
         if (!options.toolQuestions) throw new Error('Private questions unavailable')
         const conversation = execute({ op: 'question_control', identity: who, command: command.command })
@@ -229,7 +230,7 @@ export async function create(options: create.Options) {
         await authorize(who)
         return { conversation, host: {} }
       }
-      if (command.op === 'steer') {
+      if (command.op === 'steer' || command.op === 'promote_now') {
         const job = active
         const steer = job?.request === command.after && !job.abort.signal.aborted && !job.automatic ? job.steer : undefined
         const offer = execute({ op: 'steer', identity: who, process, input: command, ready: !!steer }) as { receipt: unknown; input?: string }
@@ -243,14 +244,24 @@ export async function create(options: create.Options) {
         await authorize(who)
         return { conversation, host: {} }
       }
+      const verified = command.op === 'drain'
+        ? await options.organization.execute({ op: 'session', ...identity, command: { op: 'conversation_wake' } })
+        : undefined
       if (command.op === 'drain' && (active || started !== generation)) return { conversation: { pending: true }, host: {} }
       if (command.op === 'read') command = { op: 'read' }
       if (command.op === 'send' && active && command.request !== active.request) throw new Error('Previous execution is still settling')
       // Images go to the model with the turn they arrive with; the turn record keeps only the text.
       let images: readonly string[] | undefined
       if (command.op === 'send') ({ images, ...command } = command)
-      const result = execute({ op: 'control', identity: who, process, policy: options.policy, routing: options.routing, hand: !!options.connection?.hand, active: active?.request ?? null,
-        command: command.op === 'send' ? { ...command, started_at_ms, ...(images?.length ? { attached: images.length } : {}) } : command }, attachments && (reply => attachments(!!(reply as Reply).dispatch))) as Reply
+      const result = execute({ op: 'control', identity: who, process, policy: options.policy, routing, configured_model_only: configured, hand: !!options.connection?.hand, active: active?.request ?? null,
+        command: command.op === 'drain' ? { op: 'drain', verified } : command.op === 'send' ? { ...command, started_at_ms, ...(images?.length ? { attached: images.length } : {}) } : command }, reply => {
+        const { dispatch } = reply as Reply
+        if (dispatch?.queued_images) {
+          if (!options.takeImages) throw new Error('Queued images unavailable')
+          images = options.takeImages(dispatch.request, dispatch.queued_images)
+        }
+        attachments?.(!!dispatch)
+      }) as Reply
       if (result.dispatch) {
         if (active) throw new Error('Previous native execution is still settling')
         const job: Active = { request: result.dispatch.request, automatic: !!result.dispatch.automatic, abort: new AbortController(), done: Promise.resolve() }
@@ -280,8 +291,9 @@ export declare namespace create {
     binding: { session: string; context: { scope: Session.Scope }; [field: string]: unknown }
     configuration: Contracts.AgentConfiguration & { provider: Contracts.ModelProvider; model: string; max_tokens: number }
     policy: Policy
-    routing?: Routing | undefined
+    routing?: Routing | 'configured' | undefined
     toolQuestions?: boolean
+    takeImages?(request: string, ids: string[]): string[]
     dispatch: Turn.ProviderDispatch
     cells?: Contracts.RuntimeOptions['cells']
     connection?: Pick<Session.connect.Options, 'hand' | 'machine' | 'exec' | 'push' | 'history' | 'github' | 'readback'>

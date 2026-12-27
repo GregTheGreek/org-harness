@@ -648,6 +648,25 @@ async fn three_checks(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> R
     let plan = invoke(schedule, input).await?;
     assert_eq!(plan["state"]["run_at_ms"], at);
     assert_eq!(plan["agent_message"], "first caveat");
+    let catalog = TaskCatalog::new(
+        binding.clone(),
+        tasks.clone(),
+        Arc::new(Factory(binding.clone())),
+        NonZeroU32::MIN,
+        limit,
+    )?
+    .into_tools();
+    let scan = |query| call(&catalog, "list_tasks", query, session, session);
+    let mut window = json!({"search":{"scheduled_at_from_ms":at+1,"scheduled_at_before_ms":at+2}});
+    assert_eq!(scan(window.clone()).await?["entries"], json!([]));
+    window["search"]["include_queued"] = json!(true);
+    assert_eq!(
+        scan(window.clone()).await?,
+        json!({"entries":[{
+        "id":"delivery","title":"Delivery","revision":3,"status":"waiting_for_followup",
+        "scheduled_at_ms":at,"queued_at_ms":[at+1,at+2]
+    }],"next":null})
+    );
     let id = &plan["queued_followups"][1]["id"];
     let middle = &plan["queued_followups"][0]["id"];
     assert!(id.is_string() && middle.is_string() && id != middle);
@@ -671,6 +690,7 @@ async fn three_checks(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> R
     assert_eq!(saved.pending_followups().len(), 3);
     assert!(!serde_json::to_string(&saved.summary())?.contains("caveat"));
     assert_eq!(saved.state().next_due_ms(), Some(at));
+    assert_eq!(scan(json!({"search":{"include_queued":true,"scheduled_at_from_ms":at+2,"scheduled_at_before_ms":at+3}})).await?["entries"],json!([]));
     for (index, (deadline, note)) in [
         (at, Some("first caveat")),
         (at + 1, Some("middle caveat")),
@@ -684,6 +704,14 @@ async fn three_checks(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> R
             .change(&binding, rev, TaskChange::Due {}, deadline)
             .await?;
         assert_eq!(wake.agent_message(), note);
+        if index == 0 {
+            assert_eq!(
+                scan(window.clone()).await?,
+                json!({"entries":[{
+                "id":"delivery","title":"Delivery","revision":7,"status":"running","queued_at_ms":[at+1,at+3]
+            }],"next":null})
+            );
+        }
         assert_eq!(wake.state().next_due_ms(), None);
         assert!(
             reopened

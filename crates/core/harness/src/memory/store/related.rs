@@ -70,27 +70,9 @@ fn digest(s: &str) -> String {
 }
 
 const PREVIEW: &str = "p";
-const PREVIEW_UNITS: usize = 240;
 
 fn preview_words(document: &str) -> BTreeSet<String> {
-    let excerpt: Vec<_> = document
-        .split(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
-        .filter(|part| !part.is_empty())
-        .enumerate()
-        .flat_map(|(i, part)| {
-            (i != 0)
-                .then_some(u16::from(b' '))
-                .into_iter()
-                .chain(part.encode_utf16())
-        })
-        .take(PREVIEW_UNITS + 1)
-        .collect();
-    let visible = if excerpt.len() > PREVIEW_UNITS {
-        &excerpt[..PREVIEW_UNITS - "...".len()]
-    } else {
-        &excerpt
-    };
-    words(&String::from_utf16_lossy(visible))
+    words(&preview::opening(document).0)
 }
 
 pub(super) fn postings(input: &str, state: &NoteState) -> Result<String, Error> {

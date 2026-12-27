@@ -502,13 +502,15 @@ For an oversized request, use [clean continuation](LOCAL-DESK.md#clean-continuat
 
 ### Correct a running conversation
 
-Choose one of three intents on the authenticated hosted desk. Each private
-message has its own request ID. Use the running request as `after`.
+Use the running request as `after` on the authenticated hosted desk.
+Each private message has its own request ID. Use a fresh UUID. The host
+reserves generated IDs for task, machine, action and SDK completion events.
 
 | Intent | Command | What happens |
 | --- | --- | --- |
 | Save a draft | [Queue `enqueue`](LOCAL-DESK.md#queued-private-messages) | Stays outside the model until explicit promotion. |
 | Send after this turn | `conversation_queue` with `send_next` | Admits a new turn on successful settlement. Multiple instructions keep their order. |
+| Use a saved correction now | `conversation_promote_now` | Moves exact queued text into the active turn's correction receipts. |
 | Correct this turn | `conversation_steer` | Offers the correction to the active nanocode request at the next available model boundary. |
 
 ```json
@@ -518,6 +520,24 @@ message has its own request ID. Use the running request as `after`.
 ```json
 {"op":"conversation_steer","session":"session-id","request":"correction","after":"running","prompt":"Use the last closed period."}
 ```
+
+To move saved text into its original running turn, supply the queued
+request ID and current queue revision. Omit the text. This consumes the
+queue entry and records the correction in one transaction. Retry the same
+command to read its receipt. Check the status before acting on the result.
+A retained or uncertain correction never resubmits itself.
+
+```json
+{"op":"conversation_promote_now","session":"session-id","request":"next","after":"running","revision":1}
+```
+
+For `enqueue` or `send_next`, you can include `images` beside `command`
+using the same data URLs and limits as a direct send. For an image-only
+message, use an empty prompt. The private queue lists ordered image IDs.
+The session stages bytes separately until the message is deleted or
+admitted as a new turn. A restart preserves both. A missing image or
+changed limit blocks admission without consuming the item. Images cannot
+steer a running turn. Use normal promotion or send next.
 
 Read the queue revision before changing it. A successful promotion consumes
 that queue entry and appends its turn in one SQL transaction. A stop, error
@@ -558,6 +578,11 @@ session, model and budget checks apply. A generated status turn gets no hand,
 cells or host tools. It cannot dispatch a follow-up. Task waits and spaces keep
 their own paths.
 
+Archiving a private chat blocks new automatic queue, result and machine
+wakes at admission. Already admitted work can settle. Pending messages
+remain visible to their owner. Reopening alone leaves the queue intact.
+Explicitly promote the first saved input to resume the chain.
+
 The session rereads the canonical outstanding revisions. Delivery requires the
 complete block in a successful provider request. An idle duplicate readback can
 repair a missed host notification without replaying a delivered revision. The
@@ -569,32 +594,33 @@ attempts. An interruption requires human recovery.
 
 ### Adaptive model routing
 
-Routing is opt-in for new hosted foreground sessions. To enable it, put
-`modelRouting` in the host settings. The deploy script serializes the object
-as `MODEL_ROUTING`. For example, on a plan serving both of these models,
+The hosted desk uses the discussion model assigned at session creation.
+There is no automatic model-selection call. Changing the chat role applies
+to new sessions. The decision role still handles separate work such as
+choosing whether to reply in a space. It cannot switch the chat model.
+The deployment script warns about obsolete `modelRouting` settings and
+omits them. The Worker ignores an old `MODEL_ROUTING` binding.
 
-```json
-{
-  "modelRouting": {
-    "base": "gpt-6.3-astra",
-    "alternate": "gpt-6.2-sol",
-    "per_turn": true,
-    "context_window": 500000,
-    "timeout_ms": 15000,
-    "max_tokens": 1024,
-    "effort": { "base": "high", "light": "low" }
-  }
-}
-```
+For an older session that allowed per-turn changes, Rust returns to the
+configured model at the next settled turn through nanocode's native resume
+API. A session that pinned its opening model keeps that model, even when it
+was the alternate. Acknowledged interruption recovery still checks the
+restored model before submitting new work. The receipt for a previously
+routed chat records `configured_model` and `charged: false`. For a previous
+selector with reasoning settings, `thinking` resets to nanocode's default
+for the model actually restored, including on recovery. An existing
+hand restriction or model conflict still requires a reviewed replacement.
+The [restart checks](../apps/cloudflare/checks/routing.ts) and
+[model transition checks](../apps/cloudflare/checks/escalation.ts) verify
+one executor request, preserved history and the pending draft on both plans.
 
-Set `base` to the configured chat role. Choose two distinct models on the
-same Codex or Claude plan with the tools your work requires. The host
-operator confirms model availability and supplies the alternate's context
-window in tokens. Use canonical SDK model names for `per_turn`. Omit
-`effort` to use native defaults or choose levels supported by both models.
-For `Chat.create`, pass the object without
-`base` as `routing` alongside the existing model configuration. A chat
-request cannot specify a router, model or reasoning setting.
+#### Isolated classification experiment
+
+[Classification remains open](IDEAS.md#model-classification). The following
+describes the low-level test fixture, including how to reproduce earlier
+experiments. Only the fixture passes a routing configuration directly to
+`Chat.create`. The deployed host passes `routing: 'configured'`. Clients
+cannot submit a model, routing policy or reasoning setting with a turn.
 
 1. [Rust](../crates/core/harness/src/routing.rs) checks the current prompt
    and up to 23 prior entries, plus compactions and token pressure. User and
@@ -1349,8 +1375,8 @@ Object class names are stable.
   `memory_review` operation controls review through the shared session alarm.
   Publishing a saved copy still requires explicit approval.
 - **Model** — the owner connects one Claude or ChatGPT plan for this organization.
-  Member and task turns use that plan. The SDK vault seals it. The base model
-  and any [routing policy](#adaptive-model-routing) bind at session creation.
+  Member and task turns use that plan. The SDK vault seals it. Each discussion
+  keeps its [configured model](#adaptive-model-routing).
   Other library backends need their own qualified host transport.
 
 ### Configure a plan
@@ -1689,11 +1715,29 @@ excludes supporting observations and repeats by thread, reference or
 normalized summary. With fewer than two independent entries it stays
 quiet without inference. Otherwise a tool-free request carries numbered
 summaries, time, kind and direction or work status. A proposal must cite
-at least two entries. The owner can inspect `review.sample.records`,
-edit a personal observation and approve it separately. The generic
+at least two entries for each observation. Inspect `review.sample.records`
+and each observation's evidence. The generic
 catalog has no callable read tools, so it cannot install a procedure.
 The private inference session may retain submitted summaries. Review
 storage holds references, revisions and the proposed wording.
+
+A feed review can return up to seven distinct observations in
+`review.proposal.observations`. Each has its own sources and uncertainty.
+Inspect the matching `review.observations[index]` for evidence and editing
+state. The index is zero-based. Submit an edited personal copy, inspect
+the returned wording and evidence, then approve that index at the new
+revision. For example, after editing the second observation with
+`edit_observation`, use this control if the returned revision is 12.
+
+```json
+{"op":"connection_learning","control":{"op":"approve_observation","revision":12,"index":1}}
+```
+
+`edit_observation` takes the same index and current revision plus the
+`copy` object used by `edit_memory`. Each save has its own receipt.
+The other observations stay pending until individually reviewed or
+discarded. The original single-observation shape still uses `edit_memory`
+and `approve_memory`. Those commands cannot approve the array.
 
 A recurring pattern can produce up to three private drafts with or
 without a memory proposal. Look in
@@ -1749,8 +1793,24 @@ business actions or recurring delegation.
    already sent. After interruption, inspect the last outcome and issue a
    fresh grant if needed. A stale revision is refused.
 
-The first check is due immediately. Later checks wait from the previous
-completion, so missed alarms do not create a burst. The Worker uses a
+The first check is due immediately. With `interval_ms`, later checks wait
+from the previous completion. For local hours, replace `interval_ms` with
+`schedule` in the policy. Use the owner's confirmed clock revision and
+zone, as for [standing assignments](TASKS.md#standing-assignments).
+For example, to check at 07:00 and 16:00 on weekdays after the initial run,
+use the following policy.
+
+```json
+{"schedule":{"revision":1,"zone":"America/New_York","cron":"0 7,16 * * 1-5","gap":"skip","fold":"earlier"},"attempts":3,"pages":4,"page_items":25,"timeout_ms":60000,"request_bytes":500000}
+```
+
+A late alarm coalesces missed slots into one check. Inspect `current.timing`
+or `last.occurrence.timing` for the first deadline (`earliest_due_ms`) and
+latest elapsed slot (`scheduled_ms`, null before the first slot).
+After completion the next slot is strictly in the future. A changed clock
+requires a new grant. The same limits, pause and recovery rules apply.
+
+The Worker uses a
 dedicated object in the existing directory namespace. Rust owns the series,
 the per-attempt deadline, catalog and account checks and the checkpoint.
 The host arms recovery before requesting work. A lost reply can leave
@@ -2233,9 +2293,10 @@ Each chat contributes at most 5,000 UTF-16 units, newest messages first.
 `limited` marks sessions beyond that window and sessions with no available conversation yet. Inherited branch prefixes
 do not enter the search. Branches cannot search other chats.
 
-Every term must match. Ranking favors exact words and the opening prompt.
-Prefix matches, one edit on terms longer than three characters and internal
-substrings of two or more characters can also match. Scores order one page
+Every term must match. Ranking favors exact words and the latest visible
+message preview (up to 150 UTF-16 units). Prefix and one-edit matches on
+eligible terms are separate from the fallback where every term must occur
+literally. A typo cannot combine with an interior substring to create a hit. Scores order one page
 at a time. Each candidate gives a session, revision, originating request,
 turn time, role and one short excerpt. The excerpt is a lead. Verify the
 decision and check for a later change. The directory stores no search index

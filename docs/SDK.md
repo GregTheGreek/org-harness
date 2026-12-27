@@ -317,11 +317,12 @@ file. Only build a capability here when these foundations cannot express it.
   before its own cancel lands. No provider request is replayed. Optional
   `Session.drive` settings delegate to
   `runtime.settings` after pending work is resolved and before submission.
-  [Adaptive routing](CLOUDFLARE.md#adaptive-model-routing) uses this for
+  The [routing experiment](CLOUDFLARE.md#adaptive-model-routing) uses this for
   reasoning effort. Codex can send a `configuration_update` while retaining
   the opening effort in the cache prefix. Read the latest update when
   checking effective effort. Review keeps its own private cursor and approval state.
-- **Model selection** runs in a fresh, tool-free nanocode session.
+- **Model selection** uses the configured discussion model in the desk.
+  Only isolated routing experiments classify a turn in a fresh, tool-free nanocode session.
   [FirstPass](../apps/cloudflare/src/FirstPass.ts) puts the trusted Rust
   selector contract in `AgentConfiguration.instructions`. User text
   remains in the prompt. The space decision helper still passes project

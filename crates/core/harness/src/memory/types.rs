@@ -376,6 +376,21 @@ pub struct MemoryPage {
     pub next: Option<MemoryId>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct PreviewEntry {
+    #[serde(flatten)]
+    pub hint: MemoryHint,
+    pub preview: String,
+    pub truncated: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct PreviewPage {
+    pub space: MemorySpace,
+    pub entries: Vec<PreviewEntry>,
+    pub next: Option<String>,
+}
+
 #[derive(Clone, Copy)]
 pub struct MemoryLimits {
     pub page_items: NonZeroU32,

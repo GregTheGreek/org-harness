@@ -146,12 +146,48 @@ Assert.equal(lookup({ ...pair, compare: { ...pair.compare, revision: 2 } }, 'mem
 for (const input of [{ ...terms, after: first.next }, { ...terms, after: second.next, query: 'external' }, { ...terms, space: spaces[1], after: second.next }, { ...terms, space: { ...spaces[2], principal: 'owner' } }])
   Assert.equal(run(invoke('memory_search', input)).success, false)
 Assert.equal(run(invoke('memory_read', pair)).success, false)
+const browse = { space, query: '', preview: true }
+const opening = '🧭 New label ' + 'x'.repeat(237 - '🧭 New label '.length)
+seed('00-obscure', 'Q2', 'Misc', '\uFEFF  🧭\nNew\t  label ' + opening.slice('🧭 New label '.length) + ' NON_RETURNED_SUFFIX')
+seed('01-short', 'Q3', 'Misc', '  Updated\t\n   term  ')
+Assert.doesNotMatch(JSON.stringify(lookup({ space, query: '' })), /🧭|NON_RETURNED_SUFFIX/)
+Assert.doesNotMatch(JSON.stringify(context()), /🧭|NON_RETURNED_SUFFIX/)
+const directory = lookup(browse)
+Assert.deepEqual(directory.entries.map((e: any) => [e.id, e.revision, e.preview, e.truncated]), [['00-obscure', 1, opening + '...', true]])
+Assert.doesNotMatch(JSON.stringify(directory), /NON_RETURNED_SUFFIX|provenance/)
+const reviewBrowse = { ...start, command: { op: 'review_memory', binding, name: 'memory_search', input: browse } }
+const reviewed = run(reviewBrowse)
+Assert.equal(reviewed.success, true)
+Assert.deepEqual(JSON.parse(reviewed.output), directory)
+const more = { ...browse, after: directory.next }
+const next = lookup(more)
+Assert.deepEqual(next.entries.map((e: any) => [e.id, e.preview, e.truncated]), [['01-short', 'Updated term', false]])
+for (const input of [{ ...browse, related: true }, { ...more, query: 'new' }, { ...browse, after: hints.next }, { ...browse, space: spaces[1] }, { ...browse, space: spaces[2] }, { ...browse, space: { ...space, organization: 'other' } }])
+  Assert.equal(run(invoke('memory_search', input)).success, false)
+limits.page_items = 12
+limits.tool_output_tokens = Buffer.byteLength(JSON.stringify(directory))
+Assert.deepEqual(lookup(browse), directory)
+limits.tool_output_tokens -= 1
+Assert.equal(run(invoke('memory_search', browse)).success, false)
+limits.tool_output_tokens = 4096
+limits.page_items = 1
+Assert.match(lookup({ space, id: '00-obscure' }, 'memory_read').state.note.document, /NON_RETURNED_SUFFIX/)
+seed('00-obscure', 'Q2', 'Misc', 'New lead', 1)
+Assert.equal(run(invoke('memory_search', more)).success, false)
+const edited = lookup(browse)
+Assert.equal(edited.entries[0].preview, 'New lead')
+run({ op: 'memory_correction', scope: owner, mutation: { space, id: '00-obscure', request: 'withdraw', expected: 2, at_ms: 9, replacement: { state: 'forgotten' } } })
+Assert.equal(run(invoke('memory_search', { ...browse, after: edited.next })).success, false)
+Assert.deepEqual(lookup(browse), next)
+
 run({ op: 'member', scope: owner, revision: 1, principal: 'member', membership: { status: 'revoked' } })
 run(index, false)
 run(start, false)
 run(profileStart, false)
 run(invoke('memory_search', terms), false)
 run(invoke('memory_search', preview), false)
+run(invoke('memory_search', browse), false)
+run(reviewBrowse, false)
 await Fs.writeFile(Path.join(dir, 'trace.json'), JSON.stringify(trace, null, 2))
 if (process.env.PINNED_MEMORY_NATIVE) {
   const native = spawnSync(process.env.PINNED_MEMORY_NATIVE, [Path.join(dir, 'native.sqlite')], { input: JSON.stringify(trace), encoding: 'utf8' })
@@ -182,5 +218,5 @@ if (process.env.PINNED_MEMORY_NATIVE) {
   Assert.deepEqual(JSON.parse(native.stdout).map(normalize), trace.map(row => normalize(row.result)))
   console.log('PASS native/WASM pinned memory parity:', trace.length, 'commands; only host observation clock normalized')
 }
-console.log('PASS complete preference profile and scoped pinned memory: current/changed/forgotten/missing beyond paginated index, immutable binding, no bodies, foreign caller and revoked member denied; evidence:', dir)
+console.log('PASS complete preference profile and scoped pinned memory: current/changed/forgotten/missing beyond paginated index, immutable binding, body-free hints, explicit scoped organizational excerpts, foreign caller and revoked member denied; evidence:', dir)
 db.close()
