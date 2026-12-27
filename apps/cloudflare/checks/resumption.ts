@@ -50,7 +50,7 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
   await restart()
   await api({ op: 'action_readback', ...first }, owner, 409)
   Assert.ok((await readback({ ...first, connection_revision: 'retired' })).error)
-  for (const request of ['org-action-' + 'a'.repeat(64), 'org-task-' + 'b'.repeat(64)])
+  for (const request of ['org-research-' + 'c'.repeat(64), 'org-action-' + 'a'.repeat(64), 'org-task-' + 'b'.repeat(64)])
     await api({ op: 'conversation_send', session, request, after: 'prepare', prompt: 'Spoofed verification' }, owner, 409)
   Assert.equal((await turns()).length, 1)
   const duplicate = await Promise.all([readback(first), readback(first)])
@@ -71,8 +71,14 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
   await watch(arm('wake-a', 0), editor, 403)
   await watch({ op: 'observe', observation: reply('wake-a', 0) }, owner, 409)
   await watch(arm('wake-b', 0), owner, 409)
-  Assert.equal((await watch(arm('wake-a', 0))).revision, 1)
+  for (const receipt of duplicate) {
+    Assert.equal(receipt.ok.watch.status, 'waiting')
+    Assert.equal(receipt.ok.watch.revision, 1)
+  }
+  Assert.equal(duplicate[0].ok.watch.expires_at_ms, duplicate[1].ok.watch.expires_at_ms)
+  await watch(arm('wake-a', 0), owner, 409)
   Assert.equal((await watch({ op: 'cancel', action: 'wake-a', revision: 1 })).status, 'cancelled')
+  Assert.equal((await readback(first)).ok.watch.status, 'cancelled')
   Assert.equal((await watch(arm('wake-a', 2))).revision, 3)
   Assert.equal((await watch({ op: 'read', action: 'wake-a' })).status, 'waiting')
   Assert.ok((await conversationReply(reply('wake-a', 1))).error)
@@ -85,7 +91,7 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
   await api({ op: 'conversation_steer', session, request: 'other', after: 'busy', prompt: 'Foreign instruction' }, editor, 409)
   await queue({ op: 'enqueue', request: 'saved', after: 'busy', revision: 0, prompt: 'Save only.' })
   await queue(next, editor, 409)
-  for (const request of ['org-action-' + 'a'.repeat(64), 'org-task-reply', 'org-machine-setup'])
+  for (const request of ['org-research-' + 'c'.repeat(64), 'org-action-' + 'a'.repeat(64), 'org-task-reply', 'org-machine-setup'])
     await queue({ ...next, request }, owner, 409)
   const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAQMAAACnuvRZAAAAA1BMVEUiqmZsij9aAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC'
   const stage = (command: object, images: string[], status = 200) =>
@@ -99,7 +105,11 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
   const second = { ...next, request: 'scratch', revision: 4, prompt: 'WAKE_SECOND Keep it internal.' }
   await stage(second, [png, png])
   await api({ op: 'conversation_promote_now', session, revision: 5, request: second.request, after: 'busy' }, owner, 409)
-  for (const id of ['wake-b', 'wake-c', 'wake-d']) Assert.equal((await readback(await accepted(id))).ok.duplicate, false)
+  for (const id of ['wake-b', 'wake-c', 'wake-d']) {
+    const receipt = await readback(await accepted(id))
+    Assert.equal(receipt.ok.duplicate, false)
+    Assert.equal(receipt.ok.watch.status, id === 'wake-b' ? 'degraded' : 'waiting')
+  }
   const observed = reply('wake-a', 3)
   const results = await Promise.all([conversationReply(observed), conversationReply(observed)])
   Assert.deepEqual(results.map(r => r.ok.duplicate).sort(), [false, true])
@@ -153,7 +163,7 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
   Assert.equal((await turns()).length, 6)
   console.log('PASS private reply watch: owner-only arm/cancel, stale and wrong-parent refusal, one expiry after restart, no late or duplicate wake')
 
-  Assert.equal((await watch(arm('wake-d', 0))).status, 'waiting')
+  Assert.equal((await watch({ op: 'read', action: 'wake-d' })).status, 'waiting')
   const lost = reply('wake-d', 1)
   Assert.ok((await conversationReply(lost)).error)
   const recovered = await settled(7)
@@ -162,7 +172,7 @@ export async function verifyResumption({ api, owner, editor, restart, readback, 
   Assert.equal((await conversationReply(lost)).ok.duplicate, true)
   console.log('PASS private watch recovery: prearmed session alarm found a committed result after both notification and poll were lost')
 
-  Assert.equal((await watch(arm('wake-c', 0))).status, 'waiting')
+  Assert.equal((await watch({ op: 'read', action: 'wake-c' })).status, 'waiting')
   await send('stop-here', 'WAKE_HOLD Wait for the next result.', recovered.request)
   await wait(() => hold(false))
   const retained = await queue({ ...next, revision: pending.revision, after: 'stop-here', request: 'unsent' })

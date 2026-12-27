@@ -4,8 +4,8 @@ use nanocode_durability_core::{SqlAccess, SqlStatement};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Page {
-    limit: NonZeroU32,
-    after: Option<TaskId>,
+    pub(super) limit: NonZeroU32,
+    pub(super) after: Option<TaskId>,
 }
 
 #[derive(Deserialize, Serialize)]

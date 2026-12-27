@@ -64,6 +64,7 @@ pub enum Request {
         revision: u64,
         connection_revision: org_harness::Revision,
         readback: Box<org_harness::actions::Readback>,
+        watch: Option<Box<org_harness_desk::desk::ReadbackWatch>>,
     },
     SourceCorrection {
         host: Box<org_harness_desk::desk::attention::Host>,
@@ -72,6 +73,11 @@ pub enum Request {
     ConnectionLearning {
         host: Box<org_harness_desk::desk::attention::Host>,
         command: Box<org_harness_desk::desk::learning::Command>,
+    },
+    StandingPlan {
+        session: SessionId,
+        host: Box<org_harness_desk::desk::standing::Host>,
+        plan: Box<org_harness_desk::desk::standing::Plan>,
     },
     StandingList {
         project: org_harness::ProjectId,
@@ -179,6 +185,11 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
         ))
         .await
         .map_err(|_| Error::AccessDenied)?),
+        Request::StandingPlan {
+            session,
+            host,
+            plan,
+        } => Box::pin(team.standing_plan(&command.principal, &session, *host, *plan)).await,
         Request::StandingList { project, page } => {
             Box::pin(team.standing_list(&command.principal, &project, page)).await
         }
@@ -225,15 +236,24 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             revision,
             connection_revision,
             readback,
+            watch,
         } => {
-            team.action_readback(
-                &command.principal,
-                &action,
-                revision,
-                &connection_revision,
-                *readback,
-            )
-            .await
+            let mut result = team
+                .action_readback(
+                    &command.principal,
+                    &action,
+                    revision,
+                    &connection_revision,
+                    *readback,
+                )
+                .await;
+            if let (Ok(receipt), Some(watch)) = (&mut result, watch) {
+                let status = team
+                    .enroll_readback(&command.principal, &action, receipt, *watch)
+                    .await;
+                receipt["watch"] = status;
+            }
+            result
         }
         Request::TaskAdmit {} => team.task_admit(&command.principal).await,
         Request::TaskActive {} => team

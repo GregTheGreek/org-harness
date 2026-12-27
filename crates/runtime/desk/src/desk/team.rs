@@ -15,6 +15,13 @@ use org_harness_runtime::{memory::*, organization::*, *};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadbackWatch {
+    window_ms: String,
+    route: Option<tasks::ReadbackRoute>,
+}
+
 pub struct Team {
     host: Box<dyn super::host::Host>,
     admission: Admission,
@@ -322,6 +329,61 @@ impl Team {
             }
         }
         Ok(result)
+    }
+
+    pub async fn enroll_readback(
+        &self,
+        principal: &PrincipalId,
+        action: &ActionId,
+        receipt: &Value,
+        policy: ReadbackWatch,
+    ) -> Value {
+        use actions::{WatchControl, WatchStep};
+        let Some(origin) = receipt["wake_session"].as_str() else {
+            return json!({"status":"not_applicable"});
+        };
+        let degraded = || json!({"status":"degraded","action":action});
+        let Ok(session) = SessionId::new(origin) else {
+            return degraded();
+        };
+        let Some(verified_revision) = receipt["verified_revision"].as_u64() else {
+            return degraded();
+        };
+        let command = match receipt["duplicate"].as_bool() {
+            Some(true) => WatchControl::Read {
+                action: action.clone(),
+            },
+            Some(false) => {
+                let Some(expires_at_ms) = policy
+                    .window_ms
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|ms| (1..=720 * 60 * 60 * 1000).contains(ms))
+                    .and_then(|ms| super::now().ok()?.checked_add(ms))
+                else {
+                    return degraded();
+                };
+                WatchControl::Arm {
+                    action: action.clone(),
+                    revision: 0,
+                    verified_revision,
+                    expires_at_ms,
+                }
+            }
+            None => return degraded(),
+        };
+        match self
+            .conversation_watch(
+                principal,
+                &session,
+                policy.route.as_ref(),
+                WatchStep::Member { command },
+            )
+            .await
+        {
+            Ok(view) if view["status"] != "absent" => view,
+            _ => degraded(),
+        }
     }
 
     pub async fn conversation_watch(

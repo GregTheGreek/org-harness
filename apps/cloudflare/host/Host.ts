@@ -15,6 +15,7 @@ export type Env = {
   PLAN_SECRET: string
   TASK_QUOTA?: string
   TASK_WRITER_READBACK?: string
+  PRIVATE_REPLY_WINDOW_MS?: string
   SPACE_WRITERS?: string
   ATTENTION_READER?: string
   ATTENTION_READER_TOKEN?: string
@@ -124,10 +125,20 @@ export async function actionReadback(env: Env, result: {
   connection_revision: string
   readback: { provider_id: string; message: unknown; observed_at_ms: number }
 }) {
-  const receipt = await taskSignal(env, { kind: 'action_readback', action: result.action, revision: result.revision, connection_revision: result.connection_revision, readback: result.readback })
+  const watch = env.PRIVATE_REPLY_WINDOW_MS === undefined ? undefined : {
+    window_ms: env.PRIVATE_REPLY_WINDOW_MS, route: env.TASK_WRITER_READBACK ? JSON.parse(env.TASK_WRITER_READBACK) : null,
+  }
+  const receipt = await taskSignal(env, { kind: 'action_readback', action: result.action, revision: result.revision, connection_revision: result.connection_revision, readback: result.readback, watch })
   if ('ok' in receipt) {
     const target = (receipt.ok as { wake_session?: string }).wake_session
-    if (target) await session(env, target).resumeConversation()
+    if (target) {
+      const bound = session(env, target)
+      if (watch && (receipt.ok as { watch?: {status: string} }).watch?.status === 'waiting') {
+        const poll = await deskReply(bound.conversationWatch({ op: 'poll' }))
+        if (!('ok' in poll)) throw new Error('Reply alarm unconfirmed. Retry the readback receipt only.')
+      }
+      await bound.resumeConversation()
+    }
   }
   return receipt
 }

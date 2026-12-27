@@ -148,6 +148,7 @@ impl Turn {
 
     fn generated_request(request: &RequestId) -> bool {
         [
+            "org-research-",
             "org-action-",
             "org-machine-",
             "org-task-",

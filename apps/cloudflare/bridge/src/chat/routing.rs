@@ -258,6 +258,7 @@ impl Router {
         }
         if run.event.is_some()
             || run.request.as_str().starts_with("org-action-")
+            || run.request.as_str().starts_with(super::research::PREFIX)
             || context.scope().principal().as_str().starts_with("space:")
         {
             return Ok(Plan::Base {

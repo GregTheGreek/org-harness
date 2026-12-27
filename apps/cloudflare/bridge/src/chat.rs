@@ -1,5 +1,6 @@
 mod inputs;
 mod questions;
+mod research;
 mod routing;
 mod steering;
 use crate::Limits;
@@ -95,6 +96,18 @@ pub enum Input {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    ResearchResult {
+        process: String,
+        request: RequestId,
+        id: RequestId,
+        answer: Option<String>,
+    },
+    ResearchInput {
+        process: String,
+        request: RequestId,
+        status: u16,
+        body: Value,
+    },
     QuestionTools {},
     QuestionTool {
         process: String,
@@ -237,6 +250,8 @@ pub enum Command {
 #[derive(Serialize, Deserialize)]
 struct State {
     binding: SessionBinding,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    research: Vec<research::Child>,
     selection: Selection,
     execution: Option<Execution>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -378,6 +393,7 @@ pub async fn execute(
                 limits,
                 &State {
                     binding: *binding,
+                    research: vec![],
                     selection,
                     execution: None,
                     router: routing.map(routing::Router::new),
@@ -404,10 +420,39 @@ pub async fn execute(
             request,
             call,
         } => {
-            Box::pin(questions::invoke(
-                &state, &log, limits, process, request, call,
+            let result = Box::pin(questions::invoke(
+                &mut state, &log, limits, process, request, call,
             ))
-            .await
+            .await?;
+            save(&*sql, limits, &state).await?;
+            Ok(result)
+        }
+        Command::ResearchResult {
+            process,
+            request,
+            id,
+            answer,
+        } => {
+            let result = state.settle(&process, &request, &id, answer, limits)?;
+            save(&*sql, limits, &state).await?;
+            Ok(result)
+        }
+        Command::ResearchInput {
+            process,
+            request,
+            status,
+            body,
+        } => {
+            active(&state, &log, &process, &request, true).await?;
+            let c = log.load().await?;
+            let item = c
+                .turns
+                .last()
+                .filter(|t| t.request == request && request.as_str().starts_with(research::PREFIX))
+                .ok_or(Error::AccessDenied)?;
+            Ok(
+                json!({"recorded":org_harness::tasks::confirms_task_input(state.selection.provider.name(),status,&body,&item.prompt)}),
+            )
         }
         Command::QuestionControl { identity, command } => {
             identity_check(&state, &identity)?;
@@ -638,12 +683,15 @@ pub async fn execute(
                     .last()
                     .is_some_and(|t| matches!(t.state, TurnState::Running { .. }))
             {
-                state.execution = None;
+                if let Some(run) = state.execution.take() {
+                    state.finish_children(&run.request, false);
+                }
                 save(&*sql, limits, &state).await?;
             }
             let mut dispatch = None;
             let mut stop = None;
             let mut automatic = None;
+            let mut research_turn = false;
             let command = if let Input::Drain { verified } = command {
                 let idle = || json!({"conversation":null,"host":{},"dispatch":null,"stop":null});
                 if active.is_some()
@@ -693,6 +741,19 @@ pub async fn execute(
                         request, after: Some(last.request.clone()), acknowledge: None, event: None,
                         started_at_ms: None, attached: 0,
                         prompt: "Automatic status update. Reconcile resolved_events with the outstanding request. Briefly report what changed and what remains uncertain. Distinguish verified readback, a direct reply and an expired watch. Do not infer reply contents or a business outcome. No tools, approvals or external actions are authorized.".into(),
+                    }
+                } else if matches!(last.state, TurnState::Completed { .. })
+                    && let Some((request, prompt)) = state.next_child(&process)?
+                {
+                    research_turn = true;
+                    Input::Send {
+                        request,
+                        prompt,
+                        after: Some(last.request.clone()),
+                        acknowledge: None,
+                        event: None,
+                        started_at_ms: None,
+                        attached: 0,
                     }
                 } else {
                     return Ok(idle());
@@ -778,7 +839,8 @@ pub async fn execute(
                     started_at_ms,
                     attached,
                 } => {
-                    if request.as_str().starts_with("org-action-") != automatic.is_some()
+                    if request.as_str().starts_with(research::PREFIX) != research_turn
+                        || request.as_str().starts_with("org-action-") != automatic.is_some()
                         || request.as_str().starts_with("org-task-") != event.is_some()
                     {
                         return Err(Error::AccessDenied);
@@ -912,14 +974,15 @@ pub async fn execute(
                             event: event.clone(),
                         });
                         save(&*sql, limits, &state).await?;
-                        if event.is_none() {
+                        if event.is_none() && !research_turn {
                             log.observe_prompt(&request, &prompt).await?;
                         }
                         let procedure = event.is_none()
                             && automatic.is_none()
+                            && !research_turn
                             && attached == 0
                             && log.procedure_candidate(&prompt);
-                        let mut job = json!({"request":request,"prompt":prompt,"procedure":procedure,"deadline_ms":deadline,"event":event,"automatic":automatic,"recover":recover,"recover_steers":recover_steers,"hedge":{"cap_percent":0},"route":state.router.is_some()});
+                        let mut job = json!({"request":request,"prompt":prompt,"procedure":procedure,"research":research_turn,"deadline_ms":deadline,"event":event,"automatic":automatic,"recover":recover,"recover_steers":recover_steers,"hedge":{"cap_percent":0},"route":state.router.is_some()});
                         if let Some(pending) =
                             promotion.as_ref().filter(|item| !item.images().is_empty())
                         {
@@ -1178,6 +1241,7 @@ pub async fn execute(
             } else {
                 log.finish_foreground(&request, answer).await?;
             }
+            state.finish_children(&request, completed);
             state.execution = None;
             save(&*sql, limits, &state).await?;
             Ok(json!({"finished":true,"completed":completed}))

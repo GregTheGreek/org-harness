@@ -12,6 +12,7 @@ import { HostCells } from 'nanocode-ts'
 import * as LoaderCells from 'nanocode-ts/cloudflare/loader-cells'
 import * as Procedure from './Procedure.ts'
 import * as SourceTurn from './SourceTurn.ts'
+import * as Standing from './Standing.ts'
 import * as Host from './Host.ts'
 import type { Admitted, Env, Setup } from './Host.ts'
 import * as GitHub from './GitHub.ts'
@@ -252,6 +253,8 @@ export class SessionObject extends DurableObject<Env> {
       const setup = await this.#setup()
       const local = this.#history()
       return Chat.create({ ...this.#options(setup), routing: 'configured', toolQuestions: true,
+        armResearch: () => this.#armConversation(),
+        standingPlan: plan => Standing.plan(this.env, setup.binding, plan),
         takeImages: (request, ids) => this.#takeImages(request, ids),
         // A space's agent never uses a member's connectors.
         ...this.#handOptions({ ...(setup.binding.context.scope.principal.startsWith('space:') ? {} : GitHub.connection(this.env, this.ctx.storage)), history: {

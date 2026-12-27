@@ -42,7 +42,11 @@ fn reserved(request: &str) -> Option<&'static str> {
     if request.starts_with(COMPLETION_REQUEST_PREFIX) {
         return Some("subagent_completion");
     }
-    for (prefix, kind) in [("org-task-", "task_event"), ("org-action-", "action_event")] {
+    for (prefix, kind) in [
+        ("org-research-", "subagent_completion"),
+        ("org-task-", "task_event"),
+        ("org-action-", "action_event"),
+    ] {
         if request.starts_with(prefix) {
             return Some(kind);
         }

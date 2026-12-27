@@ -13,7 +13,7 @@ export type Command = { op: 'question'; command: unknown } | { op: 'steer'; requ
 export type Routing = { alternate: string; per_turn?: boolean; context_window: number; timeout_ms: number; max_tokens: number; effort?: { base: Contracts.Thinking; light: Contracts.Thinking } }
 type Routed = { action: 'run'; resume_model?: Contracts.AgentConfiguration['resume_model']; route: { model: string; thinking?: Contracts.Thinking } }
 type Selector = { action: 'classify'; instructions: string; prompt: string; model: string; timeout_ms: number; max_tokens: number }
-type Dispatch = { queued_images?: string[]; automatic?: unknown; procedure?: boolean; route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; recover_steers: readonly string[]; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
+type Dispatch = { queued_images?: string[]; automatic?: unknown; research?: boolean; procedure?: boolean; route: boolean; request: string; prompt: string; images?: readonly string[]; deadline_ms: number; recover: string | null; recover_steers: readonly string[]; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
 type Active = {
   request: string
@@ -65,7 +65,7 @@ export async function create(options: create.Options) {
     let resolutions: unknown
     let procedure: readonly string[] | undefined
     const send: Turn.ProviderDispatch = async (request, signal, timing, before) => {
-      const observeInitial = (input.event || resolutions) && !inputRecorded
+      const observeInitial = (input.event || resolutions || input.research) && !inputRecorded
       if ((!inputs && !observeInitial && !procedure && !job.observeCorrection) || request.subagent) {
         const response = await options.dispatch(request, signal, timing, before)
         if (!input.event && !request.subagent && response.status === 413) command('payload_refused')
@@ -94,6 +94,10 @@ export async function create(options: create.Options) {
         if (job.observeCorrection && (command('steer_input', { status: response.status, body }) as { recorded: boolean }).recorded)
           job.observeCorrection = false
         if (!observeInitial) return response
+        if (input.research) {
+          inputRecorded = (command('research_input', { status: response.status, body }) as { recorded: boolean }).recorded
+          if (!resolutions) return response
+        }
         const receipt = input.event
           ? command('task_input', { status: response.status, body })
           : command('resolution_input', { status: response.status, body, page: resolutions })
@@ -146,6 +150,34 @@ export async function create(options: create.Options) {
       }
       const { route, resume_model } = routed
       const settings = route.thinking ? { thinking: route.thinking } : undefined
+      const research = async (plan: ToolQuestions.Research) => {
+        if (plan.background) {
+          if (!options.armResearch) throw new Error('Research delivery unavailable')
+          await options.armResearch()
+        }
+        const signal = AbortSignal.any([job.abort.signal, AbortSignal.timeout(Math.max(0, input.deadline_ms - Date.now()))])
+        const admission = Promise.withResolvers<void>()
+        const run = FirstPass.run({
+          module: options.agentModule, sql, configuration: { ...base, model: route.model },
+          instructions: { system: plan.instructions }, prompt: plan.prompt, signal,
+          send: options.dispatch,
+          async check() { signal.throwIfAborted(); await authorize(); signal.throwIfAborted() },
+          charge(bytes) {
+            if (!(command('dispatch', { bytes }) as { authorized: boolean }).authorized)
+              throw new Error('Research budget not confirmed')
+            admission.resolve()
+          },
+        }).catch(() => null).then(async answer => {
+          await authorize()
+          return command('research_result', { id: plan.id, answer: signal.aborted ? null : answer })
+        })
+        if (!plan.background) return run
+        options.waitUntil(run.then(() => undefined, () => {
+          console.warn('Background result unavailable or no longer authorized')
+        }))
+        await Promise.race([admission.promise, run.then(() => { throw new Error('Research was not dispatched') })])
+        return { id: plan.id, status: 'dispatched' }
+      }
       const questionTools = !job.automatic && !input.event ? inputTools : []
       const connection = await Session.connect({ organization: options.organization, ...identity, questionTools,
         provider: base.provider, model: route.model, ...host, budget, sourceEvent: input.event, signal: job.abort.signal,
@@ -185,7 +217,7 @@ export async function create(options: create.Options) {
             await check()
             if (job.automatic) throw new Error('Status updates cannot use tools')
             const result = questionTools.some(q => q.name === name)
-              ? await questions.call(command, name, value, context, AbortSignal.any([job.abort.signal, signal]))
+              ? await questions.call(command, name, value, context, AbortSignal.any([job.abort.signal, signal]), research, options.standingPlan)
               : await connection.options.tools!.call(name, value, signal, context)
             await check()
             return result
@@ -264,7 +296,7 @@ export async function create(options: create.Options) {
       }) as Reply
       if (result.dispatch) {
         if (active) throw new Error('Previous native execution is still settling')
-        const job: Active = { request: result.dispatch.request, automatic: !!result.dispatch.automatic, abort: new AbortController(), done: Promise.resolve() }
+        const job: Active = { request: result.dispatch.request, automatic: !!result.dispatch.automatic || !!result.dispatch.research, abort: new AbortController(), done: Promise.resolve() }
         generation++
         active = job
         job.done = run({ ...result.dispatch, ...(images?.length ? { images } : {}) }, job).finally(() => { if (active === job) active = undefined })
@@ -293,6 +325,8 @@ export declare namespace create {
     policy: Policy
     routing?: Routing | 'configured' | undefined
     toolQuestions?: boolean
+    armResearch?(): Promise<void>
+    standingPlan?(plan: unknown): Promise<unknown>
     takeImages?(request: string, ids: string[]): string[]
     dispatch: Turn.ProviderDispatch
     cells?: Contracts.RuntimeOptions['cells']

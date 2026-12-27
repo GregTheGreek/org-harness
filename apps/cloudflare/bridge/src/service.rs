@@ -458,6 +458,7 @@ pub async fn execute(
                     return Err(Error::AccessDenied);
                 }
                 if !turn.request.as_str().starts_with("org-action-")
+                    && !turn.request.as_str().starts_with("org-research-")
                     && !turn.request.as_str().starts_with("org-machine-")
                 {
                     brain = brain.with_turn(*turn)?;

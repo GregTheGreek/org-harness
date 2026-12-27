@@ -4,11 +4,13 @@ import * as Issues from '../host/GitHub.ts'
 import * as Host from '../host/Host.ts'
 import * as Session from '../src/Session.ts'
 import { DurableObject } from 'cloudflare:workers'
+import { handoffStep } from './handoff-provider.ts'
 import * as Provider from './Provider.ts'
 import Worker, { SessionObject as HostedSession, OrganizationObject as HostedOrganization, type Env } from '../host/Worker.ts'
 export { DirectoryObject, PlanVault } from '../host/Worker.ts'
 
 declare const decisionCheck: boolean
+declare const handoffCheck: boolean
 
 type FixtureEnv = Env & { FIXTURE_JWKS: string }
 type PlanFixture = { status: unknown; unavailable?: boolean; delay_ms?: number }
@@ -38,6 +40,18 @@ export class OrganizationObject extends HostedOrganization {
   }
   privateInputs() {
     return this.ctx.storage.sql.exec("SELECT id,revision,request FROM org_action_input WHERE id LIKE 'wake-%' ORDER BY id").toArray()
+  }
+  installAccepted(accepted: any) {
+    const scope = JSON.stringify(Host.owner(this.env))
+    const sql = this.ctx.storage.sql
+    const {record} = sql.exec<{record:string}>("SELECT record FROM org_actions WHERE scope=? AND id='brief-send'",scope).one()
+    const draft = JSON.parse(record)
+    if (draft.state.status !== 'pending_review') return false
+    if (accepted.id !== draft.id || accepted.origin !== draft.origin || accepted.revision !== 4 || accepted.task !== draft.task ||
+        JSON.stringify(accepted.message) !== JSON.stringify(draft.message) || accepted.state.status !== 'accepted' ||
+        accepted.state.dispatch.review.reviewed_revision !== draft.revision) throw new Error('Wrong approved delivery')
+    sql.exec("UPDATE org_actions SET revision='4', record=? WHERE scope=? AND id='brief-send' AND revision='1'", JSON.stringify(accepted),scope)
+    return true
   }
   seedAccepted(copy?: { id: string; digest: string }) {
     const sql = this.ctx.storage.sql
@@ -316,6 +330,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       throw new Error('Incorrect relay request')
     const body = await input.text()
     const payload = JSON.parse(body)
+    if (handoffCheck) {
+      const response = await handoffStep(body, payload.input, async () => {
+        await new Promise<void>(resolve => { release = resolve })
+        release = undefined
+      })
+      if (response) return response
+    }
     if (body.includes(passMarker)) return firstPass(body, payload, 'codex')
     if (decisionCheck && /MEMBER_QUESTION_TEST|RECOVER_QUESTION_TEST/.test(body) && body.includes('request_member_input')) {
       const current = payload.input.slice(payload.input.findLastIndex((item: any) => item.role === 'user'))
@@ -690,9 +711,13 @@ export default {
       return Response.json(await Host.replyObserved(env, await request.json() as Parameters<typeof Host.replyObserved>[1]))
     }
     if (decisionCheck && url.pathname === '/__fixture/readback' && request.method === 'POST') {
-      const data = await request.json() as Parameters<typeof Host.actionReadback>[1] | { fixture: 'seed'; id: string; digest: string } | { fixture: 'inputs' } | { fixture: 'watches' } | null
-      if (data && !('fixture' in data)) return Response.json(await Host.actionReadback(env, data))
+      const data = await request.json() as Parameters<typeof Host.actionReadback>[1] | { fixture: 'seed'; id: string; digest: string } | { fixture: 'inputs' } | { fixture: 'watches' } | { fixture: 'accepted'; accepted: unknown } | null
+      if (data && !('fixture' in data)) {
+        const window = data.action === 'wake-b' ? '0' : ['wake-a','wake-c','wake-d','brief-send'].includes(data.action) ? '120000' : undefined
+        return Response.json(await Host.actionReadback(window ? { ...env, PRIVATE_REPLY_WINDOW_MS: window } : env, data))
+      }
       const org = env.ORGANIZATIONS.get(env.ORGANIZATIONS.idFromName(env.ORGANIZATION)) as unknown as OrganizationObject
+      if (data?.fixture === 'accepted') return Response.json({ installed: await org.installAccepted(data.accepted) })
       if (data?.fixture === 'watches') return Response.json(await org.privateWatches())
       if (data?.fixture === 'inputs') return Response.json(await org.privateInputs())
       await org.seedAccepted(data ?? undefined)

@@ -80,6 +80,17 @@ fn field(input: &str, low: i8, high: i8) -> Result<BTreeSet<i8>, Error> {
 }
 
 impl Schedule {
+    pub async fn proposed(sql: &dyn Sql, scope: &Scope, cron: String) -> Result<Self, Error> {
+        let profile = read(sql, scope).await?;
+        Ok(Self {
+            revision: profile.revision,
+            zone: profile.zone.ok_or_else(invalid)?,
+            cron,
+            fold: Fold::Earlier,
+            gap: Gap::Skip,
+        })
+    }
+
     pub async fn confirmed(&self, sql: &dyn Sql, scope: &Scope) -> Result<Calendar, Error> {
         let profile = read(sql, scope).await?;
         if profile.revision != self.revision || profile.zone.as_ref() != Some(&self.zone) {

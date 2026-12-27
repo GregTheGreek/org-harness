@@ -1,3 +1,4 @@
+import { handoff } from './handoff.ts'
 import { verifyToolQuestions } from './questions.ts'
 import { verifyBranch } from './branch.ts'
 import * as Assert from 'node:assert/strict'
@@ -31,7 +32,7 @@ const member = token('member@example.test')
 await Fs.mkdir(Path.join(dir, 'storage'))
 const decision = process.argv.includes('--decision')
 await Esbuild.build({
-  define: { decisionCheck: String(decision) },
+  define: { decisionCheck: String(decision), handoffCheck: String(process.argv.includes('--handoff')) },
   absWorkingDir: process.cwd(), bundle: true, entryPoints: ['checks/host-worker.ts'],
   external: ['cloudflare:workers', './organization.wasm', './agent.wasm'], format: 'esm',
   outfile: Path.join(dir, 'worker.js'), platform: 'neutral', plugins: [Ui.plugin],
@@ -206,6 +207,13 @@ async function verify() {
         proc = spawn()
         base = await listen()
       },
+    }
+    if (process.argv.includes('--handoff')) {
+      await handoff({ ...harness, async hold(release) {
+        const response = await fetch(base + '/__fixture/in-flight', { method: release ? 'POST' : 'GET' })
+        return ((await response.json()) as { waiting: boolean }).waiting
+      } })
+      return
     }
     await verifyDecision(harness)
     await verifyResumption({ ...harness, async hold(release) {

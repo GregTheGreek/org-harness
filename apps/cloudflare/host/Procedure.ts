@@ -11,6 +11,7 @@ type Reply = {
   work?: { prompt: string; instructions: string }
   install?: unknown
   failed?: boolean
+  checks?: unknown
 }
 
 export async function evidence(env: Host.Env, setup: Host.Setup, execute: Engine.create.ReturnType['execute'], read: unknown) {
@@ -78,5 +79,5 @@ export async function run(storage: DurableObjectStorage, env: Host.Env, setup: H
     await desk(reply.install)
     reply = await step({ op: 'member', command: { op: 'read' } }, true) as Reply
   }
-  return { ...reply.review, ...(reply.failed ? { rehearsal_failed: true } : {}) }
+  return { ...reply.review, ...(reply.failed ? { rehearsal_failed: true, checks: reply.checks } : {}) }
 }

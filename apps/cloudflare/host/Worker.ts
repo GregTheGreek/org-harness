@@ -450,7 +450,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   if (operation.op === 'conversation_page' && (typeof operation.session !== 'string' || !operation.window ||
       Object.keys(operation).some(key => !['op', 'session', 'window'].includes(key)))) return json(400, { error: 'Session and receipt window required' })
   const session = String(operation.session ?? ''), request = String(operation.request ?? '')
-  if (operation.op === 'conversation_send' && (request.startsWith('org-action-') || request.startsWith('org-machine-')))
+  if (operation.op === 'conversation_send' && (request.startsWith('org-action-') || request.startsWith('org-research-') || request.startsWith('org-machine-')))
     return json(409, { error: 'Generated request ID is reserved' })
   const images = operation.op === 'conversation_send' || operation.op === 'conversation_queue' ? await Images.read(operation.images) : []
   if ('error' in images) return json(400, { error: images.error })

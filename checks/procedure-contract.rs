@@ -136,6 +136,10 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     );
     let failed = finish(4, "Beta Q2 37".to_string()).await?;
     assert_eq!(failed["failed"], true);
+    assert_eq!(failed["checks"]["missing"], json!([1]));
+    assert_eq!(failed["checks"]["excluded"], json!([0]));
+    assert!(failed["review"].get("proof").is_none());
+    assert!(failed["review"].get("output").is_none());
     let approve =
         |revision, proof: Value| request(json!({"op":"approve","revision":revision,"proof":proof}));
     assert!(approve(5, json!("missing")).await.is_err());
