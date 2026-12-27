@@ -732,9 +732,23 @@ gets nothing. Each entry has the task's details, lifecycle state, latest run
 receipt and `origin`: the session that recorded it with `create_task`, or null for
 tasks recorded by hand, delegated by a host or recorded before origins were kept.
 The view nests a task under its origin chat, or under the task whose own session
-recorded it, and draws no other parent. It shows no transcripts or model reasoning
-and is read-only. Open it from the rail, or from a chat or space header, which
-filters it to that chat or space. A space task's origin opens the space's chat.
+recorded it, and draws no other parent. It shows no transcripts or model reasoning.
+Open it from the rail, or from a chat or space header, which filters it to that
+chat or space. A space task's origin opens the space's chat.
+
+`archive_task` moves a task out of the lists, or back: one of the caller's own
+private tasks, or, with `space`, a task of an open space they contribute to.
+Viewers and archived spaces are refused. Each `activity` entry reports
+`archived`. The mark changes nothing else: the task keeps its lifecycle, runs
+and sub-tasks, and an agent can still advance it. The client drops an archived
+task and everything under it from Running, Waiting, Done and the counts, and
+lists it under Archived in Activity and the panel beside the chat, where it
+unarchives. Tasks have no delete: their events, runs and sub-task links have no
+erasure path, and a space's tasks go only when the space is deleted.
+
+```json
+{"op":"archive_task","space":"planning","id":"plan","archived":true}
+```
 
 ## Where the pieces live
 

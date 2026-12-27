@@ -28,6 +28,7 @@ const OUTBOX: &str = "CREATE TABLE IF NOT EXISTS org_task_outbox (scope TEXT NOT
 const SAVE: &str = "INSERT INTO org_tasks (scope,id,revision,record) SELECT $1,$2,$3,$4 WHERE $5 = '0' OR EXISTS (SELECT 1 FROM org_tasks WHERE scope = $1 AND id = $2 AND revision = $5) ON CONFLICT(scope,id) DO UPDATE SET revision = excluded.revision,record = excluded.record WHERE org_tasks.revision = $5 RETURNING record";
 const PROPOSE: &str = "INSERT INTO org_tasks (scope,id,revision,record) SELECT $1,$2,$3,$4 WHERE EXISTS (SELECT 1 FROM org_desk WHERE scope=$1 AND revision=$5) ON CONFLICT(scope,id) DO NOTHING RETURNING record";
 const EVENT: &str = "INSERT INTO org_task_outbox (scope,id,revision,event,delivered) SELECT $1,$2,$3,$4,'no' WHERE EXISTS (SELECT 1 FROM org_tasks WHERE scope = $1 AND id = $2 AND revision = $3 AND record = $5) ON CONFLICT(scope,id,revision) DO NOTHING";
+const ARCHIVED: &str = "CREATE TABLE IF NOT EXISTS org_archived_tasks (scope TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(scope,id))";
 const READ: &str = "SELECT record FROM org_tasks WHERE scope = $1 AND id = $2";
 const LIST: &str = "SELECT record FROM org_tasks WHERE scope = $1 ORDER BY id";
 const PENDING: &str = "SELECT event FROM org_task_outbox WHERE scope = $1 AND id = $2 AND delivered = 'no' ORDER BY LENGTH(revision),revision";
@@ -62,6 +63,10 @@ impl ScopedTasks {
                 },
                 SqlStatement {
                     sql: OUTBOX,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: ARCHIVED,
                     params: vec![],
                 },
                 SqlStatement {
@@ -146,6 +151,46 @@ impl ScopedTasks {
             .collect::<Result<Vec<_>, Error>>()?;
         self.budget(&tasks)?;
         Ok(tasks)
+    }
+    /// IDs of the scope's archived tasks. Archiving only moves a task out of the
+    /// lists people see; it keeps the task, its lifecycle and its runs as they are.
+    pub async fn archived(&self) -> Result<std::collections::BTreeSet<TaskId>, Error> {
+        let scope = serde_json::to_string(&self.scope)?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "tasks.archived",
+                &[SqlStatement {
+                    sql: "SELECT id FROM org_archived_tasks WHERE scope = $1 ORDER BY id",
+                    params: vec![&scope],
+                }],
+            )
+            .await?;
+        rows.first()
+            .ok_or(Error::InvalidRecord)?
+            .iter()
+            .map(|row| TaskId::new(cell(row)?))
+            .collect()
+    }
+    pub async fn set_archived(&self, id: &TaskId, archived: bool) -> Result<(), Error> {
+        self.read(id).await?;
+        let scope = serde_json::to_string(&self.scope)?;
+        let sql = if archived {
+            "INSERT INTO org_archived_tasks (scope,id) VALUES ($1,$2) ON CONFLICT(scope,id) DO NOTHING"
+        } else {
+            "DELETE FROM org_archived_tasks WHERE scope = $1 AND id = $2"
+        };
+        self.sql
+            .transaction(
+                "tasks.archive",
+                &[SqlStatement {
+                    sql,
+                    params: vec![&scope, id.as_str()],
+                }],
+            )
+            .await?;
+        Ok(())
     }
     pub async fn page(&self, after: Option<&TaskId>, limit: NonZeroU32) -> Result<TaskPage, Error> {
         let scope = serde_json::to_string(&self.scope)?;

@@ -803,6 +803,29 @@ impl Team {
             Operation::Activity {} => {
                 super::activity::read(self.sql.clone(), &self.policy, principal).await
             }
+            Operation::ArchiveTask {
+                space,
+                id,
+                archived,
+            } => {
+                let scope = match &space {
+                    Some(space) => {
+                        let scope = Scope::space(org.organization.clone(), space);
+                        org.space_contributor(&scope, principal)?;
+                        scope
+                    }
+                    None => org.access(principal)?.scope().clone(),
+                };
+                org_harness_runtime::tasks::ScopedTasks::open(
+                    self.sql.clone(),
+                    scope,
+                    self.policy.workspace_bytes,
+                )
+                .await?
+                .set_archived(&id, archived)
+                .await?;
+                Ok(json!({"id":id,"archived":archived}))
+            }
             Operation::Morning { command } => {
                 let scope = org.access(principal)?.scope().clone();
                 let tasks = org_harness_runtime::tasks::ScopedTasks::open(

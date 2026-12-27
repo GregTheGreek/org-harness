@@ -339,6 +339,14 @@ pub enum Operation {
     },
     /// Agent-started work the caller may see; see `activity.rs`.
     Activity {},
+    /// Moves a task out of the caller's activity lists, or back: one of their own
+    /// private tasks, or, with `space`, a task of an open space they contribute to.
+    ArchiveTask {
+        #[serde(default)]
+        space: Option<SpaceId>,
+        id: TaskId,
+        archived: bool,
+    },
     Settings {},
     SettingsSignIn {},
     SettingsSignOut {},
@@ -576,6 +584,7 @@ impl Backend {
             | Operation::HandDisconnect { .. }
             | Operation::Tasks { .. }
             | Operation::Activity {}
+            | Operation::ArchiveTask { .. }
             | Operation::Morning { .. }
             | Operation::Team {}
             | Operation::OrganizationWork { .. }

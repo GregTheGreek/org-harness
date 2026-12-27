@@ -100,6 +100,7 @@ try {
   await step('asking', { command: 'request_input', request: 'q1', message: 'Which date?' })
   for (const id of ['review', 'done']) await step(id, { command: 'outcome', summary: 'Drafted the brief' })
   await step('done', { command: 'accept' })
+  await api(owner, { op: 'archive_task', id: 'done', archived: true })
   await api(owner, { op: 'sweep' }, { record: false })
 
   const flows = await api(owner, { op: 'workflows' })

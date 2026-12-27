@@ -809,6 +809,19 @@ async fn task_decision_contract(
     assert!(call(team,peer,accept.clone()).await.is_err());
     let accepted=call(team,owner,accept).await?;
     assert_eq!(accepted["task"]["state"]["accepted_by"], owner.as_str());
+    // Archive is a contributor's mark on the space's task: a viewer is refused, the
+    // caller's private scope never reaches it, and every member's activity shows it.
+    let archive=|archived:bool|json!({"op":"archive_task","space":"shared-work","id":"plan","archived":archived});
+    let marked=|reply:Value|reply["places"].as_array().into_iter().flatten().filter(|p|p["space"]=="shared-work")
+        .flat_map(|p|p["tasks"].as_array().cloned().unwrap_or_default()).find(|t|t["id"]=="plan").map(|t|t["archived"].clone());
+    assert!(call(team,peer,archive(true)).await.is_err());
+    assert!(call(team,owner,json!({"op":"archive_task","id":"plan","archived":true})).await.is_err());
+    assert!(call(team,owner,json!({"op":"archive_task","space":"shared-work","id":"missing","archived":true})).await.is_err());
+    call(team,owner,archive(true)).await?;
+    call(team,owner,archive(true)).await?;
+    assert_eq!(marked(call(team,peer,json!({"op":"activity"})).await?),Some(json!(true)));
+    call(team,owner,archive(false)).await?;
+    assert_eq!(marked(call(team,owner,json!({"op":"activity"})).await?),Some(json!(false)));
     Ok(())
 }
 

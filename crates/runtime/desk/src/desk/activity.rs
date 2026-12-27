@@ -4,6 +4,7 @@
 //! member or a deleted space shows nothing. Entries carry task details, lifecycle
 //! and the latest execution receipt, never transcripts or model reasoning. A
 //! task's origin is the session that recorded it, or null when none was recorded.
+//! `archived` marks a task someone moved out of the lists; it changes nothing else.
 use super::Policy;
 use crate::Result;
 use nanocode_durability_core::Sql;
@@ -52,6 +53,7 @@ async fn tasks(
 ) -> Result<Vec<Value>> {
     let store = ScopedTasks::open(sql.clone(), scope.clone(), policy.workspace_bytes).await?;
     let origins = store.origins().await?;
+    let archived = store.archived().await?;
     let attempts = TaskAttempts::open(sql.clone(), scope.clone(), policy.workspace_bytes)
         .await?
         .list()
@@ -73,6 +75,7 @@ async fn tasks(
                 "revision":summary.revision,
                 "state":summary.state,
                 "attempt":attempt.map(|a| json!({"revision":a.revision,"state":a.state})),
+                "archived":archived.contains(&summary.id),
             })
         })
         .collect())

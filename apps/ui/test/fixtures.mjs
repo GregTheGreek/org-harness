@@ -114,13 +114,14 @@ export function scenario(now) {
   }
   const sources = { handbook: { id: 'handbook', title: 'Team handbook', content: '# Review procedure\nCheck current records before changing them.', imported_at_ms: now - 3 * HOUR, revision: 1 } }
 
-  const task = (id, title, session, state, extra = {}) => ({ id, revision: 3, session, origin: null, attempt: null, details: { title, rationale: 'Keeps the launch on track', description: 'Imported evidence only.' }, state, ...extra })
+  const task = (id, title, session, state, extra = {}) => ({ id, revision: 3, session, origin: null, attempt: null, archived: false, details: { title, rationale: 'Keeps the launch on track', description: 'Imported evidence only.' }, state, ...extra })
   const tasks = {
     owner: [
       task('press-date', 'Confirm the press date', '01900000-0000-7000-8000-0000000000a1', { status: 'waiting_for_input', request: 'q1', question: 'Which date should the press release use?' }),
       task('pricing-brief', 'Draft the pricing brief', '01900000-0000-7000-8000-0000000000a2', { status: 'reviewable', summary: 'Drafted a one-page brief with three tiers' }),
       task('vendor-list', 'Collect vendor contacts', '01900000-0000-7000-8000-0000000000a3', { status: 'completed', summary: 'Collected 12 contacts' }),
       task('faq', 'Write the launch FAQ', '01900000-0000-7000-8000-0000000000a4', { status: 'recorded' }),
+      task('offsite-hotels', 'Compare offsite hotels', '01900000-0000-7000-8000-0000000000a5', { status: 'completed', summary: 'Picked the lake hotel' }, { archived: true }),
     ],
   }
 

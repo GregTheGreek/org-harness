@@ -112,6 +112,8 @@ test('mock replies fit the real desk', async () => {
   await call('owner', { op: 'space_member', space: space.id, principal: 'newcomer', role: 'viewer' })
   const owned = (await call('owner', { op: 'sessions' })).entries[0].session
   await call('owner', { op: 'archive_session', session: owned, archived: true })
+  await call('owner', { op: 'archive_task', id: 'vendor-list', archived: true })
+  await call('maya', { op: 'archive_task', space: space.id, id: 'venue', archived: true })
   await call('owner', { op: 'delete_session', session: owned })
   const board = (await spacesOf('owner')).find(s => s.id !== space.id)
   const archived = await call('owner', { op: 'archive_space', id: board.id, revision: board.revision, archived: true })

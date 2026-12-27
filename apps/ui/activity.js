@@ -17,6 +17,7 @@
     close: '<path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/>',
     arrow: '<path d="M9 6l6 6-6 6"/>',
     panel: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/>',
+    archive: '<rect x="3.5" y="5" width="17" height="4" rx="1"/><path d="M5 9v9a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18V9M10 13h4"/>',
   };
   const icon = (name, className = 'act-icon') => { const e = node('span', className); e.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`); return e; };
   const button = (className, action, ...children) => { const b = node('button', className); b.type = 'button'; b.append(...children); b.addEventListener('click', action); return b; };
@@ -63,10 +64,11 @@
   const placeKey = place => place.kind === 'private' ? 'private' : place.space;
 
   // Parents come only from recorded origins: the chat that recorded a task, or the task whose own session did.
+  // Archived tasks, and the sub-tasks under them, leave the lists and counts; `archived` lists them apart.
   function treeOf(place) {
     const bySession = new Map(place.tasks.map(t => [t.session, t]));
     const children = new Map(), chats = new Map(), loose = [];
-    for (const task of place.tasks) {
+    for (const task of place.tasks.filter(t => !t.archived)) {
       const parent = task.origin && bySession.get(task.origin);
       if (parent && parent !== task) children.set(parent.id, [...(children.get(parent.id) || []), task]);
       else if (task.origin) chats.set(task.origin, [...(chats.get(task.origin) || []), task]);
@@ -75,7 +77,21 @@
     const sort = list => list.sort((a, b) => rank(a) - rank(b) || a.details.title.localeCompare(b.details.title));
     for (const list of [...children.values(), ...chats.values(), loose]) sort(list);
     const groups = [...chats].map(([session, tasks]) => ({session, tasks})).sort((a, b) => Math.min(...a.tasks.map(rank)) - Math.min(...b.tasks.map(rank)));
-    return {groups, loose, children, bySession};
+    const archived = sort(place.tasks.filter(t => t.archived));
+    return {groups, loose, children, bySession, archived};
+  }
+  // The tasks a place lists now: each chat's and each loose task, with everything under them.
+  const shown = (place, tree = treeOf(place)) => [...tree.groups.flatMap(g => g.tasks), ...tree.loose].flatMap(t => [t, ...descendants(place, t, tree)]);
+  // As the desk's archive_task: a private task, or a task of an open space the caller contributes to.
+  const canArchive = place => place.kind === 'private' || (place.role === 'contributor' && place.state === 'open');
+  async function setArchived(place, task, archived) {
+    try { await app.api({op: 'archive_task', ...(place.kind === 'space' ? {space: place.space} : {}), id: task.id, archived}); } catch (error) { problem = error.message; render(); return; }
+    task.archived = archived; problem = null; render(); load();
+  }
+  function archiveButton(place, task) {
+    const b = button(`icon act-archive${task.archived ? ' on' : ''}`, e => { e.stopPropagation(); setArchived(place, task, !task.archived); }, icon('archive', ''));
+    b.title = task.archived ? 'Unarchive' : 'Archive'; b.setAttribute('aria-label', `${b.title} “${task.details.title}”`);
+    return b;
   }
   const chatTitle = session => { const chat = app.chats().find(c => c.session === session); return chat ? app.titleOf(chat) : null; };
   // Where an origin session opens: a private chat by its own session; in a space, the agent's session is not
@@ -116,7 +132,7 @@
   // states only and opens a task in Activity. Hidden below 1100px and whenever another page replaces the chat.
   const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; } };
   const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* display state only */ } };
-  let detailsOpen = stored('details-open', true), closedGroups = stored('details-closed', []);
+  let detailsOpen = stored('details-open', true), closedGroups = stored('details-closed', ['Archived']);
   const details = node('aside', 'details'); details.id = 'details'; details.setAttribute('aria-label', 'Work here');
   view.after(details);
   const toggle = button('icon details-toggle', () => { detailsOpen = !detailsOpen; store('details-open', detailsOpen); renderHere(); }, icon('panel', ''));
@@ -124,11 +140,11 @@
   $('#pin').after(toggle);
   const GROUPS = [['Running', ['run']], ['Waiting', ['needs', 'review', 'wait', 'idle']], ['Done', ['done', 'off']]];
   function workHere(where) {
-    if (where.space) { const place = data?.places.find(p => p.space === where.space); return place ? {place, tasks: place.tasks} : null; }
+    if (where.space) { const place = data?.places.find(p => p.space === where.space); return place ? {place, tasks: shown(place), archived: treeOf(place).archived} : null; }
     const place = data?.places.find(p => p.kind === 'private');
     if (!place || !where.session) return null;
     const tree = treeOf(place), roots = tree.groups.find(g => g.session === where.session)?.tasks || [];
-    return {place, tasks: roots.flatMap(t => [t, ...descendants(place, t, tree)])};
+    return {place, tasks: roots.flatMap(t => [t, ...descendants(place, t, tree)]), archived: tree.archived.filter(t => { let at = t; while (tree.bySession.get(at.origin) && at !== tree.bySession.get(at.origin)) at = tree.bySession.get(at.origin); return at.origin === where.session; })};
   }
   function renderDetails(where) {
     const chat = app.chats().find(c => c.session === where.session), shown = app.signedIn() && !!chat && !!data;
@@ -141,8 +157,8 @@
     collapse.title = 'Hide details'; collapse.setAttribute('aria-label', collapse.title); collapse.setAttribute('aria-expanded', 'true');
     head.append(node('h2', undefined, where.space ? work?.place.name || app.titleOf(chat) : app.titleOf(chat)), collapse);
     const body = node('div', 'details-body');
-    for (const [title, tones] of GROUPS) {
-      const items = tasks.filter(t => tones.includes(statusOf(t)[0])).sort((a, b) => rank(a) - rank(b));
+    for (const [title, tones] of [...GROUPS, ['Archived']]) {
+      const items = tones ? tasks.filter(t => tones.includes(statusOf(t)[0])).sort((a, b) => rank(a) - rank(b)) : work?.archived || [];
       if (!items.length) continue;
       const opened = !closedGroups.includes(title), section = node('div', `details-group${opened ? '' : ' closed'}`);
       const header = button('details-group-head', () => { closedGroups = opened ? [...closedGroups, title] : closedGroups.filter(g => g !== title); store('details-closed', closedGroups); renderHere(); });
@@ -154,11 +170,13 @@
         text.append(node('span', 'name', task.details.title), node('span', `detail ${tone}`, failed(task) ? 'Run failed' : label));
         const item = button('details-item', () => show({filter: placeKey(work.place), focus: work.place.kind === 'private' ? where.session : null, selected: task.id}));
         item.append(tone === 'run' ? node('span', 'spin') : node('span', `details-dot ${tone}`), text);
-        section.append(item);
+        const row = node('div', 'details-row'); row.append(item);
+        if (canArchive(work.place)) row.append(archiveButton(work.place, task));
+        section.append(row);
       }
       body.append(section);
     }
-    if (!tasks.length) body.append(node('div', 'none', 'No work yet'));
+    if (!tasks.length) body.prepend(node('div', 'none', 'No work yet'));
     details.replaceChildren(head, body);
   }
 
@@ -208,7 +226,7 @@
 
   // Amp's stats column: counts for what is shown, then messages per day in the chats you can open, over 14 days.
   function renderStats() {
-    const pane = node('aside', 'act-stats'), tasks = data.places.filter(p => filter === 'all' || placeKey(p) === filter).flatMap(p => p.tasks);
+    const pane = node('aside', 'act-stats'), tasks = data.places.filter(p => filter === 'all' || placeKey(p) === filter).flatMap(p => shown(p));
     const counts = node('div', 'act-counts'), count = (n, label) => { const c = node('div', 'act-stat'); c.append(node('span', 'n', String(n)), node('span', 'hint', label)); counts.append(c); };
     count(tasks.filter(t => ['needs', 'review'].includes(statusOf(t)[0])).length, 'Need you');
     count(tasks.filter(t => statusOf(t)[0] === 'run').length, 'Running');
@@ -234,13 +252,13 @@
 
   function renderPlaces(list) {
     const places = data.places.filter(p => filter === 'all' || placeKey(p) === filter);
-    let shown = 0;
+    let listed = 0;
     for (const place of places) {
       const tree = treeOf(place), section = node('section', 'act-place'), head = node('div', 'act-place-head');
       head.append(node('h2', undefined, placeName(place)), node('span', 'line'));
       const flags = [place.role === 'viewer' ? 'view only' : '', place.state === 'archived' ? 'archived' : ''].filter(Boolean).join(' · ');
       if (flags) head.append(node('span', 'hint', flags));
-      head.append(node('span', 'count', String(place.tasks.length)));
+      head.append(node('span', 'count', String(shown(place, tree).length)));
       section.append(head);
       let groups = tree.groups, loose = tree.loose;
       if (focus && place.kind === 'private') { groups = groups.filter(g => g.session === focus); loose = []; }
@@ -251,11 +269,16 @@
         g.append(origin, renderTasks(place, tree, loose)); section.append(g);
       }
       if (!groups.length && !loose.length) section.append(node('div', 'none', focus ? 'No work from this chat yet' : 'No work yet'));
-      shown += groups.length + loose.length;
+      if (tree.archived.length && !focus) {
+        const g = node('div', 'act-group'), origin = node('div', 'act-origin muted');
+        origin.append(icon('archive'), node('span', 'act-origin-name', 'Archived'));
+        g.append(origin, renderTasks(place, tree, tree.archived)); section.append(g);
+      }
+      listed += groups.length + loose.length;
       list.append(section);
     }
     if (!places.length) list.append(node('div', 'none', 'Nothing to show.'));
-    return shown;
+    return listed;
   }
   function renderGroup(place, tree, group) {
     const g = node('div', 'act-group'), target = originOf(place, group.session);
@@ -289,9 +312,11 @@
     if (parent) add(parent.details.title, () => { selected = parent.id; render(); });
     else if (task.origin) { const target = originOf(place, task.origin); add(target.title, target.open); }
     const close = button('icon', () => { selected = null; render(); }, icon('close', '')); close.title = 'Close'; close.setAttribute('aria-label', 'Close details');
-    head.append(crumbs, close);
+    head.append(crumbs);
+    if (canArchive(place)) head.append(archiveButton(place, task));
+    head.append(close);
     pane.append(head, node('h2', 'act-title', task.details.title));
-    const line = node('div', 'act-line'); line.append(pill(task), node('span', 'hint', lastRun(task))); pane.append(line);
+    const line = node('div', 'act-line'); line.append(pill(task), node('span', 'hint', [task.archived ? 'Archived' : '', lastRun(task)].filter(Boolean).join(' · '))); pane.append(line);
     pane.append(node('p', 'act-scope', place.kind === 'private' ? 'Only you can see this task.' : `Everyone in ${place.name} can see this task.`));
     const block = (label, text, className = '') => { const b = node('div', `act-block ${className}`); b.append(node('div', 'act-label', label)); b.append(typeof text === 'string' ? app.markdown(text) : text); pane.append(b); };
     if (state.status === 'waiting_for_input') block('The agent asked', state.question, 'needs');

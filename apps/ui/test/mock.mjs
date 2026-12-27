@@ -180,6 +180,14 @@ const handlers = {
     return { name: state.names[p] ?? null, revision: 7 }
   },
   workflows: () => ({ now_ms: Date.now(), workflows: state.workflows }),
+  // As the desk's archive_task: one of the caller's private tasks, or a task of an open space they contribute to.
+  archive_task: (p, { space, id, archived }) => {
+    if (space) { const s = spaceOf(space, p); if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('access denied') }
+    const task = (space ? state.spaceTasks[space] : state.tasks[p])?.find(t => t.id === id)
+    if (!task) refuse('not found')
+    task.archived = archived
+    return { id, archived }
+  },
   activity: (p) => ({ places: [{ kind: 'private', tasks: state.tasks[p] || [] },
     ...state.spaces.filter(s => s.members.some(m => m.principal === p)).map(s => ({ kind: 'space', name: s.name, role: roleIn(s, p), space: s.id, state: s.state, tasks: state.spaceTasks[s.id] || [] }))] }),
   memory_search: (p, { audience = 'personal' }) => ({ entries: memoryList(p, audience).map(({ document, ...e }) => e), next: null, space: memorySpace(p, audience) }),

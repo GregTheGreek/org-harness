@@ -396,7 +396,7 @@ test('activity lists tasks by state', async ({ page, open }) => {
   await page.click('#view-activity') // a second click keeps Activity open
   const view = page.locator('#activity')
   await expect(view).toBeVisible()
-  await expect(view.locator('.act-pill')).toHaveText(['Needs your answer', 'Ready for review', 'Not started', 'Done', 'Needs your answer', 'Ready for review', 'Done'])
+  await expect(view.locator('.act-pill')).toHaveText(['Needs your answer', 'Ready for review', 'Not started', 'Done', 'Done', 'Needs your answer', 'Ready for review', 'Done'])
   await expect(view.locator('.act-stat .n')).toHaveText(['4', '0', '7'])
   await expect(view.locator('.act-bar')).toHaveCount(14)
   await shot(page, 'activity')
@@ -405,6 +405,47 @@ test('activity lists tasks by state', async ({ page, open }) => {
   await view.getByText('Draft the support macros').click()
   await expect(view.locator('.act-stats')).toHaveCount(0)
   await expect(view.locator('.act-title')).toHaveText('Draft the support macros')
+})
+
+test('a task archives from Activity, leaves the counts and unarchives from Archived', async ({ page, open }) => {
+  await open('/')
+  await page.click('#view-activity')
+  const view = page.locator('#activity'), privately = view.locator('.act-place').first()
+  await expect(privately.locator('.act-place-head .count')).toHaveText('4')
+  await expect(privately.locator('.act-group', { hasText: 'Archived' }).locator('.name')).toHaveText(['Compare offsite hotels'])
+  await view.getByText('Collect vendor contacts').click()
+  await view.locator('.act-detail').getByRole('button', { name: 'Archive “Collect vendor contacts”' }).click()
+  await expect(view.locator('.act-detail .act-line .hint')).toHaveText(/^Archived/)
+  await shot(page, 'activity-task-archived')
+  await expect(privately.locator('.act-place-head .count')).toHaveText('3')
+  await expect(privately.locator('.act-group', { hasText: 'Archived' }).locator('.name')).toHaveText(['Collect vendor contacts', 'Compare offsite hotels'])
+  await view.locator('.act-detail').getByRole('button', { name: 'Close details' }).click()
+  await expect(view.locator('.act-stat .n')).toHaveText(['4', '0', '6'])
+  await shot(page, 'activity-archived')
+  await privately.getByText('Compare offsite hotels').click()
+  await view.locator('.act-detail').getByRole('button', { name: 'Unarchive “Compare offsite hotels”' }).click()
+  await expect(privately.locator('.act-place-head .count')).toHaveText('4')
+  await expect(privately.locator('.act-group', { hasText: 'Archived' }).locator('.name')).toHaveText(['Collect vendor contacts'])
+})
+
+test('a space task archives from the panel row and unarchives from its Archived group', async ({ page, open }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open('/?space=launch-7f3a21')
+  const panel = page.locator('#details'), venue = panel.locator('.details-row', { hasText: 'Book the launch venue' })
+  await venue.hover()
+  await shot(page, 'details-archive')
+  await venue.getByRole('button', { name: 'Archive “Book the launch venue”' }).click()
+  await expect(panel.locator('.details-group-head')).toHaveText([/^Waiting\s*2$/, /^Archived\s*1$/])
+  await panel.locator('.details-group-head', { hasText: 'Archived' }).click()
+  await panel.getByRole('button', { name: 'Unarchive “Book the launch venue”' }).click()
+  await expect(panel.locator('.details-group-head')).toHaveText([/^Waiting\s*2$/, /^Done\s*1$/])
+})
+
+test('a space viewer gets no archive control', async ({ page, open }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open('/?space=launch-7f3a21', 'sam')
+  await expect(page.locator('#details .details-item').first()).toBeVisible()
+  await expect(page.locator('#details .act-archive')).toHaveCount(0)
 })
 
 test('the owner sees teammates; sign-in status per person', async ({ page, open }) => {
