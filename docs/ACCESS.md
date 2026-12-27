@@ -105,8 +105,8 @@ silently turned into a shared one.
   message, through a two-minute, one-push grant. A sender who has not
   connected gets no push, and no other member's token is used instead.
 - A task turn pushes as the member who started the task (`started_by`).
-- Commits are unsigned and carry that member's GitHub name and no-reply
-  email. A GitHub ruleset blocks force pushes. See [GitHub pushes](CLOUDFLARE.md#github-pushes).
+- Commits are signed by the Remorse Harness bot, with the member as
+  co-author, and show GitHub's Verified badge. A GitHub ruleset blocks force pushes. See [GitHub pushes](CLOUDFLARE.md#github-pushes).
 
 ## Model plan and connected accounts
 
@@ -122,8 +122,6 @@ silently turned into a shared one.
 - The owner is a single bootstrap principal. There is no co-owner or admin
   role.
 - Members come from deploy settings, not a self-service invite.
-- Only the owner can start tasks in the app. The hosted executor runs only
-  the owner's private tasks; space tasks have no executor yet.
 - In a space the agent runs as the space, so any contributor can direct
   the development machine, which bills the owner.
 - The agent runs as the same Unix user as the push script and could read

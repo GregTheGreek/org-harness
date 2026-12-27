@@ -780,8 +780,8 @@ In phase 3 the agent fetches master, edits, runs `scripts/check` and also
 `origin/master` and calls `github_push`. The owner chose no branch or pull
 request, so the release deploys the push within 10 minutes. The push uses the
 GitHub account of the member who asked, through the
-[host's one-push forwarder](CLOUDFLARE.md#github-pushes). Commits are
-unsigned and carry that member's GitHub identity. The machine holds no GitHub
+[host's one-push forwarder](CLOUDFLARE.md#github-pushes). Agent pushes are
+signed by the Remorse Harness bot, with the member who asked as co-author. The machine holds no GitHub
 credential, and a GitHub ruleset blocks force pushes to master.
 
 The live runs must still confirm that systemd-run and tmpfiles behave as

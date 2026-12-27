@@ -67,11 +67,11 @@ distinct.
   leave a clean tree with nothing ahead of origin. Record why and verification in
   conventional commit messages. Do not publish private research or history.
 - The same rule binds the remote development hand: it pushes fast-forwards to
-  master with the GitHub account of the member who asked, unsigned, with no
-  branch or pull request. Master releases automatically, so run the affected
-  checks before every push. Commit with the machine's own git identity
-  (set `user.name` and `user.email` if they are empty): `github_push` rewrites
-  only commits carrying that identity to the member's GitHub name.
+  master with the GitHub account of the member who asked, with no branch or
+  pull request. GitHub records each pushed commit as signed by the Remorse
+  Harness bot with that member as co-author. Master releases automatically, so
+  run the affected checks before every push. Set the machine's `user.name` and
+  `user.email` if they are empty, or `git commit` fails.
 
 SDK source lives in the tracked `vendor/nanocode` and `vendor/nanocode-ts`
 subtrees. Edit and commit it in Remorse; do not create nested repositories or

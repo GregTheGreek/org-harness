@@ -337,9 +337,8 @@ notes (its project memory). Space IDs never reuse a member or project ID.
   The space's agent also queues what a contributor asks it to
   [remember](#remember-requests).
   `SpaceMember` lets contributors publish an edited copy to the space or to
-  organization memory under their own grant, approve the space's drafts, and answer,
-  edit, accept or cancel its tasks (`space_task_change`; space tasks cannot be
-  started yet). Each records that member: the
+  organization memory under their own grant, approve the space's drafts, and start,
+  answer, edit, accept or cancel its tasks (`space_task_change`). Each records that member: the
   note's `MemberReview` reviewer, the draft's approval actor, and the task's
   `answered_by` and `accepted_by`.
 - **Accounts:** a space session must bind the space's own account. Draft approval
