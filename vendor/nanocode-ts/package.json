@@ -249,6 +249,9 @@
     "nanocode-relay": "./dist/plans/relay/main.js"
   },
   "overrides": {
-    "ws": "$ws"
+    "ws": "$ws",
+    "@vercel/queue": {
+      "minimatch": "11.0.28"
+    }
   }
 }
