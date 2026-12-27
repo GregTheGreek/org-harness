@@ -32,12 +32,12 @@ export async function start(env: Env, who: Member, space: string, message: { req
     const { chat } = await Host.roles(env)
     const current = ok(await agent({ op: 'session' })) as Setup['binding'] | null
     const fresh = current !== null && (await Host.session(env, current.session).provision({ binding: current, provider: env.MODEL_PROVIDER, model: chat })).model !== chat
-    const opened = ok(await agent({ op: 'start', request: message.request, seq: message.seq, ...(fresh ? { fresh } : {}) })) as { binding?: Setup['binding']; prompt?: string; owner?: string; text?: string }
+    const opened = ok(await agent({ op: 'start', request: message.request, seq: message.seq, ...(fresh ? { fresh } : {}) })) as { binding?: Setup['binding']; prompt?: string; text?: string }
     if (!opened.binding || opened.prompt === undefined) return
     const { stub, identity } = await session(env, opened.binding, chat)
-    // The development machine joins a space's reply only for the organization owner's own message in a space they own.
+    // The development machine joins any contributor's reply in any space; the organization admits only contributors here.
     // The turn itself decides whether to wake the machine, so a slow decision or wake never delays the reply's start.
-    const hand = who.principal === 'owner' && opened.owner === 'owner' && !!Host.devMachine(env)
+    const hand = !!Host.devMachine(env)
     const turns = await read(stub, identity)
     const last = turns.at(-1)
     // The reply sees the images posted since the last reply received any, with the messages its prompt carries.

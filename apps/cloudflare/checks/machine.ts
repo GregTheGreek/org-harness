@@ -32,7 +32,7 @@ const stub = {
   status: 'hibernated', calls: [] as string[], files: new Map<string, { text: string; mode: number }>(),
   child: undefined as ChildProcess.ChildProcess | undefined, logs: [] as Buffer[],
   /** Fresh machines restored from the template, their calls in order, and the ones boxd deleted. */
-  forks: new Map<string, Vm>(), forkCalls: [] as string[], gone: new Set<string>(), lastFork: undefined as ChildProcess.ChildProcess | undefined,
+  locked: new Map<string, { auth?: string; ssh?: boolean; hibernate?: number }>(), created: false, forks: new Map<string, Vm>(), forkCalls: [] as string[], gone: new Set<string>(), lastFork: undefined as ChildProcess.ChildProcess | undefined,
   /** One call to answer by dropping the connection after its effect, or before it when `before` is set. */
   drop: undefined as { call: string; before?: boolean } | undefined,
   startExit: undefined as number | undefined,
@@ -92,13 +92,26 @@ function answer(name: string, request: Record<string, any>[]): unknown[] {
     // Named and labelled for the owner (owner@example.test), so the boxd dashboard shows whom each machine serves.
     Assert.match(request[0]!.name, /^owner-[0-9a-f]{6}$/)
     Assert.deepEqual(request[0]!.labels, { harness: 'fork', user: 'owner' })
-    const id = `vm-fork-${stub.forks.size + 1}`
-    stub.forks.set(id, { status: 'running', files: new Map(), child: undefined })
-    return [{ machine: { vmId: id, name: `fork-${stub.forks.size}`, status: 'running', os: 'linux', deleteAtMs: Date.now() + request[0]!.deleteAfterSecs * 1000, deleteAfterCron: '' } }]
+    // The first copy is `stub` itself, whose calls the earlier cases count in stub.calls.
+    const first = !stub.created
+    stub.created = true
+    const id = first ? machineId : `vm-fork-${stub.forks.size + 1}`
+    if (first) stub.status = 'running'
+    else stub.forks.set(id, { status: 'running', files: new Map(), child: undefined })
+    return [{ machine: { vmId: id, name: request[0]!.name, status: 'running', os: 'linux', deleteAtMs: Date.now() + request[0]!.deleteAfterSecs * 1000, deleteAfterCron: '' } }]
   }
   // After a not-found answer the SDK asks whether the machine is in another region; it is nowhere.
   if (name === 'FindElsewhere') return [{}]
-  const id = request[0]!.vmId as string
+  const id = (request[0]!.vmId ?? request[0]!.vm) as string
+  // The lockdown every copy gets before its first attach, by machine.
+  if (name === 'SetProxyAuth' || name === 'SetSsh' || name === 'SetAutoHibernateTimeout') {
+    const set = stub.locked.get(id) ?? {}
+    if (name === 'SetProxyAuth') set.auth = request[0]!.auth
+    if (name === 'SetSsh') set.ssh = request[0]!.enabled
+    if (name === 'SetAutoHibernateTimeout') set.hibernate = request[0]!.timeoutSecs
+    stub.locked.set(id, set)
+    return [name === 'SetProxyAuth' ? { auth: request[0]!.auth } : {}]
+  }
   if (stub.gone.has(id)) throw Object.assign(new Error('gone'), { grpc: 5 })
   const vm: Vm = id === machineId ? stub : stub.forks.get(id)!
   Assert.ok(vm, `${name} on unknown machine ${id}`)
@@ -129,7 +142,8 @@ const server = Http.createServer(async (request, response) => {
   const decoded = frames(body).map(payload => method.requestType.decode(payload))
   // The warm machine's calls go to stub.calls, a fresh machine's to stub.forkCalls.
   const label = name === 'Exec' ? 'Exec ' + Path.basename(words(decoded[0]!.command)[2]!) : name
-  if (name !== 'Whoami' && name !== 'FindElsewhere') (name === 'CreateVmFromSnapshot' || decoded[0]?.vmId !== machineId ? stub.forkCalls : stub.calls).push(label)
+  const lockdown = name === 'SetProxyAuth' || name === 'SetSsh' || name === 'SetAutoHibernateTimeout'
+  if (name !== 'Whoami' && name !== 'FindElsewhere' && !lockdown) ((name === 'CreateVmFromSnapshot' ? stub.created : decoded[0]?.vmId !== machineId) ? stub.forkCalls : stub.calls).push(label)
   const dropped = stub.drop?.call === stub.calls.at(-1) ? stub.drop : undefined
   if (dropped) stub.drop = undefined
   if (dropped?.before) { request.socket.destroy(); return }
@@ -182,7 +196,7 @@ const main :Workerd.Worker = (
     text('CONTEXT_REVISION', 'machine-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
     text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)), text('FIXTURE_BOXD', boxd),
     text('MEMBERS', JSON.stringify({ 'member@example.test': { principal: 'member', project: 'engineering' } })),
-    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ id: machineId, endpoint: boxd, root: '/usr', lease_minutes: 10, idle_seconds: 5 })),
+    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ endpoint: boxd, root: '/usr', lease_minutes: 10, idle_seconds: 5 })),
     '(name = "LOADER", workerLoader = (id = "machine-cells"))',
     '(name = "ORGANIZATIONS", durableObjectNamespace = (className = "OrganizationObject"))',
     '(name = "SESSIONS", durableObjectNamespace = (className = "SessionObject"))',
@@ -245,6 +259,8 @@ async function turn(session: string, request: string, steps: unknown[], after: s
   }
 }
 const calls = () => stub.calls.splice(0)
+/** The machine's calls without status reads and delete-timer renewals, which every attach of a copy makes. */
+const ops = () => calls().filter(call => call !== 'GetVm' && call !== 'SetDeleteAfter')
 const handExited = async () => {
   for (const child of [stub.child, ...[...stub.forks.values()].map(vm => vm.child)]) if (child && alive(child)) await once(child, 'exit')
 }
@@ -285,7 +301,10 @@ try {
   const attached = await attach(session)
   Assert.equal(attached.machine.state, 'Attached', JSON.stringify(attached) + Buffer.concat(stub.logs))
   Assert.equal(attached.machine.session, session)
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  // The pool starts empty: the first attach restores a copy of the template, named for the owner.
+  Assert.match(attached.machine.name, /^owner-[0-9a-f]{6}$/)
+  Assert.deepEqual(ops(), ['CreateVmFromSnapshot', 'WakeVm', 'FsWrite', 'Exec start'])
+  Assert.deepEqual(stub.locked.get(machineId), { auth: 'on', ssh: false, hibernate: 600 })
   const [grant] = granted
   Assert.equal(granted.length, 1)
   Assert.equal(grant!.path, '/run/harness/grant.json')
@@ -299,13 +318,12 @@ try {
   Assert.equal(view.machine.state, 'Attached')
   Assert.equal(view.hand.lease.phase, 'ready')
   Assert.equal(view.hand.binding.session, session)
-  // One attachment at a time, and the one-use grant cannot connect again.
-  Assert.match((await attach(other, 409)).error, /Attached for session/)
+  // The one-use grant cannot connect again.
   const replay = ChildProcess.spawn(hand, ['hand-attach', base.replace('http:', 'ws:') + '/hand/' + session, String(2 ** 21), '30000'], { stdio: ['pipe', 'ignore', 'ignore'] })
   replay.stdin!.end(grant!.text)
   Assert.notEqual((await once(replay, 'exit'))[0], 0)
   Assert.deepEqual(calls(), [])
-  console.log('PASS owner attaches the machine: wake, grant file 0600, detached start, catalog accepted, one attachment, grant used once')
+  console.log('PASS owner attaches the machine: wake, grant file 0600, detached start, catalog accepted, grant used once')
 
   // A turn in the attached session runs the workbench on the machine; another session's turn has no hand.
   const sum = `text(await tools.workbench_run(${JSON.stringify({ hand: 'workbench', script: "jq '[.[]] | add' input.json > sum.txt", files: [{ path: 'input.json', body: '[2,3,5]' }], outputs: ['sum.txt'] })})); text(await tools.workbench_run({hand:'workbench',script:'cat sum.txt',files:[],outputs:[]})); text(await tools.dev_exec_command({hand:'workbench',cmd:'echo dev-$((6*7))',workdir:'/usr'}))`
@@ -336,14 +354,14 @@ try {
   const pooled = await api(hand_('inspect'))
   Assert.equal(pooled.machine.session, session)
   Assert.deepEqual(pooled.machines.map((held: { id: string; session: string }) => [held.id, held.session]), [[machineId, session], ['vm-fork-1', other]])
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
+  Assert.deepEqual(ops(), [])
   Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['CreateVmFromSnapshot', 'SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
   Assert.equal(computed.blocked + plain.blocked, 0)
   console.log('PASS chat turns in the attached session run workbench_run and the development shell on the machine, across turns; a second conversation gets a fresh machine from the template')
 
   const released = await api(hand_('revoke'))
   Assert.equal(released.machine.state, 'Hibernated')
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm'])
+  Assert.deepEqual(ops(), ['Exec stop', 'HibernateVm'])
   Assert.equal(stub.status, 'hibernated')
   await handExited()
   Assert.equal(await handRoute(session, parsed.token), 404)
@@ -356,7 +374,7 @@ try {
   // A lost reply to the start is never sent again: the state is Uncertain until a status read.
   stub.drop = { call: 'Exec start' }
   Assert.match((await attach(session, 409)).error, /outcome is unknown/)
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start'])
   Assert.equal((await api(hand_('inspect'))).machine.state, 'Uncertain')
   Assert.match((await attach(session, 409)).error, /Uncertain/)
   Assert.deepEqual(calls(), [])
@@ -370,7 +388,8 @@ try {
   // A lost wake that never took effect: the status read finds the machine asleep and nothing else is sent.
   stub.drop = { call: 'WakeVm', before: true }
   await attach(session, 409)
-  Assert.deepEqual(calls(), ['WakeVm'])
+  // Before the wake, a copy's attach reads that boxd still has it and renews its delete timer.
+  Assert.deepEqual(calls(), ['GetVm', 'SetDeleteAfter', 'WakeVm'])
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   Assert.deepEqual(calls(), ['GetVm'])
 
@@ -380,7 +399,7 @@ try {
   stub.startExit = undefined
   Assert.equal((await api(hand_('inspect'))).machine.state, 'Failed')
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start', 'Exec stop', 'HibernateVm'])
+  Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start', 'Exec stop', 'HibernateVm'])
   Assert.equal(stub.status, 'hibernated')
 
   // A hand that does not stop keeps the machine awake: hibernation would keep the process.
@@ -388,11 +407,11 @@ try {
   calls()
   stub.stopExit = 1
   Assert.match((await api(hand_('revoke'), 409)).error, /did not stop/)
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop'])
+  Assert.deepEqual(ops(), ['Exec stop'])
   Assert.equal(stub.status, 'running')
   stub.stopExit = undefined
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm'])
+  Assert.deepEqual(ops(), ['Exec stop', 'HibernateVm'])
   await handExited()
   console.log('PASS lost replies are not replayed: Uncertain or Failed until a status read, then release; a hand that will not stop is not hibernated')
 
@@ -403,19 +422,19 @@ try {
   Assert.match(auto.requests[0]!, /YES or NO/)
   Assert.deepEqual(tools(auto.requests[1]!), ['exec', 'wait'])
   Assert.match(auto.requests[2]!, /auto-16/)
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start'])
   // The next message in the same session skips the decision pass and reuses the attachment.
   const reuse = await turn(session, 'reuse', [shell, null], 'auto')
   Assert.equal(reuse.state.status, 'completed', JSON.stringify(reuse.state))
   Assert.match(reuse.requests[1]!, /auto-16/)
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
+  Assert.deepEqual(ops(), [])
   // Another session that needs it takes over an idle automatic attachment, though its chat opened without a hand.
   // Another session takes a free machine before it moves an idle attachment: here the fresh one it used before.
   forkCalls()
   const moved = await turn(other, 'moved', ['YES', shell, null], 'plain')
   Assert.equal(moved.state.status, 'completed', JSON.stringify(moved.state) + Buffer.concat(stub.logs))
   Assert.match(moved.requests[2]!, /auto-16/)
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
+  Assert.deepEqual(ops(), [])
   Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
   Assert.equal((await api(hand_('inspect'))).machine.session, session)
   // With no turn for the idle period (5 s here, 5 minutes by default), the machine goes back to sleep by itself.
@@ -424,12 +443,12 @@ try {
     Assert.ok(Date.now() < deadline, 'the idle machine did not hibernate')
     await new Promise(resolve => setTimeout(resolve, 250))
   }
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm'])
+  Assert.deepEqual(ops(), ['Exec stop', 'HibernateVm'])
   Assert.equal(stub.status, 'hibernated')
   await handExited()
   console.log('PASS a YES from the decision model attaches the machine before the turn, an idle automatic attachment moves to the session that needs it, and it hibernates after the idle period')
 
-  // Spaces: only the organization owner's own message in a space they own can wake the machine or use it.
+  // Spaces: any contributor's message can wake a machine and use it.
   async function said(room: string, request: string, steps: unknown[], identity = owner) {
     await fetch(base + '/__fixture/script', { method: 'POST', body: JSON.stringify(steps) })
     Assert.equal((await api({ op: 'space_send', space: room, request, text: '@agent run the command on the dev machine' }, 200, identity)).mention, true)
@@ -450,31 +469,33 @@ try {
   Assert.equal(mine.reply.status, 'completed', JSON.stringify(mine.reply) + Buffer.concat(stub.logs))
   Assert.match(mine.requests[0]!, /YES or NO/)
   Assert.match(mine.requests[2]!, /auto-16/)
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start'])
   const roomSession = (await api(hand_('inspect'))).machine.session as string
   Assert.ok(roomSession !== session && roomSession !== other)
-  // A member's mention in the same space, while the machine is attached to its session: no decision pass and no hand.
-  const theirs = await said(room, 'm2', [null], member)
+  // A contributor's mention in the same space uses the attached machine, without a decision pass.
+  const theirs = await said(room, 'm2', [shell, null], member)
   Assert.equal(theirs.reply.status, 'completed', JSON.stringify(theirs.reply))
-  Assert.equal(theirs.requests.length, 1)
-  Assert.ok(!tools(theirs.requests[0]!).includes('exec'))
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
+  Assert.deepEqual(tools(theirs.requests[0]!), ['exec', 'wait'])
+  Assert.match(theirs.requests[1]!, /auto-16/)
+  Assert.deepEqual(ops(), [])
   // The owner's next message reuses the attachment without a decision pass.
   const again2 = await said(room, 'm3', [shell, null])
   Assert.equal(again2.reply.status, 'completed', JSON.stringify(again2.reply))
   Assert.match(again2.requests[1]!, /auto-16/)
   Assert.equal((await api(hand_('inspect'))).machine.session, roomSession)
-  // In a space a member owns, the organization owner's message gets no machine either.
+  // A space the owner does not own: a contributor's message that needs a machine gets another one from the pool.
   const theirRoom = (await api({ op: 'space_create', name: 'Member room', goal: 'Plan' }, 200, member)).id as string
   await api({ op: 'space_member', space: theirRoom, principal: 'owner', role: 'contributor' }, 200, member)
-  const guest = await said(theirRoom, 'g1', [null])
+  const guest = await said(theirRoom, 'g1', ['YES', shell, null])
   Assert.equal(guest.reply.status, 'completed', JSON.stringify(guest.reply))
-  Assert.equal(guest.requests.length, 1)
-  Assert.ok(!tools(guest.requests[0]!).includes('exec'))
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), [])
+  Assert.match(guest.requests[0]!, /YES or NO/)
+  Assert.match(guest.requests[2]!, /auto-16/)
+  const sessions = (await api(hand_('inspect'))).machines.map((held: { session: string | null }) => held.session).filter(Boolean)
+  Assert.equal(sessions.length, 2)
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   await handExited()
-  console.log('PASS in a space the owner owns, only the owner\'s messages wake and use the machine; members\' turns and other spaces get no hand')
+  calls(); forkCalls()
+  console.log('PASS in any space, every contributor\'s message can wake and use a machine')
 
   // The agent wakes the machine itself when the decision said NO; the host continues in a new turn that has the shell.
   calls()
@@ -484,7 +505,7 @@ try {
   // This chat already had many turns: tools and instructions are composed again at every message.
   Assert.match(asked.requests[1]!, /remote development machine \(boxd\)/)
   Assert.match(asked.requests[1]!, /never tell anyone to start a new chat/)
-  Assert.match(asked.requests[2]!, /The development machine org-harness-dev is attached/)
+  Assert.match(asked.requests[2]!, /The development machine owner-[0-9a-f]{6} is attached/)
   const continued = await continuation(session, 'asked')
   Assert.equal(continued.state.status, 'completed', JSON.stringify(continued.state))
   const after2 = await (await fetch(base + '/__fixture/requests')).json() as { requests: string[]; unused: number }
@@ -492,14 +513,14 @@ try {
   Assert.deepEqual(tools(after2.requests[3]!), ['exec', 'wait'])
   Assert.match(after2.requests[3]!, /This `workbench` hand is the organization's remote development machine/)
   Assert.match(after2.requests[4]!, /auto-16/)
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start'])
   // A hand that dropped, as when a release restarts the host, reconnects at the owner's next message.
   stub.child!.kill('SIGKILL')
   await handExited()
   const dropped = await turn(session, 'dropped', [shell, null], continued.request)
   Assert.equal(dropped.state.status, 'completed', JSON.stringify(dropped.state) + Buffer.concat(stub.logs))
   Assert.match(dropped.requests[1]!, /auto-16/)
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['Exec stop', 'HibernateVm', 'WakeVm', 'FsWrite', 'Exec start'])
+  Assert.deepEqual(ops(), ['Exec stop', 'HibernateVm', 'WakeVm', 'FsWrite', 'Exec start'])
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   await handExited()
   console.log('PASS a dropped hand reconnects at the next message')
@@ -509,7 +530,7 @@ try {
   const third = await newSession()
   const freshTurn = await turn(third, 'fresh', ['NO', { name: 'dev_machine_attach', input: { fresh: true } }, 'Forking a machine.', forkShell, null])
   Assert.equal(freshTurn.state.status, 'completed', JSON.stringify(freshTurn.state))
-  Assert.match(freshTurn.requests[2]!, /The development machine fork-2 is attached/)
+  Assert.match(freshTurn.requests[2]!, /The development machine owner-[0-9a-f]{6} is attached/)
   Assert.equal((await continuation(third, 'fresh')).state.status, 'completed')
   Assert.match((await (await fetch(base + '/__fixture/requests')).json() as { requests: string[] }).requests[4]!, /fork-9/)
   Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['CreateVmFromSnapshot', 'SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
@@ -518,7 +539,7 @@ try {
   await turn(fourth, 'capped', ['NO', { name: 'dev_machine_attach', input: { fresh: true } }, 'Forking a machine.', shell, null])
   Assert.equal((await continuation(fourth, 'capped')).state.status, 'completed')
   Assert.ok(!forkCalls().includes('CreateVmFromSnapshot'), 'the cap stops a fourth machine')
-  Assert.deepEqual(calls().filter(call => call !== 'GetVm'), ['WakeVm', 'FsWrite', 'Exec start'])
+  Assert.deepEqual(ops(), ['WakeVm', 'FsWrite', 'Exec start'])
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   await handExited()
   calls(); forkCalls()
@@ -533,6 +554,8 @@ try {
   Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['CreateVmFromSnapshot', 'SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
   await handExited()
+  // Every copy was locked down before its first attach.
+  Assert.deepEqual([...stub.forks.keys()].map(id => stub.locked.get(id)), [...stub.forks.keys()].map(() => ({ auth: 'on', ssh: false, hibernate: 600 })))
   console.log('PASS the agent forks a fresh machine on request, at most three machines run, and a machine boxd deleted leaves the pool')
   console.log('PASS the agent wakes the machine itself with dev_machine_attach, and the private chat continues in a turn with its shell')
 } catch (error) {

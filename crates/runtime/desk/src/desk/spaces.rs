@@ -1215,8 +1215,8 @@ async fn hosted_start(
         now,
     )
     .await?;
-    // The host lets the space's owner give the reply a development machine, so it needs the owner and the message itself.
-    Ok(json!({"binding":binding,"prompt":prompt,"owner":record.owner,"text":text}))
+    // The host decides from the message itself whether the reply needs a development machine.
+    Ok(json!({"binding":binding,"prompt":prompt,"text":text}))
 }
 
 /// The space's open agent turn, for a member of the space, so the host can

@@ -84,21 +84,22 @@ export const handWorkbench = { request_bytes: 32768, result_bytes: 32768, file_b
   fuel: 1_000_000, operations: 10_000, depth: 64, memory_bytes: 262144, timeout_ms: 5000, slice: 1024 }
 /** The development shell on the machine: commands run as the agent user under its home. */
 export const handDevelopment = { root: '/home/agent', max_sessions: 4, output_bytes: 65536, max_yield_ms: 30_000 }
-export type DevMachine = { apiKey: string; id: string; region?: string; endpoint?: string; leaseMs: number; idleMs: number; name: string; template: string; maxMachines: number; keepSeconds: number; development: typeof handDevelopment }
+export type DevMachine = { apiKey: string; region?: string; endpoint?: string; leaseMs: number; idleMs: number; template: string; maxMachines: number; keepSeconds: number; development: typeof handDevelopment }
 
 /** The development machine settings, or null when any is missing: the hand route, operation and tools then stay off. */
 export function devMachine(env: Env): DevMachine | null {
   if (!env.BOXD_API_KEY || !env.BOXD_MACHINE || !env.LOADER) return null
   // endpoint and root exist for the local check, which runs a stub boxd and a hand without the machine's /home/agent.
-  const value = JSON.parse(env.BOXD_MACHINE) as { id?: unknown; region?: unknown; endpoint?: unknown; root?: unknown; lease_minutes?: unknown; idle_seconds?: unknown; template?: unknown; max_machines?: unknown; keep_hours?: unknown; name?: unknown }
+  // Every machine is a copy restored from the template snapshot. An `id` or `name` left from the single machine is ignored.
+  const value = JSON.parse(env.BOXD_MACHINE) as { region?: unknown; endpoint?: unknown; root?: unknown; lease_minutes?: unknown; idle_seconds?: unknown; template?: unknown; max_machines?: unknown; keep_hours?: unknown }
   const minutes = value.lease_minutes, idle = value.idle_seconds ?? 300, max = value.max_machines ?? 3, keep = value.keep_hours ?? 24
-  const template = value.template ?? 'org-harness-template', name = value.name ?? 'org-harness-dev'
-  if (typeof value.id !== 'string' || !value.id || !Number.isSafeInteger(minutes) || (minutes as number) <= 0 || (minutes as number) * 60_000 > handPolicy.max_lease_ms ||
+  const template = value.template ?? 'org-harness-template'
+  if (!Number.isSafeInteger(minutes) || (minutes as number) <= 0 || (minutes as number) * 60_000 > handPolicy.max_lease_ms ||
       (value.region !== undefined && typeof value.region !== 'string') || (value.endpoint !== undefined && typeof value.endpoint !== 'string') ||
       (value.root !== undefined && typeof value.root !== 'string') || !Number.isSafeInteger(idle) || (idle as number) <= 0 ||
-      typeof template !== 'string' || !template || typeof name !== 'string' || !name || !Number.isSafeInteger(max) || (max as number) < 1 || !Number.isSafeInteger(keep) || (keep as number) < 1)
+      typeof template !== 'string' || !template || !Number.isSafeInteger(max) || (max as number) < 1 || !Number.isSafeInteger(keep) || (keep as number) < 1)
     throw new Error('Invalid BOXD_MACHINE')
-  return { apiKey: env.BOXD_API_KEY, id: value.id, leaseMs: (minutes as number) * 60_000, idleMs: (idle as number) * 1000, template, name, maxMachines: max as number, keepSeconds: (keep as number) * 3600, development: { ...handDevelopment, ...(value.root ? { root: value.root as string } : {}) },
+  return { apiKey: env.BOXD_API_KEY, leaseMs: (minutes as number) * 60_000, idleMs: (idle as number) * 1000, template, maxMachines: max as number, keepSeconds: (keep as number) * 3600, development: { ...handDevelopment, ...(value.root ? { root: value.root as string } : {}) },
     ...(value.region ? { region: value.region as string } : {}), ...(value.endpoint ? { endpoint: value.endpoint as string } : {}) }
 }
 

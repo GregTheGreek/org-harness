@@ -70,6 +70,17 @@ export function fleet(options: fleet.Options) {
     async fork(template: string, keepSeconds: number, person: { name: string; user: string }): Promise<{ id: string; name: string }> {
       const made = await boxd.machines.create({ fromSnapshot: template, isolated: true, deleteAfter: keepSeconds, name: person.name,
         labels: { harness: 'fork', user: person.user }, ...where })
+      // A snapshot does not carry these, so each copy gets them before its first attach: its web address needs a boxd sign-in,
+      // SSH is off, and boxd hibernates it after `idleSeconds` without activity, behind the host's own idle release.
+      // Outbound internet stays open. A copy that cannot be locked down is deleted, not used.
+      try {
+        await boxd.machines.proxies.setAuth(made.id, 'on', where)
+        await boxd.machines.setSsh(made.id, false, where)
+        await boxd.machines.setAutoHibernateTimeout(made.id, options.idleSeconds, where)
+      } catch (error) {
+        await boxd.machines.delete(made.id, where).catch(() => console.error('unlocked development machine not deleted; boxd deletes it at its timer:', made.id))
+        throw error
+      }
       return { id: made.id, name: made.name }
     },
     async keep(id: string, keepSeconds: number) { await boxd.machines.setDeleteAfter(id, keepSeconds, where) },
@@ -82,5 +93,5 @@ export function fleet(options: fleet.Options) {
 }
 
 export declare namespace fleet {
-  type Options = { apiKey: string; region?: string; endpoint?: string; timeoutMs: number }
+  type Options = { apiKey: string; region?: string; endpoint?: string; timeoutMs: number; idleSeconds: number }
 }

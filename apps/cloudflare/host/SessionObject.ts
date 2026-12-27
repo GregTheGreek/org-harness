@@ -31,12 +31,12 @@ export class SessionObject extends DurableObject<Env> {
   #handLive = false
   /** Chat turns still running in this object. The machine's idle release waits for them. */
   #busy = 0
-  /** The hand URL while the current turn's sender may use the development machine: the owner, in a private chat or a space they own. */
+  /** The hand URL while the current turn's sender may use the development machine. */
   #machineUrl: string | undefined
   /** The private chat turn after which the host continues with the machine the agent just attached. */
   #continuation: { identity: Chat.Identity; after: string; url: string } | undefined
   #lastSend: { identity: Chat.Identity; request: string } | undefined
-  /** The owner's message whose turn first decides whether to wake the development machine, and the text the decision reads. */
+  /** The message whose turn first decides whether to wake a development machine, and the text the decision reads. */
   #wake: { request: string; text: string; url: string } | undefined
 
   async #setup(): Promise<Setup> {
@@ -73,7 +73,7 @@ export class SessionObject extends DurableObject<Env> {
       return `No development machine could be attached now${name ? ` (${name} is ${record.state})` : ''}${record.reason ? `: ${record.reason}` : ''}. Say so plainly, and do not ask the person to run anything.`
     const which = `The development machine ${name} is attached as the \`workbench\` hand; name it when you report work on it.`
     if (binding.context.scope.principal.startsWith('space:'))
-      return `${which} Its shell reaches you at the owner's next message in this space. Say it is ready and stop here.`
+      return `${which} Its shell reaches you at the next message in this space. Say it is ready and stop here.`
     if (this.#lastSend) this.#continuation = { identity: this.#lastSend.identity, after: this.#lastSend.request, url }
     return `${which} End this reply now in one short sentence: the host continues the request at once in a new turn that has its shell.`
   }
@@ -225,9 +225,9 @@ export class SessionObject extends DurableObject<Env> {
     return result
   }
   /**
-   * Runs one chat command. `options.machine` is the hand URL when the owner sent the message, in a private chat or a space they
-   * own: only then does a space's turn get the hand or the machine tool, so a member's message never reaches the machine.
-   * `options.wake` is the owner's text that decides, at the start of the turn, whether to wake the machine for it.
+   * Runs one chat command. `options.machine` is the hand URL when the sender may use the development machine: the owner in a private
+   * chat, or any contributor in a space. A space's turn without it gets no hand or machine tool.
+   * `options.wake` is the sender's text that decides, at the start of the turn, whether to wake a machine for it.
    */
   async converse(identity: Chat.Identity, command: Chat.Command, options: { machine?: string | undefined; wake?: string } = {}) {
     if (command.op === 'send') {

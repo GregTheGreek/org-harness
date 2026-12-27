@@ -2290,15 +2290,16 @@ reconnect and external business connectors are not supplied here.
 
 ### Development machine
 
-The host Worker can attach one remote machine to one of the owner's private
-sessions. The machine runs the same `hand-attach` client as above and offers
+The host Worker attaches remote machines, each restored from one template
+snapshot, to the owner's private sessions and to spaces. Each machine runs the same `hand-attach` client as above and offers
 `workbench_run` plus the [development shell](WORKBENCH.md#development-shell):
 the host policy grants root `/home/agent`, 4 sessions, 64 KiB of output per
 call and a 30 s yield. The hand stays off,
 with no route, operation or tools, unless the Worker has all three of:
 `BOXD_API_KEY` (a secret in `host/.secrets.json`), `BOXD_MACHINE`
-(`machine` in the deploy settings: `id`, optional `region`, `lease_minutes` up
-to 60, optional `idle_seconds`, `name`, `template`, `max_machines` and `keep_hours`) and the `LOADER` Worker Loader binding for Code Mode cells.
+(`machine` in the deploy settings: `lease_minutes` up to 60, optional
+`region`, `idle_seconds`, `template`, `max_machines` and `keep_hours`; an `id`
+or `name` left from the single machine is ignored) and the `LOADER` Worker Loader binding for Code Mode cells.
 
 | Module | Responsibility |
 | --- | --- |
@@ -2308,9 +2309,10 @@ to 60, optional `idle_seconds`, `name`, `template`, `max_machines` and `keep_hou
 | [SessionObject.ts](../apps/cloudflare/host/SessionObject.ts) | Owns `Hand`, issues and revokes the grant, and passes the hand to chat and task turns while it is ready |
 
 - **Request:** owner-only desk operation `development_hand` on `/api`.
-  `{"action":"enable","session":ID}` attaches the machine to that private
-  session, `{"action":"inspect"}` returns the machine state and the session's
-  lease view, and `{"action":"revoke"}` releases it. Members get 403. No reply
+  `{"action":"enable","session":ID}` attaches a machine from the pool to that
+  private session and holds it until revoke, `{"action":"inspect"}` returns
+  every machine with a summary and the summary session's lease view, and
+  `{"action":"revoke"}` releases every machine. Members get 403. No reply
   carries the grant.
 - **Attach:** the host records `Waking`, wakes the machine, records
   `Attaching`, issues the grant through the reviewed `Hand.control` path
@@ -2324,11 +2326,11 @@ to 60, optional `idle_seconds`, `name`, `template`, `max_machines` and `keep_hou
   the hand sends only its grant as a bearer. Access bypasses `/hand/*`. The
   route answers 404 unless the machine is attaching or attached to that exact
   session, and the one-use grant then authenticates the connection.
-- **Who:** the organization owner's messages, in their private chats and in
-  spaces they own. The organization admits hand commands in a space scope
-  only when the owner owns the space, and only between turns or during a turn
-  answering the owner, so a member's message never reaches the machine, even
-  while it is attached to that space's session.
+- **Who:** the owner's messages in their private chats, and every
+  contributor's messages in any space. Viewers cannot start a space reply.
+  The organization admits hand commands in a space scope only between turns
+  or during an admitted contributor's turn. Every machine bills the owner's
+  boxd account.
 - **Automatic attach:** before each of those messages, the
   decision model answers YES or NO to whether the reply needs the machine (a
   shell, a repository, a build, tests or git). Messages in the session that
@@ -2343,20 +2345,22 @@ to 60, optional `idle_seconds`, `name`, `template`, `max_machines` and `keep_hou
   `dev_machine_attach` tool and tell the agent the machine exists, so it
   wakes the machine itself instead of refusing. A hand cannot join a running
   turn: in a private chat the host continues the request in a new turn that
-  has the shell; in a space the owner's next message gets it. The attached
+  has the shell; in a space the next message gets it. The attached
   hand is named `workbench`, and its instructions say that it is the boxd
   machine and that reports of shell work name the machine and full paths.
 - **Pool:** like Amp gives a thread an orb, each conversation that needs a
   machine gets one. A session keeps the machine it holds, and a dropped or
   failed attachment of it is settled and started again. Otherwise it reuses a
   free machine, then an idle automatic attachment of a session that runs no
-  turn, and while the pool is under `max_machines` (default 3: the warm
-  machine plus two) it restores a fresh machine from the `template` snapshot
-  (default `org-harness-template`, saved from the warm machine). The agent's
+  turn, and while the pool is under `max_machines` (default 3) it restores a
+  fresh machine from the `template` snapshot (default `org-harness-template`). The agent's
   `dev_machine_attach({fresh: true})` forks first, for work that should not
   share a machine. Fresh machines are named after the person they serve and
   the conversation, such as `greg-1a2b3c`, labelled `user=greg` and
-  `harness=fork`, and isolated; and boxd deletes each one by
+  `harness=fork`, and isolated. Before its first attach each one gets a boxd
+  sign-in on its web address, SSH off and boxd auto-hibernate after 600 s,
+  which a snapshot does not carry; outbound internet stays open, and a copy
+  that cannot be locked down is deleted. boxd deletes each one by
   itself `keep_hours` (default 24) after its last attach; a deleted one leaves
   the pool at the next attempt to use it. `inspect` lists every machine.
 - **Idle sleep:** each automatic attachment is released after `idle_seconds` (in
@@ -2378,7 +2382,14 @@ to 60, optional `idle_seconds`, `name`, `template`, `max_machines` and `keep_hou
   when the machine is already asleep.
 
 The boxd API key acts as the `boxd` user, which has passwordless sudo on the
-machine, so it is effectively root there. `@boxd-sh/sdk` is pinned at 0.3.11;
+machine, so it is effectively root there. Isolation keeps the in-machine
+boxd CLI and metadata endpoint out, so the agent user cannot act on the boxd
+account. [`scripts/boxd-template`](../scripts/boxd-template) refreshes the
+template: it restores an isolated copy that deletes itself within an hour,
+runs `boxd-setup --rev SHA --no-warm` there, checks that no grant, hand or
+credential remains and that the agent user reaches neither boxd nor the
+metadata endpoint, and saves the copy as the template's next version.
+`boxd snapshots promote TEMPLATE@N` rolls back. `@boxd-sh/sdk` is pinned at 0.3.11;
 the bundle uses only its `web` entry, without `nodejs_compat`.
 [`scripts/boxd-setup`](../scripts/boxd-setup) installs the root-owned
 [`/opt/harness/hand/*`](../scripts/boxd-hand) scripts and creates

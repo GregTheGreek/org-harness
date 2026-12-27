@@ -889,11 +889,12 @@ we chose to leave outside the harness. Both decisions are final for this scope.
 | B15 | Excluded | Presentation in the backend | Keep review state and approval decisions independent of presentation. | Clients present review controls. The Rust APIs retain canonical revisions, decisions and approval receipts. Hosts serve JSON. |
 | B16 | Excluded | Passive OS, screen and accessibility monitoring | Ambient suggestions are optional capture, not the foreground executor. | Use submitted input and explicitly enabled [source checks](CLOUDFLARE.md#scheduled-attention). Device observation requires its own consent, retention and privacy controls. |
 | B17 | Excluded | Whole-product migration | Migration must inventory assets and distinguish omitted state. | Keep [selected imports](PROMPTS.md#selected-documents), procedure versions, provenance and visible omissions. A bulk migrator would require a dry run, inventory and per-audience retention. Never import private history or preferences implicitly. |
-| G09 | Excluded | Hosting the development machine on Cloudflare | A development hand needs a persistent disk, a real shell and a warm build cache. | The [remote development machine](#remote-development-machine) runs on boxd, outside Cloudflare. It is the one exception to running everything on Cloudflare. Cloudflare Containers offer at most a 20 GB disk that does not persist, and one build tree uses about 20 GB. The host Worker stays the only deployment. It wakes, attaches and hibernates the machines (the warm machine plus at most two fresh ones restored from a template snapshot), which dials out and holds no Cloudflare credential, model credential or organization memory. Live attach, build memory and cost need the authorized phase 0 and smoke runs. |
+| G09 | Excluded | Hosting the development machine on Cloudflare | A development hand needs a persistent disk, a real shell and a warm build cache. | The [remote development machine](#remote-development-machine) runs on boxd, outside Cloudflare. It is the one exception to running everything on Cloudflare. Cloudflare Containers offer at most a 20 GB disk that does not persist, and one build tree uses about 20 GB. The host Worker stays the only deployment. It restores, wakes, attaches and hibernates at most three isolated machines from one template snapshot, each of which dials out and holds no Cloudflare credential, model credential or organization memory. Live attach, build memory and cost need the authorized phase 0 and smoke runs. |
 
 ### Remote development machine
 
-G09 puts the development hand on one boxd machine in Ubuntu 24.04. Root owns
+G09 puts the development hand on boxd machines in Ubuntu 24.04. Each one is an
+isolated copy of one template snapshot, and on each machine root owns
 the reviewed hand checkout, its build and the wrappers in `/opt/harness/hand`.
 The hand runs as `harness-hand`, which may run commands only as `agent`. The
 `agent` user owns the working checkout in `/home/agent/work`, has no sudo and
@@ -912,6 +913,13 @@ in `/run/harness`, mode 0700, for one attach.
 5. Run [scripts/boxd-machine](../scripts/boxd-machine) `measure` for phase 0
    and `smoke` for attach. Each needs its own `--authorize` phrase or
    `--dry-run`. Results stay in the ignored `output/boxd-phase0/`.
+
+These steps built the first machine, whose snapshot became the template.
+[scripts/boxd-template](../scripts/boxd-template) now refreshes the template
+from a temporary isolated copy instead: it runs `boxd-setup --rev SHA
+--no-warm` there and saves the copy as the template's next version. The pool
+locks each copy down itself and keeps its outbound internet open, so the
+`configure` allowlist applies to no copy.
 
 In phase 3 the agent fetches master, edits, runs `scripts/check` and also
 `scripts/check-cloudflare` for Cloudflare changes, rebases onto

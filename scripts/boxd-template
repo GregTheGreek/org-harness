@@ -1,0 +1,84 @@
+#!/bin/sh
+# Refreshes the development machines' template snapshot from a temporary
+# isolated copy. Runs on a laptop or orb with the boxd CLI signed in. The host
+# Worker restores every development machine from this template.
+#
+#   scripts/boxd-template --rev SHA [--template org-harness-template] [--from SNAPSHOT]
+#                         (--dry-run | --authorize refresh-boxd-template)
+#
+# 1. Restores an isolated copy of --from (default: the template itself), which
+#    boxd deletes by itself after one hour, and locks it down like every copy:
+#    web address sign-in on, SSH off, auto-hibernate after 600 s.
+# 2. Copies scripts/boxd-setup into it and runs it with --rev SHA --no-warm.
+# 3. Checks the copy: no grant, no running hand, no credential files, and as
+#    the agent user no working boxd CLI and no metadata endpoint.
+# 4. Saves the copy as a new version of the template, then deletes the copy.
+#
+# Outbound internet stays open. `boxd snapshots versions TEMPLATE` lists the
+# versions, and `boxd snapshots promote TEMPLATE@N` rolls back to one.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+usage() { sed -n '6,7p' "$0" | sed 's/^# //' >&2; exit 2; }
+template=org-harness-template from='' rev='' dry='' authorize=''
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --rev) rev=${2:?}; shift 2 ;;
+    --template) template=${2:?}; shift 2 ;;
+    --from) from=${2:?}; shift 2 ;;
+    --dry-run) dry=1; shift ;;
+    --authorize) authorize=${2:?}; shift 2 ;;
+    *) usage ;;
+  esac
+done
+case "$rev" in *[!0-9a-f]*|'') echo '--rev must be a full master commit SHA' >&2; exit 2 ;; esac
+[ "${#rev}" = 40 ] || { echo '--rev must be a full master commit SHA' >&2; exit 2; }
+[ -n "$dry" ] || [ "$authorize" = refresh-boxd-template ] || usage
+from=${from:-$template}
+
+run() { if [ -n "$dry" ]; then printf '+ %s\n' "$*" >&2; else "$@" </dev/null; fi; }
+inside() { run timeout 3600 boxd machine exec "$copy" --timeout 3600 -- "$@"; }
+
+name="template-$(printf %s "$rev" | cut -c1-8)"
+echo "Restoring an isolated copy of $from as $name" >&2
+if [ -n "$dry" ]; then
+  run boxd machine new --from-snapshot "$from" --isolated --delete-after 1h --name "$name" --json
+  copy=$name
+else
+  copy=$(boxd machine new --from-snapshot "$from" --isolated --delete-after 1h --name "$name" --json </dev/null | jq -r '.id // empty')
+  [ -n "$copy" ] || { echo 'the copy was not created' >&2; exit 1; }
+fi
+done=''
+cleanup() { [ -n "$done" ] || echo "The copy $name stays until boxd deletes it within the hour, or run: boxd machine rm $name -y" >&2; }
+trap cleanup EXIT
+
+run boxd machine proxy set-auth --vm "$name" --auth on
+run boxd machine config set "$name" ssh off
+run boxd machine config set "$name" auto-hibernate.timeout 600
+
+echo "Running boxd-setup at $rev" >&2
+run boxd machine cp "$root/scripts/boxd-setup" "$name:/home/boxd/boxd-setup"
+inside sh /home/boxd/boxd-setup --rev "$rev" --no-warm --authorize provision-this-machine
+
+echo 'Checking the copy before saving it' >&2
+inside sudo -n sh -c '
+  fail() { echo "refused: $1" >&2; exit 1; }
+  [ ! -e /run/harness/grant.json ] || fail "a grant file is present"
+  ! pgrep -f "hand-attach" >/dev/null || fail "a hand is running"
+  for file in /home/*/.git-credentials /root/.git-credentials /home/*/.config/gh/hosts.yml /home/*/.netrc /etc/harness/github-token; do
+    [ ! -e "$file" ] || fail "credential file $file"
+  done
+  gateway=$(ip route | awk "/^default/ {print \$3; exit}")
+  sudo -n -u agent -H env -i PATH=/usr/local/bin:/usr/bin:/bin sh -c "
+    ! boxd machine list >/dev/null 2>&1 || exit 3
+    code=\$(curl -s -o /dev/null -w %{http_code} --max-time 5 http://$gateway:9002/ || true)
+    case \$code in 000|401|403|404) ;; *) exit 4 ;; esac
+    echo \"agent: boxd CLI unusable, metadata endpoint answered \$code\"
+  " || fail "the agent user can reach boxd or its metadata endpoint"
+'
+
+echo "Saving $name as a new version of $template" >&2
+run boxd snapshots save "$name" "$template" --json
+run boxd machine rm "$name" -y
+done=1
+echo "Saved. Restore it with: boxd machine new --from-snapshot $template --isolated" >&2
