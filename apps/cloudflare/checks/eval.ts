@@ -91,9 +91,11 @@ async function exercise(host: Host, provider: string, name: string, prompt: stri
       if (host.comparison && !entries.length) return { current, entries }
       const task = entries[0]
       await admin({ op: 'attach_task', scope: owner, task: task.id })
-      await command(task.session, { op: 'task_change', revision: task.revision, change: { command: 'start' } })
+      if (task.state.status === 'recorded')
+        await command(task.session, { op: 'task_change', revision: task.revision, change: { command: 'start' } })
+      const running = await tool(task.session, 'current_task_read')
       await tool(task.session, 'request_current_task_input_from_user', {
-        revision: task.revision + 1, message: 'Which renewal month is correct?',
+        revision: running.revision, message: 'Which renewal month is correct?',
       })
       const waiting = await tool(task.session, 'current_task_read')
       await restart()
