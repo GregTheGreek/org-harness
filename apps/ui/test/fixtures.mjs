@@ -119,5 +119,35 @@ export function scenario(now) {
     ],
   }
 
-  return { chats, spaces, workflows, memories, candidates, sources, tasks, names: {}, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
+  // An open to-do line the desk found in an imported document (desk `attention`), shown under Follow-ups.
+  const attention = {
+    'att-budget': { id: 'att-budget', title: 'Send the board the revised budget', origin: { kind: 'source', source: 'handbook', revision: 1, line: 4 },
+      created_at_ms: now - 90 * MIN, due_at_ms: null, state: { status: 'open' } },
+  }
+
+  // The hosted Worker's default review of each private chat (memory/hosted.rs `status`): one proposal waiting.
+  const reviews = {
+    '01900000-0000-7000-8000-000000000001': { revision: 4, cursor: 6, attempts: 1, requests: 2, phase: { status: 'scheduled', due_ms: now + 15 * MIN, waiting: 'no_new_human_messages' },
+      pending: [{ id: '1-1', source_session: '01900000-0000-7000-8000-000000000001', request: 'o1-2', at_ms: now - 100 * MIN,
+        draft: { seq: 4, entry: 0, excerpt: 'Make it shorter', title: 'Short vendor replies', summary: 'Keep vendor replies to one or two sentences',
+          document: 'Vendor replies are one or two sentences; the owner asked for a shorter draft.', uncertainty: 'Asked once, for one vendor.' },
+        publication: { status: 'editing' } }],
+      last_review: { skipped: null, question: null }, alarm_ms: now + 15 * MIN, group: null },
+  }
+
+  // One sample of the owner's connected work (team/learning.rs), waiting for review of its private observation.
+  const learning = { status: 'review', revision: 2, review: { evidence: 'Sampled 5 assigned issues in example/product.',
+    sample: { account: 'release', total: 5, sampled: 5 },
+    proposal: { sources: ['I_one', 'I_two'], uncertainty: 'Five issues are a small sample.',
+      observation: { title: 'Release issues need a rollback note', summary: 'Assigned release issues usually ask for a rollback plan',
+        document: 'Most assigned release issues ask for a rollback plan before merge.' } },
+    memory: { status: 'editing' } } }
+
+  // The owner's starter procedure offer (memory/store/guidance.rs `GuidancePreview::Offer`).
+  const guidance = { 'prepare-followup': { status: 'offer', current: null,
+    proposed: { pack: 'executive', id: 'prepare-followup', title: 'Prepare a follow-up', summary: 'Verify the source and destination before drafting a follow-up for review.',
+      document: '# Prepare a follow-up\n\nCheck the source, then the destination, then draft for review with an independent readback.' },
+    approval: { id: 'prepare-followup', change: { action: 'install' }, digest: 'g'.repeat(64) } } }
+
+  return { chats, spaces, workflows, memories, candidates, sources, tasks, attention, reviews, learning, guidance, names: {}, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
 }

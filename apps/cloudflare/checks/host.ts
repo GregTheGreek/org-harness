@@ -111,13 +111,25 @@ async function verify() {
     Assert.equal(response.status, status, body)
     Assert.equal(response.headers.get('cache-control'), 'no-store')
     Assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
-    return response.headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : body
+    const result = response.headers.get('content-type')?.includes('application/json') ? JSON.parse(body) : body
+    // Review starts by default at a chat's first message; host-tasks.mjs checks that default. These scripted checks count
+    // model requests and drive each review themselves, so every chat they create pauses its review first.
+    const created = command as { op?: unknown; session?: string }
+    if (status === 200 && created.op === 'session_create') await pauseReview(created.session!, identity)
+    return result
+  }
+  async function pauseReview(session: string, identity: string) {
+    const review = { op: 'memory_review', session }
+    await api({ ...review, command: { op: 'pause', revision: (await api({ ...review, command: { op: 'read' } }, identity)).revision } }, identity)
   }
   const configure = async (status: unknown, unavailable = false, delay_ms = 0) => {
     const response = await fetch(base + '/__fixture/plans', { method: 'POST', body: JSON.stringify({ status, unavailable, delay_ms }) })
     Assert.equal(response.status, 200)
   }
   const diagnostic = { op: 'host_health' }
+  // Attention starts by default once a source is configured (host-tasks.mjs checks the default). These checks install
+  // the catalog and drive attention themselves, so the owner pauses it first, which the default respects.
+  if (codex) await api({ op: 'attention', control: { op: 'pause', revision: (await api({ op: 'attention', control: { op: 'read' } })).revision } })
   const signedOut = await api({ op: 'settings' })
   Assert.equal(signedOut.account.state, 'signed_out')
   Assert.equal(signedOut.account.signed_in, false)
@@ -788,10 +800,12 @@ async function verify() {
     await api({ op: 'session_create', session: fresh.session, role: 'executive', digest: fresh.digest })
     await api({ op: 'conversation_send', session: fresh.session, request: 'recall', prompt: 'Find the prior decision' })
     await completed(0, fresh.session)
+    await pauseReview(files.session, member)
     await api({ op: 'conversation_send', session: files.session, request: 'denied', prompt: 'Check a different member ' + session }, member)
     await completed(0, files.session, member)
     const followup = { ...files, session: '01a29970-b4fd-7569-bbcb-215300000100' }
     await api({ ...followup, digest: (await api(followup, member)).digest }, member)
+    await pauseReview(followup.session, member)
     await api({ op: 'conversation_send', session: followup.session, request: 'proposal', prompt: 'Propose a schedule check from my brief' }, member)
     await completed(0, followup.session, member)
     const inbox = await api({ op: 'snapshot' }, member)
@@ -1057,8 +1071,9 @@ async function verify() {
     const pin = (await api(diagnostic)).catalog.pin
     const start = { op: 'start', revision: 0, pin, account: 'release', configuration: 'v1',
       policy: { items: 2, request_bytes: 500000, timeout_ms: 30000 } }
-    Assert.equal((await learn({ op: 'read' })).status, 'idle')
+    // The first read would start the default sample; any other control first replaces the default.
     await learn({ op: 'page' }, 409)
+    Assert.equal((await learn({ op: 'read' })).status, 'idle')
     await learn({ ...start, account: 'other' }, 409)
     await api({ op: 'connection_learning', control: start }, member, 409)
     const quiet = await learn({ ...start, policy: { ...start.policy, items: 1 } })

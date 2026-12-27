@@ -99,10 +99,31 @@ export class DirectoryObject extends DurableObject<Env> {
   }
   async learn(principal: string, control: unknown) {
     const command = SourceTurn.bind(this.env, 'connection_learning', principal)
+    const op = (control as { op?: unknown } | null)?.op
+    if (op !== 'read') await this.ctx.storage.put('learningDefault', 'explicit')
     const reply = await command({ op: 'control', control })
-    return SourceTurn.run(this.ctx.storage, this.env, command, reply)
+    const result = await SourceTurn.run(this.ctx.storage, this.env, command, reply)
+    if (op === 'read') return await this.#learnByDefault(principal, result) ?? result
+    return result
+  }
+  /** Each member's one connection sample starts by default at their first read once a source is configured, on the first
+   * available account of the owner's catalog. It runs once; a refused start, such as an account the member cannot read,
+   * is not retried. Any other control through the API replaces the default. */
+  async #learnByDefault(principal: string, current: SourceTurn.Reply) {
+    if (await this.ctx.storage.get('learningDefault') || (current as { status?: unknown }).status !== 'idle') return null
+    const recorded = await Attention.catalog(this.env).catch(() => null)
+    const account = recorded?.status === 'recorded' && recorded.accounts?.find(entry => entry.status === 'available')
+    if (!account) return null
+    await this.ctx.storage.put('learningDefault', 'on')
+    try {
+      const command = SourceTurn.bind(this.env, 'connection_learning', principal)
+      const reply = await command({ op: 'control', control: { op: 'start', revision: (current as { revision: number }).revision, pin: recorded.pin,
+        account: account.id, configuration: account.configuration, policy: Host.learningPolicy } })
+      return await SourceTurn.run(this.ctx.storage, this.env, command, reply)
+    } catch { return null }
   }
   async attention(control: unknown) {
+    await Attention.remember(this.ctx.storage, control)
     return Attention.control(this.ctx.storage, this.env, control)
   }
   // The development machine. Only the `machine/<organization>` object holds its state.
@@ -136,6 +157,9 @@ export class DirectoryObject extends DurableObject<Env> {
   async machineExpects(session: string): Promise<boolean> {
     const current = await this.ctx.storage.get<Machine.Record>('machine')
     return current?.session === session && (current.state === 'Attaching' || current.state === 'Attached')
+  }
+  async attentionByDefault() {
+    return Attention.byDefault(this.ctx.storage, this.env)
   }
   override async alarm(): Promise<void> {
     if (await this.ctx.storage.get('attention')) return Attention.alarm(this.ctx.storage, this.env)

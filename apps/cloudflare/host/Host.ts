@@ -1,5 +1,6 @@
 import { Sql } from 'nanocode-ts/cloudflare/session'
 import type * as Chat from '../src/Chat.ts'
+import type * as Review from '../src/Review.ts'
 import type * as Session from '../src/Session.ts'
 import type { DirectoryObject } from './DirectoryObject.ts'
 import type { SessionObject } from './SessionObject.ts'
@@ -60,6 +61,17 @@ export const deskBytes = sqlValueBytes
 export const limits = { page_items: 50, request_bytes: deskBytes, result_bytes: deskBytes, state_bytes: sqlValueBytes, tool_output_tokens: 4096 }
 // One alarm run can last 15 minutes, so a turn stops at 10.
 export const chatPolicy: Chat.Policy = { max_turns: 500, requests_per_turn: 30, timeout_ms: 600_000, request_bytes: 2_000_000 }
+// The default review of each private chat: a pass at most every 15 minutes, only after new human messages and once the
+// reply has finished, with at most 6 model requests a pass and 20 passes (120 requests) over the chat's life.
+// Review stops while 10 proposals wait for the member.
+export const reviewPolicy: Review.Policy = { interval_ms: 15 * 60_000, timeout_ms: 120_000, attempts: 20, requests: 120, requests_per_attempt: 6,
+  request_bytes: 500_000, page_gates: 1000, page_bytes: 1_000_000, proposals: 10 }
+// Default attention once a source is configured: a check every 4 hours, 6 checks a grant, up to 4 pages of 25 items each.
+// A check whose items are unchanged makes no model call. The owner's next visit renews a used-up grant, at most hourly.
+export const attentionPolicy = { interval_ms: 4 * 3_600_000, attempts: 6, timeout_ms: 60_000, pages: 4, page_items: 25, request_bytes: 500_000 }
+export const attentionRecheckMs = 3_600_000
+// Default connection sample: one page of up to 10 assigned items and one model request, once per member.
+export const learningPolicy = { items: 10, timeout_ms: 60_000, request_bytes: 500_000 }
 
 // The development hand: one lease per attachment, at most an hour, and the frame size and call timeout the hand runs with.
 export const handPolicy = { max_lease_ms: 3_600_000, timeout_ms: 30_000, attach_wait_ms: 20_000, machine_timeout_ms: 30_000 }

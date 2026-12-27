@@ -1,6 +1,6 @@
 'use strict';
-// Workflows: the desk's `workflows` and `workflow_set` operations. Rust decides what exists, its status and which switches persist;
-// this page only shows them and sends a switch the desk offered. Loaded after app.js and reuses its api, node, button and setIcon.
+// Workflows: the desk's `workflows` operation. Rust decides what exists and its status; this page only shows them.
+// Learning and follow-ups from sources run by default, so the page offers no switch. Loaded after app.js and reuses its api, node, button and setIcon.
 (() => {
   ICONS.flow = '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a3 3 0 0 1 3 3v6.5M15.5 18H10a3 3 0 0 1-3-3V8.5"/>';
   ICONS.arrow = '<path d="M5 12h14M13 6l6 6-6 6"/>';
@@ -8,10 +8,9 @@
   const STATUS = {on: 'On', paused: 'Off', off: 'Off', failing: 'Failing', template: 'Template'};
   const OUTCOME = {succeeded: 'Done', failed: 'Failed', running: 'Running', skipped: 'Skipped'};
   const HISTORY = {latest_only: 'Only the latest pass is kept.', not_recorded: 'This desk keeps no run history for it.'};
-  let list = null, problem = null, busy = null, timer = null, open = false;
+  let list = null, problem = null, timer = null, open = false;
   // Rows start collapsed; the ones a person opened stay open across the periodic reload.
   const expanded = new Set();
-  let refocus = null;
   const page = document.getElementById('workflows'), tab = document.getElementById('view-workflows');
 
   const when = at => { const text = ago(at); const t = node('time', undefined, text); t.dateTime = new Date(at).toISOString(); t.title = new Date(at).toLocaleString(); return t; };
@@ -20,24 +19,6 @@
     try { const reply = await api({op: 'workflows'}); list = reply.workflows; problem = null; }
     catch (error) { problem = error.message; }
     if (open) draw();
-  }
-  async function toggle(workflow) {
-    if (busy) return;
-    busy = workflow.id; problem = null; draw();
-    try { await api({op: 'workflow_set', id: workflow.id, enabled: !workflow.control.enabled, revision: workflow.control.revision}); }
-    // A conflict means the desk changed since this page loaded; the reload below shows the current switch.
-    catch (error) { problem = `${workflow.name}: ${error.message}`; }
-    busy = null; await load();
-  }
-
-  // Only persisted toggles have a control in the row; launch and template notes live in the details.
-  function control(workflow) {
-    const c = workflow.control, box = node('div', 'wf-control');
-    const label = c.enabled ? `Pause ${workflow.name}` : `Turn on ${workflow.name}`;
-    const sw = button('', () => toggle(workflow)); sw.dataset.focus = `switch-${workflow.id}`; sw.className = `wf-switch${c.enabled ? ' on' : ''}`; sw.setAttribute('role', 'switch');
-    sw.setAttribute('aria-checked', String(c.enabled)); sw.setAttribute('aria-label', label); sw.title = label; sw.disabled = !!busy;
-    sw.append(node('span', 'knob')); box.append(...(busy === workflow.id ? [node('span', 'wf-control-note', 'Saving…')] : []), sw);
-    return box;
   }
   function runs(workflow) {
     const wrap = node('div', 'wf-runs');
@@ -55,7 +36,7 @@
   function card(workflow) {
     const item = node('article', `wf-card ${workflow.status}`); item.dataset.workflow = workflow.id;
     const open = expanded.has(workflow.id), details = node('div', 'wf-details'); details.id = `wf-details-${workflow.id}`; details.hidden = !open;
-    // The row is a disclosure button. The switch sits beside it, never inside, so a switch click or tap never expands the row.
+    // The row is a disclosure button.
     const head = node('div', 'wf-head'), disclose = button('', () => {
       const now = !expanded.has(workflow.id);
       if (now) expanded.add(workflow.id); else expanded.delete(workflow.id);
@@ -64,7 +45,7 @@
     disclose.className = 'wf-disclose'; disclose.dataset.focus = `disclose-${workflow.id}`;
     disclose.setAttribute('aria-expanded', String(open)); disclose.setAttribute('aria-controls', details.id);
     disclose.append(setIcon(node('span', 'wf-chevron'), 'chevron'), node('span', 'wf-name', workflow.name), node('span', `wf-status ${workflow.status}`, STATUS[workflow.status] || workflow.status));
-    head.append(disclose); if (workflow.control.kind === 'toggle') head.append(control(workflow));
+    head.append(disclose);
     item.classList.toggle('open', open);
     const flow = node('div', 'wf-flow'), step = (label, text) => { const s = node('div', 'wf-step'); s.append(node('div', 'wf-label', label), node('div', undefined, text)); return s; };
     flow.append(step('When', workflow.source), setIcon(node('span', 'wf-arrow'), 'arrow'), step('Then', workflow.action));
@@ -78,10 +59,8 @@
     return item;
   }
   function draw() {
-    // Redrawing replaces the rows, so keep keyboard focus on the same control. A switch is disabled while it saves,
-    // so its focus waits for the redraw after the save instead of falling to the page.
-    const active = document.activeElement, focused = active?.dataset?.focus || (active === document.body ? refocus : null);
-    refocus = null;
+    // Redrawing replaces the rows, so keep keyboard focus on the same control.
+    const focused = document.activeElement?.dataset?.focus;
     const body = page.querySelector('.wf-body'); body.replaceChildren();
     if (problem) { const p = node('div', 'status error', problem); p.setAttribute('role', 'alert'); body.append(p); }
     if (!list) { if (!problem) body.append(working('Loading workflows…')); return; }
@@ -90,8 +69,7 @@
     page.querySelector('.wf-count').textContent = `${running} of ${live.length} running`;
     body.append(section('On this desk'), ...live.map(card));
     if (templates.length) body.append(section('Templates'), node('p', 'wf-hint wf-intro', 'Ideas with no integration yet. They cannot be switched on and have never run.'), ...templates.map(card));
-    const target = focused && body.querySelector(`[data-focus="${focused}"]`);
-    if (target?.disabled) refocus = focused; else target?.focus();
+    if (focused) body.querySelector(`[data-focus="${focused}"]`)?.focus();
   }
 
   function show(on) {
@@ -100,7 +78,7 @@
     document.querySelector('.chat').hidden = on;
     tab.classList.toggle('on', on); tab.setAttribute('aria-pressed', String(on));
     clearInterval(timer);
-    if (on) { draw(); load(); timer = setInterval(() => { if (!document.hidden && !busy) load(); }, 10000); }
+    if (on) { draw(); load(); timer = setInterval(() => { if (!document.hidden) load(); }, 10000); }
   }
   setIcon(tab.querySelector('[data-icon]'), 'flow');
   tab.addEventListener('click', () => show(true));

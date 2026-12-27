@@ -167,11 +167,34 @@ export class SessionObject extends DurableObject<Env> {
     return (await this.#reviewer()).evidence(read)
   }
   async review(identity: Chat.Identity, command: Review.Command) {
-    return (await this.#reviewer()).control(identity, command)
+    const result = await (await this.#reviewer()).control(identity, command)
+    // An explicit enable, retry or pause through the API replaces the default from then on.
+    if (command.op === 'enable' || command.op === 'retry' || command.op === 'pause') await this.ctx.storage.put('reviewDefault', command.op === 'pause' ? 'paused' : 'explicit')
+    return result
   }
   async converse(identity: Chat.Identity, command: Chat.Command) {
     if (command.op === 'send') await this.#handReady()
-    return (await this.#open()).control(identity, command)
+    const result = await (await this.#open()).control(identity, command)
+    if (command.op === 'send') this.ctx.waitUntil(this.#reviewByDefault(identity).catch(error =>
+      console.error('default chat review not armed:', error instanceof Error ? error.message.slice(0, 300) : 'error')))
+    return result
+  }
+  /** Every private chat is reviewed with Host.reviewPolicy unless someone set its review explicitly. A review left incomplete
+   * resumes at the member's next message while the chat's lifetime budget lasts; the budget itself never renews. */
+  async #reviewByDefault(identity: Chat.Identity) {
+    const { binding } = await this.#setup()
+    // A space's agent shares this method; task turns never send through it, and the review refuses task sessions anyway.
+    if (binding.context.scope.principal.startsWith('space:')) return
+    const mode = await this.ctx.storage.get<'on' | 'explicit' | 'paused'>('reviewDefault')
+    if (mode === 'explicit' || mode === 'paused') return
+    const reviewer = await this.#reviewer(), policy = Host.reviewPolicy
+    const state = await reviewer.control(identity, { op: 'read' }) as { revision: number; attempts: number; requests: number; pending: unknown[]; phase: { status: string; attempt?: string } }
+    if (state.phase.status === 'paused' && mode === undefined) {
+      await reviewer.control(identity, { op: 'enable', revision: state.revision, policy })
+      await this.ctx.storage.put('reviewDefault', 'on')
+    } else if (state.phase.status === 'incomplete' && mode === 'on' && state.phase.attempt && state.attempts < policy.attempts
+      && state.requests < policy.requests && state.pending.length < policy.proposals)
+      await reviewer.control(identity, { op: 'retry', revision: state.revision, acknowledge: state.phase.attempt, policy })
   }
   /** Accepts one admitted task turn. A task keeps its session, so each new task event arrives here. */
   async startTask(run: Admitted): Promise<void> {

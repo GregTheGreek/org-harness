@@ -59,7 +59,8 @@ remain scoped to the original member and project.
 
 The organization owner can adopt the [executive follow-up procedure](../packs/executive/prepare-followup.md)
 as an ordinary organization note. Each release can offer a revised copy.
-Nothing installs at startup. Role instructions, existing session pins, private
+Nothing installs at startup. The owner's Memories page shows each current
+offer with Save and Not now. Role instructions, existing session pins, private
 preferences and permission to send stay unchanged.
 
 Use the authenticated desk `POST /api` on the Worker or the local host.

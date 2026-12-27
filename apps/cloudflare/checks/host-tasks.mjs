@@ -207,4 +207,90 @@ for (const phase of ['denied', 'during-charge', 'during-check', 'admitted']) {
 }
 console.log('pass denied charge and withdrawal at both dispatch awaits prevent egress and restart replay')
 
+{
+  // Default chat review: armed at a private chat's first message with Host.reviewPolicy; an explicit pause sticks.
+  const pending=[], ctx={storage:new Storage(), waitUntil(promise){pending.push(promise)}}
+  const env={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({execute:async()=>({authorized:true})})}}
+  globalThis.createChat=()=>({control:async()=>({}),dispose:async()=>{}})
+  const session=new SessionObject(ctx,env)
+  const binding={session:'chat-session',context:{scope:run.binding.context.scope,task:'chat-session',read_account:'business',revision:'fixture-v1',preferences:[],operating_policy:'Review required'}}
+  await session.provision({binding,provider:'claude',model:'model'})
+  const identity={scope:binding.context.scope,session:binding.session}
+  const send=async request=>{await session.converse(identity,{op:'send',request,prompt:'hi',after:null,acknowledge:null});await Promise.all(pending.splice(0))}
+  assert.equal((await session.review(identity,{op:'read'})).phase.status,'paused')
+  await send('first')
+  const armed=await session.review(identity,{op:'read'})
+  assert.equal(armed.phase.status,'scheduled')
+  assert.deepEqual(armed.phase.policy,Host.reviewPolicy)
+  await send('second')
+  assert.equal((await session.review(identity,{op:'read'})).revision,armed.revision)
+  await session.review(identity,{op:'pause',revision:armed.revision})
+  await send('third')
+  assert.equal((await session.review(identity,{op:'read'})).phase.status,'paused')
+  const space=new SessionObject({storage:new Storage(),waitUntil(promise){pending.push(promise)}},env)
+  const room={...binding,session:'space-session',context:{...binding.context,task:'space-session',scope:{...binding.context.scope,principal:'space:room'}}}
+  await space.provision({binding:room,provider:'claude',model:'model'})
+  await space.converse({scope:room.context.scope,session:room.session},{op:'send',request:'s',prompt:'hi',after:null,acknowledge:null});await Promise.all(pending.splice(0))
+  assert.equal((await space.review({scope:room.context.scope,session:room.session},{op:'read'})).phase.status,'paused')
+}
+console.log('pass every private chat is reviewed by default with the host policy; an explicit pause sticks and spaces are skipped')
+{
+  // Default attention and connection sample once a source is configured.
+  const catalog={status:'recorded',pin:{revision:1,digest:'d'},accounts:[{id:'release',configuration:'v1',status:'available'}]}
+  let installed=null, attention={status:'paused',revision:3}, enabled=null, learning={status:'idle',revision:0}, started=null
+  const calls=[]
+  const env={...envBase,GITHUB_ISSUES:JSON.stringify({account:'release'}),GITHUB_ISSUES_TOKEN:'token',ORGANIZATIONS:{idFromName:x=>x,get:()=>({
+    execute:async command=>{calls.push(command.op);return command.op==='github_catalog'?{accounts:[{id:'release'}]}:{}},
+    desk:async({principal,request})=>{
+      if(request.kind==='operation'){
+        const op=request.operation;calls.push(op.op)
+        if(op.op==='host_health')return{ok:{catalog:installed?catalog:{status:'unconfigured'},hand:{status:'unsupported'}}}
+        if(op.op==='catalog_replace'){assert.equal(op.expected,null);installed=op.catalog;return{ok:{}}}
+      }
+      const control=request.command.control
+      if(request.kind==='attention'){
+        calls.push('attention:'+control.op)
+        if(control.op==='enable'){enabled=control;attention={status:'scheduled',revision:control.revision+1}}
+        if(control.op==='pause')attention={status:'paused',revision:control.revision+1}
+        return{ok:{...attention,alarm_ms:null}}
+      }
+      if(request.kind==='connection_learning'){
+        if(control.op==='start'){started={principal,...control};learning={status:'quiet',revision:1}}
+        return{ok:learning}
+      }
+      return{error:'unexpected',denied:false}
+    }})}}
+  const directory=new DirectoryObject(context(),env)
+  await directory.attentionByDefault()
+  assert.deepEqual(installed,{accounts:[{id:'release'}]})
+  assert.deepEqual(enabled,{op:'enable',revision:3,pin:catalog.pin,policy:Host.attentionPolicy})
+  calls.length=0;attention={status:'exhausted',revision:9}
+  await directory.attentionByDefault()
+  assert.deepEqual(calls,[],'checked again within the hour')
+  now+=Host.attentionRecheckMs
+  await directory.attentionByDefault()
+  assert.equal(enabled.revision,9,'a used-up series gets a fresh grant')
+  assert.ok(!calls.includes('catalog_replace'),'a recorded catalog is never replaced')
+  await directory.attention({op:'pause',revision:10})
+  now+=Host.attentionRecheckMs;enabled=null
+  await directory.attentionByDefault()
+  assert.equal(enabled,null,'an explicit pause sticks')
+  const learner=new DirectoryObject(context(),env)
+  assert.equal((await learner.learn('owner',{op:'read'})).status,'quiet')
+  assert.deepEqual(started,{principal:'owner',op:'start',revision:0,pin:catalog.pin,account:'release',configuration:'v1',policy:Host.learningPolicy})
+  learning={status:'idle',revision:2};started=null
+  assert.equal((await learner.learn('owner',{op:'read'})).status,'idle')
+  assert.equal(started,null,'the default sample runs once')
+  const explicit=new DirectoryObject(context(),env)
+  await explicit.learn('owner',{op:'discard',revision:2})
+  await explicit.learn('owner',{op:'read'})
+  assert.equal(started,null,'an explicit control replaces the default')
+  const unconfigured=new DirectoryObject(context(),{...env,GITHUB_ISSUES:undefined})
+  calls.length=0
+  await unconfigured.attentionByDefault()
+  await unconfigured.learn('owner',{op:'read'})
+  assert.deepEqual(calls,[],'nothing runs without a source')
+}
+console.log('pass attention and the connection sample start by default once a source is configured, renew within limits and respect explicit controls')
+
 console.log('PASS host task transport with mocked native adapter: settlement-only retry, exact handoff, sent restart, lost acknowledgment and withdrawn egress; not actual native task inference')

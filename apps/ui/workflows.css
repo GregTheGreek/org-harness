@@ -38,11 +38,6 @@ body[data-page="workflows"] .rail-tab.on:not(#view-workflows) { background: none
 .wf-run.failed .wf-dot { background: var(--error); } .wf-run.skipped .wf-dot { background: #B5B8B8; } .wf-run.failed .wf-run-outcome { color: var(--error); }
 .wf-run .spin { width: 11px; height: 11px; }
 .wf-empty { color: var(--muted); font-size: 13px; }
-.wf-control { display: flex; align-items: center; gap: 8px; flex: none; color: var(--muted); font-size: 13px; }
-.wf-switch { position: relative; width: 38px; height: 22px; border: 0; border-radius: 11px; background: #C9CCCC; padding: 0; transition: background 0.15s; }
-.wf-switch .knob { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.2); transition: transform 0.15s; }
-.wf-switch.on { background: var(--accent); } .wf-switch.on .knob { transform: translateX(16px); }
-.wf-switch:disabled { opacity: 0.5; }
 @media (max-width: 760px) { .wf-disclose .wf-name { white-space: normal; overflow-wrap: anywhere; } .wf-flow { grid-template-columns: 1fr; } .wf-arrow { transform: rotate(90deg); justify-self: center; } .wf-top, .wf-body { padding-left: 16px; padding-right: 16px; } }
 @media (max-width: 640px) { .wf-top { flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 10px 12px 4px 8px; } .wf-top > div:not(.mem-top-actions) { display: contents; } .wf-top h1 { flex: 1; font-size: 20px; white-space: nowrap; } .wf-top .hint { order: 1; flex-basis: 100%; padding-left: 4px; } .wf-top .secondary, .wf-top .primary { padding: 6px 11px; font-size: 14px; } .wf-body { padding: 8px 12px calc(32px + env(safe-area-inset-bottom)); } .wf-head { padding-right: 12px; } .wf-details { padding: 0 12px 14px; } }
-@media (prefers-reduced-motion: reduce) { .wf-switch, .wf-switch .knob, .wf-chevron { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .wf-chevron { transition: none; } }

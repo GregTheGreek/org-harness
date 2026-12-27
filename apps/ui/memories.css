@@ -2,13 +2,17 @@
 body[data-page="memories"] .rail-tab.on:not(#view-memories) { background: none; color: #565A5A; }
 .mem-top-actions { display: flex; gap: 8px; flex: none; }
 .mem-top-actions .primary { align-self: auto; }
+.mem-card { padding: 14px 16px; gap: 10px; }
+.mem-card .wf-head { padding: 0; }
 .mem-card h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.mem-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; white-space: normal; }
+.mem-quote { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.mem-link { font-size: 14px; color: var(--muted); padding: 6px 4px; }
 .mem-text { margin: 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .mem-document { background: var(--side); border-radius: 10px; padding: 9px 12px; }
 .mem-when { flex: none; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .mem-audience { font-size: 12px; font-weight: 550; border-radius: 20px; padding: 2px 9px; background: var(--selected); color: #565A5A; white-space: nowrap; }
 .mem-audience.project, .mem-audience.organization, .mem-audience.space { background: #F0EDFD; color: var(--accent); }
-.mem-target { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .mem-row { display: grid; grid-template-columns: 1fr 180px; gap: 12px; }
 .mem-field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 .mem-field .wf-label { margin: 0; }
@@ -20,9 +24,10 @@ body[data-page="memories"] .rail-tab.on:not(#view-memories) { background: none; 
 .mem-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mem-inline { display: flex; align-items: center; gap: 8px; }
 .mem-inline select { border: 1px solid var(--border); border-radius: 9px; padding: 6px 10px; background: var(--bg); font: inherit; font-size: 14px; color: inherit; }
-.mem-grow { flex: 1; min-width: 160px; }
+.mem-grow { flex: 1; }
 .mem-actions .primary { align-self: auto; }
 .mem-more { align-self: flex-start; font-size: 13px; }
-.mem-card > .mem-more { margin-top: -8px; }
-.mem-links { display: flex; gap: 16px; margin-top: -6px; }
+.mem-links { display: flex; gap: 16px; }
 @media (max-width: 760px) { .mem-row { grid-template-columns: 1fr; } .wf-top { flex-wrap: wrap; } }
+@media (max-width: 640px) { .mem-actions .mem-inline { flex-basis: 100%; } .mem-actions .mem-inline select { flex: 1; min-width: 0; } }
+.mem-card .wf-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; flex: 1; }

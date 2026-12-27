@@ -40,7 +40,7 @@ function snapshot(principal) {
     return { ...s, role: roleIn(s, principal), can_manage, candidates }
   })
   const desk = {
-    account: 'local-imports', format: 1, revision: 5, learning_enabled: true, learning_epoch: 1, attention_enabled: true, attention_epoch: 0, attention: {}, endorsements: {},
+    account: 'local-imports', format: 1, revision: 5, learning_enabled: true, learning_epoch: 1, attention_enabled: true, attention_epoch: 0, attention: member.owner ? state.attention : {}, endorsements: {},
     candidates: member.owner ? state.candidates : {}, sources: member.owner ? state.sources : {},
     last_sweep: { attention_ran: true, learning_ran: true, completed_at_ms: Date.now() - 7200000, coverage: {}, imported_sources: 1, new_attention: 0, new_candidates: 1, source_revisions: {} },
     scope: { organization: 'personal', principal, project: member.membership.project },
@@ -51,7 +51,8 @@ function snapshot(principal) {
     people: { ...state.names },
     // The hosted Worker sets `foreground`; see Worker.ts deskApi.
     foreground: { enabled: true, backend: 'claude', model: MODEL },
-    model_review: { enabled: false }, reviewed_copies: [], spaces, task_attempts: [], task_worker: { enabled: false }, tasks: [], visible_attention: [] }
+    model_review: { enabled: false }, reviewed_copies: [], spaces, task_attempts: [], task_worker: { enabled: false }, tasks: [],
+    visible_attention: member.owner ? Object.values(state.attention).filter(a => a.state.status === 'open').map(a => a.id) : [] }
 }
 
 const audiences = principal => ({ personal: `personal:${principal}`, project: `project:${MEMBERS[principal].membership.project}`, organization: 'organization:' })
@@ -140,13 +141,6 @@ const handlers = {
     return { name: state.names[p] ?? null, revision: 7 }
   },
   workflows: () => ({ now_ms: Date.now(), workflows: state.workflows }),
-  workflow_set: (p, { id, enabled, revision }) => {
-    if (!MEMBERS[p].owner) refuse('Only the owner changes workflows.')
-    const w = state.workflows.find(w => w.id === id && w.control.kind === 'toggle') || refuse('This workflow has no switch.')
-    if (w.control.revision !== revision) refuse('The desk changed since this page loaded. Reload and try again.')
-    w.control = { ...w.control, enabled, revision: revision + 1 }; w.status = enabled ? 'on' : 'paused'
-    return { ok: true, background_error: null }
-  },
   activity: (p) => ({ places: [{ kind: 'private', tasks: state.tasks[p] || [] },
     ...state.spaces.filter(s => s.members.some(m => m.principal === p)).map(s => ({ kind: 'space', name: s.name, role: roleIn(s, p), space: s.id, state: s.state, tasks: [] }))] }),
   memory_search: (p, { audience = 'personal' }) => ({ entries: memoryList(p, audience).map(({ document, ...e }) => e), next: null, space: memorySpace(p, audience) }),
@@ -189,6 +183,11 @@ const handlers = {
   },
   change: (p, { command }) => {
     if (!MEMBERS[p].owner) refuse('Only the desk owner decides imported suggestions.')
+    if (command.op === 'attention') {
+      const item = state.attention[command.id] || refuse('record not found in the authorized scope'), d = command.decision
+      item.state = d.kind === 'resolve' ? { status: 'resolved' } : d.kind === 'dismiss' ? { status: 'dismissed', reason: d.reason } : refuse('Unsupported attention decision in the mock.')
+      return { ok: true, background_error: null }
+    }
     const c = state.candidates[command.id] || refuse('record not found in the authorized scope')
     if (command.op === 'dismiss_learning') c.state = { status: 'dismissed', reason: command.reason }
     else if (command.op.startsWith('accept')) {
@@ -211,9 +210,50 @@ const handlers = {
       { email: MEMBERS.sam.email, principal: 'sam', first_seen: day(12), last_seen: day(3) },
       { email: MEMBERS.newcomer.email, principal: 'newcomer', first_seen: null, last_seen: null }] }
   },
-  // The hosted Worker reviews chats and connected work; the mock answers as a host without them, which the page supports.
-  memory_review: () => refuse('Memory review unavailable or refused. Read the current state before retrying.'),
-  connection_learning: () => refuse('Connection learning refused. Check the reviewed account, source learning switch, policy and revision.'),
+  // Owner only (team.rs): the starter procedure offer and its approval into organization memory.
+  guidance_preview: (p, { id }) => MEMBERS[p].owner ? state.guidance[id] || refuse('record not found in the authorized scope') : refuse('access denied', 401),
+  guidance_approve: (p, { approval, review, request, at_ms }) => {
+    if (!MEMBERS[p].owner) refuse('access denied', 401)
+    const offer = state.guidance[approval.id]
+    if (offer?.status !== 'offer' || offer.approval.digest !== approval.digest) refuse('The procedure changed since this offer. Reload to review the new one.')
+    const saved = handlers.memory_write(p, { audience: 'organization', id: approval.id, expected: null, request, at_ms, title: offer.proposed.title, summary: offer.proposed.summary,
+      document: offer.proposed.document, kind: 'procedure', review })
+    state.guidance[approval.id] = { status: 'unchanged' }
+    return saved
+  },
+  // Worker only (Worker.ts deskChat): each private chat's default review. Only the owner's first chat has a proposal here.
+  memory_review: (p, { session, command }) => {
+    chatOf(p, session)
+    const review = state.reviews[session] ||= { revision: 0, cursor: 0, attempts: 0, requests: 0, phase: { status: 'scheduled', due_ms: Date.now() + 900000, waiting: null }, pending: [], last_review: null, alarm_ms: null, group: null }
+    if (command.op === 'read') return review
+    if (command.revision !== review.revision) refuse('Memory review unavailable or refused. Read the current state before retrying.')
+    const proposal = review.pending.find(x => x.id === command.id) || refuse('Memory review unavailable or refused. Read the current state before retrying.')
+    if (command.op === 'edit') proposal.publication = { status: 'editing', copy: command.copy }
+    else if (command.op === 'approve') {
+      const copy = proposal.publication.copy || refuse('Memory review unavailable or refused. Read the current state before retrying.')
+      handlers.memory_write(p, { audience: copy.audience, id: `review-${proposal.id}`, expected: null, request: `review-${proposal.id}`, at_ms: Date.now(), title: copy.title, summary: copy.summary,
+        document: copy.document, kind: copy.kind, review: copy.audience === 'personal' ? null : { evidence: copy.evidence, uncertainty: copy.uncertainty } })
+      review.pending = review.pending.filter(x => x !== proposal)
+    } else if (command.op === 'dismiss') review.pending = review.pending.filter(x => x !== proposal)
+    else refuse('Unsupported review command in the mock.')
+    review.revision++
+    return review
+  },
+  // Worker only (Worker.ts deskApi): the owner's connection sample; other members have none.
+  connection_learning: (p, { control }) => {
+    const learning = MEMBERS[p].owner ? state.learning : { status: 'idle', revision: 0 }
+    if (control.op === 'read') return learning
+    if (control.revision !== learning.revision || learning.status !== 'review') refuse('Connection learning refused. Check the reviewed account, source learning switch, policy and revision.')
+    if (control.op === 'edit_memory') learning.review.memory = { status: 'editing', copy: control.copy }
+    else if (control.op === 'approve_memory') {
+      const copy = learning.review.memory.copy || refuse('Connection learning refused. Check the reviewed account, source learning switch, policy and revision.')
+      handlers.memory_write(p, { audience: 'personal', id: 'connection-sample', expected: null, request: 'connection-sample', at_ms: Date.now(), title: copy.title, summary: copy.summary,
+        document: copy.document, kind: copy.kind, review: null })
+      learning.review.memory = { status: 'saved' }
+    } else refuse('Unsupported learning control in the mock.')
+    learning.revision++
+    return learning
+  },
 }
 
 export async function answer(principal, request) {

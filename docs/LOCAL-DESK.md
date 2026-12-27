@@ -584,8 +584,9 @@ agent since, not when colleagues have kept talking.
 ## Workflows
 
 The Workflows page (`apps/ui/workflows.js`) lists every trigger the desk runs for
-the signed-in member: what starts it, what it does, its status, recent runs and
-the controls it supports. The list comes from `crates/runtime/desk/src/workflows.rs`,
+the signed-in member: what starts it, what it does, its status and recent runs.
+Learning and follow-ups from imported sources run by default, so the page has
+no switch. `workflow_set` stays in the API. The list comes from `crates/runtime/desk/src/workflows.rs`,
 which reads each trigger's own store and schedules nothing itself.
 
 | Operation | Who | Result |
@@ -637,9 +638,11 @@ page works unchanged behind Cloudflare Access.
 | List saved memories | `memory_search` with an empty query for each readable audience, and `space_learning` `notes` for each of those spaces |
 | Show, edit or forget one | `memory_read`, `memory_write` with `expected`, `memory_forget` |
 | Write a memory | `memory_write` with a new ID; shared notes include `review` |
+| Procedure upgrades, owner only | `guidance_preview` for each [starter procedure](ORGANIZATION-MEMORY.md#starter-procedures); Save sends `guidance_approve` with the owner's evidence and uncertainty. Not now hides that offer on this device |
+| Follow-ups from imported documents | `snapshot`: `visible_attention` items from a source; Done and Dismiss send `change` with `attention` `resolve` or `dismiss` |
 
-The owner can also review [starter procedures](ORGANIZATION-MEMORY.md#starter-procedures)
-through the API. These publish to the organization only.
+Hosted chats and connected work are reviewed by default, so the page sends no
+enable or pause.
 
 For a new note the form selects **Organization** and **Reference** when
 the member can publish there. Otherwise it starts on **Only me**.

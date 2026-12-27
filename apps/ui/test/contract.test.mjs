@@ -103,8 +103,6 @@ test('mock replies fit the real desk', async () => {
   await call('owner', { op: 'space_stop', space: space.id, request: `owner-${space.id}` })
   await call('owner', { op: 'space_create', name: 'Ops', goal: 'Keep the lights on' })
   await call('owner', { op: 'space_member', space: space.id, principal: 'newcomer', role: 'viewer' })
-  const wf = (await call('owner', { op: 'workflows' })).workflows.find(w => w.control.kind === 'toggle')
-  await call('owner', { op: 'workflow_set', id: wf.id, enabled: false, revision: wf.control.revision })
   const written = await call('owner', { op: 'memory_write', audience: 'personal', id: 'n1', expected: null, request: 'n1', at_ms: 1, title: 'T', summary: 'S', document: 'D', kind: 'reference', review: null })
   await call('owner', { op: 'memory_forget', audience: 'personal', id: 'n1', expected: written.revision, request: 'n1-f', at_ms: 2 })
   await call('owner', { op: 'change', revision: 5, command: { op: 'accept_learning', id: 'c-handbook-1', title: 'T', summary: 'S', document: 'D' } })

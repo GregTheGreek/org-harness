@@ -30,7 +30,7 @@ task and approval decisions. The host supplies identity and transport.
 | [Scheduled attention](#scheduled-attention) | Owner-only `attention` with `read`, `enable` or `pause`. | Local workerd and scripted Codex. Multiple accounts, pending reply, edited copy, dismissal, separate task start, selected chat and stale result refusal. |
 | Team `tasks` | Record, start or explicitly delegate, [wait for a signal](TASKS.md#one-shot-event-waits), [resume on readback](#verified-writer-results), [watch a direct reply](TASKS.md#direct-reply-watches), answer the exact question, inspect outcomes and accept. Hosted callers cannot run `admit` or `tick`. Only the configured owner gets automatic execution. | Scripted Codex traverses the authenticated route, Rust loop and workerd alarms. The optional [`TASK_QUOTA` binding](TASKS.md#hosted-task-quota) meters the owner across sessions. Source-specific webhook verification and deployed recovery remain open. |
 | [Team operations](../crates/runtime/desk/src/desk/backend.rs) | `snapshot`, `draft`, `copy_preview`, `revise`, `revise_reply`, `endorse`, `dismiss_action`, [private artifact inspection and downloads](DELIVERABLES.md#opaque-binary-delivery), `morning` planning, attributed space messages, [shared proposal review](LOCAL-DESK.md#space-learning), [space documents](DELIVERABLES.md#space-documents) and [task decisions](TASKS.md#space-task-decisions) | [Desk checks](../checks/desk-contract.rs) reject peer and stale endorsements and verify `send_authorized: false`. The [Worker HTTP check](../apps/cloudflare/checks/host.ts) edits, endorses, restarts and dismisses a draft. A member can [suppress and restore](LOCAL-DESK.md#quiet-unchanged-work) a proposal through Worker HTTP. Other planning controls have portable checks. [Space agent replies](#hosted-workspace-api) run on the host Worker. |
-| Private [session object](../apps/cloudflare/host/SessionObject.ts) | `conversation`, `conversation_page`, `conversation_receipt`, `conversation_recovery`, `conversation_send`, `conversation_stop` and `memory_review` for eligible foreground sessions | Review starts paused. The host checks exercise private continuation, pending proposals and alarm recovery. Publishing a saved copy requires separate approval. |
+| Private [session object](../apps/cloudflare/host/SessionObject.ts) | `conversation`, `conversation_page`, `conversation_receipt`, `conversation_recovery`, `conversation_send`, `conversation_stop` and `memory_review` for eligible foreground sessions | Each private chat's review starts at its first message with the [default limits](#private-scheduled-memory-review). The host checks exercise private continuation, pending proposals and alarm recovery. Publishing a saved copy requires separate approval. |
 
 For a custom host, `Workspace.create` offers `new_session`, `review_session`,
 `create_session` and `open_session` with host-configured choices and space
@@ -586,7 +586,17 @@ alarms. Live acceptance remains open.
 
 ### Private scheduled memory review
 
-Review starts paused. Send an authenticated JSON POST to `/api` with the
+Every private chat is reviewed by default. A member's first message in a
+private foreground session enables review with the host's
+[`reviewPolicy`](../apps/cloudflare/host/Host.ts): a pass at most every 15
+minutes, only after new human messages and once the reply has finished, up to
+6 model requests a pass and 20 passes (120 requests) over the chat's life.
+Review stops while 10 proposals wait for the member. A review left incomplete
+resumes at the member's next message while that budget lasts. The budget never
+renews. Proposals appear in Memories and save only after the member approves them.
+An explicit `enable`, `retry` or `pause` replaces the default for that chat.
+
+To read or change one chat's review, send an authenticated JSON POST to `/api` with the
 registered private foreground session ID. The Worker derives the principal,
 organization, project and model from authenticated state and the stored binding.
 Task and space sessions are refused. Generated task prompts cannot become human
@@ -596,9 +606,8 @@ evidence.
 {"op":"memory_review","session":"<session-id>","command":{"op":"read"}}
 ```
 
-Use the returned revision in the next command. For example, if the revision
-is 0, the following policy allows up to two attempts and eight requests total.
-Choose the limits explicitly before enabling paid inference.
+Use the returned revision in the next command. For example, the following
+policy replaces the default with up to two attempts and eight requests total.
 
 ```json
 {
@@ -748,7 +757,8 @@ drafts, publication intents and receipts survive. Older readers reject
 the new marker. Upgrade readers before enabling writes and keep them in
 place for recovery. Nanocode gates and organization memory are unchanged.
 
-Review starts paused. `enable` requires the current revision and an explicit policy:
+A session's review stays paused until its first message arms the default.
+`enable` requires the current revision and an explicit policy:
 `interval_ms`, `timeout_ms`, lifetime `attempts` and provider `requests`,
 `requests_per_attempt`, `request_bytes`, `page_gates`, `page_bytes` and pending
 `proposals`. All limits are positive. The provider output limit is the host's
@@ -1066,7 +1076,7 @@ Object class names are stable.
   After twenty minutes an unconfirmed reservation can only settle. The directory
   retains no new copy of the prompt. Legacy settlement records drain through
   the same exact-request acknowledgment.
-- **Memory review** starts paused per private foreground session. The authenticated
+- **Memory review** starts with default limits at each private chat's first message. The authenticated
   `memory_review` operation controls review through the shared session alarm.
   Publishing a saved copy still requires explicit approval.
 - **Model** — the owner connects one Claude or ChatGPT plan for this organization.
@@ -1349,9 +1359,11 @@ enter the note. This approval grants no task, connector or messaging authority.
 The connected member can request **one sample**. The default reader uses
 recent open assignments in the reviewed repository. A generic
 [account reader](#connected-account-reader) can instead supply a page of
-summaries. Connecting, repairing, scheduling attention or turning learning
-on never initiates this read.
-Change `configuration` on rebind and review the new catalog.
+summaries. Once a source is configured, each member's first `read` starts
+one sample by default on the first available account of the owner's catalog:
+up to 10 items and one model request. It runs once; a refused start is not
+retried. Any other control replaces the default.
+Change `configuration` on rebind and review the new catalog. To sample by hand:
 
 1. Check `host_health.catalog.pin`, the account, configuration and
    `source-learning` switch in [workflows](LOCAL-DESK.md#workflows).
@@ -1420,7 +1432,13 @@ Sampling cannot schedule checks, start tasks or authorize external actions.
 
 The owner can authorize a finite series of private checks. Choose a
 [connected account reader](#connected-account-reader) or the existing
-[issue listing](#github-issues). Attention starts paused. Each grant pins
+[issue listing](#github-issues). Once either is configured, attention runs
+by default. The owner's next visit records the source's catalog if none is
+recorded, then grants a series pinned to it: a check every 4 hours, 6 checks
+a grant, up to 4 pages of 25 items and one model request a check. An
+account reader's series includes the [owner briefing](#owner-briefing). When a
+series ends, the owner's next visit grants a new one, at most once an hour. An
+explicit `enable` or `pause` replaces the default. Each grant pins
 the reviewed catalog, host model and source route. It permits bounded
 reads and a summary for the selected model. Reply drafting requires
 per-account opt-in. The series grants no task starts, memory writes,
@@ -1725,7 +1743,7 @@ a revoked grant or an exhausted allowance never triggers this retry.
 ### Owner briefing
 
 Set `briefing: true` inside `policy.feeds` on the owner's attention grant.
-Task mode enables it automatically. For a read-only briefing without task proposals, choose communication mode and leave `drafts` off on
+Task mode enables it automatically, and so does the default series for an account reader. For a read-only briefing without task proposals, choose communication mode and leave `drafts` off on
 each account. Explicit draft permissions still require individual review.
 Changing mode resets the previous review baseline. A feed check that has
 nothing new can still finish without inference.

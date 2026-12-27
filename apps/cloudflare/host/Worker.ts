@@ -233,6 +233,9 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     snapshot.foreground = { enabled: true, backend: env.MODEL_PROVIDER, model: env.MODEL }
     snapshot.member.email = who.email
     await waitingTeammates(snapshot, { env, organization, policy })
+    // The owner's visit starts or renews default attention once a source is configured; a failure never blocks the page.
+    if (who.principal === Host.taskMember && (GitHub.source(env) || env.ATTENTION_READER))
+      await Host.attention(env).attentionByDefault().catch(error => console.error('default attention not armed:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
   }
   return json(200, reply.ok)
 }
