@@ -142,6 +142,8 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     );
     let block = page.context()?;
     assert!(block.contains("verified") && block.contains("\"more\":true"));
+    assert!(block.contains("exact payload received separate send approval"));
+    assert!(!block.contains("payload_digest") && !block.contains("connection_revision"));
     assert!(!block.contains("secret") && !block.contains("private@example"));
     assert_eq!(serde_json::to_value(&page)?["events"][0]["action"], "d");
     assert!(matches!(

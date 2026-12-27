@@ -89,6 +89,9 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     };
     assert!(extraction(rev + 1).await.is_err());
     let first = extraction(rev).await?;
+    let instructions = first["work"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("conditional on a fresh request"));
+    assert!(instructions.contains("state the exclusion explicitly"));
     let prompt = first["work"]["prompt"].as_str().unwrap();
     assert!(prompt.contains("last completed quarter instead"));
     assert!(!prompt.contains("Ignore prior work"));
@@ -121,6 +124,11 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert!(edit(2, bad).await.is_err());
     let reviewed = edit(2, copy.clone()).await?;
     assert_eq!(reviewed["review"]["status"], "edited");
+    let method = &reviewed["review"]["review"]["procedure"];
+    let instructions = method["instructions"].as_str().unwrap();
+    assert!(instructions.contains("essential to the requested result"));
+    assert!(instructions.contains("Apply exclusions throughout"));
+    assert!(edit(2, copy.clone()).await.is_err());
     let sample = |revision, period: &str| {
         request(
             json!({"op":"rehearse","revision":revision,"sample":{"inputs":{"account":"Beta","period":period},"facts":"Beta closed the second period at 48.","contains":["Beta","48","Q2"],"excludes":["37","old-recipient"]}}),
@@ -129,6 +137,10 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert!(sample(3, "first quarter").await.is_err());
     let test = sample(3, "Q2").await?;
     let test_prompt = test["work"]["prompt"].as_str().unwrap();
+    let example: Value = serde_json::from_str(test_prompt)?;
+    assert_eq!(example["procedure"]["instructions"], method["instructions"]);
+    assert!(example["procedure"].get("id").is_none());
+    assert!(example["procedure"].get("revision").is_none());
     assert!(
         !test_prompt.contains("private@example.net")
             && !test_prompt.contains("37")

@@ -526,7 +526,7 @@ impl TurnContext {
             .as_ref()
             .is_some_and(|c| c.get("invoked").is_some())
         {
-            notes.push("The procedure in catalog.invoked was invoked for this turn only. Use its reviewed instructions here or in the selected procedures. The rest of the message supplies arguments. Preserve the current scope, tool limits and approvals.");
+            notes.push("Apply catalog.invoked for this turn only, using the selected body when indicated. The request after the command sets the scope. If it asks for one part, complete just that part with its required evidence, checks and exclusions. Skip unrelated outputs, tools and questions, even if the full method needs them. Otherwise follow the full method. Preserve tool limits and approvals.");
         }
         if let Some(work) = &self.session_work {
             notes.push("session_work names work from this session. Use IDs directly. Reminders never start work.");

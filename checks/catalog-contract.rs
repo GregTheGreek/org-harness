@@ -309,6 +309,11 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
                 prompt: prompt.into(),
             })?;
         let loaded = foreground.load(&binding).await?;
+        let rendered = loaded.render(bytes)?;
+        assert_eq!(
+            rendered.contains("The request after the command sets the scope"),
+            expected.is_some()
+        );
         let invoked = serde_json::to_value(loaded)?["catalog"]["invoked"].clone();
         assert_eq!(invoked["id"].as_str(), expected);
         assert_eq!(
