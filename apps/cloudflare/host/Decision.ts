@@ -20,7 +20,7 @@ export async function run(storage: DurableObjectStorage, env: Host.Env, pass: Pa
   try {
     return await FirstPass.run({
       module: agentModule, sql: Native.Sql.create(storage, { valueLimit: Host.sqlValueBytes }),
-      configuration, instructions: pass.instructions, prompt: pass.prompt, signal, check, send,
+      configuration, instructions: { project: pass.instructions }, prompt: pass.prompt, signal, check, send,
       charge(bytes) {
         if (bytes > passBytes) throw new Error('First pass budget exceeded')
       },

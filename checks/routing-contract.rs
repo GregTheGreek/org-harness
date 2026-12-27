@@ -135,6 +135,37 @@ pub fn verify() -> Value {
     assert_eq!(prompt["signals"]["recent_tools"], json!(["lookup"]));
     assert!(!prompt.to_string().contains("Payment declined"));
 
+    let mut hosted = Turn {
+        text: "Proceed with the next step.".into(),
+        entries: vec![Entry::Tool {
+            text: String::new(),
+            failed: true,
+        }],
+        ..Turn::default()
+    };
+    hosted.entries.extend((1..23).map(|i| Entry::User {
+        text: format!("prior {i}"),
+    }));
+    let mut hints = Flow::default();
+    hints.observe("Private sign in failed");
+    assert_eq!(
+        hosted.plan_current(1_000, hints),
+        Plan::Base {
+            reason: Reason::UnsafeTurnContext
+        }
+    );
+    hosted.entries.push(Entry::User {
+        text: "prior 23".into(),
+    });
+    let Plan::Classify { prompt: body, .. } = hosted.plan_current(1_000, Flow::default()) else {
+        panic!("expired result still blocks classification");
+    };
+    let current: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(current["entries"].as_array().unwrap().len(), 7);
+    assert_eq!(current["entries"][0]["text"], "prior 17");
+    assert_eq!(current["signals"]["recent_tool_errors"], 0);
+    assert_eq!(body.matches(&hosted.text).count(), 1);
+
     for (reply, reason) in [
         (r#"{"difficulty":"easy"}"#, Reason::ClassifiedEasy),
         (r#"{"difficulty":"medium"}"#, Reason::ClassifiedMedium),
@@ -165,5 +196,5 @@ pub fn verify() -> Value {
             reason == Reason::ClassifiedEasy
         );
     }
-    json!({"prompt":prompt,"fallback":decide(""),"routine":decide(r#"{"difficulty":"easy"}"#)})
+    json!({"prompt":prompt,"hosted":current,"fallback":decide(""),"routine":decide(r#"{"difficulty":"easy"}"#)})
 }

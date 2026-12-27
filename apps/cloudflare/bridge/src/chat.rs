@@ -755,7 +755,7 @@ pub async fn execute(
                     continue;
                 }
                 if let Some(router) = &mut state.router {
-                    router.observe(event);
+                    router.observe(&request, event);
                 }
                 let kind = event["type"].as_str();
                 if run.event.is_none()

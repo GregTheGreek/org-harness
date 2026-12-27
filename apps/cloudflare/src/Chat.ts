@@ -87,11 +87,11 @@ export async function create(options: create.Options) {
         if (plan.action === 'classify') {
           const signal = AbortSignal.any([job.abort.signal, AbortSignal.timeout(plan.timeout_ms)])
           const configuration = { ...base, model: plan.model, max_tokens: plan.max_tokens }
-          if (base.provider === 'codex') configuration.codex_options = { ...base.codex_options, max_output_tokens: plan.max_tokens }
+          if (base.provider === 'codex') configuration.codex_options = { ...base.codex_options, compact_instructions: false, max_output_tokens: plan.max_tokens }
           let answer: string | null = null
           try {
             answer = await FirstPass.run({
-              module: options.agentModule, sql, configuration, instructions: plan.instructions,
+              module: options.agentModule, sql, configuration, instructions: { system: plan.instructions },
               prompt: plan.prompt, signal, send: options.dispatch, check,
               charge(bytes) {
                 if ((step({ step: 'charge', bytes }) as { authorized: boolean }).authorized !== true)

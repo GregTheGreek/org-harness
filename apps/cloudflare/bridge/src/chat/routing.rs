@@ -1,3 +1,4 @@
+mod history;
 use super::*;
 use nanocode::{HarnessFamily, ModelSelection, ModelTransport, Thinking};
 use org_harness::routing::{self, Action, Decision, Entry, Plan, Reason, Turn, Usage};
@@ -127,6 +128,7 @@ pub(super) struct Router {
     compactions: usize,
     tool_failed: bool,
     tools: Vec<String>,
+    history: Option<history::History>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -150,6 +152,7 @@ impl Router {
             compactions: 0,
             tool_failed: false,
             tools: Vec::new(),
+            history: Some(history::History::default()),
         }
     }
 
@@ -176,7 +179,22 @@ impl Router {
         Ok(())
     }
 
-    pub(super) fn observe(&mut self, event: &Value) {
+    fn history(&mut self) -> &mut history::History {
+        self.history.get_or_insert_with(|| {
+            let mut history = history::History::default();
+            if let Some(last) = &self.last {
+                history.import(
+                    &last.request,
+                    std::mem::take(&mut self.tools),
+                    self.tool_failed,
+                );
+            }
+            history
+        })
+    }
+
+    pub(super) fn observe(&mut self, request: &RequestId, event: &Value) {
+        self.tool_failed |= !self.history().observe(request, event);
         let data = &event["payload"];
         match event["type"].as_str() {
             Some("model.call.completed") => {
@@ -187,26 +205,12 @@ impl Router {
                 self.usage.cache_write = details["cache_write_tokens"].as_u64().unwrap_or_default();
             }
             Some("model.compaction.completed") => self.compactions += 1,
-            Some("tool.call") => match data["tool"].as_str() {
-                Some(tool) if self.tools.iter().any(|name| name == tool) => {}
-                Some(tool) if self.tools.len() < routing::ASSISTANT_TOOLS => {
-                    self.tools.push(tool.to_owned())
-                }
-                _ => self.tool_failed = true,
-            },
-            Some("tool.result")
-                if data["status"] != "completed"
-                    || data["structured_result"]["isError"] == true
-                    || data["structured_result"]["is_error"] == true =>
-            {
-                self.tool_failed = true
-            }
             _ => {}
         }
     }
 
     fn plan(
-        &self,
+        &mut self,
         history: &org_harness::conversation::Conversation,
         run: &Execution,
         hand: bool,
@@ -221,6 +225,15 @@ impl Router {
         {
             return Err(Error::BindingConflict);
         }
+        let mut turn = Turn {
+            text: current.prompt.clone(),
+            attachments: context.attachments().len(),
+            compactions: self.compactions,
+            usage: self.usage,
+            incomplete: !previous.is_empty() && self.usage.input == 0,
+            ..Turn::default()
+        };
+        let flow = self.history().collect(previous, &mut turn);
         if run.event.is_some() || context.scope().principal().as_str().starts_with("space:") {
             return Ok(Plan::Base {
                 reason: Reason::Automation,
@@ -246,14 +259,6 @@ impl Router {
                 reason: Reason::UnsafeTurnContext,
             });
         }
-        let mut turn = Turn {
-            text: current.prompt.clone(),
-            attachments: context.attachments().len(),
-            compactions: self.compactions,
-            usage: self.usage,
-            incomplete: !previous.is_empty() && self.usage.input == 0,
-            ..Turn::default()
-        };
         if let Some(last) = &self.last {
             turn.usage.context_max = if last.model.starts_with("claude-") {
                 nanocode::claude::default_context_window_tokens(&last.model)
@@ -266,26 +271,7 @@ impl Router {
                     })
             };
         }
-        for old in previous.iter().rev().take(routing::RECENT / 2).rev() {
-            turn.entries.push(Entry::User {
-                text: old.prompt.clone(),
-            });
-            match &old.state {
-                TurnState::Completed { answer } => turn.entries.push(Entry::Assistant {
-                    text: answer.clone(),
-                    tools: if previous
-                        .last()
-                        .is_some_and(|turn| turn.request == old.request)
-                    {
-                        self.tools.clone()
-                    } else {
-                        vec![]
-                    },
-                }),
-                _ => turn.incomplete = true,
-            }
-        }
-        Ok(turn.plan(u64::from(self.config.context_window.get())))
+        Ok(turn.plan_current(u64::from(self.config.context_window.get()), flow))
     }
 
     fn settle(

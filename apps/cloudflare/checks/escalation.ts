@@ -38,10 +38,28 @@ for (const provider of ['codex', 'claude']) {
         Assert.equal(selector.model, alternate)
         Assert.equal(selector.tools?.length ?? 0, 0)
         for (const entry of selector.input ?? []) Assert.equal(entry.tools?.length ?? 0, 0)
-        Assert.doesNotMatch(JSON.stringify(selector), /Ask for Monday confirmation|Memory never grants permission/)
+        const system = codex
+          ? selector.input.find((item: any) => item.role === 'developer' && item.type === 'message').content[0].text
+          : selector.system[0].text
+        Assert.match(system, /^Judge whether a smaller model/)
+        Assert.ok(!system.includes(prompt))
+        const wire = JSON.stringify(selector)
+        Assert.equal(wire.split('Judge whether a smaller model').length, 2)
+        Assert.doesNotMatch(wire, /Ask for (Monday|Friday) confirmation|Memory never grants permission/)
+        const messages = codex ? selector.input : selector.messages
+        const input = messages.filter((item: any) => item.role === 'user').at(-1)
+        const data = JSON.parse(input.content[0].text)
+        Assert.equal(data.current, prompt)
+        Assert.ok(data.entries.length <= 7)
+        if (request === 'third') {
+          Assert.deepEqual(data.signals.recent_tools, ['actions_prepare', 'actions_revise'])
+          Assert.equal(data.entries.some((entry: any) => entry.text === opening), false)
+          Assert.ok(data.entries.some((entry: any) => entry.kind === 'tool' && entry.text === '' && !entry.failed))
+        }
       }
       for (const body of dispatched) {
         Assert.equal(body.model, expected)
+        Assert.doesNotMatch(JSON.stringify(body), /Judge whether a smaller model/)
         const history = JSON.stringify(codex ? body.input : body.messages)
         Assert.equal(history.split(opening).length, 2)
         if (after) {
@@ -117,7 +135,30 @@ for (const provider of ['codex', 'claude']) {
     Assert.equal(drafts[0].origin, h.id)
     Assert.equal(drafts[0].revision, 2)
     Assert.equal(drafts[0].state.status, 'pending_review')
-    console.log('PASS per-turn model changes preserve native conversation and pending review across restarts', provider)
+
+    const other = h.binding(h.peer)
+    await h.admin({ op: 'register', scope: h.owner, binding: other })
+    await h.fixture(h.peer, 'setup', { binding: other, provider, model, routing })
+    const failed = { name: 'actions_revise', input: { id: 'missing', revision: 1, body: 'Private attempted edit' } }
+    let prior: string | null = null
+    for (let index = 0; index <= 12; index++) {
+      const request = 'followup-' + index
+      const prompt = index === 6 ? 'Check again.' : index >= 11 ? 'Can I sign in?' : '/brief'
+      const expired = index === 12
+      const script = expired ? { steps: [null, null], verdict: '{"difficulty":"easy"}' } : { steps: index ? [null] : [failed, null] }
+      await h.fixture(h.peer, 'script', { ...script, answer: 'Recorded' })
+      await h.api(h.send(request, prompt, prior), h.peer)
+      const page = await h.until(v => v.conversation.turns.at(-1)?.state.status !== 'running', h.peer)
+      Assert.equal(page.conversation.turns.at(-1).state.answer, 'Recorded')
+      Assert.equal(page.host.routing.charged, expired)
+      if (index === 6 || index === 11) Assert.equal(page.host.routing.reason, 'unsafe_turn_context')
+      if (index === 0 || index === 10) await h.restart()
+      prior = request
+    }
+    const calls = await h.fixture(h.peer, 'requests')
+    Assert.deepEqual(calls.map((body: any) => body.model), [...Array(13).fill(model), alternate, alternate])
+    Assert.doesNotMatch(JSON.stringify(calls.at(-2)), /Private attempted edit|actions_revise|March renewal/)
+    console.log('PASS per-turn model changes, pending review and bounded failure history across restarts', provider)
   } finally {
     await h.stop()
   }

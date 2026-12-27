@@ -498,13 +498,21 @@ For `Chat.create`, pass the object without
 `base` as `routing` alongside the existing model configuration. A chat
 request cannot specify a router, model or reasoning setting.
 
-1. [Rust](../crates/core/harness/src/routing.rs) checks the current prompt,
-   up to four preceding exchanges, last-turn tool names and failures,
-   compactions and token pressure. It skips classification for slash commands,
+1. [Rust](../crates/core/harness/src/routing.rs) checks the current prompt
+   and up to 23 prior entries, plus compactions and token pressure. User and
+   assistant messages, calls and results count separately. A failed tool
+   blocks selection on the next turn. Later in the window, a failure
+   combined with browser, authentication or financial activity still
+   keeps the base model. A subsequent successful call does not erase it.
+   Rust skips classification for slash commands,
    attachments, tasks, spaces, exact catalog pins, hands, recovery, unsafe
    or incomplete context, and turns with just one request available.
 2. An eligible turn gets one isolated nanocode request to the alternate,
    with no organizational tools, hand, memory injection or approval authority.
+   The Rust classifier instructions occupy the system prompt. The input
+   contains the current request once, up to seven preceding entries and
+   aggregate signals. Tool arguments and result bodies stay out. A request
+   that would exceed the input bounds uses the base model.
    Its native session has a separate ID in the same private SQL store.
    The selector shares the turn's request count, byte limit and deadline.
    `timeout_ms` must be shorter than the turn deadline. A charged attempt
@@ -525,6 +533,14 @@ request cannot specify a router, model or reasoning setting.
    before an outage can differ from the last model that actually ran.
    An unexpected session or model blocks submission. Acknowledgment grants
    no approval and the host never retries the old request automatically.
+
+The [routing history](../apps/cloudflare/bridge/src/chat/routing/history.rs)
+uses the conversation already in SQL. It adds tool names, call fingerprints
+and outcome or activity flags to the session record. It does not copy
+transcript text, raw tool payloads or commentary into those flags. They
+cannot grant authority, change shared memory or approve a draft. Older
+sessions can supply only the last tool observations saved before upgrade.
+Earlier tool events are unavailable.
 
 Omitting `per_turn` keeps the opening model pinned. With an effort pair
 the selector can still change reasoning on that model. Keep a single

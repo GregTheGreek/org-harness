@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 const SCAN: usize = 24;
+pub const PRIOR: usize = SCAN - 1;
 pub const RECENT: usize = 8;
 pub const ASSISTANT_TOOLS: usize = 6;
 const PROMPT_UNITS: usize = 10_000;
@@ -150,9 +151,64 @@ fn contains(text: &str, hints: &[&str]) -> bool {
     hints.iter().any(|hint| text.contains(hint))
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub struct Flow {
+    auth: bool,
+    finance: bool,
+}
+
+impl Flow {
+    pub fn include(&mut self, other: Self) {
+        self.auth |= other.auth;
+        self.finance |= other.finance;
+    }
+
+    pub fn observe(&mut self, text: &str) {
+        let activity = compact(text).to_lowercase();
+        self.auth |= contains(
+            &activity,
+            &[
+                "login",
+                "log in",
+                "sign in",
+                "auth",
+                "2fa",
+                "two-factor",
+                "captcha",
+                "verification",
+                "permission",
+            ],
+        );
+        self.finance |= contains(
+            &activity,
+            &[
+                "broker",
+                "stock",
+                "trading",
+                "trade",
+                "portfolio",
+                "bank",
+                "payment",
+                "account balance",
+                "securities",
+                "margin",
+                "wire transfer",
+            ],
+        );
+    }
+}
+
 impl Turn {
     pub fn plan(&self, alternate_window: u64) -> Plan {
-        match self.prompt(alternate_window) {
+        self.prepare(alternate_window, Flow::default(), 0)
+    }
+
+    pub fn plan_current(&self, alternate_window: u64, flow: Flow) -> Plan {
+        self.prepare(alternate_window, flow, 1)
+    }
+
+    fn prepare(&self, alternate_window: u64, flow: Flow, current_rows: usize) -> Plan {
+        match self.prompt(alternate_window, flow, current_rows) {
             Ok(prompt) => Plan::Classify {
                 instructions: INSTRUCTIONS.to_owned(),
                 prompt,
@@ -161,7 +217,12 @@ impl Turn {
         }
     }
 
-    fn prompt(&self, alternate_window: u64) -> Result<String, Reason> {
+    fn prompt(
+        &self,
+        alternate_window: u64,
+        mut flow: Flow,
+        current_rows: usize,
+    ) -> Result<String, Reason> {
         let current = self
             .text
             .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
@@ -195,7 +256,7 @@ impl Turn {
         {
             return Err(Reason::IncompleteContext);
         }
-        let recent = &self.entries[self.entries.len().saturating_sub(SCAN)..];
+        let recent = &self.entries[self.entries.len().saturating_sub(SCAN - current_rows)..];
         let mut samples: Vec<&str> = vec![current, &summary, &progress, &status];
         let mut tools = Vec::new();
         let mut errors = 0;
@@ -243,42 +304,14 @@ impl Turn {
                 .any(|name| contains(&name.to_lowercase(), &["browser", "computer"]));
         samples.extend(tools.iter().map(|s| s.as_str()));
         samples.extend(self.active_prompts.iter().map(String::as_str));
-        let activity = compact(&samples.join(" ")).to_lowercase();
-        let auth = self.auth_active
+        flow.observe(&samples.join(" "));
+        let auth = flow.auth
+            || self.auth_active
             || self
                 .active_prompts
                 .iter()
-                .any(|s| matches!(s.as_str(), "permission_request" | "ask_user_question"))
-            || contains(
-                &activity,
-                &[
-                    "login",
-                    "log in",
-                    "sign in",
-                    "auth",
-                    "2fa",
-                    "two-factor",
-                    "captcha",
-                    "verification",
-                    "permission",
-                ],
-            );
-        let finance = contains(
-            &activity,
-            &[
-                "broker",
-                "stock",
-                "trading",
-                "trade",
-                "portfolio",
-                "bank",
-                "payment",
-                "account balance",
-                "securities",
-                "margin",
-                "wire transfer",
-            ],
-        );
+                .any(|s| matches!(s.as_str(), "permission_request" | "ask_user_question"));
+        let finance = flow.finance;
         if waiting
             || self.browser_wait
             || (errors > 0 && (browser || auth || finance))
@@ -286,7 +319,7 @@ impl Turn {
         {
             return Err(Reason::UnsafeTurnContext);
         }
-        let entries = &recent[recent.len().saturating_sub(RECENT)..];
+        let entries = &recent[recent.len().saturating_sub(RECENT - current_rows)..];
         if entries.iter().any(|entry| match entry {
             Entry::User { text } | Entry::Error { text, .. } => !fits(text, 700),
             Entry::Assistant { text, tools } => !fits(text, 700) || tools.len() > ASSISTANT_TOOLS,

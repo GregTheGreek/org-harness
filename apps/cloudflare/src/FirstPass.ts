@@ -9,6 +9,7 @@ export async function run(options: run.Options): Promise<string> {
   const isolated: Contracts.AgentConfiguration = {
     scope: session, session_id: session, endpoint, subscription, tools: [], web_search: false, workspace_tools: 'none',
     hedge: { cap_percent: 0 },
+    ...('system' in instructions ? { instructions: instructions.system } : {}),
   }
   if (provider !== undefined) isolated.provider = provider
   if (model !== undefined) isolated.model = model
@@ -23,7 +24,7 @@ export async function run(options: run.Options): Promise<string> {
     module, sql, session, request: Contracts.sessionUuid(), metadata: {}, recover: null, prompt, signal, check,
     configuration: Turn.configuration(isolated, session),
     runtime: {
-      instructions,
+      ...('project' in instructions ? { instructions: instructions.project } : {}),
       tools: { call: async () => { throw new Error('No first pass tools') } },
       dispatch: Turn.dispatch({ send, signal, check, charge(bytes) {
         if (attempted) throw new Error('First pass budget exceeded')
@@ -41,7 +42,7 @@ export declare namespace run {
     module: WebAssembly.Module
     sql: Contracts.SqlHost
     configuration: Omit<Contracts.AgentConfiguration, 'scope' | 'session_id'>
-    instructions: string
+    instructions: { system: string } | { project: string }
     prompt: string
   }
 }

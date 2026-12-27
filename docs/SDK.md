@@ -303,6 +303,12 @@ file. Only build a capability here when these foundations cannot express it.
   reasoning effort. Codex can send a `configuration_update` while retaining
   the opening effort in the cache prefix. Read the latest update when
   checking effective effort. Review keeps its own private cursor and approval state.
+- **Model selection** runs in a fresh, tool-free nanocode session.
+  [FirstPass](../apps/cloudflare/src/FirstPass.ts) puts the trusted Rust
+  selector contract in `AgentConfiguration.instructions`. User text
+  remains in the prompt. The space decision helper still passes project
+  instructions through the runtime. The executor keeps the provider's
+  normal instructions, memory hooks and session key.
 - **Switching models between turns** uses `CodexHarness::resume_model` or
   `ClaudeHarness::resume_model` on a settled root backed by the SDK gate log.
   Both restore the native conversation and discard model-specific wire state.
