@@ -1,19 +1,43 @@
-# Organizational harness
+<p align="center">
+  <img src="assets/brand/banner.svg" alt="Concordry / org-harness. Carry the work forward. Shared knowledge, private conversations and explicit approvals." width="100%" />
+</p>
 
-This Rust harness lets a nanocode agent carry work across conversations and
-people. A colleague can correct a release date once, let an authorized reviewer
-publish it, and have the next person revise the existing checklist. The
-private conversation stays with its owner. A customer message stays pending
-until someone makes a separate decision about it.
+<h1 align="center">Concordry</h1>
+
+<p align="center"><strong>Organizational memory and continuity, built on nanocode.</strong></p>
+
+<p align="center">
+  <a href="#try-it-without-credentials">Try the demo</a> ·
+  <a href="#how-it-works">Architecture</a> ·
+  <a href="docs/IDEAS.md#what-the-evidence-supports">Evidence & limits</a> ·
+  <a href="#verify">Verify</a> ·
+  <a href="docs/BRAND.md">Brand kit</a>
+</p>
+
+Concordry is the display brand for **org-harness**, the Rust organizational layer above nanocode.
+Repository identity, package names, imports and commands stay unchanged.
+
+A conversation should not be the end of the work. A colleague can correct a release date,
+have an authorized reviewer publish it, and let the next person revise the existing checklist.
+The private conversation stays with its owner. A customer message stays pending until a separate decision authorizes it.
+
+## What carries forward
+
+| Shared knowledge | Continuing work | Explicit decisions |
+| --- | --- | --- |
+| Reviewed corrections and procedures, with scope and revisions | Existing tasks, questions, drafts and versioned deliverables | Separate review for publication, task acceptance and external actions |
+| Private transcripts and credentials stay private | A new conversation need not mean a new task | Preparing a draft never grants permission to send |
 
 Active members can find [new task titles, progress and attention results](docs/TASKS.md#organization-work)
 with `organization_work`. New [reviewed knowledge](docs/ORGANIZATION-MEMORY.md#what-crosses-a-boundary)
-defaults to the organization. Personal preferences, private conversations and
-drafts stay with their owners.
+defaults to the organization. Personal preferences, private conversations and drafts stay with their owners.
+
+**One model loop, not another agent stack.** Nanocode runs inference and durable recovery.
+Portable Rust adds organizational memory, context, learning, task continuity and approval boundaries.
+Hosts authenticate members and supply resources. Optional workflows do not define the core.
 
 [Architecture and principles](docs/FOUNDATION.md) · [Crate map](crates/README.md) ·
-[Capability ledger](docs/IDEAS.md) · [Evidence and limits](docs/IDEAS.md#what-the-evidence-supports) ·
-[Contributor guide](AGENTS.md)
+[Capability ledger](docs/IDEAS.md) · [Contributor guide](AGENTS.md) · [Brand reference](docs/BRAND.md)
 
 ## Try it without credentials
 
