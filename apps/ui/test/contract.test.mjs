@@ -16,7 +16,21 @@ const nested = { ...rustOps(read('crates/core/harness/src/desk/types.rs'), 'Comm
   ...rustOps(read('crates/runtime/desk/src/desk/team/learning.rs'), 'Control'), ...rustOps(read('crates/runtime/desk/src/desk/backend.rs'), 'SpaceLearning') }
 const conversation = read('crates/core/harness/src/conversation.rs')
 const turnStates = rustOps(conversation, 'TurnState'), stopReasons = Object.keys(rustOps(conversation, 'StopReason')), stages = Object.keys(rustOps(conversation, 'Stage'))
-const turnFields = conversation.match(/pub struct Turn \{([^}]*)\}/)[1].match(/pub (\w+):/g).map(f => f.slice(4, -1))
+// A struct's serialized fields, required and optional. A field with `#[serde(default...)]` may be left out, as Rust leaves out
+// `corrections` while a turn has none. Private fields serialize too.
+function rustFields(source, name) {
+  const fields = { required: [], optional: [] }
+  let optional = false
+  for (const raw of source.match(new RegExp(`pub struct ${name} \\{([^}]*)\\}`))[1].split('\n')) {
+    const line = raw.trim(), field = line.match(/^(?:pub(?:\([^)]*\))? )?(\w+):/)
+    if (line.startsWith('#[serde(default')) optional = true
+    else if (field) { fields[optional ? 'optional' : 'required'].push(field[1]); optional = false }
+  }
+  return fields
+}
+const turnFields = rustFields(conversation, 'Turn')
+const correctionSource = read('crates/core/harness/src/conversation/corrections.rs')
+const correctionFields = rustFields(correctionSource, 'Correction'), correctionStatuses = Object.keys(rustOps(correctionSource, 'CorrectionStatus'))
 const refusals = Object.keys(rustOps(read('crates/core/harness/src/spaces.rs'), 'Refusal'))
 
 // Fields the credential-free local desk cannot produce, with the source line that adds each.
@@ -142,7 +156,14 @@ test('mock replies fit the real desk', async () => {
     for (const [i, t] of (body.conversation?.turns || []).entries()) {
       // The Worker adds `images` to a turn that has any (Images.label in Worker.ts).
       if (t.images && !(Array.isArray(t.images) && t.images.every(id => typeof id === 'string'))) problems.push(`conversation turn ${i}: images ${JSON.stringify(t.images)}`)
-      if (Object.keys(t).filter(k => k !== 'images').sort().join() !== [...turnFields].sort().join()) problems.push(`conversation turn ${i}: ${Object.keys(t)}, Rust Turn has ${turnFields}`)
+      const keys = Object.keys(t).filter(k => k !== 'images')
+      if (!turnFields.required.every(k => keys.includes(k)) || !keys.every(k => turnFields.required.includes(k) || turnFields.optional.includes(k)))
+        problems.push(`conversation turn ${i}: ${keys}, Rust Turn has ${turnFields.required} and optional ${turnFields.optional}`)
+      // Rust leaves out an empty list, so a turn never carries `corrections: []`.
+      if ('corrections' in t && !(Array.isArray(t.corrections) && t.corrections.length)) problems.push(`conversation turn ${i}: corrections ${JSON.stringify(t.corrections)}`)
+      for (const c of t.corrections || [])
+        if (Object.keys(c).sort().join() !== [...correctionFields.required].sort().join() || !correctionStatuses.includes(c.status))
+          problems.push(`conversation turn ${i}: correction ${JSON.stringify(c)}, Rust Correction has ${correctionFields.required}`)
       problems.push(...turnState(t.state, `conversation turn ${i}`))
     }
     if (body.conversation) body.conversation.turns = []

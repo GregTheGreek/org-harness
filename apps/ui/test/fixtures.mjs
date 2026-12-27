@@ -15,14 +15,16 @@ export const MEMBERS = {
   newcomer: { owner: false, membership: { status: 'active', project: 'research', project_access: 'write', organization_access: 'read' }, email: 'new@example.test' },
 }
 
-const turn = (request, prompt, at_ms, state) => ({ request, prompt, at_ms, state })
+const turn = (request, prompt, at_ms, state, corrections) => ({ request, prompt, at_ms, state, ...(corrections ? { corrections } : {}) })
 const done = answer => ({ status: 'completed', answer })
 
 export function scenario(now) {
   const chats = {
     owner: [
       { session: '01900000-0000-7000-8000-000000000001', turns: [
-        turn('o1-1', 'Draft a reply to the vendor about the March invoice', now - 3 * HOUR, done('Here is a draft:\n\n**Subject:** March invoice\n\nThanks for sending the invoice. We will pay it by **March 30** once the PO is attached.\n\n- Confirms the date\n- Asks for the PO')),
+        turn('o1-1', 'Draft a reply to the vendor about the March invoice', now - 3 * HOUR, done('Here is a draft:\n\n**Subject:** March invoice\n\nThanks for sending the invoice. We will pay it by **March 30** once the PO is attached.\n\n- Confirms the date\n- Asks for the PO'),
+          // The member corrected the reply while it ran; the hosted desk lists such corrections on the turn.
+          [{ request: 'o1-1-c1', prompt: 'Use our usual sign-off', status: 'accepted', token: '01900000-0000-7000-8000-0000000000c1' }]),
         turn('o1-2', 'Make it shorter', now - 2 * HOUR, done('Thanks for the March invoice. We will pay by March 30 once the PO is attached.')),
       ] },
       { session: '01900000-0000-7000-8000-000000000002', turns: [
