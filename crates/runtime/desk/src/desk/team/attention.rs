@@ -254,6 +254,8 @@ struct State {
     coverage: Option<Checkpoint>,
     reviewed: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    prior: BTreeMap<String, judgment::Prior>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     covered: BTreeMap<String, judgment::Evidence>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     revisit: BTreeMap<String, i64>,
@@ -677,6 +679,7 @@ impl Team {
                 if reconsider {
                     state.priority = priority;
                     state.reviewed.clear();
+                    state.prior.clear();
                 }
                 if reset {
                     state.last_completed_ms = None;

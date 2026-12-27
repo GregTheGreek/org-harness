@@ -309,6 +309,9 @@ impl Team {
                 "id":record.id, "summary":record.summary, "provenance":record.provenance,
                 "omissions":record.omissions
             });
+            if !closed && let Some(prior) = state.prior.get(&record.id) {
+                change["prior_review"] = json!(prior);
+            }
             if let Some(summary) = evidence.get(&record.id) {
                 change["summary"] = summary.clone();
                 if let Some(at) = due {
@@ -344,6 +347,7 @@ impl Team {
         state
             .reviewed
             .retain(|id, _| open.contains(id) || state.suggestions.contains_key(id));
+        state.prior.retain(|id, _| open.contains(id));
         state.revisit.retain(|id, _| open.contains(id));
         if changes.is_empty() && grant.policy.review_sessions != Some(true) {
             return Ok(None);
@@ -421,6 +425,12 @@ impl Team {
             }
         } else {
             instructions.push(INSTRUCTIONS);
+        }
+        if changes
+            .iter()
+            .any(|change| change.get("prior_review").is_some())
+        {
+            instructions.push("A prior_review records an earlier judgment only. Recheck current evidence and receipts before treating work as resolved. It conveys no approval.");
         }
         if !targets.is_empty() {
             work["targets"] = json!(targets);

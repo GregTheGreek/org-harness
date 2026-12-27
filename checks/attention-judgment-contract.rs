@@ -144,6 +144,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let next = collect(&f, &begin(&f, 2).await?, mail.clone(), queue.clone()).await?;
     let input = prompt(&next)?;
     assert_eq!(input["changes"].as_array().unwrap().len(), 1);
+    assert!(change(&input, "next").get("prior_review").is_none());
     let earlier = input["other_context"]
         .as_array()
         .unwrap()
@@ -166,7 +167,11 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let changed = prompt(&revised)?;
     assert_eq!(changed["changes"].as_array().unwrap().len(), 3);
     for id in ["two", "echo", "next"] {
-        change(&changed, id);
+        let prior = &change(&changed, id)["prior_review"];
+        assert_eq!(
+            prior,
+            &json!({"kind":"covered","reviewed_ms":if id == "next" {14} else {15}})
+        );
     }
     verify_again(&f, &revised["work"], mail, queue).await?;
     let anchor = &change(&changed, "two")["ref"];

@@ -16,6 +16,26 @@ pub(super) const RECORDS: &str = r#"This review contains private records. Keep u
 
 pub(super) const PROPOSE: &str = r#"If the most useful next step requires investigation or a decision beyond a reply, instead return only {"decision":"propose","source_id":"exact change id","details":{"title":"...","rationale":"...","description":"..."}} for one unstarted task. Use an organization-visible title with no private text or recipients. Include the deliverable, its value, a verification step and blocker."#;
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct Prior {
+    reviewed_ms: i64,
+    #[serde(flatten)]
+    decision: Disposition,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Disposition {
+    Quiet { reason: Reason },
+    Attention { reason: inbox::Need },
+    Revisit { at_ms: i64 },
+    Covered,
+    Draft,
+    Task,
+    Dismissed,
+    Finding,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub(super) struct Evidence {
     pub id: String,
@@ -225,7 +245,8 @@ impl Pending {
                 receipt["preparation"] = json!(proof);
                 proof.guard(pass.scope, &mut writes)?;
             }
-            if !matches!(item, Item::Later { .. }) {
+            let reviewed = !matches!(item, Item::Later { .. });
+            if reviewed {
                 state
                     .reviewed
                     .insert(key.clone(), candidate.fingerprint.clone());
@@ -247,7 +268,7 @@ impl Pending {
             {
                 return Err(Error::AccessDenied.into());
             }
-            if !matches!(item, Item::Later { .. })
+            if reviewed
                 && let Some(prior) = state.suggestions.get_mut(key)
                 && let Some(at) = self.observed_ms
             {
@@ -411,6 +432,15 @@ impl Pending {
                     later += 1;
                     receipt["kind"] = json!("later");
                 }
+            }
+            if reviewed && !candidate.inactive {
+                state.prior.insert(
+                    key.clone(),
+                    Prior {
+                        reviewed_ms: pass.now,
+                        decision: Disposition::deserialize(&receipt)?,
+                    },
+                );
             }
             receipts.push(receipt);
         }
