@@ -2768,7 +2768,9 @@ fn submitted_prompt(
         Prompt::from(prompt)
     } else {
         Prompt::content(
-            std::iter::once(UserInput::Text { text: prompt })
+            (!prompt.is_empty())
+                .then_some(UserInput::Text { text: prompt })
+                .into_iter()
                 .chain(images.into_iter().map(|image_url| UserInput::Image {
                     image_url,
                     detail: None,
