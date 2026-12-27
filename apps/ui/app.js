@@ -478,6 +478,8 @@ function openDialog(title, ...content) {
   const dialog = $('#dialog'), close = button('Close', () => dialog.close()); close.className = 'plain';
   const head = node('div', 'dialog-head'); head.append(node('h2', undefined, title), close);
   dialog.dataset.kind = ''; dialog.replaceChildren(head, ...content); if (!dialog.open) dialog.showModal();
+  // A dialog that asks for input starts in its first field (New space's name, Share's member name), not on Close.
+  dialog.querySelector('.dialog-form input:not([readonly])')?.focus();
 }
 function dialogForm(fields, label, save) {
   const form = node('form', 'dialog-form'), error = node('div', 'status error'), inputs = {}; error.setAttribute('role', 'alert');
