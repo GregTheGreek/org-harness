@@ -183,7 +183,10 @@ one change through those boundaries.
 | Resume work after a question, timer or direct reply | [Task lifecycle](docs/TASKS.md#lifecycle), [event receipts](docs/TASKS.md#task-event-receipts), [approval and recovery](docs/ACTIONS.md) |
 | Save a versioned file or compute offline | [Deliverables](docs/DELIVERABLES.md), [workbench](docs/WORKBENCH.md) |
 | Integrate a department workflow | [Foundation boundary](docs/FOUNDATION.md#optional-workflows), [optional CRM example](docs/CRM.md) |
-| See what the app does not expose yet | [Backend vs UI gaps](docs/UI-GAPS.md) |
+| Check who can see or do something | [Access control](docs/ACCESS.md) |
+| Change the chat UI | [Preview the chat UI](docs/LOCAL-DESK.md#preview-the-chat-ui), [test without Rust](docs/LOCAL-DESK.md#test-the-ui-without-rust), [what the app does not expose yet](docs/UI-GAPS.md) |
+| Work in a shared space | [Spaces](docs/LOCAL-DESK.md#spaces), [the agent in a space](docs/LOCAL-DESK.md#the-agent-in-a-space), [space rules](docs/ORGANIZATION-MEMORY.md#shared-spaces) |
+| Use the development machine or push | [Development machine](docs/CLOUDFLARE.md#development-machine), [GitHub pushes](docs/CLOUDFLARE.md#github-pushes), [development shell](docs/WORKBENCH.md#development-shell) |
 | Assess a claim | [Checked contracts](docs/IDEAS.md#verification-map), [scope decisions](docs/IDEAS.md#scope-decisions), [organizational outcomes](docs/IDEAS.md#organizational-week) |
 
 ## Hosted backend
@@ -242,18 +245,8 @@ to change how many run at once.
 artifact checks. [Offline Nanoeval](docs/SDK.md#offline-nanoeval) checks
 behavior under scripts. The [live comparison](docs/SDK.md#live-codex-comparison)
 and [live memory exercise](docs/BACKENDS.md#opt-in-live-model-memory-check)
-require separate permission and can spend quota. The [launch trial](docs/IDEAS.md#launch-trial-after-recovery-changes)
-supplied a reviewed decision. The [routing trial](docs/IDEAS.md#routing-transfer-trial)
-left discovery to the model. The [memory review exercise](docs/IDEAS.md#semantic-memory-review)
-checks when the reviewer should [leave a note alone](docs/ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes).
-The [handoff exercise](docs/IDEAS.md#memory-across-handoffs) follows a correction
-through review and restart into a colleague’s existing draft.
-The [weak-label exercise](docs/IDEAS.md#weak-labels-and-conflicting-evidence)
-covers harder searches and a competing edit during approval. Its
-[frozen rerun](docs/IDEAS.md#scope-and-effective-conditions) distinguishes
-the reviewer’s conditional proposal from what a member publishes.
-The [loop comparison](docs/IDEAS.md#loop-judgment) includes failures
-and timeouts. [Communication checks](docs/IDEAS.md#communication-judgment)
-separate routing, wording, conflicting evidence and private briefings.
-All exercises use synthetic organizations. Real workloads and production
-deployments need separate validation.
+require separate permission and can spend quota. Results of earlier live
+trials are in the [ledger](docs/IDEAS.md#live-codex-comparison); read them
+only when changing routing, adapters or evaluated behavior. All exercises use
+synthetic organizations. Real workloads and production deployments need
+separate validation.

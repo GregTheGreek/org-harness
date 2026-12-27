@@ -4,6 +4,15 @@ Start with the [principles](docs/FOUNDATION.md#engineering-principles),
 [crate map](crates/README.md) and [SDK reuse map](docs/SDK.md). Check the
 installed pin, license and an actual consumer before adding a primitive.
 
+## Find the guide
+
+Open only what the change needs. The [README map](README.md#how-it-works)
+names the owning guide for each kind of change; [access control](docs/ACCESS.md)
+summarizes who can see and do what. Guides are long: read the linked section,
+not the whole file. The evaluation write-ups in the [ledger](docs/IDEAS.md#live-codex-comparison)
+and [acceptance evidence](docs/IDEAS.md#acceptance-beyond-local-checks) matter
+only when you change routing, adapters or evaluated behavior.
+
 ## Place the change
 
 - Reuse nanocode for inference, durability, hands, credentials and hosting.
@@ -60,7 +69,9 @@ distinct.
 - The same rule binds the remote development hand: it pushes fast-forwards to
   master with the GitHub account of the member who asked, unsigned, with no
   branch or pull request. Master releases automatically, so run the affected
-  checks before every push.
+  checks before every push. Commit with the machine's own git identity
+  (set `user.name` and `user.email` if they are empty): `github_push` rewrites
+  only commits carrying that identity to the member's GitHub name.
 
 SDK source lives in the tracked `vendor/nanocode` and `vendor/nanocode-ts`
 subtrees. Edit and commit it in Remorse; do not create nested repositories or

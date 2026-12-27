@@ -404,7 +404,8 @@ external effect. The task tools and native hook reject terminal tasks.
 When a private foreground chat needs one fact from the member, the model
 can call `request_member_input` with `question` and optional `choices`.
 The hosted session persists the question before waiting. The existing turn
-deadline still applies. A reply resumes the waiting tool in that turn.
+deadline still applies. A reply resumes the waiting tool in that turn. The [chat client](LOCAL-DESK.md#preview-the-chat-ui)
+shows the question inside the running reply and answers it with the commands below.
 
 1. Send the following authenticated request to `POST /api`. Inspect the
    pending tickets. Each has its own ID, originating request, SDK call ID,
