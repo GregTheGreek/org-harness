@@ -136,11 +136,18 @@ const handlers = {
   conversation_question: (p, { session, command }) => {
     const chat = chatOf(p, session), mine = state.questions.filter(q => q.session === session)
     if (command.op === 'pending') return { pending: mine.filter(q => q.state.status === 'pending').map(({ session, ...q }) => q), next: null }
-    const q = command.op === 'answer' && mine.find(q => q.id === command.id) || refuse('Question unavailable or already settled. Read the receipt before retrying.')
+    const q = ['answer', 'cancel'].includes(command.op) && mine.find(q => q.id === command.id) || refuse('Question unavailable or already settled. Read the receipt before retrying.')
+    const t = chat.turns.find(t => t.request === q.ticket.request)
+    if (command.op === 'cancel') {
+      if (q.state.status !== 'pending') refuse('Question unavailable or already settled. Read the receipt before retrying.')
+      q.state = { status: 'cancelled' }
+      later(() => { if (t.state.status === 'running') t.state = { status: 'completed', answer: 'Skipped the question.' } })
+      const { session: _, ...receipt } = q
+      return receipt
+    }
     const { choices } = q.ticket.prompt, answer = command.answer
     if (q.state.status !== 'pending' || !answer?.trim() || (choices.length && !choices.includes(answer))) refuse('Question unavailable or already settled. Read the receipt before retrying.')
     q.state = { status: 'answered', answer }
-    const t = chat.turns.find(t => t.request === q.ticket.request)
     later(() => { if (t.state.status === 'running') t.state = { status: 'completed', answer: `Using ${answer}.` } })
     const { session: _, ...receipt } = q
     return receipt
@@ -149,10 +156,14 @@ const handlers = {
   space_question: (p, { space, request, command }) => {
     const s = spaceOf(space, p), m = s.messages.find(m => m.request === request), q = m?.reply?.status === 'running' && m.reply.question
     const settled = 'Question unavailable or already settled. Read the receipt before retrying.'
-    if (!q || roleIn(s, p) !== 'contributor' || m.sender !== p || command.op !== 'answer' || command.id !== q.id) refuse(settled)
-    const { choices } = q.ticket.prompt
-    if (!command.answer?.trim() || (choices.length && !choices.includes(command.answer))) refuse(settled)
+    if (!q || roleIn(s, p) !== 'contributor' || m.sender !== p || !['answer', 'cancel'].includes(command.op) || command.id !== q.id) refuse(settled)
     delete m.reply.question
+    if (command.op === 'cancel') {
+      later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: 'Skipped the question.' } })
+      return { ...q, state: { status: 'cancelled' } }
+    }
+    const { choices } = q.ticket.prompt
+    if (!command.answer?.trim() || (choices.length && !choices.includes(command.answer))) { m.reply.question = q; refuse(settled) }
     later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: `Using ${command.answer}.` } })
     return { ...q, state: { status: 'answered', answer: command.answer } }
   },

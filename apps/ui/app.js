@@ -184,8 +184,9 @@ function questionOf(chat) {
 }
 // Everyone sees the question; only the chat's owner, or in a space the contributor who asked the agent, answers it.
 const answersQuestion = (chat, question) => !isSpaceChat(chat) || (spaceOf(chat.space)?.role === 'contributor' && chat.turns.find(t => t.request === question.ticket.request)?.sender === member);
+// `answer` null cancels: the reply goes on without it.
 async function answerQuestion(question, answer) {
-  const chat = chatOf(current), command = {op: 'answer', id: question.id, answer};
+  const chat = chatOf(current), command = answer === null ? {op: 'cancel', id: question.id} : {op: 'answer', id: question.id, answer};
   answered = [...answered, question.id].slice(-50); render();
   try { await api(isSpaceChat(chat) ? {op: 'space_question', space: chat.space, request: question.ticket.request, command} : {op: 'conversation_question', session: chat.session, command}); }
   catch (error) { answered = answered.filter(id => id !== question.id); problem = error.message; }
@@ -1094,7 +1095,13 @@ function render(jump = false) {
     if ((shown || status === 'waiting') && turn.state.suggestions?.length && turn === chat.turns.at(-1)) reply.push(suggested = replyButtons(turn.state.suggestions, suggest));
     if (status === 'starting') reply.push(working('Starting…'));
     const question = status === 'running' && questionOf(chat)?.ticket.request === turn.request && questionOf(chat);
-    if (question) { reply.push(markdown(question.ticket.prompt.question)); if (question.ticket.prompt.choices.length && answersQuestion(chat, question)) reply.push(replyButtons(question.ticket.prompt.choices, choice => answerQuestion(question, choice))); }
+    if (question) {
+      reply.push(markdown(question.ticket.prompt.question));
+      if (answersQuestion(chat, question)) {
+        const row = replyButtons(question.ticket.prompt.choices, choice => answerQuestion(question, choice)), skip = button('Skip', () => answerQuestion(question, null));
+        skip.className = 'plain'; row.append(skip); reply.push(row);
+      }
+    }
     else if (status === 'running') {
       // A running reply shows what the harness reports: its stage and the text streamed so far.
       reply.push(working(STAGE[turn.state.stage] || 'Working…'));

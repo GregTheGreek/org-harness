@@ -533,14 +533,29 @@ async function verify() {
     await api(answer, owner, 409)
     await api({ ...answer, command: { ...answer.command, answer: 'east' } }, member, 409)
     await api({ ...answer, request: 'c3' }, member, 409)
-    await api({ ...answer, command: { op: 'cancel', id: waiting.id } }, member, 400)
+    await api({ ...answer, command: { op: 'read', id: waiting.id } }, member, 400)
     Assert.deepEqual((await api(answer, member)).state, { status: 'answered', answer: 'north' })
     Assert.equal((await until(async () => {
       const r = await reply('cq')
       Assert.ok(r?.status === 'running' || r?.status === 'completed', JSON.stringify(r))
       return r?.status === 'completed' ? r : undefined
     })).answer, 'SPACE_USED_north')
-    console.log('PASS space tool question: sender-only answer, wrong choice and stale reply refused, reply resumes')
+    // The asker can also cancel; the reply then goes on without the fact.
+    await api({ op: 'space_send', space: room, request: 'cq2', text: '@agent SPACE_QUESTION_TEST' }, member)
+    const skipped = await until(async () => {
+      const r = await reply('cq2') as Asked | undefined
+      Assert.ok(r?.status === 'starting' || r?.status === 'running', JSON.stringify(r))
+      return r?.question
+    })
+    const cancel = { op: 'space_question', space: room, request: 'cq2', command: { op: 'cancel', id: skipped.id } }
+    await api(cancel, owner, 409)
+    Assert.deepEqual((await api(cancel, member)).state, { status: 'cancelled' })
+    Assert.equal((await until(async () => {
+      const r = await reply('cq2')
+      Assert.ok(r?.status === 'running' || r?.status === 'completed', JSON.stringify(r))
+      return r?.status === 'completed' ? r : undefined
+    })).answer, 'SPACE_CANCELLED')
+    console.log('PASS space tool question: sender-only answer and cancel, wrong choice and stale reply refused, reply resumes')
     const oversized = await api({ op: 'session_new', role: 'executive' })
     const session = oversized.session
     await api({ op: 'session_create', session, role: 'executive', digest: oversized.digest })

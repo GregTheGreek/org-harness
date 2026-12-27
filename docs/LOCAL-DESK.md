@@ -370,7 +370,7 @@ A running reply can stop to ask one question ([tool questions](TASKS.md#tool-que
 in a private chat its owner, in a space the contributor whose message started the
 reply. The client shows the question inside the reply to every reader. Only that
 member sees its choices as the same plain buttons, or answers an open question
-with the next message from the box. Stop still stops the reply.
+with the next message from the box, or skips it. Stop still stops the reply.
 
 A running reply shows the stage the desk records (Thinking…, Using a tool…,
 Compacting the conversation…, or Working… before the first step) and the text it

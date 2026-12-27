@@ -233,9 +233,11 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     }
     if (op === 'space_question') {
       const { space, request, command } = operation as { space?: unknown; request?: unknown; command?: { op?: unknown; id?: unknown; answer?: unknown } }
-      if (typeof space !== 'string' || typeof request !== 'string' || Object.keys(operation).length !== 4 || !command || command.op !== 'answer' ||
-          typeof command.id !== 'string' || typeof command.answer !== 'string' || Object.keys(command).length !== 3)
-        return json(400, { error: 'Space, request and answer required' })
+      // The asker answers or cancels; reading and listing go through space_messages.
+      const settles = command?.op === 'answer' ? typeof command.answer === 'string' && Object.keys(command).length === 3
+        : command?.op === 'cancel' && Object.keys(command).length === 2
+      if (typeof space !== 'string' || typeof request !== 'string' || Object.keys(operation).length !== 4 || !settles || typeof command?.id !== 'string')
+        return json(400, { error: 'Space, request and an answer or cancellation required' })
       return json(200, await SpaceAgent.answer(env, who, space, request, command))
     }
     if (op === 'space_stop') {

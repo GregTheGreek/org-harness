@@ -109,7 +109,7 @@ export async function settle(env: Env, who: Member, space: string): Promise<(Tur
   return null
 }
 
-/** Answers the question the running reply `request` asked. Only the contributor whose message started the reply can. */
+/** Answers or cancels the question the running reply `request` asked. Only the contributor whose message started the reply can. */
 export async function answer(env: Env, who: Member, space: string, request: string, reply: unknown): Promise<unknown> {
   const open = ok(await command(env, who, space)({ op: 'question', request })) as Open
   const { stub, identity } = await session(env, open.binding)

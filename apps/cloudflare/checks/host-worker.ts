@@ -275,7 +275,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         const result = (Array.isArray(last) ? last : []).find((part: { type: string }) => part.type === 'tool_result') as { content: string | { text: string }[] } | undefined
         if (!result) return Provider.response({ name: 'request_member_input', input: { question: 'Which venue?', choices: ['north', 'south'] } }, 'claude')
         const receipt = JSON.parse(typeof result.content === 'string' ? result.content : result.content.map(part => part.text).join(''))
-        return Provider.response(null, 'claude', `SPACE_USED_${receipt.state.answer}`)
+        return Provider.response(null, 'claude', receipt.state.status === 'cancelled' ? 'SPACE_CANCELLED' : `SPACE_USED_${receipt.state.answer}`)
       }
       // Like a live Claude turn, the agent looks something up before it answers.
       const latest = JSON.parse(body).messages.at(-1)

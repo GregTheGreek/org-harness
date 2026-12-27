@@ -92,7 +92,7 @@ test('suggested replies send as a message and go once someone replies', async ({
 
 test("the agent's question mid-reply takes a choice button or a typed answer", async ({ page, open }) => {
   await open('/?chat=01900000-0000-7000-8000-000000000001')
-  const choices = thread(page).locator('.suggestions button'), question = 'conversation_question'
+  const choices = thread(page).locator('.suggestions button.secondary'), question = 'conversation_question'
   await page.locator('#message').fill('Ask me which city to book')
   await page.keyboard.press('Enter')
   await expect(choices).toHaveText(['Athens', 'Berlin'])
@@ -116,10 +116,18 @@ test("the agent's question mid-reply takes a choice button or a typed answer", a
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   expect((await typed).postDataJSON().command).toMatchObject({ answer: 'Lisbon' })
   await expect(thread(page)).toContainText('Using Lisbon.')
+
+  // Skip cancels the question, and the reply goes on without it.
+  await page.locator('#message').fill('Ask me which city to book')
+  await page.keyboard.press('Enter')
+  const skipped = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === question && r.postDataJSON().command.op === 'cancel')
+  await thread(page).getByRole('button', { name: 'Skip' }).click()
+  expect((await skipped).postDataJSON().command).toMatchObject({ op: 'cancel' })
+  await expect(thread(page)).toContainText('Skipped the question.')
 })
 
 test("in a space only the member who asked answers the agent's question", async ({ page, open }) => {
-  const choices = thread(page).locator('.suggestions button'), asked = page.locator('#thread .msg').filter({ hasText: 'Which city should I use?' })
+  const choices = thread(page).locator('.suggestions button.secondary'), asked = page.locator('#thread .msg').filter({ hasText: 'Which city should I use?' })
   const answer = () => page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'space_question')
   await open('/?space=launch-7f3a21')
   await page.locator('#message').fill('@agent ask me which city to book')
@@ -132,6 +140,7 @@ test("in a space only the member who asked answers the agent's question", async 
   await open('/?space=launch-7f3a21', 'maya')
   await expect(asked).toHaveCount(1)
   await expect(choices).toHaveCount(0)
+  await expect(thread(page).getByRole('button', { name: 'Skip' })).toHaveCount(0)
   await expect(page.locator('#message')).not.toHaveAttribute('placeholder', 'Type your answer')
   await asked.screenshot({ path: `${shots}space-question-others.png` })
 
@@ -152,6 +161,16 @@ test("in a space only the member who asked answers the agent's question", async 
   expect((await typed).postDataJSON().command).toMatchObject({ answer: 'Lisbon' })
   await expect(thread(page)).toContainText('Using Lisbon.')
   await expect(thread(page).locator('.msg-text', { hasText: /^Lisbon$/ })).toHaveCount(0)
+
+  // The asker can skip it instead.
+  await page.locator('#message').fill('@agent ask me a city')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#message')).toHaveAttribute('placeholder', 'Type your answer')
+  await asked.screenshot({ path: `${shots}space-question-skip.png` })
+  const skipped = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'space_question' && r.postDataJSON().command.op === 'cancel')
+  await thread(page).getByRole('button', { name: 'Skip' }).click()
+  await skipped
+  await expect(thread(page)).toContainText('Skipped the question.')
 })
 
 test('a failed reply shows in the chat list and in the chat', async ({ page, open }) => {

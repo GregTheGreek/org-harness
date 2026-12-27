@@ -434,19 +434,20 @@ shows the question inside the running reply and answers it with the commands bel
 
 The app reads the pending page while a private reply runs. It shows the
 question in the reply, with any choices as buttons that send the answer.
-An open question takes the answer from the message box.
+An open question takes the answer from the message box. Skip cancels it.
 
 In a space, `space_messages` adds the pending receipt to the running reply
 as `question`, for every reader. Only the contributor whose message started
-the reply can answer, and only with `answer`:
+the reply can settle it, with `answer` or `cancel`:
 
 ```json
 {"op":"space_question","space":"<space>","request":"<request>","command":{"op":"answer","id":"<id>","answer":"north"}}
 ```
 
 The organization checks that member's role and the open reply. The space
-session then settles the question. The app shows choices and the answer box
-to that member only. Everyone else sees the question without controls.
+session then settles the question. The app shows choices, the answer box and
+Skip, which cancels, to that member only. Everyone else sees the question
+without controls.
 
 Keep secrets out of questions and answers. The member's response supplies
 data only. Login, a task decision, publication and approval of an external
