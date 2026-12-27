@@ -126,6 +126,13 @@ conversation. Follow these boundaries when changing the [native loop](PROMPTS.md
 | Commit and read back | [ScopedMemory](../crates/core/harness/src/memory/store.rs) writes the record and search text in `org_memory` with its idempotency receipt in `org_memory_receipts` in one transaction. [Publication](../crates/runtime/harness/src/memory/hosted/publication.rs) checks the receipt and current revision. An old receipt cannot restore forgotten content. |
 | Finish or compact | Task stops check the durable handoff. Native compaction preserves conversational continuity. Neither publishes memory. [Periodic review](#review-and-retention), [connection learning](CLOUDFLARE.md#connection-learning) and [scheduled attention](CLOUDFLARE.md#scheduled-attention) run independently. |
 
+[Corrections during execution](../crates/core/harness/src/conversation/corrections.rs)
+enter later context only after the model receives them. [Repeated correction
+review](CLOUDFLARE.md#repeated-corrections-across-private-chats) requires
+completed human evidence from enrolled sessions. The [attention
+history](CLOUDFLARE.md#scheduled-attention) stays with its scheduled
+check. Neither process publishes an organizational note by itself.
+
 The [routing trial](IDEAS.md#routing-transfer-trial) follows this chain into
 a second member’s read-only answer and a separate draft revision.
 

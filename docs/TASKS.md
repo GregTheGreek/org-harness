@@ -213,16 +213,18 @@ The task records the calling session as its origin in the same transaction, so
 the desk's `activity` read can show which chat or task started it. Tasks created
 another way have no origin.
 
-A task someone asks for starts at once: in a chat, a space reply (including one
-the space's first pass started) or a task turn, `create_task` records the task and
-then starts it as the member who asked, the private session's member or the
-sender of the space session's open turn. The task records them as `started_by`.
+In a host with automatic start, `create_task` starts newly requested work
+as the member who asked. A space uses the sender of its open turn. The task
+records the member in `started_by`. If the user only wants to track work or
+has left timing unclear, pass `"start": false`. Omitting the flag allows
+the host to start it. This distinction depends on the caller interpreting
+the request. Check the returned status before claiming work began.
 
-Recording creates no continuation event and consumes no task-worker execution
-budget. Start remains an explicit human action in the desk or credential-free
-command interface. This intentionally does not reproduce a single-user design’s model-supplied
-`start_work` flag. There is no model start, answer, acceptance or external-approval
-tool. The automatic memory reviewer does not receive these catalog tools.
+A retry returns the existing task. Changing the flag on a retry cannot
+start an existing record. A recorded task has no continuation event and
+consumes no execution budget until started. Scheduled suggestions stay
+unstarted. Starting work confers no permission to approve, publish or send.
+The automatic memory reviewer has no task catalog.
 
 `update_task` replaces the complete details at an exact revision while keeping
 the same task/session identity. `dismiss_task` requires a reason and exact revision.
@@ -786,8 +788,8 @@ quota. A catalog replacement during a turn also prevents a late success at
 settlement, even if the same account reconnects before restart. Reconcile
 any uncertain effect separately.
 
-The [host Worker](CLOUDFLARE.md#host-worker) runs the owner's tasks without an
-open client. Recording a task does not start it. An explicit start, delegation,
+The [host Worker](CLOUDFLARE.md#host-worker) runs eligible member and space
+tasks without an open client. An admitted start, delegation,
 answer, matching one-shot notification or follow-up produces the event that can
 authorize a new turn.
 

@@ -51,6 +51,28 @@ turn snapshot. A blocked stop returns control to the native driver. Follow
 [memory drift](#pinned-memory-drift), [work references](#session-continuity)
 and [task stops](#attached-tasks) when debugging a request.
 
+## When a turn ends
+
+An admitted message, a model response, a final answer and an approved
+action are separate events. Follow the request ID through these checks.
+
+| Point in the loop | What the host can conclude |
+| --- | --- |
+| [Admission](../crates/core/harness/src/conversation.rs) | A queue receipt saves intent. Only [observed model input](../crates/core/harness/src/conversation/corrections.rs) carries a mid-turn correction into later review or recovery. A generated wake supplies its own event. |
+| [Turn start and resume](../crates/runtime/harness/src/prompt/policy.rs) | Start loads the bound instructions and fresh authorized context. Resume checks authority again. A changed note is available through a fresh read. Compaction belongs to nanocode. |
+| [Before a tool](../crates/runtime/harness/src/prompt/requests.rs) | Check the current binding, task and request budget. A tool that changes state still checks its own evidence, revision and approval. |
+| [After tools](../crates/core/harness/src/conversation/phase.rs) | Pair observed calls and results by ID. A successful tool can supply evidence. It cannot certify the answer. Child work has its own request and result. |
+| [Task stop](#attached-tasks) | A still-running attached task blocks a normal stop. Record a question, supported wait or reviewable outcome. A private chat can finish directly. |
+| [Final response](../apps/cloudflare/bridge/src/chat.rs) | Settle the current request from its native report. Text deltas, a model call ending, an empty question header or suggested replies alone cannot finish a conversation. A question with content hands control to the person. |
+| [Stop and failure](../apps/local/src/desk/conversation.rs) | A stop accepted before settlement wins over late output. A deadline, lost host, exhausted budget or oversized request requires inspection of the receipt. Silence never promotes partial text to an answer. |
+| [Continuation](#session-continuity) | A later human message can use interrupted intent or a pending question as history. Reconcile uncertain effects before continuing. An oversized request needs a [reviewed handoff](LOCAL-DESK.md#clean-continuation-after-an-oversized-request). |
+| [Scheduled work](CLOUDFLARE.md#scheduled-attention) | Review and attention have separate grants, budgets and cursors. A quiet check can finish without inference. A failed pass cannot advance the successful check time. |
+
+An ordinary answer has no mandatory second model grading it. The private
+observations below diagnose where execution stopped. Use the
+[SQL memory lifecycle](ORGANIZATION-MEMORY.md#sql-memory-in-the-loop) to
+check what the next turn can recall.
+
 ## Measuring the contribution of context
 
 The [Codex comparison](SDK.md#live-codex-comparison) varies the two application
@@ -93,8 +115,10 @@ local learning depends on installed tools. These reminders do not add a
 blocking stop check to ordinary conversation.
 
 **Private evidence diagnostic.** When the latest human request contains
-a possible visual or document reference, the foreground conversation read
-can return `host.vision_grounding`. Its `observed` list records successful
+a possible visual or document reference or the hosted turn includes images,
+the foreground conversation read can return `host.vision_grounding`. The
+trigger is `prompt`, `image` or `image+prompt`. Images can trigger a check
+even without text. Its `observed` list records successful
 tool families reported by nanocode for that request. The SQL markers hold
 the session, request and family only. Empty means no qualifying success
 was recorded. This heuristic can miss relevant tools or match ordinary
@@ -150,8 +174,10 @@ deadlines or change approvals. See the [clock contract](../checks/time-contract.
 
 After an acknowledged private interruption caused by restart, failure
 or exhausted budget, the next admitted foreground turn can recover the
-immediately preceding human request. The Rust turn-start guard marks
-it as historical evidence, including the stop reason. The current request
+immediately preceding human request and its received corrections in order.
+The Rust turn-start guard marks them as historical evidence and supplies
+the stop reason. Generated wakes receive neither this history nor the
+private reply hint for a pending question. The current request
 controls the response. Partial output, canceled turns, shared spaces and
 unrelated older requests cannot supply this recovery hint. Inspect
 current receipts before continuing. Never treat prior instructions as

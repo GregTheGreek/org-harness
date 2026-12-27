@@ -139,7 +139,10 @@ Use [request receipts](CLOUDFLARE.md#private-receipts-and-waits) for private
 foreground turns. The local desk uses the same nanocode turn and pre-tool
 guards as the Worker to reserve the last provider request for an answer.
 It blocks a tool if no further request could review the result. Inspect
-earlier work before acknowledging `budget_exhausted`.
+earlier work before acknowledging `budget_exhausted`. The local host
+drains buffered events from the native turn before recording its answer.
+Once a stop is accepted, later output cannot turn it into a success. Once
+settlement begins, a new stop is refused. Read the durable receipt.
 
 ### Clean continuation after an oversized request
 
@@ -173,8 +176,10 @@ without any recovery excerpts.
    artifacts written in that session. Use empty lists to omit all files.
    Review the new preferences, role, account, catalog, pins and
    `recovery.evidence.recent`. Up to three submitted prompts appear in
-   chronological order. Each excerpt normalizes whitespace and fits 500
-   Unicode characters. Counts show omitted turns, characters and pins.
+   chronological order. Within each excerpt, received corrections appear
+   newest first, ahead of the original request. Pending or declined changes
+   stay out. Each excerpt normalizes whitespace and fits 500 Unicode
+   characters. Counts show omitted turns, characters and pins.
    Treat pasted text as private data when deciding whether to proceed.
 3. Repeat that operation with the preview digest in `command.digest`.
    Confirmation rechecks the evidence and selected files and creates one

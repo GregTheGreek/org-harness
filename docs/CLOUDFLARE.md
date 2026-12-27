@@ -273,8 +273,9 @@ account, policy, task or scope fails instead of silently replacing its authority
 
 Host-only commands include member administration, an exact authorized memory
 correction, task attachment, and explicit human task transitions. They are separate
-from the model tool manifest. Recording a task does not start it. Persisting a
-reviewable outcome does not accept it, approve an action or send anything.
+from the model tool manifest. The [task catalog](TASKS.md#tracking-work-from-an-operator-turn)
+can start newly requested work. Record-only proposals stay unstarted.
+A reviewable outcome still requires separate acceptance and gives no permission to send.
 
 Every command runs inside a synchronous Durable Object transaction. SQL errors,
 domain errors, traps and oversized responses roll back the command. An engine that
@@ -1277,7 +1278,10 @@ This option adds one tool-free judgment when the verified windows change,
 the coordinator and a peer have genuine human evidence, there is no pending
 pattern and the review budget allows it. It charges an attempt and a request
 before dispatch. The model receives eligible human text from completed
-turns, including confirmed corrections, and the scoped memory index. It
+turns and the scoped memory index. The reviewer checks a final edit against
+its completed parent turn while preserving the edit ID for citations. It
+includes steering only with a delivery receipt. Superseded input and
+interrupted work stay out of the pattern scan. It
 should stay quiet for exceptions, contradictions, uncertain repairs and
 existing guidance. It can suggest one private rule with a reason, application
 and uncertainty. Rust checks literal evidence from the coordinator and a
@@ -1845,6 +1849,15 @@ The [standing assignment](TASKS.md#standing-assignments) control schedules
 one reviewed procedure. Attention instead evaluates changes in selected
 sources and private sessions under its own budget.
 
+For each open source item with an individual verdict, the private SQL state
+keeps its latest decision, review time and any reason code or revisit time.
+If that item needs another decision, `prior_review` accompanies the current
+evidence. It survives unrelated quiet checks. It contains no draft, source
+body or approval. A capacity deferral leaves the previous verdict intact.
+Items leaving the open set lose this history. Changing the source route or
+reviewed priority clears it. A previous verdict cannot trigger a check,
+authorize work or settle a new question.
+
 The owner can authorize a finite series of private checks. Choose a
 [connected account reader](#connected-account-reader) or the existing
 [issue listing](#github-issues). Once either is configured, attention runs
@@ -2290,8 +2303,9 @@ change the selection. Omit the field or pass `[]` for checks without
 chat access. Existing grants keep that default.
 
 By default, only eligible changes or due items trigger a read. In each selected
-session, Rust reads the SQL conversation and pairs user messages with final
-answers or waiting questions. It skips interrupted turns, tool calls, tool
+session, Rust reads the SQL conversation and pairs user messages and
+received corrections with final answers or waiting questions. Both modes
+exclude generated wakes and undelivered corrections. Rust skips interrupted turns, tool calls, tool
 results and reasoning. Visible messages can themselves quote private material, including
 source text. Each excerpt draws from the newest 5,000 UTF-16 units of trimmed
 messages, taking a prefix at the boundary and preserving conversation
