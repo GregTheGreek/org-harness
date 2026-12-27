@@ -59,7 +59,7 @@ export class SessionObject extends DurableObject<Env> {
     const setup = await this.#setup()
     const hand = this.#attachment()
     const identity: HandControl.Identity = { scope: setup.binding.context.scope, session: setup.binding.session }
-    const policy: HandControl.Policy = { provider: setup.provider, workbench: Host.handWorkbench, max_lease_ms: Host.handPolicy.max_lease_ms }
+    const policy: HandControl.Policy = { provider: setup.provider, workbench: Host.handWorkbench, development: Host.devMachine(this.env)?.development ?? null, max_lease_ms: Host.handPolicy.max_lease_ms }
     await hand.bind(setup.binding)
     const current = await hand.control(identity, policy, { op: 'inspect' }) as { view: { review: string }; grant: null }
     if (command.op === 'inspect') return current

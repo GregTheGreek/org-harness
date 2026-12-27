@@ -69,7 +69,9 @@ function run(argv: string[]): { exitCode: number; stdout: string } {
   const grant = stub.files.get('/run/harness/grant.json')
   if (!grant) return { exitCode: 4, stdout: '' }
   stub.files.delete('/run/harness/grant.json')
-  const child = ChildProcess.spawn(hand, ['hand-attach', ...args], { stdio: ['pipe', 'ignore', 'pipe'] })
+  // The machine's as-agent wrapper does not exist here: the shell runs under /usr (BOXD_MACHINE.root) as this user.
+  Assert.deepEqual(JSON.parse(grant.text).development, { root: '/usr', max_sessions: 4, output_bytes: 65536, max_yield_ms: 30000 })
+  const child = ChildProcess.spawn(hand, ['hand-attach', ...args], { stdio: ['pipe', 'ignore', 'pipe'], env: { ...process.env, ORG_HARNESS_DEV_WRAPPER: '/usr/bin/env' } })
   child.stderr!.on('data', chunk => stub.logs.push(chunk))
   child.stdin!.on('error', () => {})
   child.stdin!.end(grant.text)
@@ -148,7 +150,7 @@ const main :Workerd.Worker = (
     text('CONTEXT_REVISION', 'machine-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
     text('MODEL_PROVIDER', 'claude'), text('MODEL', 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)), text('FIXTURE_BOXD', boxd),
     text('MEMBERS', JSON.stringify({ 'member@example.test': { principal: 'member', project: 'engineering' } })),
-    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ id: machineId, endpoint: boxd, lease_minutes: 10 })),
+    text('BOXD_API_KEY', apiKey), text('BOXD_MACHINE', JSON.stringify({ id: machineId, endpoint: boxd, root: '/usr', lease_minutes: 10 })),
     '(name = "LOADER", workerLoader = (id = "machine-cells"))',
     '(name = "ORGANIZATIONS", durableObjectNamespace = (className = "OrganizationObject"))',
     '(name = "SESSIONS", durableObjectNamespace = (className = "SessionObject"))',
@@ -243,7 +245,7 @@ try {
   Assert.equal(grant!.path, '/run/harness/grant.json')
   Assert.equal(grant!.mode, 0o600)
   const parsed = JSON.parse(grant!.text)
-  Assert.deepEqual(Object.keys(parsed).sort(), ['binding', 'expires_at_ms', 'token', 'workbench'])
+  Assert.deepEqual(Object.keys(parsed).sort(), ['binding', 'development', 'expires_at_ms', 'token', 'workbench'])
   Assert.equal(parsed.binding.session, session)
   Assert.ok(parsed.expires_at_ms > Date.now() && parsed.expires_at_ms <= Date.now() + 10 * 60_000)
   Assert.ok(!stub.files.has('/run/harness/grant.json'), 'the start consumes the grant file')
@@ -260,7 +262,7 @@ try {
   console.log('PASS owner attaches the machine: wake, grant file 0600, detached start, catalog accepted, one attachment, grant used once')
 
   // A turn in the attached session runs the workbench on the machine; another session's turn has no hand.
-  const sum = `text(await tools.workbench_run(${JSON.stringify({ hand: 'workbench', script: "jq '[.[]] | add' input.json > sum.txt", files: [{ path: 'input.json', body: '[2,3,5]' }], outputs: ['sum.txt'] })})); text(await tools.workbench_run({hand:'workbench',script:'cat sum.txt',files:[],outputs:[]}))`
+  const sum = `text(await tools.workbench_run(${JSON.stringify({ hand: 'workbench', script: "jq '[.[]] | add' input.json > sum.txt", files: [{ path: 'input.json', body: '[2,3,5]' }], outputs: ['sum.txt'] })})); text(await tools.workbench_run({hand:'workbench',script:'cat sum.txt',files:[],outputs:[]})); text(await tools.dev_exec_command({hand:'workbench',cmd:'echo dev-$((6*7))',workdir:'/usr'}))`
   const computed = await turn(session, 'compute', [{ name: 'exec', input: { code: sum } }, null])
   Assert.equal(computed.state.status, 'completed', JSON.stringify(computed.state))
   Assert.equal(computed.unused, 0)
@@ -272,13 +274,14 @@ try {
     .filter((part: { type: string }) => part.type === 'tool_result').at(-1)
   const flat = typeof result.content === 'string' ? result.content : result.content.map((part: { text?: string }) => part.text ?? '').join('\n')
   const records = flat.split('\n').filter((line: string) => line.startsWith('{')).map((line: string) => JSON.parse(line))
+  Assert.match(flat, /dev-42/)
   Assert.deepEqual(records[0].files.map(({ path, body }: { path: string; body: string }) => ({ path, body })), [{ path: 'sum.txt', body: '10\n' }])
   const plain = await turn(other, 'plain', [null])
   Assert.equal(plain.state.status, 'completed', JSON.stringify(plain.state))
   Assert.ok(!tools(plain.requests[0]!).includes('exec') && tools(plain.requests[0]!).includes('memory_search'))
   Assert.doesNotMatch(plain.requests[0]!, /offline workbench is attached/)
   Assert.equal(computed.blocked + plain.blocked, 0)
-  console.log('PASS chat turn in the attached session runs workbench_run on the machine; other sessions get no hand')
+  console.log('PASS chat turn in the attached session runs workbench_run and the development shell on the machine; other sessions get no hand')
 
   const released = await api(hand_('revoke'))
   Assert.equal(released.machine.state, 'Hibernated')
