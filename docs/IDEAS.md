@@ -708,8 +708,19 @@ In phase 3 the agent fetches master, edits, runs `scripts/check` and also
 The owner chose no branch, pull request or branch protection, so the release
 workflow deploys the push within 10 minutes. Commits are unsigned and use the
 machine's own GitHub identity. A boxd host-bound secret holds the token for
-`github.com` and `api.github.com`; the machine sees only a placeholder, and the
-git credential helper answers nothing until the secret exists.
+`github.com` and `api.github.com`; the machine sees only a `bxds_` placeholder.
+The hand and its agent commands start with a clean environment, so
+`scripts/boxd-machine token` copies the placeholder from the boxd user's
+environment to `/etc/harness/github-token` (root:agent, 0640) and refuses any
+other value. The git credential helper reads that file and answers nothing
+until it exists.
+
+The live runs must still confirm that systemd-run and tmpfiles behave as
+written on boxd Ubuntu 24.04, that piped stdin reaches agent commands for
+`dev_write_stdin` under its sudoers `Defaults use_pty` (sudo allocates a pty
+only when run from a terminal, and the hand is not one), that `exec` streams
+output so a measured build keeps the idle clock reset, and that boxd swaps the
+placeholder inside git's Basic authorization header.
 
 ## Credential diagnostic boundary
 
