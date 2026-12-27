@@ -374,6 +374,13 @@ a score. The checks require exact synthetic outputs in several places.
 Retain every row, including verifier errors. A fresh run is a separate
 matrix. Never merge successful rows across runs.
 
+The frozen [seven-task client](../apps/cloudflare/checks/eval.ts) and
+[workflow client](../apps/cloudflare/checks/workflows.ts) watch for
+`completed` or `interrupted`. A valid [private wait](CLOUDFLARE.md#private-receipts-and-waits)
+can therefore time out in the client. Keep the error in the denominator.
+Inspect the durable receipt and tool counts before temporary storage is
+removed. Report that observation separately from a verified task readback.
+
 The observation for an interrupted turn also records the partial text visible
 before the host restart. Compare this with the persisted prefix, duplicate
 request sequence and continuation status. The frozen grader still expects its

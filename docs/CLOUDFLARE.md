@@ -469,7 +469,9 @@ Only final private foreground answers can signal a handoff. A first line of
 `{"status":"waiting","kind":"human","question":"…"}` or the browser equivalent.
 The model run ends. Waiting consumes no active timer, holds no provider call
 and schedules no automatic resumption. Earlier waits remain historical receipts.
-Only a wait at the end of the log is pending.
+Only a wait at the end of the log is pending. Stop polling that request on
+`waiting` as well as `completed` or `interrupted`. Show the question and kind.
+Waiting is a handoff. It does not certify that the requested work is complete.
 
 Reply with `conversation_send`, a fresh request ID and `after` set to the waiting
 request ID. Existing membership, session, model, budget and approval checks still

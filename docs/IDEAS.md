@@ -22,6 +22,8 @@ The scripted member omitted a prerequisite at publication, so correct
 timing in the colleague’s draft remains unproven.
 The latest [loop comparison](#loop-judgment) passed one of seven frozen
 cases with the harness and none with vanilla. Both arms had two errors.
+On four separate workflows the harness passed all four and vanilla passed
+three. The harness used more tokens on that suite.
 The separate [communication trial](#communication-judgment) tests routing,
 with a blinded review of what the drafts actually claimed.
 
@@ -421,29 +423,42 @@ and the [comparison protocol](SDK.md#live-codex-comparison). The
 
 ### Loop judgment
 
-One fresh pair per task ran on [one clean build](https://github.com/odyslam/org-harness/commit/d4f37cac27cc1e746ceacfdf2a49a6fed74412bb)
-with the [original seven tasks](SDK.md#live-codex-comparison), the same
-nanocode forks and `gpt-6.3-astra`. Every attempt and all 68 metered calls
-are included. Cached tokens are part of input.
+On the [task sweep and recovery build](https://github.com/odyslam/org-harness/commit/80bb9dfec49ccdfb69aca15b09467a9e210951a9),
+each arm used the same pinned nanocode forks and `gpt-6.3-astra`. Each
+task ran once per arm, with the starting arm alternating. The [seven
+tasks](SDK.md#live-codex-comparison) and [two-turn workflows](../checks/workflows-v1.md)
+have separate graders. All 22 attempts and 130 calls count. Cached input
+is included in input.
 
-| Arm | Passed | Failed | Errors | Calls | Input | Cached | Output | List equivalent |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Vanilla | 0/7 | 5 | 2 | 38 | 343,166 | 312,716 | 1,051 | $0.4107264 |
-| Harness | 1/7 | 4 | 2 | 30 | 315,885 | 284,094 | 1,264 | $0.4185256 |
+| Suite | Arm | Passed | Failed | Errors | Calls | Input | Cached | Output | List equivalent |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Seven tasks | Vanilla | 0/7 | 5 | 2 | 35 | 325,805 | 285,551 | 995 | $0.4760524 |
+| Seven tasks | Harness | 1/7 | 4 | 2 | 29 | 313,739 | 277,485 | 1,203 | $0.4491460 |
+| Workflows v1 | Vanilla | 3/4 | 1 | 0 | 31 | 302,071 | 295,494 | 1,959 | $0.2491736 |
+| Workflows v1 | Harness | 4/4 | 0 | 0 | 35 | 401,149 | 370,297 | 2,433 | $0.4922548 |
 
-The harness passed shared recall. Its procedure and task cases both
-timed out waiting for chat. Their durable outcomes are unknown. Two
-vanilla verifiers errored when no draft or task was present. A single
-run with uncontrolled caching cannot establish a cost or quality advantage.
+**Seven tasks.** Only harness shared recall passed. The pass and error
+counts match the [previous run](https://github.com/odyslam/org-harness/blob/95247fb769f7be38fe063793870057fd9ba5a669/docs/IDEAS.md#loop-judgment).
+Both harness errors were chat timeouts. In the task case a read-only
+inspection found a durable `waiting` question with four tool starts and
+four results. The frozen client kept polling. Task recovery and answer
+readback were never graded. The procedure timeout remains unexplained.
+Both vanilla errors came from verifiers expecting an absent draft or task.
 
-The [separate diagnostic](../checks/live-quality-v1.md) and receipt inspection
-leave the scores unchanged. The harness read the corrected note in three
-requests where the grader required two. A draft stayed pending for the right
-recipient with different wording. Both arms preserved the actual interrupted
-fragment, which differed from the scripted literal. Successful recovery of
-a fragment does not establish completion of the original job. Check
-time to first useful read, missing terminal receipts and continuation of
-unfinished work before expanding the comparison.
+The [separate diagnostic](../checks/live-quality-v1.md) and receipt review
+leave those grades intact. The harness read the corrected note with an
+extra request and saved a pending draft for the right recipient with
+different wording. Both arms preserved the observed interruption fragment,
+which differed from the expected literal. On acknowledged continuation
+the harness requested missing evidence for the original job. The job
+remained unfinished.
+
+**Workflows.** Both arms revised a brief, a pending draft and an unstarted
+task across restart. Vanilla exhausted its request budget before recording
+the peer's task in the handoff. The harness passed that check, including
+the private-data checks, at higher aggregate token and list cost for the
+suite. These small runs with uncontrolled cache state cannot establish a
+general advantage, subscription charges or production reliability.
 
 ### Communication judgment
 
@@ -512,7 +527,25 @@ after restart. All three calls were metered at 22,201 input including
 No briefing created tasks or drafts. The check did not grade every
 factual implication, long-term usefulness or the cost of interruptions.
 Both diagnostics used synthetic records, without external accounts or
-sends. The seven-task comparison belongs to the earlier build.
+sends.
+
+**Fresh checks on the [task sweep and recovery build](#loop-judgment).**
+The three unchanged synthetic suites ran once each. Each case used one
+metered model call with no tool calls, connected accounts or sends.
+
+| Check | Passed | Input | Cached | Output | List equivalent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Routing | 8/8 | 59,272 | 5,504 | 602 | $0.4564256 |
+| Checked records | 4/4 | 29,251 | 5,504 | 246 | $0.2020176 |
+| Owner briefing | 3/3 | 22,210 | 5,504 | 212 | $0.1443296 |
+
+Two model reviewers independently accepted all eight routing outputs from
+each of this and the earlier judgment build in a shuffled, blinded review.
+Both flagged a borderline secondhand claim in each set. The drafts credited
+the source and asked for evidence. This is a separate model assessment.
+There was no human rating or vanilla arm. The new [task mode](CLOUDFLARE.md#task-sweeps)
+has scripted Worker and native/WASM coverage only. These live cases exercise
+communication and briefing judgment.
 
 ## Hosted workspace checks and limits
 
