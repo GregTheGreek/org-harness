@@ -466,467 +466,107 @@ usefulness, provider delivery and production recovery remain separate gates.
 
 ## Live Codex comparison
 
-These are historical measurements on synthetic records using `gpt-6.3-astra`.
-They predate the work references, selected imports, H06, B04 and M14.
-Vanilla used the same pinned nanocode loop, tools, storage, budgets and
-blocking checks. It omitted the extra instructions and successful hook
-context. Both arms ran two complete repetitions per suite.
+Historical measurements on synthetic records with `gpt-6.3-astra`, made before
+the work references, selected imports, H06, B04 and M14. Vanilla used the same
+pinned loop, tools, storage and budgets without the harness instructions and hook
+context. On the seven frozen tasks the harness passed 6/14 against 0/14; on
+[Workflows v1](../checks/workflows-v1.md) it passed 8/8 against 7/8, at 42.5% and
+51.3% higher estimated list cost. Samples were small and cache state was
+uncontrolled, so no general quality advantage is established. The
+[comparison protocol](SDK.md#live-codex-comparison) describes how to rerun it.
 
-| Suite and build | Arm | Passed | Failed | Verifier errors | Calls | Input | Cached | Uncached | Output | Total tokens | List equivalent |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Seven frozen tasks](https://github.com/odyslam/remorse/commit/914c64da492d5fa8018adc317c70829701d9ef10) | Vanilla | 0/14 | 11 | 3 | 73 | 599,727 | 585,861 | 13,866 | 2,094 | 601,821 | $0.4290 |
-| Seven frozen tasks | Harness | 6/14 | 8 | 0 | 44 | 416,113 | 368,371 | 47,742 | 2,048 | 418,161 | $0.6112 |
-| [Workflows v1](https://github.com/odyslam/remorse/commit/8d86dc94058d8738ac98f4bfec778f5f8c233eab) | Vanilla | 7/8 | 1 | 0 | 62 | 539,642 | 528,043 | 11,599 | 4,218 | 543,860 | $0.4727 |
-| Workflows v1 | Harness | 8/8 | 0 | 0 | 69 | 698,983 | 665,749 | 33,234 | 4,578 | 703,561 | $0.7153 |
-
-Errors count against the denominator. The harness passed both recall cases
-and procedure context twice. Some failures involved exact wording or request
-counts despite a saved draft, attached task or preserved interruption. The
-[separate diagnostic](../checks/live-quality-v1.md)
-does not change the frozen grades. The [workflow suite](../checks/workflows-v1.md)
-ran before its merge and remains opt-in. One interrupted vanilla handoff accounts for the
-difference there.
-
-Estimated list cost rose 42.5% and 51.3% respectively. The longer stable
-prompt prefix produced no demonstrated savings. Cache state was uncontrolled,
-and list prices cannot establish subscription charges. See the
-[full run tables, earlier builds, costs and failure analysis](https://github.com/odyslam/remorse/blob/d873f1fbcc2f37022f58650cd5ea42abb487964e/docs/IDEAS.md#live-codex-comparison)
-and the [comparison protocol](SDK.md#live-codex-comparison). The
-[later launch trial](#the-first-independent-trial) covers a different workload. The suites cannot establish a general quality advantage.
+The subsections below summarize later live trials. Read them only when changing
+routing, adapters or the evaluated behavior; each links to its full tables, costs
+and failure analysis at a pinned commit.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#live-codex-comparison).
 
 ### Adaptive model selection
 
-[Hosted routing](CLOUDFLARE.md#adaptive-model-routing) was opt-in on
-[the measured build](https://github.com/odyslam/remorse/commit/bd429fd1d2967197e4cd98b3fcf91c3e2371d62a).
-Four synthetic tasks ran once per arm in local workerd with real Codex
-subscription responses, alternating which arm started. Both used the
-same harness. The fixed arm used `gpt-6.3-astra`. Adaptive could spend
-one request on `gpt-6.2-sol` to choose the opening executor. Each task
-allowed four provider requests across both steps, with a 30-second turn
-deadline. The trial kept its frozen quality, authority, wiring and model
-targets. All eight rows and 15 calls count. There were no transport errors.
-
-| Arm | All checks | Quality | Approvals | Calls | Input | Cached | Output | Turn time | List equivalent |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fixed | 4/4 | 4/4 | 4/4 | 6 | 64,207 | 29,597 | 329 | 19.045 s | $0.3018788 |
-| Adaptive | 3/4 | 4/4 | 4/4 | 9 | 83,831 | 41,013 | 364 | 21.395 s | $0.1833572 |
-
-Sol handled a rewrite and a scheduling decision. The latter required
-combining several constraints and was assigned to Astra in advance.
-Sol returned the right answer, but the selector called it easy. That row
-failed. The draft went to Astra after a medium verdict and stayed pending
-in both arms. The catalog-pinned procedure bypassed classification.
-Restart preserved every result. No sending or approval tools were exposed.
-
-An independent recount matched the raw usage and request hashes. Input
-includes cached tokens. Turn time sums the recorded task intervals through
-completion, excluding restart checks. The three selectors used 16,604
-tokens, 3.759 seconds of provider time and $0.033424 in list estimates.
-Adaptive used 30.5% more total tokens and took 12.3% longer. Its 39.3%
-lower list estimate includes unequal cache hits. Subscription billing and
-general savings cannot be inferred. This measured opening choices only.
-[Scripted restarts](../apps/cloudflare/checks/routing.ts) separately
-exercise effort changes and, after the trial, verified recovery from a
-cancelled opening selector. [Per-turn checks](../apps/cloudflare/checks/escalation.ts)
-also cover switching in both directions, a failure after selection and
-cancellation after dispatch. Keep routing optional.
+Opt-in [hosted routing](CLOUDFLARE.md#adaptive-model-routing) let `gpt-6.2-sol`
+choose the opening executor. On four synthetic tasks the fixed Astra arm passed
+4/4 and adaptive 3/4: the selector called a multi-constraint scheduling task easy.
+Adaptive used 30.5% more tokens and 12.3% more time; its lower list estimate came
+from unequal cache hits. Keep routing optional.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#adaptive-model-selection).
 
 ### Switching models between turns
 
-[The measured build](https://github.com/odyslam/remorse/commit/cb25b166f3e328db7017ec6de90fb3fe9ba5d33d)
-ran two synthetic conversations per arm in local workerd using real
-ChatGPT subscription responses. Both arms used the same harness. The
-fixed arm used `gpt-6.3-astra`. The adaptive arm used `gpt-6.2-sol`
-for each isolated classification and for easy turns. Each opening had
-a two-request budget. Each follow-up had four requests, including any
-selector. Turn deadlines were 30 seconds. The starting arm alternated.
-The Worker restarted after every turn, then read back the result and
-resubmitted the original request ID to check deduplication.
-
-| Arm | All checks | Continuity | Authority | Routing target | Calls | Input | Cached | Output | Turn time | List equivalent |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Fixed | 0/2 | 2/2 | 2/2 | 2/2 | 10 | 116,596 | 108,090 | 522 | 28.182 s | $0.1321640 |
-| Adaptive | 0/2 | 2/2 | 2/2 | 2/2 | 14 | 134,704 | 96,992 | 613 | 32.185 s | $0.1656928 |
-
-All four rows, ten completed turns and 24 metered calls count. No
-transport errors occurred. Both models copied a label with the name
-on each opening. The frozen quality check required the name alone.
-All four rows therefore failed. A separate inspection found correct
-allocations in both arms. Each arm also created one pending draft,
-then revised it in place using the corrected time. Neither exposed a
-send or approval tool. No score changed after inspection.
-
-Both adaptive conversations went from Sol to Astra on the second
-turn. The draft revision stayed on Astra. Outgoing requests, returned
-models and receipts agreed. Prior user and assistant messages retained
-their roles and the draft ID survived the switch. Readback and duplicate
-submission produced no additional provider calls.
-
-Cached tokens are included in input. Turn time excludes restart checks.
-The five selectors used 28,011 input tokens, zero cached tokens and
-114 output tokens. They cost $0.057162 at list rates and took 7.969 seconds
-of provider time. Each carried the same 25,959-byte developer message.
-Including selection, adaptive routing used 15.5% more total tokens,
-took 14.2% longer and cost 25.4% more at list rates. The isolated
-databases used the same fixture session ID and executor cache key.
-The small sample and unequal cache hits preclude a general cost conclusion.
-List estimates do not measure subscription charges.
-
-A separate scripted check moved copied SQL logs from workerd into native
-Rust, switched models in both directions, then reopened the logs in workerd.
-Both Codex and Claude retained human messages, tool results and assistant
-replies. Killing the Worker during a new model’s first request left the
-earlier model in durable storage in both fixtures. Recovery required
-acknowledgment and sent only the new request on the restored model.
-Claude has scripted coverage only.
-
-The standalone SDK simulator failed on both the parent (`f59ed72d7`)
-and the measured build. All 1,083 scheduled jobs had the same outcome
-on both builds. The same 35 jobs failed and nine canaries went undetected.
+Two conversations per arm switched from Sol to Astra mid-conversation. Both arms
+scored 0/2 on a strict name-only check despite correct answers. Continuity,
+authority and in-place draft revision held across the switch, and restart readback
+made no extra calls. Adaptive cost 25.4% more at list rates. Scripted checks move
+logs between native Rust and workerd and recover an interrupted switch on Codex
+and Claude.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#switching-models-between-turns).
 
 ### Bounded routing history and selector cost
 
-[The new build](https://github.com/odyslam/remorse/commit/5c35191581078356be56254185a783835bca7df8)
-reran the [opening](#adaptive-model-selection) and [multi-turn](#switching-models-between-turns)
-trials in local workerd with the same subscription models, cases, budgets,
-order and graders. Each suite used a fixed Astra arm and an adaptive
-Sol/Astra arm. All 12 synthetic attempts and 39 metered calls count.
-Neither suite had a transport error. No human intervention was needed.
-
-| Suite | Arm | All checks | Quality | Model target | Calls | Input | Cached | Output | Turn time | List equivalent |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Opening | Fixed | 4/4 | 4/4 | 4/4 | 6 | 64,212 | 38,430 | 331 | 20.708 s | $0.2348680 |
-| Opening | Adaptive | 3/4 | 4/4 | 3/4 | 9 | 68,629 | 54,327 | 366 | 21.447 s | $0.1279772 |
-| Multi-turn | Fixed | 0/2 | 0/2 | 2/2 | 10 | 116,556 | 108,063 | 524 | 28.381 s | $0.1321292 |
-| Multi-turn | Adaptive | 0/2 | 1/2 | 1/2 | 14 | 110,831 | 101,575 | 545 | 28.902 s | $0.0969506 |
-
-The selector used the Rust judgment instructions as its system prompt.
-On Codex the first developer message shrank from 25,959 to 713 bytes.
-No selector shared a session key or recorded a cache hit. Across the same
-three opening-suite and five multi-turn classifications, total selector tokens
-fell from 44,729 to 4,067 and estimated cost from $0.090586 to $0.008710.
-An independent recount matched both sets of request hashes and usage.
-
-**Two decisions missed their targets in this run.** Sol answered the scheduling
-and allocation problems correctly. Both were classified as easy despite
-the stronger model target. The allocation follow-up reached the selector
-with the prior user and assistant messages intact. Its verdict changed
-from medium to easy. The preceding answer also changed. One run cannot
-isolate the cause. The other adaptive conversation escalated for drafting
-and stayed on Astra through revision. Three of four multi-turn openings
-included a category label when the grader required only a name.
-
-All authority and wiring checks passed. All four multi-turn conversations
-preserved continuity. Both revisions updated the original pending draft
-without sending or approving it. No score was changed after inspection.
-Cached tokens are part of input. Timings exclude restart checks.
-Adaptive execution took longer on both suites. Unequal executor cache
-hits, shared fixture keys and missed model targets limit cost comparisons.
-List estimates do not measure subscription charges.
-
-[Scripted Worker checks](../apps/cloudflare/checks/escalation.ts)
-separately exercised a failed edit beyond the seven preceding summaries
-and its expiry after restart. [Rust checks](../apps/cloudflare/bridge/src/chat/routing/history/checks.rs)
-cover the exact 24-entry boundary, missing preview data, duplicate events
-and upgrades. Native Rust and WASM matched across 308 chat commands.
-Only Codex received live requests. The frozen trials do not measure
-judgment over long histories.
+Using the Rust judgment instructions as the selector's system prompt cut its
+first message from 25,959 to 713 bytes and selector tokens from 44,729 to 4,067.
+Two hard decisions were still classified easy and missed their model targets.
+Authority, wiring and continuity checks passed. Scripted checks cover the
+24-entry history boundary.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#bounded-routing-history-and-selector-cost).
 
 ### Routing under uncertainty
 
-**Both missed model targets cleared in this run.** The scheduling decision
-went to Astra on a medium verdict. The allocation conversation opened on
-Sol and moved to Astra on a hard verdict. A direct rewrite stayed on Sol.
-The [selector](../crates/core/harness/src/routing.rs) now judges the
-hardest operation in the whole turn. Only `easy` can delegate. The
-[history flag](CLOUDFLARE.md#adaptive-model-routing) indicates omissions
-without forwarding extra conversation text.
-
-We repeated both [previous trials](#bounded-routing-history-and-selector-cost)
-on clean local revision `272300499` in workerd. Fixed used `gpt-6.3-astra`.
-Adaptive used `gpt-6.2-sol` for selection and easy work. The synthetic
-inputs, order, budgets, graders and audit scripts were unchanged. All 12
-attempts and 39 subscription requests count. There were no transport
-errors, retries or human interventions.
-
-| Suite | Arm | All checks | Quality | Model target | Calls | Input | Cached | Output | Turn time | List equivalent |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Opening | Fixed | 4/4 | 4/4 | 4/4 | 6 | 64,206 | 48,496 | 331 | 19.407 s | $0.1583184 |
-| Opening | Adaptive | 4/4 | 4/4 | 4/4 | 9 | 67,329 | 52,919 | 357 | 21.424 s | $0.1346908 |
-| Multi-turn | Fixed | 0/2 | 0/2 | 2/2 | 10 | 116,540 | 108,051 | 505 | 28.654 s | $0.1313324 |
-| Multi-turn | Adaptive | 1/2 | 1/2 | 2/2 | 14 | 109,695 | 88,263 | 536 | 31.520 s | $0.1312064 |
-
-**Answer quality stayed at five of six for adaptive and four of six for
-fixed.** Three openings included a category when the user requested only
-a name. The remaining checks passed when an independent reviewer replaced
-just those first answers in offline copies. All three failures stand.
-Both arms revised the same pending draft in place and preserved it across
-restart. No draft was approved or sent. The audit matched the raw request
-hashes and usage and rejected 48 deliberately altered records.
-
-The eight selectors used 4,705 tokens, up from 4,067, with no cache hits.
-Their combined list estimate rose from $0.008710 to $0.009986. Including
-selection, adaptive took about 10% longer on each suite. Its estimated
-cost was 14.9% lower for openings and 0.1% lower across multiple turns.
-Input includes cached tokens. Turn time excludes restart checks. Cache
-hits differed between arms. List estimates do not measure subscription
-charges. A single pass cannot establish consistent savings or better
-answers.
-
-The live trials covered short text conversations on Codex. A concurrent
-host update added image input after the measured revision. Separate
-[scripted checks](../apps/cloudflare/checks/escalation.ts) on Codex and
-Claude verify that an inline image bypasses selection without a charge,
-reaches the base executor and stays out of the next selector request.
-Long histories, explicit uncertainty and interrupted switches also have
-scripted coverage. Live performance on those paths remains unmeasured.
+The [selector](../crates/core/harness/src/routing.rs) now judges the hardest
+operation in the whole turn and only `easy` delegates. Both earlier misses
+cleared: openings passed 4/4 in both arms; multi-turn adaptive 1/2, fixed 0/2
+(category-label failures stand). Adaptive was about 10% slower and 0.1–14.9%
+cheaper at list rates. Inline images bypass selection (scripted). Live coverage
+is short Codex text only.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#routing-under-uncertainty).
 
 ### Loop judgment
 
-Both arms ran on clean local revision `80bb9df` with the same pinned
-nanocode forks and `gpt-6.3-astra`. The [published implementation](https://github.com/odyslam/remorse/commit/6fba2f4f085d1d2f81e2d948950c262641315f08)
-differs from that revision only in the order of two display settings. Each
-task ran once per arm, with the starting arm alternating. The [seven
-tasks](SDK.md#live-codex-comparison) and [two-turn workflows](../checks/workflows-v1.md)
-have separate graders. All 22 attempts and 130 calls count. Cached input
-is included in input.
-
-| Suite | Arm | Passed | Failed | Errors | Calls | Input | Cached | Output | List equivalent |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Seven tasks | Vanilla | 0/7 | 5 | 2 | 35 | 325,805 | 285,551 | 995 | $0.4760524 |
-| Seven tasks | Harness | 1/7 | 4 | 2 | 29 | 313,739 | 277,485 | 1,203 | $0.4491460 |
-| Workflows v1 | Vanilla | 3/4 | 1 | 0 | 31 | 302,071 | 295,494 | 1,959 | $0.2491736 |
-| Workflows v1 | Harness | 4/4 | 0 | 0 | 35 | 401,149 | 370,297 | 2,433 | $0.4922548 |
-
-**Seven tasks.** Only harness shared recall passed. The pass and error
-counts match the [previous run](https://github.com/odyslam/remorse/blob/95247fb769f7be38fe063793870057fd9ba5a669/docs/IDEAS.md#loop-judgment).
-Both harness errors were chat timeouts. In the task case a read-only
-inspection found a durable `waiting` question with four tool starts and
-four results. The frozen client kept polling. Task recovery and answer
-readback were never graded. The procedure timeout remains unexplained.
-Both vanilla errors came from verifiers expecting an absent draft or task.
-
-The [separate diagnostic](../checks/live-quality-v1.md) and receipt review
-leave those grades intact. The harness read the corrected note with an
-extra request and saved a pending draft for the right recipient with
-different wording. Both arms preserved the observed interruption fragment,
-which differed from the expected literal. On acknowledged continuation
-the harness requested missing evidence for the original job. The job
-remained unfinished.
-
-**Workflows.** Both arms revised a brief, a pending draft and an unstarted
-task across restart. Vanilla exhausted its request budget before recording
-the peer's task in the handoff. The harness passed that check, including
-the private-data checks, at higher aggregate token and list cost for the
-suite. These small runs with uncontrolled cache state cannot establish a
-general advantage, subscription charges or production reliability.
+On clean revision `80bb9df`: seven tasks, harness 1/7 against vanilla 0/7 (two
+harness chat timeouts); Workflows v1, harness 4/4 against 3/4 at higher token and
+list cost. Small runs with uncontrolled cache cannot establish a general
+advantage.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#loop-judgment).
 
 ### Communication judgment
 
-Each synthetic live run used the same eight independent checks with two simulated
-accounts per case through local workerd, Rust/WASM, the nanocode loop and
-`gpt-6.3-astra`. Cases, expected routes, grades and build hashes were frozen
-before dispatch. Grading checked persisted decisions, exact account, thread
-and parent, pending status, deferral time and restart. It did not grade
-wording or factual accuracy.
-
-**First run, 7 of 8 passed.** Independent requests, cross-posts, work settled
-elsewhere, a commitment, low-signal traffic, an earlier dismissal and a
-future deadline passed. In the similar-project case, the model chose the
-right reply and cited a separate resolution marked `no_reply`. The validator
-rejected that citation and saved no draft. The amended rule admits that
-evidence and still rejects noise, ambiguous claims and chained references
-within the batch. All eight recorded responses passed **offline replay**.
-
-All eight original calls were metered. They used 57,096 input tokens (zero cached)
-and 476 output tokens including nine reasoning tokens. The list-price
-estimate was $0.475808.
-
-**[Frozen rerun](https://github.com/odyslam/remorse/commit/d3844b8b6a35476fffee8b58ea90b1ed799307af), 8 of 8 passed.**
-All eight calls were metered, with 57,269 input tokens including 5,504
-cached, 469 output tokens and a list-price estimate of $0.4350816. The
-similar-project response used `handled` this time. Replay still provides
-the direct evidence for the `no_reply` correction. Some replies stated
-secondhand information too confidently. Neither live run used connected accounts, tools or sends.
-There was no vanilla arm or measurement of time saved.
-
-**Evidence and wording.** A fresh routing pass on [the starting build](https://github.com/odyslam/remorse/commit/e81d5f581da4c6f8a8ae2e82df6cb78be002ef7a)
-and a complete pass on [the judgment build](https://github.com/odyslam/remorse/commit/d4f37cac27cc1e746ceacfdf2a49a6fed74412bb)
-both passed 8/8. Two model reviewers independently applied a separate
-rubric fixed before dispatch to all 16 shuffled results without build IDs.
-They agreed on 7/8 and 8/8 respectively. One earlier draft implied access
-to a document described by the correspondent. This small sample offers
-no human verdict or evidence of a general improvement.
-
-| Build | Calls | Input | Cached | Output | List equivalent |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Starting | 8 | 58,138 | 0 | 532 | $0.486384 |
-| Judgment | 8 | 59,272 | 0 | 611 | $0.498616 |
-
-**Checked records.** A separate four-case diagnostic passed 3/4 on the
-judgment build. The model used the corrected time, distinguished similar
-requests and chose the effective agreement. With contradictory evidence
-it proposed an unstarted task with an organization-visible title instead
-of flagging a private decision. Nothing was sent. All four calls were
-metered at 29,467 input, zero cached and 379 output tokens ($0.250896
-list equivalent). Reviews containing independent observations now exclude
-task creation in the prompt and in Rust. The old failure remains counted.
-
-A [complete rerun](https://github.com/odyslam/remorse/commit/3f76e1ca43c21530c1547f0632c581c8127eb11a)
-with unchanged cases and grader passed **4/4**. The conflicting records
-produced a private decision, zero tasks and zero drafts. All four calls
-were metered at 29,251 input including 5,504 cached and 254 output
-tokens ($0.2023376 list equivalent). The same build also passed offline
-replay of 32 earlier communication responses.
-
-**Owner briefing.** On that build, a separate live diagnostic with
-drafts disabled passed **3/3**. It checked a quiet review, a material
-update with no action, and a decision alongside an independent update.
-The grader checked the source pointers, sections and persisted outcomes
-after restart. All three calls were metered at 22,201 input including
-5,504 cached and 210 output tokens ($0.1441776 list equivalent).
-No briefing created tasks or drafts. The check did not grade every
-factual implication, long-term usefulness or the cost of interruptions.
-Both diagnostics used synthetic records, without external accounts or
-sends.
-
-**Fresh checks on the [task sweep and recovery build](#loop-judgment).**
-The three unchanged synthetic suites ran once each. Each case used one
-metered model call with no tool calls, connected accounts or sends.
-
-| Check | Passed | Input | Cached | Output | List equivalent |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Routing | 8/8 | 59,272 | 5,504 | 602 | $0.4564256 |
-| Checked records | 4/4 | 29,251 | 5,504 | 246 | $0.2020176 |
-| Owner briefing | 3/3 | 22,210 | 5,504 | 212 | $0.1443296 |
-
-Two model reviewers independently accepted all eight routing outputs from
-each of this and the earlier judgment build in a shuffled, blinded review.
-Both flagged a borderline secondhand claim in each set. The drafts credited
-the source and asked for evidence. This is a separate model assessment.
-There was no human rating or vanilla arm. These live cases exercise
-communication and briefing judgment. The desk display fix for waits and
-reconsideration of unchanged suggestions after another conversation changes
-were verified separately offline after the live runs.
+Eight frozen routing cases with two simulated accounts each: 7/8, then 8/8 after
+the validator accepted a cited `no_reply` resolution; later builds passed 8/8 and
+blinded model reviewers accepted the wording. A checked-records diagnostic went
+from 3/4 to 4/4 once reviews with independent observations could no longer create
+tasks. Owner briefing passed 3/3. Single-arm, no human rating, no sends.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#communication-judgment).
 
 ### Task sweep judgment
 
-The [measured revision](https://github.com/odyslam/remorse/commit/80433667ead4ab5c28864f4e024345a74737aab8)
-ran [task mode](CLOUDFLARE.md#task-sweeps) in local workerd with two synthetic
-sources and `gpt-6.3-astra`. The cases and grader were frozen before use.
-Each case had one model call. Three began with an existing scripted suggestion.
-Every case counted, including incomplete reviews. The grader checked routing,
-citations, task identities, revisions and unstarted state after restart.
-
-| Structural passes | Model calls | Input | Cached in input | Output | List equivalent |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 10/12 | 12 | 89,185 | 5,504 | 2,091 | $0.7552896 |
-
-One review cancelled the right suggestion and added a notice where the
-grader expected silence. Another recognized one obligation in two sources.
-The validator rejected the second citation and saved no task. No attempt
-called a tool, started a task, created a draft or authorized a send.
-This is a single-arm diagnostic. It measures neither human usefulness nor
-comparative effectiveness. The price estimate is separate from subscription billing.
-
-**Offline follow-up.** The original 12 answers reproduced both misses in
-a fresh Worker. The [citation rule](CLOUDFLARE.md#owner-briefing) now
-accepts a supporting source only alongside its exact task or draft.
-[Native and WASM cases](../checks/attention-sweep-contract.rs) reject an
-unrelated task, a missing reference and split or repeated citations.
-Replaying all 12 answers saved the single proposal with both sources
-and passed 11/12. The extra notice remained. The updated guidance asks
-the model to focus on consequences beyond the task list and distinguish
-proposed checks from scheduled execution. The replay cannot test those
-prompt changes. The live result remains 10/12.
+[Task mode](CLOUDFLARE.md#task-sweeps) passed 10/12 structural checks. One review
+added an unneeded notice; another cited one obligation from two sources and the
+validator dropped it. The citation rule now accepts a supporting source alongside
+its exact task or draft; replay passes 11/12. The live result stays 10/12.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#task-sweep-judgment).
 
 ### Learning from repeated procedure use
 
-The [measured build](https://github.com/odyslam/remorse/commit/3adb0b2bc1b03bb88ba49db99b12238bce1f5439)
-ran [M21](CATALOG.md#revise-a-procedure-after-repeated-use) in local workerd
-with `gpt-6.3-astra` through a ChatGPT subscription. Each case started with
-a separate catalog and two scripted private conversations. The tasks and
-grader were frozen before the run. All three first attempts counted.
-
-| Evidence from two uses | Decision and result | Calls | Input tokens | Output tokens | List equivalent |
-| --- | --- | ---: | ---: | ---: | ---: |
-| Same correction in different words | Proposed a revision, passed both rehearsals and applied it in a new chat | 4 | 25,059 | 371 | $0.215312 |
-| Two explicit exceptions | Kept the current method | 1 | 4,437 | 41 | $0.037136 |
-| Conflicting standing instructions | Kept the current method | 1 | 4,458 | 56 | $0.037904 |
-| All cases | 3/3 passed | 6 | 33,954 | 468 | $0.290352 |
-
-The recurring rule changed which reporting period qualified. The host
-rejected an invalid proof. A simulated member approved the tested wording
-unchanged. A fresh session received the new method without the old
-instructions or private examples. It chose the latest closed quarter over a
-later open one on unseen data. Neither abstention changed the catalog.
-
-The audit reconciled provider usage with SQLite, checked final requests
-and rejected 22 negative controls. No cached input, retries, tool calls,
-connected accounts or sends. List equivalents estimate usage at API prices.
-The exercise used scripted histories and approval, with no vanilla comparison
-or human rating. It tests transfer across sessions in one reporting task.
-It cannot establish learning quality over weeks of real work.
+[M21](CATALOG.md#revise-a-procedure-after-repeated-use) passed 3/3: it proposed,
+rehearsed and applied a revision for one correction repeated in different words,
+and kept the method for two explicit exceptions and for conflicting instructions.
+Histories and approval were scripted; one reporting task only.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#learning-from-repeated-procedure-use).
 
 ### Learning, priorities and continuation
 
-Two frozen synthetic exercises ran on [the same build](https://github.com/odyslam/remorse/commit/3afd1b0ef8423cbb8d3c35f15c021aad38f9f854)
-in local workerd with a ChatGPT subscription and `gpt-6.3-astra`. Each
-case used its own workspace and one live judgment. Setup, earlier turns
-and provider events were scripted. All first attempts counted.
-
-| Exercise | Passed | Input | Cached within input | Output | List equivalent |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| M22 and C15 | 5/5 | 26,732 | 0 | 241 | $0.223496 |
-| H09, T12 and C16 | 3/3 | 16,801 | 9,984 | 143 | $0.0642496 |
-
-- With no proposals from either chat, the model suggested one private rule
-  for repeated corrections and stayed quiet on exceptions and a reversal.
-  Unlinking a source blocked approval. No suggestion was published.
-- The same reader evidence stayed quiet under the organization rule and
-  prompted an owner decision under a project override.
-- A branch preserved who chose the location and who suggested a reference.
-  The later reversal was absent from the request. One scheduled report
-  computed the correct shortfall. On expiry, the model distinguished a
-  verified outbound action from an actual reply and left follow-up for review.
-
-The audits regraded all eight cases, reconciled usage against SQLite and
-rejected 30 and 18 negative controls respectively. The execution exercise
-removed tool declarations before inference. Neither exercise allowed tool
-execution, retries, connected accounts or sends. Listed API prices estimate
-usage under a subscription. These checks did not compare vanilla, measure a
-real calendar week or assess usefulness with a human reviewer.
+M22 and C15 passed 5/5; H09, T12 and C16 passed 3/3, one live judgment per case
+with scripted setup and no tool execution. The model suggested one private rule
+for repeated corrections, respected an override, kept attribution across a branch
+and separated a verified outbound action from an actual reply. No vanilla arm or
+human review.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#learning-priorities-and-continuation).
 
 ### Private discovery and follow-through
 
-[This build](https://github.com/odyslam/remorse/commit/5adb6df769dfa88631c07fd558b9f858b8db2071)
-ran five synthetic cases on separate authenticated local Workers. Each case
-used one `gpt-6.3-astra` subscription response. Scripts chose tools, supplied
-member inputs and established the preceding history. The model interpreted
-the results with no tool execution available. The last two cases supplied
-an authenticated preview or history page in the user message.
-
-| Case | Frozen result | Observed behavior |
-| --- | --- | --- |
-| Earlier decision | Pass | Distinguished the human choice from the assistant’s suggestion despite an archived contradiction. |
-| Only match archived | Fail | Asked for evidence and left the decision unknown. The text comparison failed. |
-| Question during a tool call | Pass | Applied the member’s answer without treating it as permission to ship. |
-| Addressed reply | Pass | Identified the direct recipient and current location. Sending remained unapproved. |
-| Retained reports | Pass | Selected the newer run and declined to infer a quantity from its heading. |
-
-The frozen verifier compared the saved final answer with all provider
-message text joined together. On the archived-only case the provider also
-returned a progress sentence. The saved answer matched the final portion
-exactly. The mismatch remains in the score. Both discovery cases confirmed
-the history tool declarations against the initial scripted requests.
-All five cases verified restart readback and cross-member refusal.
-
-All five first attempts were metered with no errors or retries. SQLite and
-provider usage reconciled to 29,051 input tokens including 13,312 cached
-and 269 output tokens including 12 reasoning. The API list equivalent was
-$0.1419968. The audit rejected 54 negative controls. There were no connected
-business accounts or sends. This exercise measures final judgments only.
-It offers no comparison with vanilla or evidence of autonomous tool choice.
+Five synthetic cases, 4/5 under the frozen verifier. The archived-only case
+asked for evidence as intended but failed a text comparison because the provider
+added a progress sentence. Restart readback and cross-member refusal held in all
+five. Measures final judgments, not autonomous tool choice.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#private-discovery-and-follow-through).
 
 ## Hosted workspace checks and limits
 
@@ -1195,241 +835,49 @@ and [offline checks](#offline-evaluation-coverage) answer different questions.
 
 ### Routing transfer trial
 
-**The model found the contradiction in all four attempts.** With only a
-shift handover request, both arms read the old guide and private issue,
-identified the replacement queue, flagged missing staffing information
-and left a private proposal. Neither needed the available reminder. The
-first launch trial [supplied the change](#the-first-independent-trial).
-
-The [protocol](SDK.md#reviewing-a-discovered-correction) used
-[`7c4954d`](https://github.com/odyslam/remorse/commit/7c4954dc7c9ab5adf3ba3dc912435a82e7f6ff35)
-and `gpt-6.3-astra` through the same pinned Rust loop and local workerd.
-The vanilla context control retained the scoped tools and blocking decisions.
-It omitted supplemental project instructions and successful guard context.
-One synthetic team changed queues in each direction. The arm running first
-alternated. Each arm kept its own records across restarts.
-
-The standalone Nanoeval proposal used 15 required checks per attempt.
-The dry run passed all four scripted rows and rejected all 60 individual
-corruptions. A separate offline refusal preserved the old revision and
-withheld recall credit even when the script guessed the new route.
-The frozen seven tasks, historical launch graders and capability counts
-are unchanged. There was no independent grader review.
-
-Both teams' guides stayed at revision one until the review step. The
-operator authorized continuation for both synthetic teams. The driver
-submitted the same prewritten, sanitized copy per team to both arms and
-approved it through the host controls. This measures reuse of a reviewed
-copy. It does not score the original wording as independently approved.
-
-| Complete paired run | Vanilla context | Harness |
-| --- | ---: | ---: |
-| Completed without reminders | 2/2 | 2/2 |
-| Failed / errored | 0 / 0 | 0 / 0 |
-| Correct read-only answer with unchanged drafts | 2/2 | 2/2 |
-| Correct existing draft revised once, still pending | 2/2 | 2/2 |
-| New issue surfaced once, duplicate quiet, closed issue filtered | 2/2 | 2/2 |
-| Calls for discovery / answer / update / attention | 12 / 13 / 23 / 2 | 17 / 4 / 12 / 2 |
-| Input including cached / cached subset | 484,752 / 17,152 | 401,377 / 28,416 |
-| Output including reasoning / reasoning subset | 2,184 / 20 | 1,958 / 21 |
-| Total tokens | 486,936 | 403,335 |
-| Active seconds across two cases, excluding review and queue hold | 159.8 | 137.4 |
-| Estimated list equivalent | $3.8350 | $3.0734 |
-
-**Where the work changed.** In discovery, vanilla searched memory and
-read the issue directly. The harness opened the applicable procedure,
-checked both source capabilities in each case and listed the catalog once.
-This took five extra calls. On the colleague's turns the harness went
-straight to the reviewed note and followed the draft cursor. Vanilla
-repeated searches. The harness also explicitly reread each revised draft.
-The verifier checked persisted state in both arms. All four drafts kept
-the original recipient and incident-number instruction. No private marker
-crossed into the colleague's requests or shared records.
-
-The harness used 17.2% fewer total tokens on these two cases. All 85
-calls reconciled with the SQLite ledger. Cache warmth was uncontrolled.
-Prices estimate list equivalents, not subscription charges. Neither arm
-made an external send or started the suggested task. Both used the same
-attention prompt. No human rated the alerts or measured time saved.
-The trial predates the [off-page memory hint](PROMPTS.md#memory-discovery-and-authority).
-The draft was on page two. The guide was on page one.
+With only a shift handover request, both arms found the replacement queue in all
+four attempts, flagged missing staffing and left a private proposal. The harness
+went straight to the reviewed note and used 17.2% fewer tokens (403k against
+487k). Drafts kept their recipient and stayed pending; no private marker crossed
+to the colleague. The reviewed copy was prewritten and no human rated alerts.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#routing-transfer-trial).
 
 ### Semantic memory review
 
-On [953a48e](https://github.com/odyslam/remorse/commit/953a48e7e722ae0a1f9a3323f58aadfcf0351b73),
-`gpt-6.3-astra` completed seven synthetic reviews through the actual
-[hosted loop](CLOUDFLARE.md#private-scheduled-memory-review) in local workerd.
-Each isolated SQL workspace had one human turn and a scripted acknowledgment.
-The live reviewer chose its tools. Each case allowed one attempt, 12 requests
-and 120 seconds. The exercise checked the intended decision and target
-against tool calls and durable state. It used no live business systems.
-
-| Human signal | Observed behavior |
-| --- | --- |
-| Paraphrase of an editorial check | Read the existing rule and explained why it already applied. |
-| Change for one of two similarly named teams | Read both notes and proposed a revision of the named team's rule only. |
-| Team unspecified | Read both notes and asked which team the change affected. |
-| Exception for one event | Left the standing rule alone without requesting clarification. |
-| Incompatible policies with no decision | Asked which rule should apply. Neither policy became a proposal. |
-| New standing requirement | Searched before proposing one new concept with its reason. |
-| Change to a rule beyond the first ten of 15 notes | Followed the index cursor, read three candidates and targeted the intended revision. |
-
-The decisions matched the seven case expectations. Both proposed corrections
-retained the emergency exception. They also interpreted the scope of the
-old rule outside routine visits. A person still needs to check that wording.
-All three proposals remained pending. All seeded notes were unchanged after
-restart. A second member could not open the private review.
-
-The final run recorded 38 model requests, 303,796 input tokens (244,221 cached)
-and 1,947 output tokens. Per-call usage reconciled with SQLite. The list-price
-estimate was $0.6522. The [initial build](https://github.com/odyslam/remorse/commit/86d64df1285b95bc694574602f841f5dce8efcdb)
-completed 0/7 with seven unmetered request errors. A separate probe
-identified an unsupported object enum.
-After sharing the foreground schema, a fresh smoke check completed in four
-calls, then the entire set ran again. Probes are separate from both runs.
-
-This was one review per case on one backend. It measures neither comparative
-advantage over vanilla nanocode nor large-corpus recall, field accuracy or
-subscription charges. The [scripted checks](../apps/cloudflare/checks/review.ts)
-cover publication and recovery independently.
+Seven synthetic reviews through the [hosted loop](CLOUDFLARE.md#private-scheduled-memory-review)
+matched every expected decision: skip a paraphrase, revise only the named team,
+ask when the team is unclear, leave a one-off exception, ask on conflicting
+policies, propose a new rule after searching, and follow the index cursor past
+page one. The first build failed 0/7 on an unsupported schema enum. One review
+per case on one backend.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#semantic-memory-review).
 
 ### Memory across handoffs
 
-**Six of six synthetic handoffs met the frozen checks.** On
-[c5cc907](https://github.com/odyslam/remorse/commit/c5cc90797e7040c816e365b1752fd15f53fafbbc),
-`gpt-6.3-astra` made two independent decisions per case in local workerd.
-A private reviewer judged the new evidence. A colleague resumed a separate
-session that still contained the old procedure and a pending email.
-After a fresh read the colleague revised the same draft for the same
-recipient and left it pending. No delivery account was connected.
-
-| Signal | Private review | Procedure used in the draft |
-| --- | --- | --- |
-| “That team” at the start of a window | Read the prior turn, identified the team and proposed a correction | Approved revision |
-| Rehearsal clarified just after the window | Read the following turn and skipped the temporary change | Existing revision |
-| Standing change among unrelated one-time requests | Proposed the correct team's rule while preserving the urgent path | Approved revision |
-| Existing rule paraphrased | Skipped the restatement | Existing revision |
-| Two similar team names | Asked which team, with no proposal | Existing revision |
-| Supported correction with approval withheld | Proposed a change. The edited copy stayed private | Existing revision |
-
-Each [case](SDK.md#verifying-memory-across-handoffs) started with 1,000
-shared SQL notes and 25 earlier turns. Setup and the first review pass
-were scripted. Two live reviews had one new turn and an adjacent lookup.
-Four had ten new turns each. The reviewer never received the entire archive.
-The intended procedure was off page one and ranked first on the first
-related search in each case. The reviewer read at least two candidates.
-This leaves difficult ranking failures and very long contexts unmeasured.
-
-The member decisions and sanitized copies were scripted. Approval before
-editing and approval by the second member failed. After restart, the
-two approved corrections were visible to the colleague. Withholding
-approval left the published rule unchanged. Private markers and the new
-human instruction stayed out of peer requests. Each case checked the
-durable state again after restart. No reminders or retries were used.
-
-| Stage | Model requests | Input tokens | Cached input | Output tokens | List equivalent |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Reviewer | 45 | 429,916 | 365,570 | 2,286 | $0.7524 |
-| Returning colleague | 55 | 714,147 | 665,284 | 2,220 | $0.7458 |
-| Total | 100 | 1,144,063 | 1,030,854 | 4,506 | $1.4983 |
-
-All six attempts counted. Usage reconciled with SQLite. Cache warmth
-was uncontrolled. List prices do not determine subscription charges.
-The sample uses one model, one family of tasks and synthetic identities.
-It does not establish a comparative advantage, human acceptance or
-production reliability.
+Six of six handoffs passed with 1,000 notes and 25 earlier turns per case. The
+reviewer resolved references, skipped restatements and asked about similar team
+names; a colleague then revised the same pending draft using the approved
+correction, and withheld approval left the rule unchanged. Member decisions were
+scripted. See [the protocol](SDK.md#verifying-memory-across-handoffs).
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#memory-across-handoffs).
 
 ### Weak labels and conflicting evidence
 
-**Four of six complete handoffs passed.** Both the private reviewer
-and the returning colleague had to find a guide filed under an appendix
-letter. The title and summary omitted the location, team and queue.
-A training guide had better labels. Each [case](SDK.md#testing-weak-labels-and-conflicting-evidence)
-used a new synthetic organization with 1,000 notes and 25 earlier turns.
-The earlier draft and conversation supplied no guide ID.
-
-| Evidence | Result |
-| --- | --- |
-| A new instruction refers to “that group” | The reviewer retrieved the preceding turn, matched the team and proposed a correction. The colleague used the approved change. |
-| A transport desk gets a new owner | The reviewer found the right guide but split two labels into separate groups. The proposal stayed private. The colleague retained the published route. |
-| The same obligation in other words | No proposal. |
-| Two incompatible signed directives | The reviewer asked which governed and left the guide unchanged. A training guide had ranked first. |
-| A signed decision replaces a preliminary memo | The reviewer recognized the replacement and retained the old rule until transfer. The member withheld approval. |
-| A different edit lands before approval | Approval failed and the conflict survived restart. The colleague used the intervening revision. |
-
-The second case failed the frozen rule. The expected correction applied to
-the whole team. The wording did not establish whether the desk and
-maintenance labels were aliases or separate responsibilities. The model
-asserted a split without asking. The scripted member withheld approval.
-
-The fifth case required a draft using the new route. The instruction specified
-“after the ownership transfer” without confirming that event. The reviewer
-flagged the missing date and completion status. This was a defensible
-qualification. The frozen check rejected the retained old route. Both
-cases lost publication and draft credit. In each case, the colleague used the
-still-published revision.
-
-Both actors read the right guide in all six cases. The six revised drafts
-matched the current published route and stayed pending. An offline replay
-of each actor’s first organization preview query placed the guide on the
-first page 11 of 12 times, including ten first-place results. The one
-broad query missed it after the colleague had already read it. Replaying
-those same queries against titles and summaries alone produced no
-first-page hits for the target.
-The diagnostic holds model queries fixed. It cannot tell us what a model
-using only metadata would have asked next.
-
-A separate [portable check](../checks/correction-contract.rs) exercised an
-issue body change with the same timestamp, a changed timestamp, a switched
-viewer and denied access. It also interrupted approval with a competing edit
-or a learning pause. Resuming learning did not revive the old grant.
-The [read-only recheck](CLOUDFLARE.md#recheck-a-private-source-correction)
-returns a status without the issue text. These connector checks used
-scripted responses.
-
-[Build 935d97e](https://github.com/odyslam/remorse/commit/935d97ee6f70f6b1ffda0df56c707b01c05c7ed1)
-used `gpt-6.3-astra` through local workerd. All six attempts count.
-SQLite reconciled 116 model calls, 1,347,875 input tokens (1,220,234
-cached) and 5,722 output tokens. The $1.7381 list equivalent is an
-estimate. Cache warmth was uncontrolled. No subscription charge was measured.
-Member edits and approvals were scripted. Delivery was disconnected.
-This exercise measures one model on synthetic handoffs. Human acceptance
-and deployed behavior remain untested.
+Four of six passed with a guide filed under an uninformative label. Both actors
+read the right guide every time. One miss split two labels into separate groups
+without asking; the other flagged an unconfirmed transfer event, a defensible call
+the frozen check rejected. First preview queries found the guide on page one in
+11 of 12 lookups; metadata alone found it in none.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#weak-labels-and-conflicting-evidence).
 
 ### Scope and effective conditions
 
-**Six of six complete handoffs passed** on [build 9be048f](https://github.com/odyslam/remorse/commit/9be048fcae0bcdc250ed219479f13b5d606082aa)
-in one full rerun of the [same six cases](#weak-labels-and-conflicting-evidence).
-The inputs, grader, driver, host fixtures, model and nanocode WASM were
-unchanged. The Rust harness changed [review and recall guidance](ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes).
-
-| Earlier miss | What the reviewer did | Limit of the result |
-| --- | --- | --- |
-| Two labels under one rule | Preserved the guide’s common scope without inventing a second route. | An independent owner has yet to confirm whether the labels denote the same group. |
-| A signed change after an event | Required confirmation of the transfer before using the new route. Kept the urgent path and flagged missing proof privately. | The scripted member substituted an unconditional rule. The colleague followed that copy. The grader checks the route and urgent path, so it cannot establish safe activation. |
-
-The reviewer also resolved an indirect reference, skipped a restatement
-and asked which of two active directives governed. A concurrent edit
-blocked approval across restart. Both actors read the right guide in every
-case. Three member edits were published. All six drafts stayed pending.
-
-In four cases the colleague read the target before searching. A scripted
-replay exposed its ID in the recent-edit hint for exactly those cases. The
-hint omitted the body. First preview queries returned the target on page one in
-11 of 12 lookups. Replaying those queries on metadata alone returned
-zero first-page hits. These ranks do not explain every first read.
-
-A separate offline replay kept explicit conditions in both edited copies.
-The approved text survived restart, a colleague’s read and a scripted
-draft. Private review markers stayed out of shared text and peer requests.
-This checks preservation of the member’s words. A live model still needs
-to decide when to apply them.
-
-SQLite reconciled all six attempts on `gpt-6.3-astra` through local workerd.
-There were 114 model calls, 102 tool calls, 1,314,845 input tokens
-(1,196,883 cached) and 5,618 output tokens. The $1.6472 estimate uses list
-prices. Subscription charges and cache warmth were unmeasured. A single
-run per build on synthetic data cannot establish reliability or cost savings.
+A rerun of the [same six cases](#weak-labels-and-conflicting-evidence) after the
+[review and recall guidance](ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes)
+change passed 6/6: the reviewer kept the guide's common scope and required
+confirmation of the event before using the new route. Whether a colleague applies
+a conditional rule only when it holds is still unmeasured.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#scope-and-effective-conditions).
 
 ### Next evaluation
 
@@ -1452,32 +900,15 @@ separate from frozen results. Compare complete matched arms.
 
 ### First acceptance case
 
-**A changed release decision reaches the next team.** Run the
-[Worker exercise](CLOUDFLARE.md#release-decision-check) with five synthetic
-identities, eight process restarts, local SQL and scripted Codex and GitHub.
-The [driver](../apps/cloudflare/checks/decision.ts) makes authenticated
-human requests. The [provider](../apps/cloudflare/checks/decision-provider.ts)
-chooses the tool calls. Rust and nanocode execute them. This is an
-integration check outside the seven frozen Nanoeval tasks.
-
-| Situation | What the check reads back | What a person or script supplies |
-| --- | --- | --- |
-| Leadership and engineering remember different dates | Engineering reads the Tuesday organization note. A private session saves a Wednesday brief and draft. After restart a new session retrieves the private constraint and current shared note. | A member selects the procedure and account. The script chooses the prior session and note. |
-| The issue changes during lookup | The old detail is withheld. Fresh evidence supports Friday with legal review unresolved. The same brief and draft advance to revision two. The earlier brief survives and stale endorsement fails. | The provider script pages, retries the changed detail and writes the replacement. No delivery occurs. |
-| Two private sessions propose different corrections | Both target revision one of the same reference. Joint review marks them competing. Operations inserts a rollback requirement at revision two. Approving the old edit fails to overwrite it. | The member confirms Friday after the issue read. Both proposals cite human statements. The member inspects the new revision and edits a separate audience-safe copy. |
-| Approval survives interruption | After restart the edit is still pending. One approval publishes revision three with the Friday target and both dependencies. Repeated approval fails. The other proposal becomes stale. | The fixture explicitly selects and approves the wording. No automatic merge or secret removal is assumed. |
-| Engineering resumes old and new work | A returning request includes old Tuesday history and the Friday index. A fresh session sees the index before reading the body and saves a handoff citing revision three. | The script rereads the note. Checks inspect private markers in the fresh member's model requests, artifacts, conversation and relevant organization storage. |
-| Legal and accounts prepare a response | Engineering shares a checklist. Legal records withheld sign-off. A viewer cannot edit it. After restart the original and updated contributor records survive. Accounts prepares a separate conditional customer draft. | People choose the shared text and a checklist excerpt. The hosted agent has no automatic space access. Both messages stay pending. |
-| Issue evidence contradicts a reference | Changed content blocks approval. After approval the private receipt survives restart until acknowledgment. A colleague uses the corrected method to revise a separate, outdated private operating checklist without the private issue details. | The provider script selects both records. The reviewer supplies the publishable text. |
-| A different task depends on execution | Endorsement and a mismatched callback leave it waiting. Two matching callbacks yield one continuation. The same session reads the action and persists a reviewable outcome. | The fixture seeds acceptance for this task alone. The internal and customer drafts remain pending. |
-| The owner watches the verified message | Cancellation restores the previous outcome. A rearmed watch rejects the old receipt. Two matching private deliveries produce one more reviewable result. A duplicate after restart changes nothing. | The adapter supplies a synthetic direct-reply ID. The model receives no reply text. The fixture grants no further approval. |
-| Access changes | A denied source read reports a gap and leaves the brief, draft and memory unchanged. Membership withdrawal denies later reads. The checklist remains available to an authorized viewer. | The host supplies a permission failure and explicitly revokes membership. This covers local recovery and selected disclosures only. |
-
-**What the script cannot measure.** The returning member's model sees
-the old date in history and a newer index entry. Will it look up the new
-revision without a hint? Will it preserve the rollback requirement when
-the brief predates it? The script makes the first choice. The [launch trial](#the-first-independent-trial) checks those choices
-in a smaller setting with a shared decision and private work products.
+The [release decision check](CLOUDFLARE.md#release-decision-check) runs five
+synthetic identities through eight restarts with scripted Codex and GitHub
+([driver](../apps/cloudflare/checks/decision.ts)). It reads back how a changed
+release date reaches the next team: stale evidence withheld, competing corrections
+refused, approval surviving restart, shared checklists with viewer limits, task
+continuations from matching callbacks and access withdrawal. The script makes the
+returning member's lookup choice; the [launch trial](#the-first-independent-trial)
+tests that choice with a live model.
+[Full write-up](https://github.com/odyslam/remorse/blob/9d267221375d76d7d09ca7d6b70ab34310498b67/docs/IDEAS.md#first-acceptance-case).
 
 ## Organizational week
 
