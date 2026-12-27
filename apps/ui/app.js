@@ -66,6 +66,8 @@ const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem
 const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* display state only */ } };
 let folded = stored('chat-folded', []), unfolded = stored('chat-unfolded', []);
 let pins = stored('chat-pins', []), seen = stored('chat-seen', null);
+// Which side the signed-in member's own messages sit on, per member in this browser: right (default) or left like everyone else's.
+let sides = stored('chat-own-side', {});
 
 function lock() {
   authGeneration++; token = null; sessionStorage.removeItem('desk-token');
@@ -494,6 +496,14 @@ function showSettings() {
   input.value = names[member] || ''; input.placeholder = nameOf(member); input.maxLength = 64; input.autocomplete = 'name';
   error.setAttribute('role', 'alert'); save.type = 'submit'; label.append(input); form.append(label);
   if (email) { const line = node('label', undefined, 'Email'), shown = node('input'); shown.value = email; shown.readOnly = true; line.append(shown); form.append(line); }
+  // Applies at once and stays in this browser; Save is only for the name.
+  const side = node('div', 'side-setting'), choices = node('div', 'segmented');
+  choices.setAttribute('role', 'group'); choices.setAttribute('aria-label', 'Your messages');
+  for (const [value, text] of [['right', 'Right'], ['left', 'Left']]) {
+    const choice = button(text, () => { sides = {...sides, [member]: value}; store('chat-own-side', sides); for (const b of choices.children) b.setAttribute('aria-pressed', String(b === choice)); render(); });
+    choice.setAttribute('aria-pressed', String((sides[member] || 'right') === value)); choices.append(choice);
+  }
+  side.append(node('span', undefined, 'Your messages'), choices); form.append(side);
   const actions = node('div', 'settings-actions');
   // Cloudflare Access signs the browser in at the edge, and signs it out at its logout path.
   if (token === 'edge') { const out = node('a', 'plain', 'Sign out'); out.href = '/cdn-cgi/access/logout'; actions.append(out); }
@@ -666,9 +676,11 @@ function render(jump = false) {
   const thread = $('#thread'); thread.replaceChildren();
   // Compact rows: one header per run of messages from the same sender within five minutes; later rows show their time on hover.
   // The signed-in member's own messages mirror the others: avatar on the right, then their time.
+  // A member who chose the left side in Settings sees their own messages like everyone else's.
   let previous = null;
+  const right = sides[member] !== 'left';
   const row = (who, at, content, copy) => {
-    const more = previous?.who === who && at && previous.at && at - previous.at < 300000, own = who === me;
+    const more = previous?.who === who && at && previous.at && at - previous.at < 300000, own = right && who === me;
     const line = node('div', `msg${more ? ' more' : ''}${own ? ' own' : ''}`), body = node('div', 'msg-body');
     if (more) line.append(clock(at, 'msg-gutter', true));
     else if (own) { line.append(avatar(who)); if (at) { const head = node('div', 'msg-head'); head.append(clock(at)); body.append(head); } }
