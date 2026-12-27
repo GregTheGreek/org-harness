@@ -1113,6 +1113,8 @@ setInterval(async () => {
     checking = false;
   };
   $('#update-now').addEventListener('click', () => location.reload());
+  const commit = document.querySelector('meta[name="commit"]')?.content || '';
+  if (/^[0-9a-f]{40}$/.test(commit)) Object.assign($('#commit'), { href: `https://github.com/odyslam/remorse/commit/${commit}`, textContent: commit.slice(0, 7), title: commit, hidden: false });
   setInterval(check, 5 * 60 * 1000);
   document.addEventListener('visibilitychange', () => { if (Date.now() - checked > 60 * 1000) check(); });
   check();

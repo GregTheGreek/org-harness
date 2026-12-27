@@ -11,6 +11,7 @@ import { MEMBERS, MODEL, MODELS, scenario } from './fixtures.mjs'
 
 const ui = new URL('../', import.meta.url)
 const ops = operations()
+export const COMMIT = '0123456789abcdef0123456789abcdef01234567'
 const TYPES = { html: 'text/html', css: 'text/css', js: 'text/javascript' }
 // Replies take this long, so "Working…" shows. Tests may shorten it with REPLY_MS.
 const REPLY_MS = Number(process.env.REPLY_MS || 1500)
@@ -339,7 +340,8 @@ export function serve(port = 0) {
     if (request.method !== 'GET' || !/^[a-z0-9-]+\.(html|css|js)$/.test(name) || !(await readdir(ui)).includes(name)) return response.writeHead(404).end()
     response.writeHead(200, { 'content-type': `${TYPES[name.split('.').pop()]}; charset=utf-8`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" })
-    response.end((await readFile(new URL(name, ui), 'utf8')) + (name === 'app.js' && deploys ? `\n// deploy ${deploys}\n` : ''))
+    const text = (await readFile(new URL(name, ui), 'utf8')).replace('<meta name="commit" content="">', `<meta name="commit" content="${COMMIT}">`)
+    response.end(text + (name === 'app.js' && deploys ? `\n// deploy ${deploys}\n` : ''))
   })
   return new Promise(resolve => server.listen(port, '127.0.0.1', () => resolve(server)))
 }

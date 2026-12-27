@@ -228,6 +228,9 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 #update .primary { align-self: auto; padding: 5px 12px; font-size: 13px; }
 body:has(#update:not([hidden])) #chats { padding-bottom: 72px; }
 body:has(#update:not([hidden])):has(#sidebar[hidden]) .foot { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+#commit { position: fixed; right: 12px; bottom: 8px; z-index: 4; font-size: 11px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-decoration: none; }
+#commit:hover { color: var(--fg); }
+@media (max-width: 640px) { #commit { display: none; } }
 @media (max-width: 640px) { #update { left: calc(8px + env(safe-area-inset-left)); bottom: calc(8px + env(safe-area-inset-bottom)); } }
 @media (prefers-reduced-motion: reduce) { .sidebar { transition: none !important; } .spin { animation-duration: 4s; } .sidebar.settling, .sidebar.settling::after { transition: none; } }
 

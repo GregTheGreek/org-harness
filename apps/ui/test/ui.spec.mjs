@@ -1,7 +1,7 @@
 // Browser checks of the chat UI against the mock desk (mock.mjs). No Rust, no Worker build.
 // Screenshots land in output/ui-test/screens. Run: scripts/check-ui.
 import { test as base, expect } from '@playwright/test'
-import { serve, control } from './mock.mjs'
+import { serve, control, COMMIT } from './mock.mjs'
 
 process.env.REPLY_MS ||= '600'
 const shots = new URL('../../../output/ui-test/screens/', import.meta.url).pathname
@@ -611,6 +611,15 @@ test.describe('on a phone', () => {
     await expect(side).toBeHidden()
     expect(await page.evaluate(() => window.claimed)).toBeUndefined()
   })
+})
+
+test('the corner shows the built commit and links to it', async ({ page, open }) => {
+  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  const commit = page.locator('#commit'), [a, b] = [await commit.boundingBox(), await page.locator('.foot .card').boundingBox()]
+  await expect(commit).toHaveText(COMMIT.slice(0, 7))
+  await expect(commit).toHaveAttribute('href', `https://github.com/odyslam/remorse/commit/${COMMIT}`)
+  expect(a.x >= b.x + b.width || a.y >= b.y + b.height, 'clear of the composer').toBe(true)
+  await shot(page, 'commit')
 })
 
 test('a new version offers an update that reloads into it', async ({ page, open }) => {
