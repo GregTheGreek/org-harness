@@ -32,6 +32,24 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     };
     let source = binding("earlier", "owner", "project", "business")?;
     let caller = binding("later", "owner", "project", "business")?;
+    let request_evidence = |status: u16,
+                            body: Value|
+     -> std::result::Result<Option<Value>, Error> {
+        let inputs: org_harness::prompt::TurnInputs = serde_json::from_value(
+            json!({"status":status,"body":body,"tools":["lookup","inactive"],"context":[],"images":["data:image/png;base64,AQID"]}),
+        )?;
+        inputs.project(&caller, "codex", "")
+    };
+    let attachment = json!({"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AQID"}]});
+    let old=request_evidence(200,json!({"input":[attachment,{"role":"assistant","content":[]},{"role":"developer","content":[]}]}))?.unwrap();
+    assert_eq!(old["images"][0]["unchanged_in_request"], false);
+    let current = json!({"input":[{"type":"additional_tools","role":"developer","tools":[{"type":"namespace","tools":[{"name":"lookup","type":"function"}]}]},attachment]});
+    assert!(request_evidence(403, current.clone())?.is_none());
+    let fresh = request_evidence(200, current)?.unwrap();
+    assert_eq!(fresh["images"][0]["unchanged_in_request"], true);
+    assert_eq!(fresh["declared"], json!(["lookup"]));
+    assert_eq!(fresh["unconfirmed"], json!(["inactive"]));
+    assert!(!fresh.to_string().contains("AQID"));
     let directory =
         OrganizationStore::open(sql.clone(), caller.context().scope().clone(), bytes).await?;
     let registry = SessionRegistry::open(sql.clone()).await?;
@@ -206,8 +224,94 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         let child = child.with_branch(&parent, &command, cut.point.clone())?;
         cut.install(&*sql, &child).await?;
         assert_eq!(cut.point.read(&*sql, &child).await?, cut.transcript);
+        if id == "child" {
+            let words = json!({"words":"QUESTON answ"});
+            let search = remote.find(words.clone(), wider).await?;
+            assert_eq!(search.reads.len(), 1);
+            let item = search.reads[0]
+                .project(sql.clone(), wider, bytes, None)
+                .await?;
+            assert_eq!(item["output"]["candidate"]["session"], "earlier");
+            let ranked = remote
+                .rank(
+                    search,
+                    vec![serde_json::from_value(item["output"].clone())?],
+                )
+                .await?;
+            assert_eq!(ranked["candidates"][0]["request"], "cut");
+            assert!(!ranked.to_string().contains("ONLY_IN_PRIVATE_LOG"));
+            let scan = remote
+                .find(json!({"words":"estio","limit":1}), limits)
+                .await?;
+            let observed = scan.reads[0]
+                .project(sql.clone(), limits, bytes, None)
+                .await?;
+            let page = remote
+                .rank(
+                    scan,
+                    vec![serde_json::from_value(observed["output"].clone())?],
+                )
+                .await?;
+            assert_eq!(page["candidates"][0]["role"], "human");
+            assert!(
+                remote
+                    .find(json!({"words":"different","after":page["next"]}), limits)
+                    .await
+                    .is_err()
+            );
+            let pinned=remote.prepare(json!({"session":"earlier","revision":command.revision,"page":{"after":0,"gates":1}})).await?;
+            pinned
+                .project(sql.clone(), limits, bytes, Some(&*projection))
+                .await?;
+            let stale = remote
+                .prepare(json!({"session":"earlier","revision":0,"page":{"after":0,"gates":1}}))
+                .await?;
+            assert!(matches!(
+                stale
+                    .project(sql.clone(), limits, bytes, Some(&*projection))
+                    .await,
+                Err(Error::RevisionConflict)
+            ));
+            let old = remote.find(words.clone(), wider).await?;
+            registry
+                .set_archived(parent.context().scope(), parent.session(), true)
+                .await?;
+            assert!(remote.find(words.clone(), wider).await?.reads.is_empty());
+            assert!(remote.validate(&pinned).await.is_err());
+            assert!(
+                remote
+                    .rank(old, vec![serde_json::from_value(item["output"].clone())?])
+                    .await
+                    .is_err()
+            );
+            registry
+                .set_archived(parent.context().scope(), parent.session(), false)
+                .await?;
+            let local = open(read.caller().clone(), bytes).find_tool(wider);
+            let out = local
+                .execute(
+                    ToolInput::Function(serde_json::value::to_raw_value(&words)?),
+                    ToolContext::new("history", "later", "locate", &[], bytes.get())
+                        .with_root_session_id(Some("later")),
+                )
+                .await?;
+            assert!(
+                out.success
+                    && out
+                        .output
+                        .structured_result()
+                        .to_string()
+                        .contains("earlier")
+            );
+        }
         registry.prepare(&child).await?;
         let isolated = open(child.clone(), bytes);
+        assert!(
+            isolated
+                .find(json!({"words":"answer"}), wider)
+                .await
+                .is_err()
+        );
         assert!(matches!(
             isolated.sessions().await,
             Err(Error::AccessDenied)

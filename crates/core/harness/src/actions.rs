@@ -5,6 +5,10 @@ use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod envelope;
+pub use envelope::{
+    QuoteBoundary, ReplyAttachment, ReplyEnvelope, ReplyParticipants, authored_text,
+};
 mod search;
 pub(crate) use search::Status;
 pub use search::{ActionSearch, SearchPage};
@@ -27,6 +31,11 @@ pub enum Destination {
         conversation: String,
         parent_message: String,
     },
+    AddressedReply {
+        conversation: String,
+        parent_message: String,
+        envelope: Box<ReplyEnvelope>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -40,6 +49,14 @@ pub struct MessageDraft {
 impl MessageDraft {
     pub fn validate(&self) -> Result<(), Error> {
         let valid = match &self.destination {
+            Destination::AddressedReply {
+                conversation,
+                parent_message,
+                envelope,
+            } => {
+                envelope.validate(&self.account)?;
+                !conversation.trim().is_empty() && !parent_message.trim().is_empty()
+            }
             Destination::NewMessage { recipient } => !recipient.trim().is_empty(),
             Destination::Reply {
                 conversation,
@@ -386,7 +403,7 @@ impl ScopedActions {
     ) -> Result<Action, Error> {
         message.validate()?;
         let action = Action {
-            format: WriterSchema::MessageV1.format(),
+            format: message.schema().format(),
             id,
             scope: self.scope.clone(),
             origin,
@@ -499,6 +516,17 @@ impl ScopedActions {
         ) {
             return Err(transition("only unexecuted proposals can be edited"));
         }
+        match (&action.message.destination, &message.destination) {
+            (
+                Destination::AddressedReply { envelope: old, .. },
+                Destination::AddressedReply { envelope: new, .. },
+            ) if old.same_source(new)
+                && action.message.destination.thread() == message.destination.thread() => {}
+            (Destination::AddressedReply { .. }, _) | (_, Destination::AddressedReply { .. }) => {
+                return Err(Error::AccessDenied);
+            }
+            _ => {}
+        }
         action.message = message;
         action.state = ActionState::PendingReview;
         self.advance(action).await
@@ -527,6 +555,14 @@ impl ScopedActions {
         expires: i64,
     ) -> Result<Action, Error> {
         let action = self.current(id, expected).await?;
+        if matches!(
+            action.message.destination,
+            Destination::AddressedReply { .. }
+        ) {
+            return Err(transition(
+                "addressed replies require the exact reviewed writer preview",
+            ));
+        }
         let preview = action.connected(authority, now)?;
         self.approve_current(actor, action, preview, authority, now, expires)
             .await

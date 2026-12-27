@@ -131,6 +131,11 @@ pub enum Operation {
         session: Option<SessionId>,
     },
     CatalogRead {},
+    CatalogRefresh {
+        pin: catalog::CatalogPin,
+        from: Option<catalog::CatalogPin>,
+        exclude: Option<SessionId>,
+    },
     CatalogReplace {
         expected: Option<u64>,
         #[serde(deserialize_with = "catalog::admit_catalog")]
@@ -420,6 +425,13 @@ pub enum Operation {
         revision: u64,
         body: String,
     },
+    ReviseEnvelope {
+        id: ActionId,
+        revision: u64,
+        reply_all: bool,
+        cc: Vec<String>,
+        attachments: Vec<ReplyAttachment>,
+    },
     CopyPreview {
         id: ActionId,
         revision: u64,
@@ -572,6 +584,7 @@ impl Backend {
             | Operation::HostHealth {}
             | Operation::AccountRecovery { .. }
             | Operation::CatalogRead {}
+            | Operation::CatalogRefresh { .. }
             | Operation::CatalogReplace { .. }
             | Operation::Roles {}
             | Operation::RoleRead { .. }
@@ -868,7 +881,7 @@ impl Backend {
             }
             Operation::ReviseReply { id, revision, body } => {
                 let action = self.actions.read(&id).await?;
-                if !matches!(action.message.destination, Destination::Reply { .. })
+                if action.message.destination.thread().is_none()
                     || !matches!(action.state, ActionState::PendingReview)
                 {
                     return Err(Error::AccessDenied.into());
@@ -879,6 +892,38 @@ impl Backend {
                 };
                 Ok(serde_json::to_value(
                     self.actions.revise(&id, revision, message).await?,
+                )?)
+            }
+            Operation::ReviseEnvelope {
+                id,
+                revision,
+                reply_all,
+                cc,
+                attachments,
+            } => {
+                let mut action = self.actions.read(&id).await?;
+                if action.revision != revision {
+                    return Err(Error::RevisionConflict.into());
+                }
+                let Destination::AddressedReply { envelope, .. } = &mut action.message.destination
+                else {
+                    return Err(Error::AccessDenied.into());
+                };
+                if !matches!(action.state, ActionState::PendingReview) {
+                    return Err(Error::AccessDenied.into());
+                }
+                envelope.configure(reply_all, &cc, attachments)?;
+                for pin in &envelope.attachments {
+                    let item = self.artifacts.read(&pin.id, Some(pin.revision)).await?;
+                    if pin != &ReplyAttachment::from(&item.info) {
+                        return Err(Error::RevisionConflict.into());
+                    }
+                }
+                let mut view = action.copy_preview()?;
+                view.revision = revision.checked_add(1).ok_or(Error::InvalidRecord)?;
+                self.budget(&json!({"preview":view,"origin":action.origin,"task":action.task,"delivery":"blocked_no_provider","send_authorized":false}))?;
+                Ok(serde_json::to_value(
+                    self.actions.revise(&id, revision, action.message).await?,
                 )?)
             }
             Operation::CopyPreview { id, revision } => {

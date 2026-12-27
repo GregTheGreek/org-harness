@@ -8,9 +8,7 @@ pub(super) trait Occupied {
 impl Occupied for ActionHeading {
     fn occupies(&self, route: &sources::Reply) -> bool {
         self.account == route.account
-            && matches!(&self.destination,
-                actions::Destination::Reply { conversation, parent_message }
-                if conversation == &route.conversation && parent_message == &route.parent_message)
+            && self.destination.thread() == Some((&route.conversation, &route.parent_message))
     }
 }
 

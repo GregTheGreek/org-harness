@@ -31,6 +31,72 @@ can expire an untouched suggestion on a later complete check. An
 owner edit or copy endorsement preserves it for review. A prior action
 against the same account, thread and parent suppresses duplicate outreach.
 
+## Addressed replies
+
+A [trusted reader](CLOUDFLARE.md#connected-account-reader) can add
+`participants` to a message entry. The reader parses provider headers and
+resolves identities before returning one token per participant. Resolve
+the owner's aliases to the account's exact `self_identity` in `event.author`.
+List additional owner addresses in `aliases`. Enable `fold_ascii` only when
+the provider treats these identifiers as case-insensitive.
+
+```json
+{
+  "id":"m1","revision":"r1","reference":"inbox:m1","at_ms":1760000000000,
+  "event":{"kind":"message","thread":"review","author":"peer"},
+  "summary":"When is the review?",
+  "participants":{"to":["me","ops"],"cc":["OPS","finance"],"reply_to":["coordinator"],"aliases":["me-alt"],"fold_ascii":true}
+}
+```
+
+Keep raw bodies out of the reader response. Rust adapters can call
+[`authored_text`](../crates/core/harness/src/actions/envelope/quote.rs)
+before summarizing. The feed also checks summaries with `participants`
+before saving a page. The first dated reply header, forwarded header,
+original-message marker or underscore divider separates earlier text.
+Check the source if the preview shows `source.omitted`. A divider can also
+separate two new paragraphs. These heuristics leave unrecognized formats
+intact and never shorten the outgoing body.
+
+With drafts enabled, an attention suggestion for this entry starts as a
+private `addressed_reply`. Check `copy_preview` for the exact body and
+destination. The primary recipients are in `destination.envelope.source.to`.
+A reply uses the reply-to identities when present, otherwise the author.
+A follow-up to the owner's own message uses the original external primary
+recipients. The reader must supply a usable external target. A message
+without participant metadata keeps the original thread-only behavior.
+
+The owner can change the copy list and attachments on a pending draft.
+Supply the entire selection each time.
+
+```json
+{"op":"revise_envelope","id":"draft","revision":1,"reply_all":true,"cc":["lead","me-alt"],"attachments":[]}
+```
+
+In this example the recipient is `coordinator`. The copy list becomes
+`lead`, `ops`, `finance`. Explicit copies come first. Reply-all adds eligible
+original recipients in order. Both paths remove duplicates, owner identities,
+the sender, reply-to addresses and primary recipients. Only `envelope.cc`
+is selected for copy. `source.available_cc` lists choices. The default has
+reply-all off and no copies. A body edit uses `revise_reply` and preserves
+this selection.
+
+For each attachment, inspect a private [artifact revision](WORKBENCH.md#private-artifact-revisions)
+with `artifact_inspect`. Include its `filename` and the `account`, `id`,
+`revision` and `body_digest` from `info`. The desk reads that exact revision
+and rejects mismatches. The action stores the reference only. Private action
+discovery returns thread metadata. Open the current draft to see recipients
+and attachment references.
+
+Review the new revision after every edit. A copy endorsement cannot dispatch.
+For an installed writer the [Rust contract](../crates/core/harness/src/actions/writer.rs)
+requires a `reply.v2` preview on the source account configuration and
+`approve_preview` with the exact payload. Approval by ID alone fails. The
+host must recheck the provider parent and current grant, resolve the pinned
+attachment bytes and verify actual recipients and content on readback.
+A provider that silently adds participants cannot honor this contract.
+The example Worker supplies no general sender.
+
 ## Find earlier work
 
 The model can [search metadata](PROMPTS.md#draft-awareness) across its
@@ -70,7 +136,7 @@ originating session and task. It survives a change of session within that scope.
 
 - The model may prepare, read, list, and revise a proposal. It cannot approve or dispatch.
 - The [Rust writer contract](../crates/core/harness/src/actions/writer.rs) maps
-  action format 1 to `message.v1`. A host uses `writer_preview` with current
+  action format 1 to `message.v1` and format 2 to [`reply.v2`](#addressed-replies). A host uses `writer_preview` with current
   account authority and `approve_preview` with the exact reviewed value.
   The dispatch ticket and verified action expose that same preview. The
   preview itself grants no authority. A disconnected copy cannot be used

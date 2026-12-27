@@ -42,7 +42,12 @@ pub async fn execute(
         }
         Command::Read { read } => project(sql, limits, &read, None).await,
         Command::ReadChat { read } => {
-            let provider = crate::chat::history_provider(&*sql, read.target()).await?;
+            check(&*sql, &read).await?;
+            let Some(provider) = crate::chat::history_provider(&*sql, read.target()).await? else {
+                return Ok(
+                    json!({"success":false,"output":"No private conversation has been started for this session"}),
+                );
+            };
             project(sql, limits, &read, Some(provider)).await
         }
     }

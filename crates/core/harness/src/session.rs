@@ -261,10 +261,16 @@ impl SessionRegistry {
             .run(
                 SqlAccess::Schema,
                 "conversation_schema",
-                &[SqlStatement {
-                    sql: crate::conversation::SCHEMA,
-                    params: vec![],
-                }],
+                &[
+                    SqlStatement {
+                        sql: crate::conversation::SCHEMA,
+                        params: vec![],
+                    },
+                    SqlStatement {
+                        sql: crate::conversation::questions::SCHEMA,
+                        params: vec![],
+                    },
+                ],
             )
             .await?;
         let mut statements = vec![SqlStatement {
@@ -276,6 +282,7 @@ impl SessionRegistry {
             "DELETE FROM org_session_recall WHERE session_id = $1",
             "DELETE FROM org_archived_sessions WHERE session_id = $1",
             "DELETE FROM org_conversations WHERE session = $1",
+            "DELETE FROM org_tool_questions WHERE session = $1",
             "DELETE FROM org_harness_sessions WHERE session_id = $1",
         ] {
             statements.push(SqlStatement {

@@ -48,12 +48,12 @@ const TASKS: [&str; 2] = bounded!(
 );
 
 const ACTIONS: [&str; 2] = bounded!(
-    "SELECT id,CASE WHEN record->>'$.format'=1 AND record->>'$.scope'=json(scope)
+    "SELECT id,CASE WHEN record->>'$.format'=CASE record->>'$.message.destination.kind' WHEN 'addressed_reply' THEN 2 ELSE 1 END AND record->>'$.scope'=json(scope)
          AND record->>'$.id'=id AND record->'$.revision'=revision
        THEN json_object('id',id,'revision',record->'$.revision','origin',record->'$.origin','task',record->'$.task',
             'account',record->'$.message.account','destination',record->'$.message.destination','status',record->'$.state.status')
        END AS heading FROM org_actions WHERE scope=$1",
-    r#"SELECT id COLLATE "C" AS id,CASE WHEN record::jsonb->>'format'='1' AND record::jsonb->'scope'=scope::jsonb
+    r#"SELECT id COLLATE "C" AS id,CASE WHEN record::jsonb->>'format'=CASE record::jsonb#>>'{message,destination,kind}' WHEN 'addressed_reply' THEN '2' ELSE '1' END AND record::jsonb->'scope'=scope::jsonb
          AND record::jsonb->>'id'=id AND record::jsonb->>'revision'=revision
        THEN jsonb_build_object('id',id,'revision',record::jsonb->'revision','origin',record::jsonb->'origin','task',record::jsonb->'task',
             'account',record::jsonb#>'{message,account}','destination',record::jsonb#>'{message,destination}','status',record::jsonb#>'{state,status}')::text

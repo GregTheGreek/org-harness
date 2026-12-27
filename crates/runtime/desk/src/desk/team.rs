@@ -617,6 +617,17 @@ impl Team {
                 }
                 Ok(value)
             }
+            Operation::CatalogRefresh { pin, from, exclude } => {
+                super::sessions::refresh(
+                    self.sql.clone(),
+                    &self.policy,
+                    principal,
+                    pin,
+                    from,
+                    exclude,
+                )
+                .await
+            }
             Operation::CatalogRead {} => {
                 let store = self.catalog(org.access(principal)?.scope()).await?;
                 Ok(serde_json::to_value(store.read().await?)?)

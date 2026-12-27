@@ -272,6 +272,47 @@ transport and secret refresh remain host/SDK settings; expose a new setting only
 with its own effective-change check. Historical prompts/transcripts are not erased
 when a catalog or preference changes.
 
+## Review a capability change
+
+1. Read `host_health` for the current catalog pin. After replacing a catalog,
+   call `{"op":"catalog_refresh","pin":{"revision":2,"digest":"<current>"}}`.
+   Optional `from` selects a specific old pin. Optional `exclude` omits the
+   initiating session from the review list. These filters never exempt a
+   stale session from the existing execution guards.
+2. Inspect `review` and `expected_tools`. The authenticated desk selects
+   active-list operator sessions on this member, project and read account
+   whose catalog differs. The full catalog is the unit of review. The
+   response contains no account labels, prompts, tool descriptions or
+   credentials. No session changes during inspection. Check symptoms such
+   as sign-in failure separately through [host diagnostics](#host-diagnostics).
+3. Use the chosen entry's `previous` and `role` when reviewing a replacement
+   session. Check its new catalog and digest before creation. The next
+   private foreground turn constructs its host tools again. A changed
+   runtime connection can affect that turn without granting new permission.
+4. Read `{"op":"conversation_receipt","session":"<session>","request":"<id>"}`
+   from the hosted desk. Compare `inputs.catalog` to the selected pin, then
+   compare `expected_tools` to `inputs.declared`. A configured name in
+   `unconfirmed` lacks a matching declaration. Recheck host health and the
+   installed tool shape before relying on a change.
+
+The [projection](../crates/runtime/harness/src/prompt/inputs.rs) examines
+the first observed successful root request at the SDK dispatch boundary.
+It records role revision, configured tool names seen or unconfirmed,
+context kinds, HTTP status and application-level attachment metadata.
+`bound_files` counts pinned documents. For inline images, `bytes` and
+`mime` describe the admitted image. `unchanged_in_request` requires an
+exact match in the corresponding input. The host has no evidence of edits
+made before upload. An unconfirmed image could be absent or transformed.
+No prompt, image, tool arguments, attachment names or context text enter
+the metadata record.
+
+A receipt describes the SDK request and transport status. A relay may
+change it. It cannot prove the model used a tool, read a document or
+completed an external action. The metadata is private and optional.
+An older, interrupted or oversized turn can lack it. This check covers
+private hosted foreground turns. Space, task and autonomous turns retain
+their own receipts.
+
 ## Invoking a procedure
 
 Start a private desk message with `/procedure-id` and optional arguments.

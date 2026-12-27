@@ -308,7 +308,13 @@ impl Pending {
                         None if !candidate.has_records() => json!({"kind":"unspecified"}),
                         None => return Err(Error::InvalidRecord.into()),
                     };
-                    if report.is_some() || candidate.has_records() {
+                    if report.is_some()
+                        || candidate.has_records()
+                        || candidate
+                            .reply
+                            .as_ref()
+                            .is_some_and(|r| r.envelope.is_some())
+                    {
                         state.draft_checks.insert(
                             key.clone(),
                             DraftCheck {
@@ -335,9 +341,16 @@ impl Pending {
                     let id = context::suggestion(key)?;
                     let message = actions::MessageDraft {
                         account: route.account.clone(),
-                        destination: actions::Destination::Reply {
-                            conversation: route.conversation.clone(),
-                            parent_message: route.parent_message.clone(),
+                        destination: match &route.envelope {
+                            Some(envelope) => actions::Destination::AddressedReply {
+                                conversation: route.conversation.clone(),
+                                parent_message: route.parent_message.clone(),
+                                envelope: envelope.clone(),
+                            },
+                            None => actions::Destination::Reply {
+                                conversation: route.conversation.clone(),
+                                parent_message: route.parent_message.clone(),
+                            },
                         },
                         body,
                     };

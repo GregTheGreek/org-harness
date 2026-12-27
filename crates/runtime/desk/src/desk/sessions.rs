@@ -23,6 +23,67 @@ async fn profile(
     ))
 }
 
+pub async fn refresh(
+    sql: Arc<dyn Sql + Send + Sync>,
+    policy: &Policy,
+    principal: &PrincipalId,
+    pin: catalog::CatalogPin,
+    from: Option<catalog::CatalogPin>,
+    exclude: Option<SessionId>,
+) -> Result<Value> {
+    let directory =
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+    let org = directory.load().await?;
+    let scope = org.access(principal)?.scope().clone();
+    let account = AccountId::new("local-imports")?;
+    let store = catalog::CatalogStore::open(
+        sql.clone(),
+        scope.clone(),
+        account.clone(),
+        policy.workspace_bytes,
+    )
+    .await?;
+    let record = store.read().await?.ok_or(Error::NotFound)?;
+    if record.pin()? != pin {
+        return Err(Error::RevisionConflict.into());
+    }
+    let registry = SessionRegistry::open(sql.clone()).await?;
+    let roles = roles::open(sql.clone(), policy).await?;
+    let mut review = Vec::new();
+    for id in registry.sessions(&scope, policy.workspace_bytes).await? {
+        if exclude.as_ref() == Some(&id) {
+            continue;
+        }
+        let binding = registry.load(&scope, &id).await?;
+        let context = binding.context();
+        if context.read_account() != &account
+            || context.catalog() == Some(&pin)
+            || from.as_ref().is_some_and(|p| Some(p) != context.catalog())
+            || !roles::is_operator_binding(&roles, &binding).await?
+            || registry.archived(&scope, &id).await?
+        {
+            continue;
+        }
+        review.push(json!({"previous":id,"from":context.catalog(),"role":roles::for_binding(&roles,&binding).await?.id}));
+    }
+    let current = store.read().await?.ok_or(Error::RevisionConflict)?;
+    if current.pin()? != pin || directory.load().await?.revision != org.revision {
+        return Err(Error::RevisionConflict.into());
+    }
+    let available = record.catalog.available();
+    let tools = record
+        .catalog
+        .capabilities
+        .iter()
+        .filter(|c| available.contains(&c.id))
+        .map(|c| &c.tool.name)
+        .collect::<Vec<_>>();
+    bounded(
+        json!({"pin":pin,"review":review,"expected_tools":tools,"rebound":false}),
+        policy,
+    )
+}
+
 pub async fn list(
     sql: Arc<dyn Sql + Send + Sync>,
     policy: &Policy,

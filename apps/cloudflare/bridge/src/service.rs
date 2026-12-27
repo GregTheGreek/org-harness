@@ -169,6 +169,10 @@ pub enum SessionCommand {
     GithubValidate {
         revision: u64,
     },
+    HistoryRank {
+        plan: remote::SearchPage,
+        items: Vec<Option<remote::Observation>>,
+    },
     HistoryValidate {
         read: Box<HistoryRead>,
     },
@@ -777,6 +781,13 @@ pub async fn execute(
                     brain.authorize().await?;
                     Ok(json!({"authorized":true}))
                 }
+                SessionCommand::HistoryRank { plan, items } => {
+                    if !history || attached {
+                        return Err(Error::AccessDenied);
+                    }
+                    brain.authorize().await?;
+                    Ok(json!({"success":true,"output":remote.rank(plan,items).await?}))
+                }
                 SessionCommand::HistoryValidate { read } => {
                     remote.validate(&read).await?;
                     match policy
@@ -796,7 +807,11 @@ pub async fn execute(
                         .map(|tool| tool.definition().name().to_owned())
                         .collect::<Vec<_>>();
                     if history {
-                        names.extend(["history_sessions".to_owned(), "history_query".to_owned()]);
+                        names.extend([
+                            remote::FIND.to_owned(),
+                            "history_sessions".to_owned(),
+                            "history_query".to_owned(),
+                        ]);
                     }
                     let correction = !attached
                         && issues.is_some()
@@ -901,6 +916,10 @@ pub async fn execute(
                         return Ok(
                             json!({"github_read":{"revision":current.revision,"read":read,"grant":grant}}),
                         );
+                    }
+                    if history && !attached && name == remote::FIND {
+                        let plan = remote.find(input, limits.into()).await?;
+                        return Ok(json!({"history_search":plan}));
                     }
                     if history && name == "history_sessions" {
                         let page = remote

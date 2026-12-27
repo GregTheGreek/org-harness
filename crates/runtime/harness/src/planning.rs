@@ -314,7 +314,8 @@ fn backlog(inputs: &Inputs<'_>) -> Vec<Suggestion> {
         if matches!(action.state, ActionState::PendingReview) {
             let to = match &action.message.destination {
                 Destination::NewMessage { recipient } => recipient.clone(),
-                Destination::Reply { conversation, .. } => conversation.clone(),
+                Destination::Reply { conversation, .. }
+                | Destination::AddressedReply { conversation, .. } => conversation.clone(),
             };
             scored.push((
                 2,

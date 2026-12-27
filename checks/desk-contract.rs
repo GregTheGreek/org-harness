@@ -1008,6 +1008,10 @@ async fn health_contract(team: &mut Team, owner: &PrincipalId, peer: &PrincipalI
     assert_eq!(plan["capabilities"], json!(["lookup"]));
     assert!(!plan.to_string().contains("private-"));
     assert!(call(team, owner, inspect.clone()).await.is_err());
+    let previous="01a29970-b4fd-7569-bbcb-214eb1e7ed11";
+    let preview=call(team,peer,json!({"op":"session_review","session":previous,"role":"executive"})).await?;
+    call(team,peer,json!({"op":"session_create","session":previous,"role":"executive","digest":preview["digest"]})).await?;
+    let prior=diagnostic["catalog"]["pin"].clone();
     let mut repaired = source.clone();
     repaired["accounts"][0]["health"] = json!({"status":"available"});
     repaired["accounts"][0]["configuration"] = json!("config-v2");
@@ -1015,6 +1019,16 @@ async fn health_contract(team: &mut Team, owner: &PrincipalId, peer: &PrincipalI
     assert!(call(team, peer, inspect.clone()).await.is_err());
     inspect["pin"] = call(team, peer, health.clone()).await?["catalog"]["pin"].clone();
     assert!(call(team, peer, inspect.clone()).await.is_err());
+    let refresh=json!({"op":"catalog_refresh","pin":inspect["pin"],"from":prior});
+    let plan=call(team,peer,refresh.clone()).await?;
+    assert_eq!(plan["expected_tools"],json!(["issue_lookup"]));
+    assert_eq!(plan["review"],json!([{"previous":previous,"from":prior,"role":"executive"}]));
+    assert_eq!(plan["rebound"],false);
+    assert!(call(team,owner,refresh.clone()).await.is_err());
+    let mut excluded=refresh.clone();
+    excluded["exclude"]=json!(previous);
+    assert_eq!(call(team,peer,excluded).await?["review"],json!([]));
+    assert!(call(team,peer,json!({"op":"catalog_refresh","pin":prior})).await.is_err());
     inspect["configuration"] = json!("config-v2");
     let ready = call(team, peer, inspect).await?;
     assert_eq!(ready["next"], "verify_installation");
@@ -1206,10 +1220,11 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             .await
             .is_err()
     );
-    assert_eq!(
-        team.handle(&peer, Operation::Sessions {}).await?["entries"],
-        json!([])
-    );
+    let private=team.handle(&peer, Operation::Sessions {}).await?;
+    assert_eq!(private["entries"].as_array().unwrap().len(),1);
+    assert_eq!(private["entries"][0]["session"],"01a29970-b4fd-7569-bbcb-214eb1e7ed11");
+    assert_eq!(private["entries"][0]["catalog_drift"],true);
+    assert!(!private.to_string().contains(session));
     assert_eq!(
         team.handle(&owner, Operation::Sessions {}).await?["entries"]
             .as_array()

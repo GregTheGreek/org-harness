@@ -1,6 +1,7 @@
 mod input;
 mod listing;
 pub use listing::Page;
+pub mod retention;
 mod runs;
 use super::*;
 use crate::Result;
@@ -55,6 +56,9 @@ pub enum Control {
     Read {},
     Run {
         number: NonZeroU32,
+    },
+    Retention {
+        command: retention::Command,
     },
     Preview {
         revision: u64,
@@ -239,6 +243,17 @@ impl Team {
         match command {
             Command::Control { control } => match control {
                 Control::Read {} => return Ok(state.visible()),
+                Control::Retention { command } => {
+                    return Box::pin(retention::handle(
+                        self,
+                        &scope,
+                        &id,
+                        &state,
+                        org.revision,
+                        command,
+                    ))
+                    .await;
+                }
                 Control::Run { number } => {
                     if number.get() > state.runs {
                         return Err(Error::NotFound.into());

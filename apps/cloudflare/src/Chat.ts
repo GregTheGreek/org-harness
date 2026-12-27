@@ -4,11 +4,12 @@ import * as Engine from './Engine.ts'
 import * as Turn from './Turn.ts'
 import * as FirstPass from './FirstPass.ts'
 import * as Session from './Session.ts'
+import * as ToolQuestions from './ToolQuestions.ts'
 
 export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
-export type Command = { op: 'steer'; request: string; after: string; prompt: string } | { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown; images?: readonly string[] } | { op: 'stop'; request: string }
+export type Command = { op: 'question'; command: unknown } | { op: 'steer'; request: string; after: string; prompt: string } | { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown; images?: readonly string[] } | { op: 'stop'; request: string }
 export type Routing = { alternate: string; per_turn?: boolean; context_window: number; timeout_ms: number; max_tokens: number; effort?: { base: Contracts.Thinking; light: Contracts.Thinking } }
 type Routed = { action: 'run'; resume_model?: Contracts.AgentConfiguration['resume_model']; route: { model: string; thinking?: Contracts.Thinking } }
 type Selector = { action: 'classify'; instructions: string; prompt: string; model: string; timeout_ms: number; max_tokens: number }
@@ -41,6 +42,8 @@ export async function create(options: create.Options) {
   const identity: Identity = { scope: options.binding.context.scope, session: options.binding.session }
   const authorize = (who = identity, event?: unknown) => authorizeTurn(options.organization, execute, who, event)
   const bound = execute({ op: 'bind', binding: options.binding, routing: options.routing, selection: { provider: options.configuration.provider, model: options.configuration.model } }) as { transcript?: Contracts.AgentConfiguration['inherited_transcript'] }
+  const questions = ToolQuestions.create()
+  const inputTools = options.toolQuestions ? execute({ op: 'question_tools' }) as Contracts.HostTool[] : []
   await authorize(identity, options.event)
   await Session.connect({ organization: options.organization, ...identity, provider: options.configuration.provider, model: options.configuration.model, ...options.connection, sourceEvent: options.event })
   let active: Active | undefined
@@ -55,12 +58,13 @@ export async function create(options: create.Options) {
       return (command('check') as { budget: unknown }).budget
     }
     const check = async () => { await budget() }
+    let inputs: { tools: string[]; context: readonly string[] } | undefined
     let inputRecorded = false
     let resolutions: unknown
     let procedure: readonly string[] | undefined
     const send: Turn.ProviderDispatch = async (request, signal, timing, before) => {
       const observeInitial = (input.event || resolutions) && !inputRecorded
-      if ((!observeInitial && !procedure && !job.observeCorrection) || request.subagent) {
+      if ((!inputs && !observeInitial && !procedure && !job.observeCorrection) || request.subagent) {
         const response = await options.dispatch(request, signal, timing, before)
         if (!input.event && !request.subagent && response.status === 413) command('payload_refused')
         return response
@@ -72,6 +76,16 @@ export async function create(options: create.Options) {
         if (!input.event && response.status === 413) {
           command('payload_refused')
           return response
+        }
+        if (inputs && response.status >= 200 && response.status < 300) {
+          try {
+            const recorded = command('turn_inputs', { input: { ...inputs, images: input.images ?? [], body, status: response.status } }) as { recorded: boolean }
+            if (recorded.recorded) inputs = undefined
+          } catch {
+            inputs = undefined
+            try { command('turn_inputs', { input: null }) }
+            catch { console.warn('Private turn input metadata unavailable') }
+          }
         }
         if (procedure && (command('procedure_input', { status: response.status, body, context: procedure }) as { recorded: boolean }).recorded)
           procedure = undefined
@@ -129,10 +143,17 @@ export async function create(options: create.Options) {
         } else routed = plan
       }
       const { route, resume_model } = routed
-      const connection = await Session.connect({ organization: options.organization, ...identity,
+      const questionTools = !job.automatic && !input.event ? inputTools : []
+      const connection = await Session.connect({ organization: options.organization, ...identity, questionTools,
         provider: base.provider, model: route.model, ...host, budget, sourceEvent: input.event, signal: job.abort.signal,
         ...(input.event ? {} : { turn: { request: input.request, prompt: input.prompt }, onResolutions(page: unknown) { resolutions = page },
-          onTurnContext(context: readonly string[]) { if (input.procedure) procedure = context } }) })
+          onTurnContext(context: readonly string[]) {
+            if (input.procedure) procedure = context
+            if (inputs) inputs.context = context
+          } }) })
+      const tools = job.automatic ? [] : connection.configuration.tools ?? []
+      if (!input.event && !job.automatic && !identity.scope.principal.startsWith('space:'))
+        inputs = { tools: tools.map(tool => tool.name), context: [] }
       report = await Native.run({
         steering(steer) { if (!input.event && !job.automatic) job.steer = steer },
         module: options.agentModule, sql,
@@ -147,7 +168,7 @@ export async function create(options: create.Options) {
         configuration: {
           ...Turn.configuration({ ...base, model: route.model }, identity.session), ...connection.configuration, scope: identity.session, hedge: input.hedge,
           ...(bound.transcript ? { inherited_transcript: bound.transcript } : {}),
-          ...(job.automatic ? { tools: [] } : {}),
+          tools,
           ...(resume_model ? { resume_model } : {}),
         },
         runtime: {
@@ -159,7 +180,9 @@ export async function create(options: create.Options) {
           tools: { call: async (name, value, signal, context) => {
             await check()
             if (job.automatic) throw new Error('Status updates cannot use tools')
-            const result = await connection.options.tools!.call(name, value, signal, context)
+            const result = questionTools.some(q => q.name === name)
+              ? await questions.call(command, name, value, context, AbortSignal.any([job.abort.signal, signal]))
+              : await connection.options.tools!.call(name, value, signal, context)
             await check()
             return result
           } },
@@ -199,6 +222,13 @@ export async function create(options: create.Options) {
     async control(who: Identity, command: Command | { op: 'drain'; verified: unknown }, started?: number) {
       const event = command.op === 'read' || command.op === 'send' ? command.event : undefined
       const started_at_ms = await authorize(who, event)
+      if (command.op === 'question') {
+        if (!options.toolQuestions) throw new Error('Private questions unavailable')
+        const conversation = execute({ op: 'question_control', identity: who, command: command.command })
+        questions.notify(conversation)
+        await authorize(who)
+        return { conversation, host: {} }
+      }
       if (command.op === 'steer') {
         const job = active
         const steer = job?.request === command.after && !job.abort.signal.aborted && !job.automatic ? job.steer : undefined
@@ -251,6 +281,7 @@ export declare namespace create {
     configuration: Contracts.AgentConfiguration & { provider: Contracts.ModelProvider; model: string; max_tokens: number }
     policy: Policy
     routing?: Routing | undefined
+    toolQuestions?: boolean
     dispatch: Turn.ProviderDispatch
     cells?: Contracts.RuntimeOptions['cells']
     connection?: Pick<Session.connect.Options, 'hand' | 'machine' | 'exec' | 'push' | 'history' | 'github' | 'readback'>

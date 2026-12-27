@@ -6,7 +6,7 @@ export type Scope = { organization: string; principal: string; project: string }
 export type HistoryRead = { target_session: string; read: unknown }
 
 type ToolResult = { success: boolean; output: unknown; note_read?: unknown }
-type ToolReply = ToolResult | { source_correction: { draft: unknown; session: string } } | { github_read: { read: unknown; revision: number; grant?: object } } | { history_read: HistoryRead }
+type ToolReply = ToolResult | { source_correction: { draft: unknown; session: string } } | { github_read: { read: unknown; revision: number; grant?: object } } | { history_read: HistoryRead } | { history_search: { reads: { target: { session: string } }[] } }
 
 export type Organization = { execute(command: unknown): Promise<unknown> }
 
@@ -66,13 +66,16 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   if (remote?.tools.some(tool => manifest.tools.some(existing => existing.name === tool.name)))
     throw new Error('brain and hand tool names must be distinct')
 
+  const tools = [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : []), ...(options.exec ? [execTool] : []), ...(options.push?.run ? [pushTool] : []), ...(options.questionTools ?? [])]
+  if (new Set(tools.map(tool => tool.name)).size !== tools.length) throw new Error('Host tool names must be distinct')
   if (manifest.catalog_execution) {
-    const result = await execute({ op: 'installation', provider: options.provider ?? '', model: options.model ?? '', tools: [...manifest.tools, ...(remote?.tools ?? [])] }, options.signal) as { authorized?: boolean }
+    const contracts = tools.map(({ name, description, parameters }) => ({ name, description, parameters }))
+    const result = await execute({ op: 'installation', provider: options.provider ?? '', model: options.model ?? '', tools: contracts }, options.signal) as { authorized?: boolean }
     if (result.authorized !== true) throw new Error('Installed catalog authority was not confirmed')
   }
 
   return {
-    configuration: { session_id: session, tools: [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : []), ...(options.exec ? [execTool] : []), ...(options.push?.run ? [pushTool] : [])], ...(remote?.configuration ?? {}) },
+    configuration: { session_id: session, tools, ...(remote?.configuration ?? {}) },
     options: {
       ...(remote ? { remote } : {}),
       instructions: [manifest.project_instructions, remote?.instructions, options.machine ? machineInstructions : null, options.push ? pushInstructions(options.push) : null].filter(Boolean).join('\n\n'),
@@ -115,6 +118,15 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
             if ('continuation' in response) previous = response.continuation
             if (response.observation && reply.github_read.grant) issue = { ...reply.github_read.grant, observation: response.observation }
             result = response
+          } else if ('history_search' in reply) {
+            if (!options.history) throw new Error('history transport is not installed')
+            const plan = reply.history_search
+            const items = []
+            for (const read of plan.reads) {
+              const item = await options.history.read({ target_session: read.target.session, read }, signal)
+              items.push(item.success ? item.output : null)
+            }
+            result = await execute({ op: 'history_rank', plan, items }, signal) as ToolResult
           } else if ('history_read' in reply) {
             if (!options.history) throw new Error('history transport is not installed')
             const read = reply.history_read
@@ -137,6 +149,7 @@ export declare namespace connect {
   type Options = {
     organization: Organization
     provider?: string
+    questionTools?: readonly Contracts.HostTool[]
     model?: string
     hand?: Pick<Hand.create.ReturnType, 'bind' | 'remote'>
     /** Offers the agent a tool that wakes the development machine and attaches it to this session. Set only while no hand is attached. */

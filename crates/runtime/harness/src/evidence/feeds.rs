@@ -50,6 +50,10 @@ pub struct Entry {
     pub reference: String,
     pub summary: String,
     pub event: Event,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub participants: Option<crate::actions::ReplyParticipants>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub omitted: Option<crate::actions::QuoteBoundary>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -171,7 +175,7 @@ impl Sweep {
         body: &str,
         now: i64,
     ) -> Result<Option<Vec<Entry>>, Error> {
-        let response: Response = serde_json::from_str(body)?;
+        let mut response: Response = serde_json::from_str(body)?;
         if response.scope != *scope
             || response.account != *account
             || account.health != Health::Available
@@ -186,7 +190,18 @@ impl Sweep {
         {
             return Err(Error::InvalidRecord);
         }
-        for item in &response.items {
+        for item in &mut response.items {
+            if item.omitted.is_some() {
+                return Err(Error::InvalidRecord);
+            }
+            if item.participants.is_some() {
+                if !matches!(item.event, Event::Message { .. }) {
+                    return Err(Error::InvalidRecord);
+                }
+                let (authored, omitted) = crate::actions::authored_text(&item.summary);
+                item.summary = authored.to_owned();
+                item.omitted = omitted;
+            }
             item.validate(now)?;
         }
         let complete = response.next.is_none();

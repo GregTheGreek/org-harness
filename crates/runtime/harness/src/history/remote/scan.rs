@@ -61,6 +61,9 @@ impl HistoryRead {
         projection: Option<&dyn TextProjection>,
     ) -> Result<Value, Error> {
         self.check_scope()?;
+        if let Some(result) = self.locate(sql.clone(), limits).await? {
+            return Ok(result);
+        }
         let store = Arc::new(ScanSql {
             sql,
             remaining: AtomicUsize::new(limits.state_bytes.get()),

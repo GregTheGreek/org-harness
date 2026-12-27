@@ -164,6 +164,16 @@ impl Brain {
         self.authorized_turn().await.map(drop)
     }
 
+    pub fn discovery_tool(&self) -> FunctionTool {
+        crate::history::remote::RemoteHistory::new(
+            self.binding.clone(),
+            self.sql.clone(),
+            self.directory.clone(),
+            self.limits.memory.result_bytes,
+        )
+        .find_tool(self.limits)
+    }
+
     pub fn history_tool(
         &self,
         gates: nanocode_gates::SharedGates,

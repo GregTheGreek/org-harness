@@ -240,7 +240,8 @@ export class SessionObject extends DurableObject<Env> {
     return result
   }
   async readHistory(read: unknown) {
-    const setup = await this.#setup()
+    const setup = await this.ctx.storage.get<Setup>('hostSetup')
+    if (!setup) return { success: false, output: 'Session is not provisioned' }
     const history = this.#history()
     await history.bind(setup.binding)
     return history.read(read)
@@ -249,7 +250,7 @@ export class SessionObject extends DurableObject<Env> {
     return this.#chat ??= (async () => {
       const setup = await this.#setup()
       const local = this.#history()
-      return Chat.create({ ...this.#options(setup), routing: Model.routing(this.env, setup),
+      return Chat.create({ ...this.#options(setup), routing: Model.routing(this.env, setup), toolQuestions: true,
         // A space's agent never uses a member's connectors.
         ...this.#handOptions({ ...(setup.binding.context.scope.principal.startsWith('space:') ? {} : GitHub.connection(this.env, this.ctx.storage)), history: {
           bind: local.bind,

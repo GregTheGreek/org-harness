@@ -290,6 +290,8 @@ pub(super) struct Reply {
     pub conversation: String,
     pub parent_message: String,
     pub intent: Intent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope: Option<Box<actions::ReplyEnvelope>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -407,8 +409,22 @@ impl Snapshot {
                         Intent::Answer
                     };
                     evidence["direction"] = json!(if own { "outbound" } else { "inbound" });
+                    if let Some(omitted) = item.omitted {
+                        evidence["omitted_quote_boundary"] = json!(omitted);
+                    }
+                    let mut envelope = None;
                     if *drafts {
                         evidence["draft"] = json!(intent);
+                        if let Some(participants) = &item.participants {
+                            let resolved = participants.envelope(
+                                account,
+                                author,
+                                &item.revision,
+                                item.omitted,
+                            )?;
+                            evidence["reply_revision"] = json!(digest(&resolved)?);
+                            envelope = Some(Box::new(resolved));
+                        }
                     }
                     replies.insert(
                         id.clone(),
@@ -417,6 +433,7 @@ impl Snapshot {
                             conversation: thread.clone(),
                             parent_message: key.id.clone(),
                             intent,
+                            envelope,
                         },
                     );
                     if let Some(parent) = in_reply_to {

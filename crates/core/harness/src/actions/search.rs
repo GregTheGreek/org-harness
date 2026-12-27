@@ -21,7 +21,7 @@ const SEARCH: [&str; 2] = [
     FROM org_actions a LEFT JOIN org_action_created c ON c.scope=a.scope AND c.id=a.id
     WHERE a.scope=$1 AND json_extract(a.record,'$.message.account')=$2
           AND json_extract(a.record,'$.state.status') IN (SELECT value FROM json_each($3))
-          AND ($4='' OR json_extract(a.record,'$.message.destination.kind')=$4)
+          AND ($4='' OR json_extract(a.record,'$.message.destination.kind')=$4 OR ($4='reply' AND json_extract(a.record,'$.message.destination.kind')='addressed_reply'))
           AND (c.created IS NULL OR CAST(c.created AS INTEGER)>=CAST($5 AS INTEGER))
 ), candidates AS (
     SELECT id,stamp,metadata FROM eligible
@@ -41,7 +41,7 @@ SELECT CASE WHEN total<=CAST($10 AS INTEGER) THEN metadata END, CAST(total AS TE
     FROM org_actions a LEFT JOIN org_action_created c ON c.scope=a.scope AND c.id=a.id
     WHERE a.scope=$1 AND a.record::jsonb->'message'->>'account'=$2
           AND a.record::jsonb#>>'{state,status}' IN (SELECT jsonb_array_elements_text($3::text::jsonb))
-          AND ($4='' OR a.record::jsonb#>>'{message,destination,kind}'=$4)
+          AND ($4='' OR a.record::jsonb#>>'{message,destination,kind}'=$4 OR ($4='reply' AND a.record::jsonb#>>'{message,destination,kind}'='addressed_reply'))
           AND (c.created IS NULL OR c.created::bigint>=$5::text::bigint)
 ), candidates AS (
     SELECT id,stamp,metadata FROM eligible
@@ -225,10 +225,12 @@ impl ScopedActions {
                 }
                 break;
             };
-            let entry: Entry = serde_json::from_str(record)?;
+            let mut entry: Entry = serde_json::from_str(record)?;
+            entry.destination = entry.destination.heading();
             let target = match &entry.destination {
                 Destination::NewMessage { recipient } => recipient,
-                Destination::Reply { conversation, .. } => conversation,
+                Destination::Reply { conversation, .. }
+                | Destination::AddressedReply { conversation, .. } => conversation,
             };
             let matched = target.to_lowercase().contains(&needle);
             let next = if index + 1 < rows.len() {

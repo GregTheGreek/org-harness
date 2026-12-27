@@ -64,7 +64,7 @@ pub async fn observe_procedure_input(
     .await
 }
 
-fn confirms_context(provider: &str, body: &Value, block: String, start: usize) -> bool {
+pub(super) fn confirms_context(provider: &str, body: &Value, block: String, start: usize) -> bool {
     let (items, role, content, kind, expected) = match provider {
         "claude" if body["compaction"]["type"] != "summarize" => {
             (&body["messages"], "user", "content", "text", block)

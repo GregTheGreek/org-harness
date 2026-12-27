@@ -223,7 +223,9 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = limit === 5 ? 'Independent preparation' : 'FEED_REQUEST Can we confirm the date?'
     const messageId = 'msg' + limit
     return Response.json({ scope, account, after, snapshot: 'v1', next: null, total: 1, items: account.id === 'one' ? [{
-      id: messageId, reference: 'inbox:' + messageId, revision: 'r1', at_ms: 1000, summary: request,
+      id: messageId, reference: 'inbox:' + messageId, revision: 'r1', at_ms: 1000,
+      summary: limit === 3 ? request + '\nOn March 2, 2026, Peer wrote:\nPRIVATE_QUOTED_HISTORY' : request,
+      ...(limit === 3 ? { participants: { to: ['me-one', 'Reviewer'], cc: ['REVIEWER', 'PRIVATE_AUDIENCE'], reply_to: ['Desk'], aliases: ['alias'], fold_ascii: true } } : {}),
       event: { kind: 'message', thread: 'alpha', author: 'peer' },
     }] : [{ id: messageId, reference: 'job:' + messageId, revision: changed ? 'r2' : 'r1', at_ms: 1500, summary: 'CLOSED_OTHER_REQUEST', event: { kind: 'work', status: 'resolved' } }] })
   }
@@ -262,6 +264,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     }
     if (body.includes('CHECK_OVERSIZED_REQUEST')) return new Response('Oversized', { status: 413 })
     const only = JSON.parse(body).messages.flatMap(imagesOf) as ReturnType<typeof imagesOf>
+    if (body.includes('Check the image list') && only.length === 4) return Provider.response(null, 'claude', 'Four images')
     if (!body.includes('CLAUDE_PRIVATE_SENTINEL') && only.length === 1 && only[0]!.media_type === 'image/jpeg') return Provider.response(null, 'claude', 'Image-only answer')
     if (!body.includes('CLAUDE_PRIVATE_SENTINEL')) throw new Error('Unexpected Claude request')
     const pictures: ReturnType<typeof imagesOf> = JSON.parse(body).messages.flatMap(imagesOf)
@@ -290,6 +293,19 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = await input.text()
     const payload = JSON.parse(body)
     if (body.includes(passMarker)) return firstPass(body, payload, 'codex')
+    if (decisionCheck && /MEMBER_QUESTION_TEST|RECOVER_QUESTION_TEST/.test(body) && body.includes('request_member_input')) {
+      const current = payload.input.slice(payload.input.findLastIndex((item: any) => item.role === 'user'))
+      const output = current.find((item: any) => item.type === 'function_call_output')?.output
+      if (!output) {
+        const id = body.match(/RECOVER_QUESTION_TEST ([a-f0-9]{64})/)?.[1]
+        return Provider.response(id ? { name: 'member_input_read', input: { id } }
+          : { name: 'request_member_input', input: { question: 'Which depot?', choices: ['north', 'south'] } }, 'codex')
+      }
+      const receipt = JSON.parse(output)
+      if (receipt.state.status === 'cancelled') return Provider.response(null, 'codex', 'CANCELLED_INPUT')
+      if (receipt.ticket.request !== 'lookup' || receipt.state.answer !== 'north') throw new Error('Private input did not reach the correct tool')
+      return Provider.response(null, 'codex', 'USED_NORTH')
+    }
     if (decisionCheck && /BRANCH_(POINT|LATER|CHILD|AGAIN)/.test(body)) {
       if (/BRANCH_(CHILD|AGAIN)/.test(body)) {
         const roles = (word: string) => payload.input.filter((m: any) => JSON.stringify(m.content ?? null).includes(word)).map((m: any) => m.role).join()
@@ -406,7 +422,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       ] }))
     }
     if (body.includes('FEED_REQUEST') || body.includes('Independent preparation')) {
-      if (!body.includes('CLOSED_OTHER_REQUEST') || payload.store !== false || payload.tools?.length ||
+      if (!body.includes('CLOSED_OTHER_REQUEST') || /private_audience/i.test(body) || payload.store !== false || payload.tools?.length ||
         /PRIVATE_|STAGING_REVIEW_DONE|SOURCE_ONLY_SENTINEL|CHECKED_ORGANIZATION_NOTE/.test(body)) throw new Error('Outside reader grant')
       const source_id = JSON.stringify(payload.input).replaceAll(String.fromCharCode(92), '').match(/"changes":\[\{"id":"([a-f0-9]{64})"/)?.[1]
       if (!source_id) throw new Error('Missing verified reply key')
@@ -574,11 +590,16 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const session = first.sessions[0]
       if (outputs.length === 1) return Provider.response({ name: 'history_sessions', input: { after: first.next } }, 'codex')
       const last = JSON.parse(outputs[1].output)
-      if (last.sessions.length !== 1 || last.sessions[0] !== payload.prompt_cache_key || last.next !== null) throw new Error('Unexpected recall identities')
+      if (last.sessions.length !== 2 || !last.sessions.includes(payload.prompt_cache_key) || last.next !== null) throw new Error('Unexpected recall identities')
       if (outputs.length === 2) return Provider.response({ name: 'history_query', input: { session, query: { sql: 'SELECT prompt FROM nanocode_log_turns ORDER BY seq LIMIT 1' } } }, 'codex')
       if (!outputs[2].output.includes('Inspect authorized context')) throw new Error('Missing earlier decision')
-      if (outputs.length === 3) return Provider.response({ name: 'history_query', input: { session, page: { after: 0, gates: 50 } } }, 'codex')
-      const page = JSON.parse(outputs[3].output)
+      if (outputs.length === 3) return Provider.response({ name: 'history_find', input: { words: 'inspec authorizd' } }, 'codex')
+      const discovery = JSON.parse(outputs[3].output)
+      if (discovery.limited.length !== 1 || !last.sessions.includes(discovery.limited[0])) throw new Error('Unopened session lost')
+      const match = discovery.candidates[0]
+      if (match?.session !== session || match.role !== 'human' || !match.revision) throw new Error('Missing historical lead')
+      if (outputs.length === 4) return Provider.response({ name: 'history_query', input: { session, revision: match.revision, page: { after: 0, gates: 50 } } }, 'codex')
+      const page = JSON.parse(outputs[4].output)
       if (page.session !== session || page.available !== page.through || !page.entries.some((entry: { content: { role: string; text?: string } }) => entry.content.role === 'human' && entry.content.text?.includes('Inspect authorized context'))) throw new Error('Missing role-aware read')
       return Provider.response(null, 'codex')
     }

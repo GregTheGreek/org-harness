@@ -187,11 +187,15 @@ the returned `FunctionTool` to the normal manifest. Session visibility, current
 membership, binding checks and result-release checks stay in Rust.
 
 The local operator supplies its existing `operator-runtime` gate store.
+For a private desk conversation, `Brain::discovery_tool()` adds
+[`history_find`](CLOUDFLARE.md#find-a-conversation) to identify candidates
+from completed SQL conversations before querying the native gate log.
+Standalone runs with only gate logs do not install this locator.
 `member_history_tool` includes the member's own sessions and sessions of spaces
 they belong to. Shared memory grants no access to another member's private logs.
 
 The [example Worker](CLOUDFLARE.md#worker-and-adapter-coverage) installs
-`history_sessions` and `history_query` in private foreground chat. `RemoteHistory`
+`history_find`, `history_sessions` and `history_query` in private foreground chat. `RemoteHistory`
 authorizes paged discovery and exact target reads. Each private session object
 reads its own native gate log through nanocode Rust primitives. Automatic tasks
 and scheduled reviews do not inherit the foreground transport.

@@ -4,20 +4,23 @@ use super::*;
 pub enum WriterSchema {
     #[serde(rename = "message.v1")]
     MessageV1,
+    #[serde(rename = "reply.v2")]
+    ReplyV2,
 }
 
 impl WriterSchema {
     pub(super) const fn format(self) -> u32 {
         match self {
             Self::MessageV1 => 1,
+            Self::ReplyV2 => 2,
         }
     }
-
-    fn read(format: u32) -> Result<Self, Error> {
-        if format == Self::MessageV1.format() {
-            Ok(Self::MessageV1)
-        } else {
-            Err(Error::InvalidRecord)
+}
+impl MessageDraft {
+    pub(super) fn schema(&self) -> WriterSchema {
+        match self.destination {
+            Destination::AddressedReply { .. } => WriterSchema::ReplyV2,
+            _ => WriterSchema::MessageV1,
         }
     }
 }
@@ -44,8 +47,21 @@ pub struct WriterPreview {
 impl Action {
     fn preview(&self, revision: u64, route: WriterRoute) -> Result<WriterPreview, Error> {
         self.message.validate()?;
+        if let (
+            Destination::AddressedReply { envelope, .. },
+            WriterRoute::Connected {
+                connection_revision,
+            },
+        ) = (&self.message.destination, &route)
+            && !envelope.bound(connection_revision)
+        {
+            return Err(Error::AccessDenied);
+        }
+        if self.format != self.message.schema().format() {
+            return Err(Error::InvalidRecord);
+        }
         Ok(WriterPreview {
-            schema: WriterSchema::read(self.format)?,
+            schema: self.message.schema(),
             scope: self.scope.clone(),
             id: self.id.clone(),
             revision,
@@ -68,11 +84,15 @@ impl Action {
         now: i64,
     ) -> Result<WriterPreview, Error> {
         authority.check(&self.scope, &self.message.account, now)?;
-        let mut preview = self.copy_preview()?;
-        preview.route = WriterRoute::Connected {
-            connection_revision: authority.connection_revision.clone(),
-        };
-        Ok(preview)
+        if !matches!(self.state, ActionState::PendingReview) {
+            return Err(transition("only pending drafts can be previewed"));
+        }
+        self.preview(
+            self.revision,
+            WriterRoute::Connected {
+                connection_revision: authority.connection_revision.clone(),
+            },
+        )
     }
 
     pub fn reviewed_preview(&self) -> Result<WriterPreview, Error> {
@@ -101,7 +121,9 @@ impl Action {
     }
 
     pub(super) fn check_writer(&self) -> Result<(), Error> {
-        WriterSchema::read(self.format)?;
+        if self.format != self.message.schema().format() {
+            return Err(Error::InvalidRecord);
+        }
         match &self.state {
             ActionState::PendingReview | ActionState::Expired | ActionState::Dismissed { .. } => {
                 return self.message.validate();

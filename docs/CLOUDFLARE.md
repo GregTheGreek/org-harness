@@ -1808,6 +1808,9 @@ grants access, starts a proposed task or approves a message.
 
 ### Connected account reader
 
+A trusted reader can supply normalized participants for [addressed replies](ACTIONS.md#addressed-replies).
+Keep raw message bodies and quoted history out of summaries.
+
 A reader is a trusted, read-only adapter for the owner's accounts. The
 Worker supplies the transport and Rust supplies the [protocol](../crates/runtime/harness/src/evidence/feeds.rs).
 The operator supplies the reader and its source connections. A single reader
@@ -2170,10 +2173,41 @@ withdraw a request already sent. Chat activity never creates a grant or alarm.
 
 ## Private history
 
-The example Worker installs two tools in authenticated private foreground
+The example Worker installs three history tools in authenticated private foreground
 chat. They use the existing conversation route and private session RPC.
 They add no public history endpoint, scheduled review access, task access
 or space access.
+
+### Find a conversation
+
+When you remember the subject but not the session, call `history_find`
+with `{"words":"harbor closing","limit":4}`. Use distinctive terms. The
+limit counts sessions scanned per page. Keep the words unchanged and pass
+`next` as `after` until null. Check `incomplete` even if there are no matches.
+
+The [Rust search](../crates/runtime/harness/src/history/remote/find.rs)
+reads the authorized private conversation on its owning object. It skips
+the caller, archived chats, generated turns and unsettled work. It covers
+completed human prompts, confirmed corrections and assistant answers.
+Each chat contributes at most 5,000 UTF-16 units, newest messages first.
+`limited` marks sessions beyond that window and sessions with no available conversation yet. Inherited branch prefixes
+do not enter the search. Branches cannot search other chats.
+
+Every term must match. Ranking favors exact words and the opening prompt.
+Prefix matches, one edit on terms longer than three characters and internal
+substrings of two or more characters can also match. Scores order one page
+at a time. Each candidate gives a session, revision, originating request,
+turn time, role and one short excerpt. The excerpt is a lead. Verify the
+decision and check for a later change. The directory stores no search index
+of transcript content. The caller can retain returned excerpts.
+
+On the Worker, pass the candidate's session and revision to `history_query`
+with a gate page. If the transcript advanced or the chat was archived,
+search again. An explicit ID lookup without a revision retains the existing
+historical review behavior. On a local private turn, use the native log
+query tool to verify the session. Empty results cannot establish absence.
+
+### Read a known session
 
 1. Call `history_sessions` with `{"limit":1}`. Pass the returned `next` object
    as `after` until `next` is null. IDs are in ascending order, including the
@@ -2195,8 +2229,8 @@ batch. Repeat the same request on `incomplete`. An empty list during that migrat
 says nothing about prior conversations. The Worker requires the target's persisted
 host setup and matching chat binding and provider. It never adopts an unbound log.
 
-For a custom host, supply `history` to `Session.connect` to advertise `history_sessions`
-and `history_query`. Without it, neither tool nor its workflow instructions appear.
+For a custom host, supply `history` to `Session.connect` to advertise `history_find`,
+`history_sessions` and `history_query`. Without it, these tools and their instructions stay absent.
 The manifest and query schema come from Rust, including nanocode's `log_query` arguments.
 
 ```ts

@@ -216,7 +216,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages model sign-in.' })
       return json(200, await Settings.control(Model.account(env), { input: operation, provider: Model.configuration(env).provider }))
     }
-    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_steer' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk, url })
+    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_question' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_steer' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk, url })
     if (op === 'development_hand') return await developmentHand(operation as { op: string }, options)
     if (op === 'model_roles') {
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner picks models.' })
@@ -238,6 +238,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       return json(200, { stop_requested: true, request })
     }
   } catch (error) {
+    if (op === 'conversation_question') return json(409, { error: 'Question unavailable or already settled. Read the receipt before retrying.' })
     if (op === 'conversation_watch') return json(409, { error: 'Watch unavailable. Read its current revision before retrying.' })
     if (op === 'procedure_learning') return json(409, { error: 'Procedure review unavailable or refused. Recheck the session, revision, example and catalog before retrying.' })
     if (op === 'source_correction') return json(409, { error: 'Correction refused. Read the current review and recheck its evidence before deciding again.' })
@@ -430,8 +431,8 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   if (operation.op === 'conversation_steer' && (typeof operation.session !== 'string' || typeof operation.request !== 'string' ||
       typeof operation.after !== 'string' || typeof operation.prompt !== 'string' ||
       Object.keys(operation).some(key => !['op', 'session', 'request', 'after', 'prompt'].includes(key)))) return json(400, { error: 'Session, active request, correction ID and text required' })
-  if (operation.op === 'conversation_queue' && (!operation.command || typeof operation.session !== 'string' ||
-      Object.keys(operation).some(key => !['op', 'session', 'command'].includes(key)))) return json(400, { error: 'Session and queue command required' })
+  if ((operation.op === 'conversation_question' || operation.op === 'conversation_queue') && (!operation.command || typeof operation.session !== 'string' ||
+      Object.keys(operation).some(key => !['op', 'session', 'command'].includes(key)))) return json(400, { error: 'Session and command required' })
   if (operation.op === 'memory_review' && (!operation.command || typeof operation.session !== 'string' ||
       Object.keys(operation).some(key => !['op', 'session', 'command'].includes(key)))) return json(400, { error: 'Session and review command required' })
   if (operation.op === 'conversation_receipt' && (typeof operation.session !== 'string' || typeof operation.request !== 'string' ||
@@ -457,6 +458,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   const text = (value: unknown) => typeof value === 'string' ? value : null
   const command: Chat.Command = operation.op === 'conversation' ? { op: 'read' }
     : operation.op === 'conversation_steer' ? { op: 'steer', request, after: String(operation.after), prompt: String(operation.prompt) }
+    : operation.op === 'conversation_question' ? { op: 'question', command: operation.command }
     : operation.op === 'conversation_queue' ? { op: 'queue', command: operation.command }
     : operation.op === 'conversation_page' ? { op: 'page', window: operation.window }
     : operation.op === 'conversation_stop' ? { op: 'stop', request }
@@ -465,7 +467,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   if (images.length) await stub.attachImages(request, images)
   const machine = command.op === 'send' && binding.context.scope.principal === 'owner' && Host.devMachine(env) ? Host.handUrl(session, options.url) : undefined
   const result = await stub.converse(identity, command, { machine, sender: binding.context.scope.principal, ...(machine && command.op === 'send' ? { wake: command.prompt } : {}) }) as { conversation: { turns?: { request: string }[] }; host: Record<string, unknown> }
-  if (command.op === 'page' || command.op === 'queue' || command.op === 'steer') return json(200, result.conversation)
+  if (command.op === 'question' || command.op === 'page' || command.op === 'queue' || command.op === 'steer') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })
   Images.label(result.conversation.turns ?? [], await stub.attachedImages())

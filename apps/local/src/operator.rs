@@ -564,6 +564,12 @@ pub(crate) fn execute_open(
             tools.extend(service.tools(binding.clone())?);
         }
         let history_gates = gates::home_gates(&root.join("operator-runtime")).await?;
+        if matches!(&input, Execution::Conversation { space: None, .. })
+            && binding.branch().is_none()
+            && !task_mode
+        {
+            tools.push(brain.discovery_tool());
+        }
         tools.push(brain.history_tool(
             history_gates.clone(),
             nanocode::log_query::QueryBounds {

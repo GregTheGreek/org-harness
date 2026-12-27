@@ -1,3 +1,4 @@
+import { verifyToolQuestions } from './questions.ts'
 import { verifyBranch } from './branch.ts'
 import * as Assert from 'node:assert/strict'
 import * as ChildProcess from 'node:child_process'
@@ -213,6 +214,7 @@ async function verify() {
     await verifyProcedure(harness)
     await verifyStanding(harness)
     await verifyBranch(harness)
+    await verifyToolQuestions(harness)
     return
   }
   const binary = { id: 'private-bytes', expected: null, document: { kind: 'binary', body: 'AP+AQQ==', title: 'Private file', summary: 'Opaque upload', evidence: 'https://example.invalid/file', uncertainty: 'Untrusted' } }
@@ -435,6 +437,10 @@ async function verify() {
       return state?.status === 'completed' ? state : undefined
     })
     Assert.equal(privateReply.answer, 'Private answer')
+    const evidence = (await api({op:'conversation_receipt',session:own.session,request:'private'})).inputs
+    Assert.deepEqual(evidence.images, [png,jpeg].map((url,index) => ({mime:index ? 'image/jpeg' : 'image/png',bytes: Buffer.from(url.split(',')[1]!, 'base64').length,unchanged_in_request:true})))
+    Assert.doesNotMatch(JSON.stringify(evidence), /CLAUDE_PRIVATE_SENTINEL|base64|iVBOR/)
+
     Assert.deepEqual((await api({ op: 'conversation', session: own.session })).conversation.turns[0].images, [sha(png), sha(jpeg)])
     const picture = async (path: string, identity = owner) => {
       const response = await fetch(base + path, { headers: { 'cf-access-jwt-assertion': identity } })
@@ -473,7 +479,18 @@ async function verify() {
       Assert.notEqual(turn?.state.status, 'interrupted', JSON.stringify(turn?.state))
       return turn?.state.status === 'completed' ? turn : undefined
     })
+    Assert.equal((await api({op:'conversation_receipt',session:photo.session,request:'photo'})).inputs.images[0].unchanged_in_request, true)
     Assert.deepEqual([photoTurn.prompt, photoTurn.images, photoTurn.state.answer], ['', [sha(jpeg)], 'Image-only answer'])
+    const big = await api({ op:'session_new', role:'executive' })
+    await api({op:'session_create',session:big.session,role:'executive',digest:big.digest})
+    const images = [1,2,3,4].map(n => 'data:image/png;base64,' + Buffer.concat([Buffer.from(png.split(',')[1]!, 'base64'), Buffer.alloc(240*1024,n)]).toString('base64'))
+    await api({op:'conversation_send',session:big.session,request:'large',prompt:'Check the image list',images})
+    const result = await until(async () => {
+      const r = await api({op:'conversation_receipt',session:big.session,request:'large'})
+      return r.poll ? undefined : r
+    })
+    Assert.equal(result.state.answer,'Four images',JSON.stringify(result.state))
+    Assert.ok(result.inputs.incomplete || result.inputs.images.length===4)
     const reply = async (request: string) =>
       ((await api({ op: 'space_messages', space: room }, member)).messages as { request: string; reply?: { status: string; reason?: string; answer?: string } }[])
         .find(m => m.request === request)?.reply
@@ -755,6 +772,10 @@ async function verify() {
     const observed = await api(exact)
     Assert.equal(observed.poll, false)
     Assert.equal(observed.latest, false)
+    Assert.ok(observed.inputs.declared.includes('history_find'), JSON.stringify(observed.inputs))
+    Assert.ok(observed.inputs.context.some((c: {kind: string; observed: boolean}) => c.kind === 'organization' && c.observed), JSON.stringify(observed.inputs))
+    Assert.doesNotMatch(JSON.stringify(observed.inputs), /Inspect authorized context|base64|PRIVATE_/)
+
     Assert.equal(observed.request, 'first')
     await api(exact, member, 409)
     await api({ ...exact, request: 'missing' }, owner, 409)
@@ -938,6 +959,8 @@ async function verify() {
     console.log('PASS private copy review: edited destination and body, stale and peer rejection, restart, invalidation, dismissal and no send')
     const fresh = await api({ op: 'session_new', role: 'executive' })
     await api({ op: 'session_create', session: fresh.session, role: 'executive', digest: fresh.digest })
+    const unopened = await api({ op: 'session_new', role: 'executive' })
+    await api({ op: 'session_create', session: unopened.session, role: 'executive', digest: unopened.digest })
     await api({ op: 'conversation_send', session: fresh.session, request: 'recall', prompt: 'Find the prior decision' })
     await completed(0, fresh.session)
     await pauseReview(files.session, member)
@@ -1339,14 +1362,35 @@ async function verify() {
       Assert.doesNotMatch(JSON.stringify(proposed), /PRIVATE_|FEED_REQUEST|CLOSED_OTHER_REQUEST/)
       const id = proposed.last.action
       const action = (await api({ op: 'snapshot' })).actions.find((a: { id: string }) => a.id === id)
-      Assert.deepEqual(action.message, { account: 'one', destination: { kind: 'reply', conversation: 'alpha', parent_message: 'msg3' }, body: 'Which date works?' })
+      const { envelope, ...destination } = action.message.destination
+      Assert.deepEqual({ ...action.message, destination }, { account: 'one', destination: { kind: 'addressed_reply', conversation: 'alpha', parent_message: 'msg3' }, body: 'Which date works?' })
+      Assert.deepEqual(envelope.source.to, ['desk'])
+      Assert.equal(envelope.source.omitted, 'dated_reply')
+      Assert.deepEqual(envelope.cc, [])
+      Assert.doesNotMatch(JSON.stringify(action), /PRIVATE_QUOTED_HISTORY/)
       Assert.equal(action.state.status, 'pending_review')
       Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Which date works/)
       await api({ op: 'revise_reply', id, revision: 1, body: 'My reply', recipient: 'elsewhere' }, owner, 409)
       const edited = await api({ op: 'revise_reply', id, revision: 1, body: 'My reply' })
       Assert.deepEqual(edited.message.destination, action.message.destination)
       Assert.equal((await api({ op: 'copy_preview', id, revision: 2 })).send_authorized, false)
-      await api({ op: 'dismiss_action', id, revision: 2, reason: 'Handled' })
+      const pin = { account: inspection.info.account, id: binary.id, revision: 1, filename: inspection.filename, body_digest: inspection.info.body_digest }
+      const envelopeEdit = { op: 'revise_envelope', id, revision: 2, cc: ['alias', 'extra', 'DESK', 'me-one', 'peer'], reply_all: true, attachments: [pin] }
+      await api(envelopeEdit, member, 409)
+      await api({ ...envelopeEdit, attachments: [{ ...pin, revision: 2 }] }, owner, 409)
+      await api({ ...envelopeEdit, to: ['other'] }, owner, 409)
+      const configured = await api(envelopeEdit)
+      Assert.equal(configured.state.status, 'pending_review')
+      await api(envelopeEdit, owner, 409)
+      await api({ op: 'copy_preview', id, revision: 2 }, owner, 409)
+      const current = await api({ op: 'copy_preview', id, revision: 3 })
+      Assert.equal(current.send_authorized, false)
+      Assert.equal(current.preview.schema, 'reply.v2')
+      Assert.deepEqual(current.preview.message.destination.envelope.cc, ['extra', 'reviewer', 'private_audience'])
+      Assert.deepEqual(current.preview.message.destination.envelope.attachments, [pin])
+      Assert.equal(current.preview.message.body, 'My reply')
+      Assert.doesNotMatch(JSON.stringify(current), /AP\+AQQ|PRIVATE_QUOTED_HISTORY/)
+      await api({ op: 'dismiss_action', id, revision: 3, reason: 'Handled' })
       await attention({ ...grant, revision: proposed.revision })
       const dismissed = await waitAttention()
       Assert.equal(dismissed.last.outcome, 'quiet')

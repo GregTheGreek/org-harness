@@ -66,6 +66,9 @@ impl ActionTools {
         let value = match name {
             "actions_prepare" => {
                 let args: Prepare = serde_json::from_value(input)?;
+                if matches!(args.destination, Destination::AddressedReply { .. }) {
+                    return Err(Error::AccessDenied);
+                }
                 let message = MessageDraft {
                     account: self.binding.context().read_account().clone(),
                     destination: args.destination,

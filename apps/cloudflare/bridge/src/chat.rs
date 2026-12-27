@@ -1,3 +1,5 @@
+mod inputs;
+mod questions;
 mod routing;
 mod steering;
 use crate::Limits;
@@ -84,6 +86,16 @@ pub enum Input {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    QuestionTools {},
+    QuestionTool {
+        process: String,
+        request: RequestId,
+        call: questions::Call,
+    },
+    QuestionControl {
+        identity: Identity,
+        command: org_harness::conversation::questions::Command,
+    },
     Steer {
         identity: Identity,
         process: String,
@@ -100,6 +112,11 @@ pub enum Command {
         request: RequestId,
         status: u16,
         body: Value,
+    },
+    TurnInputs {
+        process: String,
+        request: RequestId,
+        input: Option<Box<org_harness::prompt::TurnInputs>>,
     },
     ProcedureInput {
         process: String,
@@ -292,9 +309,7 @@ pub async fn execute(
     {
         return recent::compose(&prompt, &targets, digests);
     }
-    sql.run(SqlAccess::Schema, "chat.schema", &[SqlStatement {
-        sql: "CREATE TABLE IF NOT EXISTS org_chat_host (id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL)", params: vec![],
-    }]).await?;
+    schema(&*sql).await?;
     let registry = SessionRegistry::open(sql.clone()).await?;
     if let Command::InstallBranch { binding, evidence } = command {
         evidence.install(&*sql, &binding).await?;
@@ -359,7 +374,9 @@ pub async fn execute(
             .await?;
         }
         return Ok(match inherited {
-            Some(transcript) => json!({"bound":true,"transcript":transcript}),
+            Some(transcript) => {
+                json!({"bound":true,"transcript":transcript})
+            }
             None => json!({"bound":true}),
         });
     }
@@ -368,6 +385,28 @@ pub async fn execute(
     match command {
         Command::InstallBranch { .. } | Command::Bind { .. } | Command::AttentionPrompt { .. } => {
             unreachable!()
+        }
+        Command::QuestionTools {} => Ok(questions::tools(&state.binding)),
+        Command::QuestionTool {
+            process,
+            request,
+            call,
+        } => {
+            Box::pin(questions::invoke(
+                &state, &log, limits, process, request, call,
+            ))
+            .await
+        }
+        Command::QuestionControl { identity, command } => {
+            identity_check(&state, &identity)?;
+            let mut bytes = questions::bytes(limits)?;
+            if matches!(
+                command,
+                org_harness::conversation::questions::Command::Answer { .. }
+            ) {
+                bytes = bytes.min(limits.tool_output_tokens);
+            }
+            Box::pin(log.question_control(command, limits.page_items, bytes)).await
         }
         Command::Steer {
             identity,
@@ -389,6 +428,25 @@ pub async fn execute(
             status,
             body,
         } => steering::observe(&state, &log, &process, &request, status, &body).await,
+        Command::TurnInputs {
+            process,
+            request,
+            input,
+        } => {
+            let run = active(&state, &log, &process, &request, false).await?;
+            if run.event.is_some() || run.requests == 0 {
+                return Err(Error::AccessDenied);
+            }
+            inputs::observe(
+                &*sql,
+                &state,
+                &request,
+                &log,
+                input.map(|v| *v),
+                limits.result_bytes,
+            )
+            .await
+        }
         Command::ProcedureInput {
             process,
             request,
@@ -650,7 +708,15 @@ pub async fn execute(
                 Input::Queue { .. } | Input::Drain { .. } => return Err(Error::InvalidRecord),
                 Input::Read {} => (),
                 Input::Receipt { request } => {
-                    let receipt = conversation.receipt(&request, limits.result_bytes)?;
+                    let mut receipt = conversation.receipt(&request, limits.result_bytes)?;
+                    inputs::attach(
+                        &*sql,
+                        state.binding.session(),
+                        &request,
+                        &mut receipt,
+                        limits.result_bytes,
+                    )
+                    .await?;
                     return Ok(
                         json!({"conversation":receipt,"host":{},"dispatch":null,"stop":null}),
                     );
@@ -669,6 +735,7 @@ pub async fn execute(
                     {
                         return Err(Error::RevisionConflict);
                     }
+                    log.cancel_tool_questions(&request).await?;
                     active.stopping = true;
                     save(&*sql, limits, &state).await?;
                     stop = Some(request);
@@ -1115,15 +1182,25 @@ async fn tip(sql: Arc<dyn Sql + Send + Sync>, binding: &SessionBinding) -> Resul
         .is_some())
 }
 
+async fn schema(sql: &dyn Sql) -> Result<(), Error> {
+    sql.run(SqlAccess::Schema, "chat.schema", &[SqlStatement {
+        sql: "CREATE TABLE IF NOT EXISTS org_chat_host (id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL)", params: vec![],
+    }]).await?;
+    Ok(())
+}
+
 pub(crate) async fn history_provider(
     sql: &dyn Sql,
     binding: &SessionBinding,
-) -> Result<&'static str, Error> {
-    let state = load(sql).await?.ok_or(Error::NotFound)?;
+) -> Result<Option<&'static str>, Error> {
+    schema(sql).await?;
+    let Some(state) = load(sql).await? else {
+        return Ok(None);
+    };
     if state.binding != *binding || state.execution.is_some_and(|e| e.event.is_some()) {
         return Err(Error::BindingConflict);
     }
-    Ok(state.selection.provider.name())
+    Ok(Some(state.selection.provider.name()))
 }
 
 impl Provider {

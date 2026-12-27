@@ -78,7 +78,7 @@ impl AccountActions {
         let account = binding.context().read_account().clone();
         let mut entries = Vec::new();
         for action in actions {
-            if action.format != WriterSchema::MessageV1.format() || action.revision == 0 {
+            if action.format != action.message.schema().format() || action.revision == 0 {
                 return Err(Error::InvalidRecord);
             }
             binding.authorize(&action.scope)?;
@@ -89,7 +89,7 @@ impl AccountActions {
                     revision: action.revision,
                     origin: action.origin,
                     task: action.task,
-                    destination: action.message.destination,
+                    destination: action.message.destination.heading(),
                     status: action.state.label().to_owned(),
                     record_exceeds_budget: false,
                 });
@@ -148,6 +148,7 @@ impl ScopedActions {
                         if entry.revision == 0 || after.is_some_and(|cursor| &entry.id <= cursor) {
                             return Err(Error::InvalidRecord);
                         }
+                        entry.destination = entry.destination.heading();
                         entry.record_exceeds_budget = true;
                         let page = AccountActions {
                             scope: self.scope.clone(),

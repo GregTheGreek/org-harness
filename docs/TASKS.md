@@ -371,6 +371,52 @@ receipt. A reviewable summary alone proves none of these.
 Cancellation prevents later dispatch of queued task events. It does not undo any
 external effect. The task tools and native hook reject terminal tasks.
 
+## Private tool questions
+
+When a private foreground chat needs one fact from the member, the model
+can call `request_member_input` with `question` and optional `choices`.
+The hosted session persists the question before waiting. The existing turn
+deadline still applies. A reply resumes the waiting tool in that turn.
+
+1. Send the following authenticated request to `POST /api`. Inspect the
+   pending tickets. Each has its own ID, originating request, SDK call ID,
+   tool name and exact question. Pass the returned `next` as `after` to
+   continue the list. Refresh the first page to notice concurrent additions.
+
+   ```json
+   {"op":"conversation_question","session":"<session>","command":{"op":"pending"}}
+   ```
+
+2. Reply to the selected ID. Give a listed choice exactly, or nonempty text
+   if the question is open. Use `cancel` with just the ID to decline.
+
+   ```json
+   {"op":"conversation_question","session":"<session>","command":{"op":"answer","id":"<id>","answer":"north"}}
+   ```
+
+3. After a lost acknowledgement, use `{"op":"read","id":"<id>"}` as the
+   command. Repeating an identical answer or cancellation returns the same
+   receipt. Changing the outcome fails. Stopping a turn cancels its remaining
+   questions. A failed turn can leave a `failed` receipt. After a Worker
+   crash, pending questions still accept a reply. The interrupted tool
+   stays interrupted. A new turn can call `member_input_read` with the ID
+   to recover the settled result without repeating the original operation.
+
+Keep secrets out of questions and answers. The member's response supplies
+data only. Login, a task decision, publication and approval of an external
+action each require their own controls. The host excludes space, task and
+automatic turns. The question and answer live in the private session.
+
+Rust adapters use [`ConversationLog::ask_member`](../crates/core/harness/src/conversation/questions.rs)
+with the active request, nanocode `ToolContext`, trusted tool name, prompt
+and byte limit. The caller authenticates the member before `question_control`
+and rechecks authority before releasing a result. The hosted adapter bounds
+each complete tool receipt by the configured response bytes and, conservatively,
+one byte per tool output token. Oversized inputs fail before settlement.
+[Portable checks](../checks/tool-question-contract.rs) cover two independent
+tools. [Hosted checks](../apps/cloudflare/checks/questions.ts) exercise the
+authenticated owner path and restart during a pending call.
+
 ## One-shot event waits
 
 Use this to **start** a recorded private task when its owner supplies an
@@ -822,6 +868,45 @@ missed slots, duplicate wakes, source and memory drift and interrupted
 dispatch. The [host check](../apps/cloudflare/checks/standing.ts) exercises
 the authenticated alarm, native inference with a scripted provider, restart
 and private receipt lookup.
+
+#### Generated run retention
+
+Each member can keep the newest completed reports in view independently for
+each assignment. The default shows all closed runs. The [Rust history
+query](../crates/runtime/desk/src/desk/team/standing/retention.rs) separates
+older reports into a reversible archive. It never deletes receipts or
+reduces stored bytes. It leaves the schedule, grant and budget untouched.
+
+Use the authenticated `standing` operation with a retention control.
+
+```json
+{"op":"standing","assignment":"weekly","control":{"op":"retention","command":{"op":"history","archived":false,"limit":5}}}
+```
+
+Send each of the following objects as `control.command`.
+
+1. Use `{"op":"preview","policy":{"mode":"latest","keep":3}}` to inspect
+   how many closed runs would remain visible, become archived and stay
+   protected. The protected count is included in the visible count.
+   Choose a positive count. Use `{"mode":"all"}` to restore all reports.
+2. Approve with `{"op":"apply","policy":{"mode":"latest","keep":3},"proof":"<proof>"}`.
+   Any change to the assignment, directory, policy or pins invalidates the
+   preview. Read and review again if the proof has gone stale.
+3. Use `{"op":"pin","number":7,"pinned":true,"revision":1}` with the
+   retention revision from `history` to protect or restore a completed run.
+   Set `pinned` to false to release it. Pinned, stopped and interrupted
+   receipts stay visible without consuming a slot. Active work remains
+   under `read` until it closes.
+4. Set `archived` to true to page through older headings. Pass `next`
+   as `before` on the next page. If either `assignment_revision` or the
+   retention `revision` changes, restart from the first page. Fetch the
+   unchanged report with the usual `run` control and its number.
+
+The archive updates as new runs close. Newer occurrence numbers sort first
+even if the clock moves backwards. Other assignments and the shared
+organization attention feed stay outside this rule. The
+[portable checks](../checks/standing-contract.rs) exercise pinning between
+preview and approval, automatic rollover, recovery and restoration.
 
 ### Hosted task quota
 

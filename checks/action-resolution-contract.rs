@@ -1,8 +1,11 @@
+#[path = "reply-envelope-contract.rs"]
+mod reply_envelope;
 use super::*;
 use nanocode::loop_guard::{GuardDecision, GuardEvent, GuardInvocation, LoopGuard};
 use org_harness::{actions::*, prompt::confirms_resolutions};
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    Box::pin(reply_envelope::verify(sql.clone())).await?;
     Box::pin(watch_contract(sql.clone())).await?;
     let scope = Scope::new(
         OrganizationId::new("action-input")?,

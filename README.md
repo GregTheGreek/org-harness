@@ -76,6 +76,17 @@ recurs across chats, [review a revision](docs/CATALOG.md#revise-a-procedure-afte
 against the existing method. Two fresh rehearsals and explicit approval
 are required before a new session can use the revised instructions.
 
+To find an earlier decision, [search private chats](docs/CLOUDFLARE.md#find-a-conversation)
+by distinctive words. Check the original speaker before acting. A tool can
+[ask for a missing fact](docs/TASKS.md#private-tool-questions) and wait for
+a reply. Answers leave approval requirements in place. For a message,
+[inspect recipients and attachments](docs/ACTIONS.md#addressed-replies)
+before approving the exact copy.
+
+Keep an assignment’s history manageable with [reversible archiving](docs/TASKS.md#generated-run-retention).
+After a configuration change, [check affected sessions](docs/CATALOG.md#review-a-capability-change)
+and inspect the declarations in the next private turn receipt.
+
 A private chat can [watch for a reply](docs/ACTIONS.md#private-conversation-reply-watches)
 or [branch from an earlier answer](docs/CLOUDFLARE.md#branch-at-an-earlier-answer).
 For recurring work, [review a schedule](docs/TASKS.md#standing-assignments)

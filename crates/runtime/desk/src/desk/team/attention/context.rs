@@ -533,11 +533,8 @@ impl Team {
             prompt["other_context"] = json!(prior);
             let mut history = Vec::new();
             for action in &existing {
-                if let actions::Destination::Reply {
-                    conversation,
-                    parent_message,
-                } = &action.destination
-                    && threads.contains(&(action.account.as_str(), conversation.as_str()))
+                if let Some((conversation, parent_message)) = action.destination.thread()
+                    && threads.contains(&(action.account.as_str(), conversation))
                 {
                     history.push(json!({"account":action.account,"thread":conversation,"parent":parent_message,"revision":action.revision,"status":action.status.as_str()}));
                 }

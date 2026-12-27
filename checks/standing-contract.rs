@@ -355,6 +355,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     fixture.assignment["instruction"] = json!("Report blockers");
     Box::pin(calendar(&mut fixture)).await?;
     Box::pin(recovery(&fixture)).await?;
+    Box::pin(retention(&mut fixture)).await?;
     Box::pin(approvals(&mut fixture, sql)).await?;
     Box::pin(sources(&mut fixture)).await?;
     let project = ProjectId::new("private")?;
@@ -374,7 +375,17 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             page(json!({"limit":5,"after":first["next"]}))?,
         )
         .await?;
-    assert!(rest["next"].is_null());
+    assert!(rest["next"].is_string());
+    let final_page = fixture
+        .team
+        .standing_list(
+            &fixture.owner,
+            &project,
+            page(json!({"limit":1,"after":rest["next"]}))?,
+        )
+        .await?;
+    assert_eq!(final_page["items"][0]["assignment"], "weekly");
+    assert!(final_page["next"].is_null());
     assert_eq!(rest["items"][0]["assignment"], "clock");
     assert!(!rest.to_string().contains("Report blockers"));
     assert!(
@@ -388,5 +399,145 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             .await
             .is_err()
     );
+    Ok(())
+}
+
+async fn retention(f: &mut Fixture) -> Result<()> {
+    let id = "weekly";
+    f.assignment["budget"]["runs"] = json!(4);
+    let run = |command: Value| json!({"op":"retention","command":command});
+    let latest = json!({"mode":"latest","keep":1});
+    let preview = run(json!({"op":"preview","policy":latest}));
+    let apply =
+        |view: &Value| run(json!({"op":"apply","proof":view["proof"],"policy":view["policy"]}));
+    let page = |archived: bool| run(json!({"op":"history","archived":archived,"limit":5}));
+    let pin = |number: u32, revision: u64, pinned: bool| {
+        run(json!({"op":"pin","number":number,"revision":revision,"pinned":pinned}))
+    };
+    assert!(f.control(id, START, page(false)).await.is_err());
+    f.schedule(id, START, 0).await?;
+    let snapshot = f.control(id, START, preview.clone()).await?;
+    assert!(
+        f.control(
+            id,
+            START,
+            run(json!({"op":"preview","policy":{"mode":"latest","keep":0}}))
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        f.control(
+            id,
+            START,
+            run(json!({"op":"history","archived":true,"limit":4294967295u32}))
+        )
+        .await
+        .is_err()
+    );
+    assert!(f.control("brief", START, apply(&snapshot)).await.is_err());
+    let mut stale = Value::Null;
+    for i in 0..4 {
+        let now = START + i * 5 * MINUTE;
+        let work = f.run(id, now, json!({"op":"poll"})).await?;
+        let attempt = &work["work"]["attempt"];
+        if i == 0 {
+            assert!(f.control(id, now, apply(&snapshot)).await.is_err());
+            assert!(f.control(id, now, pin(1, 0, true)).await.is_err());
+            assert!(
+                f.control(id, now, page(false)).await?["items"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        if i == 3 {
+            f.run(id, now, json!({"op":"fail","attempt":attempt}))
+                .await?;
+            break;
+        }
+        f.run(
+            id,
+            now,
+            json!({"op":"dispatch","attempt":attempt,"bytes":900}),
+        )
+        .await?;
+        let end = f
+            .run(
+                id,
+                now + 100,
+                json!({"op":"finish","attempt":attempt,"report":{
+                    "request_id":attempt,"status":"completed","ok":{"message":"private details"}
+                }}),
+            )
+            .await?;
+        if i == 1 {
+            let planned = f.control(id, now + 100, preview.clone()).await?;
+            assert_eq!(planned["archived"], 1);
+            let protected = f.control(id, now + 100, pin(2, 0, true)).await?;
+            assert_eq!(protected["revision"], 1);
+            assert!(f.control(id, now + 100, apply(&planned)).await.is_err());
+            assert!(f.control(id, now + 100, pin(1, 0, true)).await.is_err());
+            let current = f.control(id, now + 100, preview.clone()).await?;
+            assert_eq!(current["archived"], 0);
+            assert_eq!(current["protected"], 1);
+            let mut forged = current.clone();
+            forged["policy"]["keep"] = json!(2);
+            assert!(f.control(id, now + 100, apply(&forged)).await.is_err());
+            stale = apply(&current);
+            let saved = f.control(id, now + 100, stale.clone()).await?;
+            assert_eq!(saved["revision"], 2);
+            assert!(f.control(id, now + 100, stale.clone()).await.is_err());
+            assert_eq!(f.control(id, now + 100, json!({"op":"read"})).await?, end);
+        }
+    }
+    let now = START + 20 * MINUTE;
+    assert!(f.control(id, now, stale).await.is_err());
+    let active = f.control(id, now, page(false)).await?;
+    assert_eq!(active["items"].as_array().unwrap().len(), 3);
+    assert_eq!(active["items"][0]["status"], "interrupted");
+    assert_eq!(active["items"][1]["number"], 3);
+    assert_eq!(active["items"][2]["pinned"], true);
+    assert!(!active.to_string().contains("private details"));
+    let old = f.control(id, now, page(true)).await?;
+    assert_eq!(old["items"].as_array().unwrap().len(), 1);
+    assert_eq!(old["items"][0]["number"], 1);
+    let receipt = f.control(id, now, json!({"op":"run","number":1})).await?;
+    assert_eq!(receipt["result"]["message"], "private details");
+    let restored = f.control(id, now, pin(1, 2, true)).await?;
+    assert_eq!(restored["revision"], 3);
+    assert_eq!(f.control(id, now, page(true)).await?["items"], json!([]));
+    f.control(id, now, pin(1, 3, false)).await?;
+    f.control(id, now, pin(2, 4, false)).await?;
+    let mut paged = page(true);
+    paged["command"]["limit"] = json!(1);
+    let first = f.control(id, now, paged.clone()).await?;
+    assert_eq!(first["next"], 2);
+    paged["command"]["before"] = first["next"].clone();
+    let second = f.control(id, now, paged).await?;
+    assert_eq!(second["items"][0]["number"], 1);
+    assert!(second["next"].is_null());
+    let all = f
+        .control(
+            id,
+            now,
+            run(json!({"op":"preview","policy":{"mode":"all"}})),
+        )
+        .await?;
+    assert_eq!(all["visible"], 4);
+    f.control(id, now, apply(&all)).await?;
+    assert_eq!(
+        f.control(id, now, page(false)).await?["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    assert_eq!(
+        f.control(id, now, json!({"op":"run","number":1})).await?,
+        receipt
+    );
+    assert_eq!(f.control("brief", now, page(false)).await?["revision"], 0);
+    f.assignment["budget"]["runs"] = json!(2);
     Ok(())
 }

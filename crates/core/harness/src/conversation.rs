@@ -8,6 +8,7 @@ pub use corrections::{Correction, CorrectionStatus};
 mod grounding;
 mod phase;
 pub mod procedure;
+pub mod questions;
 mod receipt;
 mod reuse;
 pub use receipt::ForegroundHistory;
@@ -293,6 +294,10 @@ impl ConversationLog {
                     params: vec![],
                 },
                 SqlStatement {
+                    sql: questions::SCHEMA,
+                    params: vec![],
+                },
+                SqlStatement {
                     sql: queue::SCHEMA,
                     params: vec![],
                 },
@@ -553,9 +558,22 @@ impl ConversationLog {
                 before.as_str(),
             ]
         };
+        let mut statements = vec![SqlStatement { sql, params }];
+        let result;
+        if let Some(turn) = next.turns.last()
+            && let TurnState::Interrupted { reason, .. } = &turn.state
+            && *reason != StopReason::HostRestarted
+        {
+            result = serde_json::to_string(&questions::State::stopped(reason))?;
+            statements.push(SqlStatement {
+                sql: "UPDATE org_tool_questions SET result=$1 WHERE session=$2 AND request=$3 AND result IS NULL
+                      AND EXISTS(SELECT 1 FROM org_conversations WHERE session=$2 AND body=$4)",
+                params: vec![&result, self.binding.session().as_str(), turn.request.as_str(), &body],
+            });
+        }
         let rows = self
             .sql
-            .transaction("conversation_write", &[SqlStatement { sql, params }])
+            .transaction("conversation_write", &statements)
             .await?;
         if rows.first().ok_or(Error::InvalidRecord)?.len() != 1 {
             return Err(Error::RevisionConflict);

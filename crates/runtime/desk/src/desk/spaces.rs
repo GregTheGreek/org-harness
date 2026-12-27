@@ -248,6 +248,18 @@ pub async fn writer(
         actions::{ActionStore, MessageDraft},
         spaces::SpaceMember,
     };
+    if matches!(
+        &command,
+        SpaceWriter::Draft {
+            destination: org_harness_runtime::actions::Destination::AddressedReply { .. },
+            ..
+        } | SpaceWriter::Revise {
+            destination: org_harness_runtime::actions::Destination::AddressedReply { .. },
+            ..
+        }
+    ) {
+        return Err(Error::AccessDenied.into());
+    }
     let listing = matches!(command, SpaceWriter::List {});
     let actions = ActionStore::open(sql).await?;
     let org = directory.load().await?;
