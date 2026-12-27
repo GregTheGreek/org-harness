@@ -2445,7 +2445,7 @@ sequenceDiagram
   refresh per member at a time.
 - **Tool:** while a hand is attached and the turn has a sender, the turn offers
   `github_push`. It runs [the push script](../apps/cloudflare/host/GitHubPush.ts)
-  as `agent` in `~/work/org-harness` through boxd exec. The script requires a
+  as `agent` in `~/work/remorse` through boxd exec. The script requires a
   clean checkout whose HEAD contains `origin/master`, rewrites commits that
   carry the machine's own git identity to the sender's GitHub name and
   no-reply email, and pushes HEAD to `refs/heads/master`. Hooks are off, and

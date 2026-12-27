@@ -177,7 +177,7 @@ const boxd = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 // GitHub for the push: a bare repository behind `git http-backend`, the agent's checkout of it, and every authorization it saw.
 const git = (args: string, cwd: string) => ChildProcess.execSync(`git ${args}`, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const githubRoot = Path.join(dir, 'github'), upstream = Path.join(githubRoot, 'odyslam/remorse.git')
-const agentHome = Path.join(dir, 'agent'), checkout = Path.join(agentHome, 'work/org-harness')
+const agentHome = Path.join(dir, 'agent'), checkout = Path.join(agentHome, 'work/remorse')
 await Fs.mkdir(Path.dirname(upstream), { recursive: true })
 await Fs.mkdir(Path.dirname(checkout), { recursive: true })
 git(`init -q --bare -b master ${upstream}`, dir)

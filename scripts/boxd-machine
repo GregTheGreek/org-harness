@@ -158,12 +158,12 @@ measure() {
     start=$(date +%s)
     log=/dev/null
     [ -n "$dry" ] || log=$out/$check.log
-    { on "sudo -n systemd-run --wait --pipe --collect --unit=harness-measure -p User=agent -p WorkingDirectory=/home/agent/work/org-harness -p MemoryAccounting=yes -p IOAccounting=yes -p CPUAccounting=yes /bin/bash -lc 'scripts/$check; rc=\$?; echo \"cgroup memory.peak: \$(cat /sys/fs/cgroup\$(cut -d: -f3 /proc/self/cgroup)/memory.peak)\"; exit \$rc'" 2>&1 \
+    { on "sudo -n systemd-run --wait --pipe --collect --unit=harness-measure -p User=agent -p WorkingDirectory=/home/agent/work/remorse -p MemoryAccounting=yes -p IOAccounting=yes -p CPUAccounting=yes /bin/bash -lc 'scripts/$check; rc=\$?; echo \"cgroup memory.peak: \$(cat /sys/fs/cgroup\$(cut -d: -f3 /proc/self/cgroup)/memory.peak)\"; exit \$rc'" 2>&1 \
       && echo 'boxd-machine: exit 0' || echo "boxd-machine: exit $?"; } | tee "$log"
     echo "$(($(date +%s) - start)) s wall" | save "$check.wall"
   done
   on "$disk" | save disk-after.txt
-  on 'sudo -n du -sb /home/agent/work/org-harness/target /home/agent/work/org-harness/.deps /home/agent/work/org-harness/output /home/agent/.cargo /home/agent/.npm 2>/dev/null' | save sizes.txt || true
+  on 'sudo -n du -sb /home/agent/work/remorse/target /home/agent/work/remorse/.deps /home/agent/work/remorse/output /home/agent/.cargo /home/agent/.npm 2>/dev/null' | save sizes.txt || true
   hibernate
   trap - EXIT
   bx machine usage "$machine" --since "$since" --json | save usage.json || true

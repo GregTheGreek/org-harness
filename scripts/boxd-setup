@@ -164,12 +164,16 @@ if [ -n "$git_name" ]; then
 else
   echo 'No --git-name/--git-email: the agent cannot commit until a rerun sets them.'
 fi
-if [ -n "$dry" ] || ! sudo -n test -d /home/agent/work/org-harness/.git; then
-  as agent git clone "$repo" /home/agent/work/org-harness
+# The agent's one checkout. A clean existing one moves to the latest master; a dirty one is left as it is.
+if [ -n "$dry" ] || ! sudo -n test -d /home/agent/work/remorse/.git; then
+  as agent git clone "$repo" /home/agent/work/remorse
+else
+  as agent sh -c 'cd ~/work/remorse && git remote set-url origin '"$repo"' && git fetch -q origin master &&
+    if [ -z "$(git status --porcelain)" ]; then git checkout -q -B master origin/master; else echo "~/work/remorse has changes; not updated" >&2; fi'
 fi
 if [ -n "$warm" ]; then
   # Warm the cargo and npm caches so the offline checks can run.
-  as agent bash -lc 'cd ~/work/org-harness && scripts/bootstrap && scripts/bootstrap-cloudflare'
+  as agent bash -lc 'cd ~/work/remorse && scripts/bootstrap && scripts/bootstrap-cloudflare'
 fi
 
 step 'Verify'

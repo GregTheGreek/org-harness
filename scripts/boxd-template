@@ -12,7 +12,8 @@
 #    boxd deletes by itself after one hour, and locks it down like every copy:
 #    web address sign-in on, SSH off, auto-hibernate after 600 s.
 # 2. Copies scripts/boxd-setup into it and runs it with --rev SHA --no-warm.
-# 3. Checks the copy: no grant, no running hand, no credential files, and as
+# 3. Removes everything in /home/agent/work except the remorse checkout, then
+#    checks the copy: no grant, no running hand, no credential files, and as
 #    the agent user no working boxd CLI and no metadata endpoint.
 # 4. Saves the copy as a new version of the template, then deletes the copy.
 #
@@ -66,10 +67,14 @@ inside sh /home/boxd/boxd-setup --rev "$rev" --no-warm --authorize provision-thi
 fi
 copy=$name
 
+echo 'Leaving only the remorse checkout in /home/agent/work' >&2
+inside sudo -n find /home/agent/work -mindepth 1 -maxdepth 1 ! -name remorse -exec rm -rf {} +
+
 echo 'Checking the copy before saving it' >&2
 inside sudo -n sh -c '
   fail() { echo "refused: $1" >&2; exit 1; }
   [ ! -e /run/harness/grant.json ] || fail "a grant file is present"
+  [ "$(ls /home/agent/work)" = remorse ] || fail "/home/agent/work holds more than the remorse checkout"
   [ "$(/opt/harness/hand/status)" = inactive ] || fail "a hand is running"
   for file in /home/*/.git-credentials /root/.git-credentials /home/*/.config/gh/hosts.yml /home/*/.netrc /etc/harness/github-token; do
     [ ! -e "$file" ] || fail "credential file $file"

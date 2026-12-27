@@ -156,9 +156,9 @@ export function store(storage: DurableObjectStorage, env: Env) {
  * identity are rewritten to the member's GitHub identity first. The output never repeats the URL, which holds the grant.
  */
 export function command(url: string, name: string, email: string): string[] {
-  const script = `cd "$HOME/work/org-harness" || exit 10
+  const script = `cd "$HOME/work/remorse" || exit 10
 url=$1
-if [ -n "$(git status --porcelain)" ]; then echo "The checkout ~/work/org-harness has uncommitted changes. Commit or discard them, then push again."; exit 11; fi
+if [ -n "$(git status --porcelain)" ]; then echo "The checkout ~/work/remorse has uncommitted changes. Commit or discard them, then push again."; exit 11; fi
 git fetch -q origin master 2>&1 || exit 12
 base=$(git rev-parse FETCH_HEAD)
 if ! git merge-base --is-ancestor "$base" HEAD; then echo "HEAD does not contain origin/master. Rebase onto origin/master, run the checks, then push again."; exit 13; fi
