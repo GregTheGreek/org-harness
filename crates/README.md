@@ -4,7 +4,7 @@ Choose the narrowest crate that owns the behavior. The [workspace](../Cargo.toml
 has nine reusable libraries and two host packages. All library targets build
 for native and WASM. The local executable, device I/O and optional workflow
 wiring use native dependencies. See [architecture and principles](../docs/FOUNDATION.md)
-for the runtime view.
+for the runtime view and [the decision map](../docs/ARCHITECTURE.md#decision-map) for callers.
 
 ## Workspace dependencies
 
@@ -68,6 +68,46 @@ isolation from provider adapters.
 | [`org-harness-local`](../apps/local/src) | Native SQLite host, loopback API, credentials, budgets and workers | [Mode selection](../docs/LOCAL-DESK.md#choose-a-mode) |
 | [`org-harness-cloudflare`](../apps/cloudflare/bridge/src) | Portable endpoints and WASM command decoding | [Cloudflare ownership](../docs/CLOUDFLARE.md#ownership) |
 
+## Module index
+
+Start at the owning directory, then open the listed module or its subdirectory.
+Names are file stems. A Rust directory with `mod.rs` counts as one module.
+The index covers first-level workspace source, Worker code and client scripts.
+The [system map](../docs/ARCHITECTURE.md#decision-map) traces calls between them.
+
+| Source root | Responsibility | Modules |
+| --- | --- | --- |
+| [core](core/harness/src) | Contracts, errors and immutable identity | `lib` `error` `identity` `context` `session` |
+| [core](core/harness/src) | Audience, grants, shared posts and desk records | `organization` `spaces` `desk` |
+| [core](core/harness/src) | Recall, reusable instructions and model context | `memory` `preferences` `procedures` `roles` `catalog` `prompt` `routing` |
+| [core](core/harness/src) | Turns, evidence and work state | `conversation` `evidence` `tasks` `actions` `artifacts` `planning` `work_history` |
+| [runtime](runtime/harness/src) | Tool assembly, guard policy and capability checks | `lib` `brain` `prompt` `catalog` `tools` |
+| [runtime](runtime/harness/src) | Scoped reads, writes and review | `memory` `history` `evidence` `artifact_tools` `action_tools` |
+| [runtime](runtime/harness/src) | Task intake, action relay and desk composition | `tasks` `continuation` `planning` `desk` `spaces` |
+| [desk](runtime/desk/src) | Portable command surface and installed behavior | `lib` `desk` `roles` `workflows` |
+| [desk](runtime/desk/src) | Reservation, quota, scheduling and alarm policy | `task` `alarm` |
+| [nanocode](integrations/nanocode/src) | Guarded backend installation and projections | `lib` `hand` `history` |
+| [claude](backends/claude/src) | Claude compatibility adapter | `lib` `prompt` |
+| [workbench](integrations/workbench/src) | Hand protocol, leases and execution | `lib` `hand` `control` `scratch` `development` `artifacts` |
+| [crm-core](workflows/crm-core/src) | Optional evidence and intended writes | `lib` `collection` `day` `semantic` `plan` `store` |
+| [crm](workflows/crm/src) | Optional workflow adapters | `lib` `source` `day` `semantic` `tools` `attio` |
+| [org-harness](org-harness/src) | Public facade | `lib` |
+| [local](../apps/local/src) | Native host entry, configuration and sign-in | `main` `lib` `desk` `backend` `model` `live` `roles` `context` |
+| [local](../apps/local/src) | Interactive, periodic and attached execution | `operator` `task` `task_worker` `review` `history_import` `ephemeral` |
+| [local](../apps/local/src) | Files, local hands and optional workflow | `attachment` `hand` `hand_attach` `crm` |
+| [local](../apps/local/src) | Demos, fixtures and workbench checks | `fixture` `continuation_demo` `history_demo` `memory_demo` `operator_demo` `workbench_checks` `run` |
+| [bridge](../apps/cloudflare/bridge/src) | WASM exports, command decoding and service calls | `lib` `wasm` `service` `desk` |
+| [bridge](../apps/cloudflare/bridge/src) | Typed session, history and hand controls | `chat` `history` `hand` |
+| [adapters](../apps/cloudflare/src) | Composable transport, SQL and RPC | `Engine` `Organization` `Body` `Workspace` `Desk` |
+| [adapters](../apps/cloudflare/src) | Session orchestration and bounded calls | `Session` `Chat` `Turn` `ToolQuestions` `FirstPass` |
+| [adapters](../apps/cloudflare/src) | Recovery, review and optional adapters | `Alarm` `History` `Review` `Hand` `HandControl` |
+| [host](../apps/cloudflare/host) | Installed routes, identity, settings and client bundle | `Worker` `Host` `Access` `Settings` `Images` `ui` `deploy` |
+| [host](../apps/cloudflare/host) | Object lifetimes, plan configuration and transport | `DirectoryObject` `SessionObject` `Model` `PlanTransport` |
+| [host](../apps/cloudflare/host) | Space turns, isolated decisions and learning | `SpaceAgent` `Decision` `Procedure` |
+| [host](../apps/cloudflare/host) | Source reads, scheduled checks and assignments | `GitHub` `Feeds` `SourceTurn` `Attention` `Standing` |
+| [host](../apps/cloudflare/host) | Development machines and signed pushes | `Machine` `MachineBoxd` `GitHubPush` |
+| [ui](../apps/ui) | Client entry, views and local preview | `app` `activity` `memories` `workflows` `serve` |
+
 ## Follow a change across layers
 
 - A new task wait starts with [state](core/harness/src/tasks/mod.rs),
@@ -81,7 +121,7 @@ isolation from provider adapters.
   [task instructions](core/harness/src/prompt/task_v1.md) are executable inputs.
 - [Cloudflare adapters](../apps/cloudflare/src) translate calls. The
   [example Worker](../apps/cloudflare/host) chooses which routes to install.
-  The [preview](../apps/ui) is a separate client.
+  The Worker serves the [client](../apps/ui). Its local preview runs separately.
 - [Portable traces](../checks), [Worker checks](../apps/cloudflare/checks)
   and [frozen tasks](../evals) live outside the production path. See the
   [verification map](../docs/IDEAS.md#verification-map) for their coverage.

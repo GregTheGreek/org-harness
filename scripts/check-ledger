@@ -131,9 +131,9 @@ for member in members:
             dependency = spec.get("package", alias) if isinstance(spec, dict) else alias
             if dependency in packages:
                 edges.add(f"{node(name)} --> {node(dependency)}")
-diagrams = re.findall(r"^```mermaid\nflowchart TD\n(.*?)^```$", crate_guide, re.M | re.S)
-require(diagrams, "missing dependency diagrams in crates/README.md")
-arrows = [line.strip() for diagram in diagrams for line in diagram.splitlines() if line.strip()]
+crate_diagrams = re.findall(r"^```mermaid\nflowchart TD\n(.*?)^```$", crate_guide, re.M | re.S)
+require(crate_diagrams, "missing dependency diagrams in crates/README.md")
+arrows = [line.strip() for diagram in crate_diagrams for line in diagram.splitlines() if line.strip()]
 require(len(arrows) == len(set(arrows)), "duplicate crate diagram arrow")
 require(set(arrows) == edges, f"crate diagram mismatch: {sorted(set(arrows) ^ edges)}")
 
@@ -147,9 +147,52 @@ for repo in ("nanocode", "nanocode-ts"):
     require(f"](../{repo}.rev)" in sdk, f"missing {repo} import pin in SDK guide")
     require((root / "vendor" / repo / "Cargo.toml").is_file(), f"missing vendored {repo} source")
 
+# Each first-level implementation module has one owner in the source map.
+module_roots = {root / path / "src" for path in manifest(root)["workspace"]["members"]}
+module_roots.update(root / path for path in ("apps/cloudflare/src", "apps/cloudflare/host", "apps/ui"))
+modules = set()
+for directory in module_roots:
+    for path in directory.iterdir():
+        if path.suffix in {".rs", ".ts", ".js", ".mjs"} and not path.name.endswith(".d.ts"):
+            modules.add((directory, path.stem))
+        elif (path / "mod.rs").is_file():
+            modules.add((directory, path.name))
+
+listed = set()
+index = crate_guide.partition("\n## Module index\n")[2].split("\n## ")[0]
+for source, owner, names in rows(index):
+    if source in ("Source root", "---"):
+        continue
+    link = re.fullmatch(r"\[[^]]+\]\(([^)]+)\)", source)
+    require(link and owner, f"missing module owner or path for {source}")
+    directory = (layout.parent / link[1]).resolve()
+    require(directory in module_roots, f"unknown source root {source}")
+    for name in re.findall(r"`([\w-]+)`", names):
+        require((directory, name) not in listed, f"duplicate module {source}/{name}")
+        listed.add((directory, name))
+drift = sorted(f"{path.relative_to(root)}/{name}" for path, name in modules ^ listed)
+require(not drift, f"module index mismatch: {drift}")
+
+
+def slug(title):
+    return re.sub(r"[^\w -]", "", title.strip().lower()).replace(" ", "-")
+
+
+architecture = root / "docs/ARCHITECTURE.md"
+views = architecture.read_text().partition("\n## Diagram index\n")[2].split("\n## ")[0]
+locations = {((architecture.parent / path).resolve() if path else architecture, anchor)
+             for _, cell in rows(views)
+             for path, anchor in re.findall(r"\]\(([^#)]*)#([\w-]+)\)", cell)}
+diagrams = Counter()
 links = 0
 for file in [readme, root / "AGENTS.md", layout, *guides]:
     source = file.read_text()
+    heading = ""
+    for line in source.splitlines():
+        if line.startswith("#"):
+            heading = slug(line.lstrip("#"))
+        if line == "```mermaid":
+            diagrams[(file, heading)] += 1
     for example in re.findall(r"^ *```json\n(.*?)^ *```$", source, re.M | re.S):
         try:
             json.loads(example)
@@ -163,11 +206,13 @@ for file in [readme, root / "AGENTS.md", layout, *guides]:
         require(path.exists(), f"{file.name} missing target {target}")
         if anchor and path.suffix == ".md":
             headings = re.findall(r"^#+ (.*)$", path.read_text(), re.M)
-            slugs = {re.sub(r"[^\w -]", "", title.strip().lower()).replace(" ", "-") for title in headings}
+            slugs = {slug(title) for title in headings}
             require(anchor in slugs, f"{file.name} missing heading {target}")
         links += 1
 
+missing_views = sorted(f"{file.relative_to(root)}#{heading}" for file, heading in set(diagrams) ^ locations)
+require(not missing_views, f"diagram index mismatch: {missing_views}")
 totals = counts["All capabilities"]
 print(f"PASS ledger: {len(ids)} IDs, {len(evidence)} evidence families, {len(mapped)} Checked IDs mapped, "
       f"{totals['SDK']} SDK decisions, {totals['Excluded']} exclusions, {totals['Open']} open, totals and {links} local links, "
-      f"{len(guides)} guides, {len(packages)} packages and {len(edges)} dependency arrows")
+      f"{len(guides)} guides, {len(modules)} modules, {diagrams.total()} diagrams, {len(packages)} packages and {len(edges)} dependency arrows")

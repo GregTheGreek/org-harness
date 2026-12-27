@@ -1,8 +1,9 @@
 # Cloudflare organization service
 
-The [example Worker](#host-worker) installs a subset of the [portable
-Rust harness](FOUNDATION.md). It verifies Cloudflare Access and serves
-one JSON endpoint. A custom host can compose the adapters independently.
+The [host Worker](#host-worker) serves the authenticated client and
+`POST /api` for one organization. Its routes use a subset of the
+[portable Rust harness](FOUNDATION.md). A custom host can compose the
+adapters independently.
 Start with the route you actually intend to call.
 
 | Goal | Entry points |
@@ -17,31 +18,32 @@ Start with the route you actually intend to call.
 
 ## Worker and adapter coverage
 
-The [example Worker](../apps/cloudflare/host/Worker.ts) authenticates Cloudflare
+The [host Worker](../apps/cloudflare/host/Worker.ts) authenticates Cloudflare
 Access requests to `POST /api`. The owner configures a Claude plan directly
 or a ChatGPT plan through the Codex relay. Rust makes the memory, revision,
 task and approval decisions. The host supplies identity and transport.
 
-| Entry point | Example Worker commands | Verification boundary |
+| Entry point | Installed Worker commands | Verification boundary |
 | --- | --- | --- |
 | [Team](../crates/runtime/desk/src/desk/team.rs) through private `Organization.desk` RPC | `sessions`, `session_new`, `session_review`, `session_create`, `session_files` for retained imports, `roles`, `role_read` and owner `role_save` | [Worker checks](../apps/cloudflare/checks/host.ts) use synthetic Access identities and exercise private file selection, member isolation and stale review. Catalog and role contracts also run natively and in WASM. |
 | [GitHub Issues](#github-issues) | `github_catalog` previews the configured account and tools. `catalog_read` and `catalog_replace` manage the member's catalog. | Private foreground chat and explicitly enabled task reads with synthetic GitHub responses. |
 | [Connection learning](#connection-learning) | `connection_learning` with one-time consent, private review, independent edits and approvals, and discard. | Scripted assignments and Codex. A selected guide appears in a fresh reviewed session. Reconnecting grants no sampling authority. |
 | [Scheduled attention](#scheduled-attention) | Owner-only `attention` with `read`, `enable` or `pause`. | Local workerd and scripted Codex. Multiple accounts, pending reply, edited copy, dismissal, separate task start, selected chat and stale result refusal. |
-| Team `tasks` | Record, start or explicitly delegate, [wait for a signal](TASKS.md#one-shot-event-waits), [resume on readback](#verified-writer-results), [watch a direct reply](TASKS.md#direct-reply-watches), answer the exact question, inspect outcomes and accept. Hosted callers cannot run `admit` or `tick`. Only the configured owner gets automatic execution. | Scripted Codex traverses the authenticated route, Rust loop and workerd alarms. The optional [`TASK_QUOTA` binding](TASKS.md#hosted-task-quota) meters the owner across sessions. Source-specific webhook verification and deployed recovery remain open. |
+| Team `tasks` | Record, start or explicitly delegate, [wait for a signal](TASKS.md#one-shot-event-waits), [resume on readback](#verified-writer-results), [watch a direct reply](TASKS.md#direct-reply-watches), answer the exact question, inspect outcomes and accept. Hosted callers cannot run `admit` or `tick`. The owner coordinates eligible member and space work. See [scheduler admission](TASKS.md#hosted-execution). | Scripted Codex traverses the authenticated route, Rust loop and workerd alarms. The optional [`TASK_QUOTA` binding](TASKS.md#hosted-task-quota) meters that work across the organization. Source-specific webhook verification and deployed recovery remain open. |
 | [Team operations](../crates/runtime/desk/src/desk/backend.rs) | `snapshot`, `draft`, `copy_preview`, `revise`, `revise_reply`, `endorse`, `dismiss_action`, [private artifact inspection and downloads](DELIVERABLES.md#opaque-binary-delivery), `morning` planning, attributed space messages, [shared proposal review](LOCAL-DESK.md#space-learning), [space documents](DELIVERABLES.md#space-documents) and [task decisions](TASKS.md#space-task-decisions) | [Desk checks](../checks/desk-contract.rs) reject peer and stale endorsements and verify `send_authorized: false`. The [Worker HTTP check](../apps/cloudflare/checks/host.ts) edits, endorses, restarts and dismisses a draft. A member can [suppress and restore](LOCAL-DESK.md#quiet-unchanged-work) a proposal through Worker HTTP. Other planning controls have portable checks. [Space agent replies](#hosted-workspace-api) run on the host Worker. |
 | Private [session object](../apps/cloudflare/host/SessionObject.ts) | `conversation`, `conversation_page`, `conversation_receipt`, `conversation_recovery`, `conversation_send`, `conversation_stop` and `memory_review` for eligible foreground sessions | Each private chat's review starts at its first message with the [default limits](#private-scheduled-memory-review). The host checks exercise private continuation, pending proposals and alarm recovery. Publishing a saved copy requires separate approval. |
 
 For a custom host, `Workspace.create` offers `new_session`, `review_session`,
 `create_session` and `open_session` with host-configured choices and space
 management. `Desk.create` can route read, send and stop to a private `Chat.create`
-instance. The example Worker does not mount these as additional HTTP endpoints.
+instance. The host Worker does not mount these as additional HTTP endpoints.
 
-The [private history](#private-history) and [computation hand](#authenticated-computation-hand)
-transports are optional. The example Worker installs history in private foreground
-chat only and leaves the hand disconnected. Scripted adapters exercise four
-backends for history. The hand also needs Code Mode cells.
-Pi rejects that configuration at setup. See [backend coverage](BACKENDS.md#verified-integration)
+[Private history](#private-history) is installed for foreground chat.
+Scripted adapters exercise four backends for history. The generic
+[hand controls](#authenticated-computation-hand) are embedding APIs. The
+Worker uses a separate [development machine](#development-machine) for
+eligible tasks when configured. Chat and space replies have no shell.
+Pi rejects the hosted Code Mode hand at setup. See [backend coverage](BACKENDS.md#verified-integration)
 before selecting a transport. Local workerd checks establish no deployed service
 or real plan entitlement.
 
@@ -50,21 +52,24 @@ or real plan entitlement.
 [`Host.ts`](../apps/cloudflare/host/Host.ts) selects object keys. Only
 the [Worker](../apps/cloudflare/host/Worker.ts) accepts public application
 traffic. The arrows below represent calls within the example installation.
-A private RPC must never be mounted directly on the public API.
+Private RPCs stay behind the Worker. Each box with an object name denotes a
+class of instances. The key table below shows which calls
+share storage. The diagram omits callbacks for readability.
 
 ```mermaid
 flowchart TD
-    Access["Access identity and same-origin POST /api"] --> W["Worker"]
-    W -->|"Team operations"| O["OrganizationObject"]
-    W -->|"Member lookup and wake"| D["DirectoryObject"]
-    W -->|"Registered binding"| S["SessionObject"]
+    Access["Member via Access"] --> W["Worker: client and API"]
+    W -->|"Commands"| O["OrganizationObject"]
+    W -->|"Lookup and wake"| D["DirectoryObject"]
+    W -->|"Admitted binding"| S["SessionObject"]
     D -->|"Reserve or settle"| O
-    D -->|"Exact task request"| S
-    S -->|"Guards and scoped tools"| O
-    S -->|"Private inference"| N["Nanocode agent WASM"]
-    N -->|"Guarded dispatch"| V["SDK plan vault and egress"]
-    S -->|"Authorized read"| T["Target private session"]
-    O --> R["Rust harness WASM and SQL"]
+    D -->|"Task handoff"| S
+    S -->|"Guard and tool RPC"| O
+    O --> R["Rust desk and scoped SQL"]
+    S --> N["Nanocode WASM and session state"]
+    N --> V["Plan vault and transport"]
+    S -.->|"Scoped history"| T["Target session"]
+    S -.->|"Eligible task only"| H["Remote hand via Worker"]
 ```
 
 | Object key | Durable responsibility |
@@ -72,7 +77,10 @@ flowchart TD
 | `ORGANIZATIONS` by organization | Membership, scoped stores, shared knowledge, immutable bindings, task reservations and the organization wake index. Sharing an object grants no cross-member access. |
 | `DIRECTORY` by organization | Owner lookup and task alarm delivery. The [directory](../apps/cloudflare/host/DirectoryObject.ts) requests a Rust scheduling decision before contacting a session. |
 | `DIRECTORY` by `attention/organization` or `learning/organization/principal/project` | Separate instances for source sweeps and one-time connection learning. Their consent and checkpoints are independent of foreground chat. |
-| `SESSIONS` by organization and session | [Private runtime](../apps/cloudflare/host/SessionObject.ts), native gates, intake, chat receipts, review and [one physical alarm](#one-alarm-per-private-session). An authorized history query reads the target's own log. |
+| `DIRECTORY` by `decision/organization` | Runs [tool-free decisions](../apps/cloudflare/host/Decision.ts) separately from chat and task scheduling. |
+| `DIRECTORY` by `standing/organization/principal/project/assignment` | One [recurring assignment](TASKS.md#standing-assignments) with an independent wake and run identity. |
+| `DIRECTORY` by `machine/organization` or `github/organization` | Separate machine lifecycle and per-member push connections. A machine assignment does not select a GitHub identity. |
+| `SESSIONS` by organization and session | [Session runtime](../apps/cloudflare/host/SessionObject.ts) for a private chat, space turn or task. Native gates, intake, receipts, eligible review and [one physical alarm](#one-alarm-per-private-session). An authorized history query reads the target's own log. |
 | `PLANS` for the organization | [SDK vault and transport](../apps/cloudflare/host/Model.ts) for the owner's configured plan. No model credential belongs in an organization tool result. |
 
 A transaction protects one object's storage. Across objects, reconcile by
@@ -424,7 +432,7 @@ Rust `desk::hosted::Desk` owns the commands:
   access; archived spaces remain visible to their members.
 
 Space creation reserves a `space-<id>` account identifier, not a credential or a
-connected-account grant. People-only space chat (`space_send`, `space_messages`)
+connected-account grant. Space chat (`space_send`, `space_messages`)
 runs through the full desk handler on the host Worker's `/api`, not this adapter;
 see [Spaces](LOCAL-DESK.md#spaces). On the Worker, `space_member` also accepts the
 email a teammate signs in with and maps it through `MEMBERS`; an unknown address
@@ -453,8 +461,13 @@ the models the plan serves; the snapshot shows them as `models`. Chat defaults
 to `MODEL`, decision to the plan's cheapest model (or `MODEL`) and hand to
 `MODEL`. A session keeps the model it started with, so a new chat model applies
 to new private chats and starts a space's next reply in a new session. Tasks
-and attention keep `MODEL`. A client cannot choose a member's private account.
-Steering a running space reply and executing space tasks remain unavailable; private chats support [correction and queued messages](#correct-a-running-conversation).
+and attention keep `MODEL`. The `hand` setting is stored. The
+[task provisioner](../apps/cloudflare/host/DirectoryObject.ts) uses the
+host model even when a machine attaches. A client cannot choose another
+member's private account.
+A new post cannot steer a running space reply. A contributor can
+[follow up on an existing space task](TASKS.md#space-task-decisions).
+Private chats support [correction and queued messages](#correct-a-running-conversation).
 `delete_session` and `delete_space` run in Rust first; the Worker then erases
 each returned session's object (transcript, memory review, hand grant and
 lease, and alarm) and
@@ -471,10 +484,12 @@ No credential or external dispatch is involved.
 
 The Team API supports [archive and reopen](LOCAL-DESK.md#archive-and-reopen)
 and exposes the [space session catalog](LOCAL-DESK.md#space-history).
-The hosted desk creates a space's agent session on the first mention it
-starts. A space containing only human messages has no session IDs. Read the
-messages with `space_messages`. The service refuses every other space-scope
-command, including hands, memory review, task turns and source reads. Management controls do not
+The hosted desk creates the space reply session on its first admitted
+turn, including one triggered by a first pass. Use `space_messages` even
+before a session exists. A [space task](TASKS.md#hosted-execution) uses
+a separate session and admission. Only eligible task sessions can attach
+a machine. Space replies have no private member connectors or private chat
+review. Management controls do not
 grant organization-memory publication or access to private transcripts.
 
 Use the [Team API](#worker-and-adapter-coverage) for action review and task
@@ -845,8 +860,8 @@ The session checks the outgoing task request in Rust. Only the event revision
 and request ID travel back to the organization for the
 [receipt](TASKS.md#task-event-receipts) after a match. Reading a receipt
 does not schedule a turn. [Space replies](#hosted-workspace-api) cannot
-record private task input. The example Worker coordinates task and review
-alarms. Live acceptance remains open.
+record private task input. The Worker coordinates [session recovery, review
+and reply watches](#one-alarm-per-private-session). Live acceptance remains open.
 
 ### Private scheduled memory review
 
@@ -922,12 +937,20 @@ the attempt incomplete. Only the current window advances.
 
 #### One alarm per private session
 
-`SessionObject.alarm()` calls Rust `org_harness_desk::alarm`. Nanocode's
-`WakeIndex` stores only deadlines under `private/task` and `private/review`
-in this object's SQL. The host commits each schedule change and the earliest
-physical alarm together. Before outbound work, Rust selects one due source and
-arms its recovery deadline. The other source keeps its deadline, even on a tie.
-Early delivery dispatches nothing. Draining the last task acknowledgment clears
+[`SessionObject.alarm()`](../apps/cloudflare/host/SessionObject.ts) calls
+[Rust alarm selection](../crates/runtime/desk/src/alarm.rs). Nanocode's
+`WakeIndex` stores three independent deadlines in the session's SQL.
+
+| Key | Work when due |
+| --- | --- |
+| `private/task` | Resume pending session work, settle an admitted attempt or finish an acknowledgment. |
+| `private/review` | Advance a [private review](#private-scheduled-memory-review) under its own cursor and policy. |
+| `private/watch` | Poll the [reply watch](ACTIONS.md#private-conversation-reply-watches) for a continuation or expiry. |
+
+The host commits each schedule change and the earliest physical alarm
+together. Rust selects one due source and arms its retry before dispatch.
+Other deadlines survive even on a tie. Early delivery dispatches nothing.
+Draining the last task acknowledgment clears
 only the task deadline. A review read or pause also checks for pending task
 records from before the index existed. Missing entries become due immediately.
 Indexed retries keep their original deadlines.
@@ -1142,7 +1165,7 @@ complete turn in the window. A trailing partial turn stays beyond the cursor
 and is read again next time. If the first retained turn alone exceeds the
 policy, review needs explicit recovery with a sufficient budget. A missing
 gate, unreadable legacy compressed chunk, attachment, external reference or
-compacted prefix remains a gap. Each session has its own cursor and opt-in.
+compacted prefix remains a gap. Each session has its own cursor and review settings.
 Cross-session comparison requires a separate opt-in.
 
 `scripts/check-review` compares a shared contract natively and in WASM. The
@@ -1254,7 +1277,8 @@ unselected conversations agree.
 
 Clients submit explicit request IDs and poll authenticated `read` responses for
 public assistant progress, provider/model, budgets and canonical turn state.
-The API has no ambient cookie session and no browser assets. Clients must not
+The embedded JSON endpoint serves no browser assets. The [Worker](#host-worker)
+serves the signed-in client separately. Clients must not
 silently replay writes or treat HTTP success as model or business success.
 
 The embeddable [`Desk.create`](../apps/cloudflare/src/Desk.ts) adapter requires
@@ -1288,12 +1312,12 @@ depends on who owns the running turn.
 | Matching host handoff for an eligible ordinary reply | Resume the same native request within its original deadline and remaining budget. |
 
 The [session object](../apps/cloudflare/host/SessionObject.ts) persists the
-request ID, process ID and deadline supplied to `waitUntil` alongside its sender,
-machine and wake. A host that supplies no saved `handoff` to `Chat.create`
+request ID, process ID and deadline supplied to `waitUntil`, retaining the
+sender and origin when available. It also schedules a wake. A host that supplies no saved `handoff` to `Chat.create`
 gets explicit recovery. The [Rust bridge](../apps/cloudflare/bridge/src/chat.rs)
 matches all three fields to the running SQL turn before restoring any context.
-The next authorized command or alarm can resume it. A held machine needs a new
-grant. The original tool result or an unknown outcome goes back to the model.
+The next authorized command or alarm can resume it. Task machine leases
+have their own [recovery rules](#development-machine). The original tool result or an unknown outcome goes back to the model.
 A failed resume can start a replacement request only before native input
 acceptance, any request charge and any correction dispatch.
 
@@ -1361,12 +1385,14 @@ Object class names are stable.
 | --- | --- |
 | [Worker.ts](../apps/cloudflare/host/Worker.ts) | Verify Access identity, enforce HTTP boundaries and route commands |
 | [Host.ts](../apps/cloudflare/host/Host.ts) | Select object names, host limits and owner scope |
-| [DirectoryObject.ts](../apps/cloudflare/host/DirectoryObject.ts) | Resolve owner membership, keep teammate sign-in days and deliver organization task alarms |
-| [SessionObject.ts](../apps/cloudflare/host/SessionObject.ts) | Bind one private session, connect chat and review, deliver alarms and acknowledge exact requests |
+| [DirectoryObject.ts](../apps/cloudflare/host/DirectoryObject.ts) | Coordinate [separately keyed objects](#object-topology) for identity, alarms, model roles, decisions, learning, machines and push grants |
+| [SessionObject.ts](../apps/cloudflare/host/SessionObject.ts) | Bind one session, run chat or task turns, coordinate watches and review, deliver alarms and acknowledge exact requests |
 | [Organization.ts](../apps/cloudflare/src/Organization.ts) | Bind the Rust organization and desk endpoints to the organization's SQL store |
 
-- **Sign-in:** Cloudflare Access protects the hostname. The Worker also verifies the
-  Access token itself (signature, issuer, audience, expiry) on every request. It has
+- **Sign-in:** Cloudflare Access protects the hostname. The Worker verifies the Access
+  token (signature, issuer, audience, expiry) for pages, API requests, images
+  and account setup. The machine and Git routes under `/hand/` use their
+  [own grants](#development-machine) and bypass Access. It has
   no `workers.dev` URL. The Access application must exist first.
 - **Members:** the configured owner email becomes the owner on first sign-in. `members`
   in the settings maps other emails to a principal and a project; the Worker adds such
@@ -2820,17 +2846,14 @@ sequenceDiagram
   HEAD does not contain `origin/master`, 14 when HEAD already is
   `origin/master` (nothing to push) and 16 when GitHub rejects the push.
 - **Status:** each turn's instructions say whether the sender connected GitHub and as which login, so the agent answers without pushing. A sender who is not connected is told to click Connect in Settings. The instructions also say the machine holds no credential, so the agent never tries `gh auth` or a token.
-- **Tasks:** a task turn's sender is the member the scheduler runs it as: a
-  private task's member, or the member who last started or answered a space
-  task. It gets the machine where that member's chat turn would: the owner in
-  a private chat, any contributor in a space. The turn may wake the machine for
-  the task and reaches it through the host address of the last task request or
-  chat turn; a machine attached during the turn is used through
-  `dev_machine_exec`. A space task, like the space's agent, never uses member
-  connectors.
-- **Spaces:** the sender is the member who wrote the message, so a push in a
-  space uses that member's account. A sender who has not connected GitHub gets
-  no push, and no other member's token is used instead.
+- **Tasks:** a private task runs as its member. A space task uses the
+  most recent attributed start, answer or follow-up. A development machine
+  requires the owner's private task or an admitted space task, a configured
+  host and a reachable hand URL. A space task does not inherit the sender's
+  private data connectors.
+- **Spaces:** the space reply itself has no push tool. The task can use
+  only its current sender's GitHub connection. If that member has no
+  connection, the push is unavailable.
 - **Forwarder:** `/hand/git/<grant>/<owner>/<name>.git` passes Access like the
   rest of `/hand/*`. It forwards only `info/refs` for receive-pack and one
   `git-receive-pack` that creates the grant's own branch, only for the

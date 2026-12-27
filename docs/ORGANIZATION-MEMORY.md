@@ -9,7 +9,7 @@ from the database. There is no memory directory to synchronize.
 
 ```mermaid
 flowchart TD
-    A["Verified human turn or private import"] -->|"Opted-in review"| P["Private proposal"]
+    A["Verified human turn or private import"] -->|"Eligible review"| P["Private proposal"]
     I["Current issue and exact note"] -->|"Authorized correction"| P
     P --> R["Member edits evidence, audience and text"]
     R -->|"Explicit approval"| C["Check grant and expected revision"]
@@ -20,6 +20,11 @@ flowchart TD
     M --> D["Authorized search or index page"]
     D --> B["Read current body and verify mutable facts"]
 ```
+
+Follow the [cross-member sequence](ARCHITECTURE.md#trace-a-correction-across-members)
+for the source turn, proposal and subsequent read. A hosted private chat
+[enables review on the first message](CLOUDFLARE.md#private-scheduled-memory-review).
+A local periodic reviewer requires [separate consent](LOCAL-DESK.md#optional-periodic-reviewer).
 
 The diagram follows reviewed learning. It excludes direct member edits
 and narrowly scoped [correction grants](PROMPTS.md#memory-discovery-and-authority).
@@ -345,9 +350,9 @@ notes (its project memory). Space IDs never reuse a member or project ID.
   [remember](#remember-requests).
   `SpaceMember` lets contributors publish an edited copy to the space or to
   organization memory under their own grant, approve the space's drafts, and start,
-  answer, edit, accept or cancel its tasks (`space_task_change`). Each records that member: the
-  note's `MemberReview` reviewer, the draft's approval actor, and the task's
-  `answered_by` and `accepted_by`.
+  follow up, answer, edit, accept or cancel [its tasks](TASKS.md#space-task-decisions).
+  Each decision retains the actor, including `started_by`, `followed_by`,
+  `answered_by` and `accepted_by` for task events.
 - **Accounts:** a space session must bind the space's own account. Draft approval
   needs a host authority granted to the space's scope, so a member's private
   connected account cannot approve or send space work. Grants stay with the host.
@@ -532,8 +537,9 @@ writing-style inference and the quality of suggestions need separate evidence.
 Shared spaces are core organizational composition. The
 [hosted workspace](CLOUDFLARE.md#hosted-workspace-api) supports creation, member changes
 and archive/reopen through Rust rules. The Team API handles shared message
-review separately. Hosted agent turns in spaces still need sender admission,
-grants and history routing.
+review separately. For hosted replies, [sender admission](BRAIN.md#shared-space-transport-admission)
+binds a contributor to the space session. Shared posts and reviewed copies
+are separate from private chat history.
 
 The [frozen recall checks](IDEAS.md#offline-evaluation-coverage) exercise
 sharing and correction separately. The [combined Worker check](CLOUDFLARE.md#release-decision-check)

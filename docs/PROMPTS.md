@@ -11,7 +11,9 @@ what to surface next](#choosing-the-next-operation) for the workflow rules.
 the SDK's `LoopGuard`. [Native composition](../crates/integrations/nanocode/src/lib.rs)
 installs it directly. The [Worker adapter](../apps/cloudflare/src/Session.ts)
 forwards typed invocations through the Rust bridge. The diagram shows
-an admitted turn. Any denied check stops the corresponding operation.
+a fresh turn and the guard used when recovering a pending turn. A resume
+rechecks the existing binding without repeating turn start. A denial
+stops the corresponding operation.
 
 ```mermaid
 sequenceDiagram
@@ -21,9 +23,14 @@ sequenceDiagram
     participant S as Scoped stores
     participant P as Provider
     H->>N: Bind context and tools
-    N->>R: TurnStart
-    R->>S: Check scope and load state
-    R-->>N: Authorized context
+    alt New turn
+        N->>R: TurnStart
+        R->>S: Check scope and load state
+        R-->>N: Authorized context
+    else Resume a pending turn
+        N->>R: Resume
+        R-->>N: Recheck current authority
+    end
     loop Model rounds within host limits
         N->>H: Request dispatch
         H->>P: After authority and budget checks
@@ -33,10 +40,11 @@ sequenceDiagram
             R-->>N: Check session and task
             N->>S: Run scoped tool
             S-->>N: Observation or explicit failure
+            N->>N: Record native result
         end
     end
     N->>R: TurnStop
-    R-->>N: Check task handoff
+    R-->>N: Allow stop or require a durable task disposition
     N-->>H: Native result or interruption
 ```
 
@@ -60,7 +68,7 @@ action are separate events. Follow the request ID through these checks.
 | --- | --- |
 | [Admission](../crates/core/harness/src/conversation.rs) | A queue receipt saves intent. Only [observed model input](../crates/core/harness/src/conversation/corrections.rs) carries a mid-turn correction into later review or recovery. A generated wake supplies its own event. |
 | [Turn start and resume](../crates/runtime/harness/src/prompt/policy.rs) | Start loads the bound instructions and fresh authorized context. Resume checks authority again. A changed note is available through a fresh read. Compaction belongs to nanocode. |
-| [Before a tool](../crates/runtime/harness/src/prompt/requests.rs) | Check the current binding, task and request budget. A tool that changes state still checks its own evidence, revision and approval. |
+| [Before a tool](../crates/runtime/harness/src/prompt/policy.rs) | Check current binding and task state. [Request authorization](../crates/runtime/harness/src/prompt/requests.rs) and host budgets also guard provider dispatch. A tool that changes state still checks its own evidence, revision and approval. |
 | [After tools](../crates/core/harness/src/conversation/phase.rs) | Pair observed calls and results by ID. A successful tool can supply evidence. It cannot certify the answer. Child work has its own request and result. |
 | [Task stop](#attached-tasks) | A still-running attached task blocks a normal stop. Record a question, supported wait or reviewable outcome. A private chat can finish directly. |
 | [Final response](../apps/cloudflare/bridge/src/chat.rs) | Settle the current request from its native report. Text deltas, a model call ending, an empty question header or suggested replies alone cannot finish a conversation. A question with content hands control to the person. |

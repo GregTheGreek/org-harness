@@ -11,16 +11,19 @@ where it is used, in Rust, against current membership.
 flowchart TD
     A["Cloudflare Access sign-in"] --> W["Worker verifies the Access token"]
     W --> M{"Owner email or configured member?"}
-    M -->|"No, or revoked"| X["Refused"]
-    M -->|"Yes"| P["Principal and project"]
+    M -->|"No"| X["Refused"]
+    M -->|"Yes"| R{"Current Rust membership and scope?"}
+    R -->|"Revoked or denied"| X
+    R -->|"Allowed"| P["Principal and project"]
     P --> C["Private chats, personal memory, drafts"]
     P --> S["Spaces the member belongs to"]
-    P --> O["Organization memory (read)"]
-    S --> SA["Space agent: space account and notes only"]
+    P --> O["Organization memory and work summaries"]
+    S -->|"Contributor sends"| SA["Space session and authorized shared notes"]
 ```
 
 1. **Sign-in.** Cloudflare Access protects the hostname, and the Worker
-   verifies the Access token itself on every request. See
+   verifies the token for the client, API, image and account routes. Machine
+   connections and Git forwarding use separate grants under `/hand/`. See
    [Host Worker](CLOUDFLARE.md#host-worker).
 2. **Membership.** One Worker serves one organization. The configured owner
    email becomes the owner on first sign-in. `members` in the deploy
@@ -35,10 +38,10 @@ flowchart TD
 
 | Role | Where it applies | What it allows |
 | --- | --- | --- |
-| Organization owner | The whole organization | Everything a member can do, plus team membership and invites (`team`, `team_set`, `team_invite`), roles, settings, the model plan, the connected-account catalog, teammate sign-in history, procedure upgrades and the development machine controls. Manages and deletes any space. Cannot be changed or revoked through the API. |
+| Organization owner | The whole organization | Everything a member can do, plus team membership (`team`, `team_set`), roles, settings, the model plan, the connected-account catalog, teammate sign-in history, procedure upgrades and the development machine controls. Manages and deletes any space. Cannot be changed or revoked through the API. |
 | Member | Their own scope | Private chats, personal memory, their project memory, read access to organization memory, and creating spaces. A member the Worker admits from `members` gets project write and organization read; the owner changes grants with `team_set`. |
 | Space owner | One space | The member who created it, always a contributor and never removable. Adds and removes people, archives, reopens and deletes the space. |
-| Space contributor | One space | Posts, mentions `@agent`, stops a reply, approves the space's drafts, starts, answers, edits, accepts or cancels its tasks and publishes reviewed copies under their own grant. |
+| Space contributor | One space | Posts, mentions `@agent`, stops a reply, approves the space's drafts, starts, follows up, answers, edits, accepts or cancels its tasks and publishes reviewed copies under their own grant. |
 | Space viewer | One space | Reads messages, sessions and documents. Cannot post, start a reply or manage. |
 
 Agent role instructions (`executive`, `business-development`) are a
@@ -48,16 +51,18 @@ Only the owner edits them. See [Roles](LOCAL-DESK.md#roles).
 ## Workspaces and spaces
 
 - **Private workspace.** Each member's chats, personal memory, imports,
-  drafts and tasks stay in their own scope. Other members, the owner
-  included, cannot read them through the product. See
+  drafts and task details stay in their own scope. Active members can see
+  [organization work](TASKS.md#organization-work) summaries, including new
+  task titles and progress. That visibility grants no right to direct the task. See
   [Membership and shared learning](ORGANIZATION-MEMORY.md).
 - **Spaces** are invite-only shared chats. Nobody discovers a space they
   are not in. Each post rechecks current space and organization membership,
   so removed or revoked members lose the history at once. A refused space
   operation answers 409 without saying whether the space exists. See
   [Spaces](LOCAL-DESK.md#spaces) and [Shared spaces](ORGANIZATION-MEMORY.md#shared-spaces).
-- **Space scope.** A space has its own reserved `space-<id>` principal,
-  project and account, so it gets its own drafts, tasks, documents, imports,
+- **Space scope.** The reserved [principal and project](../crates/core/harness/src/identity.rs)
+  are `space:<id>`. The [account](../crates/runtime/desk/src/desk/spaces.rs)
+  is `space-<id>`. Each space has its own drafts, tasks, documents, imports,
   learning queue and notes.
 
 ## Memory audiences
@@ -83,15 +88,15 @@ silently turned into a shared one.
   a contributor of the open space.
 - Space work cannot use a member's private connected account to approve or
   send. Draft approval needs a host grant to the space's scope.
-- Hands, memory review, task turns and source reads are refused in a space
-  scope, except a space task's development machine during a contributor's
-  admitted turn.
+- A space task runs in its own admitted session. The scheduler rechecks
+  [the contributor who directed it](TASKS.md#hosted-execution). Private chat
+  review and members' private source connections stay outside this session.
 
 ## Development machine
 
 - The owner controls attach, inspect and revoke (`development_hand`).
   Members get 403. Attach takes an open task's session, never a chat's.
-- Each task gets its own machine, which no other task or chat uses. A chat
+- Each attached machine is dedicated to one task. A chat
   or space holds none: its agent starts or follows up a task instead.
 - Machines go to the owner's private tasks and to tasks in any space. In a
   space, any contributor can start or follow up a task; viewers cannot.
@@ -108,8 +113,8 @@ silently turned into a shared one.
 - `github_push` pushes to `master` as the member who sent the current
   message, through a two-minute, one-push grant. A sender who has not
   connected gets no push, and no other member's token is used instead.
-- A task turn pushes as the member who started the task (`started_by`), or
-  as the member whose follow-up it runs (`followed_by`).
+- A private task runs as its member. A space task uses the latest attributed
+  start, answer or follow-up. Only an eligible task machine can push.
 - Commits are signed by the Remorse Harness bot, with the member as
   co-author, and show GitHub's Verified badge. A GitHub ruleset blocks force pushes. See [GitHub pushes](CLOUDFLARE.md#github-pushes).
 
@@ -126,8 +131,8 @@ silently turned into a shared one.
 
 - The owner is a single bootstrap principal. There is no co-owner or admin
   role.
-- Members come from deploy settings, not a self-service invite.
+- Hosted sign-in requires deploy settings and Access. A local `team_invite` bearer cannot authenticate to the Worker.
 - In a space the agent runs as the space, so any contributor can direct
-  the development machine, which bills the owner.
+  an eligible task on the development machine, which bills the owner.
 - The agent runs as the same Unix user as the push script and could read
   a push grant during its two minutes.

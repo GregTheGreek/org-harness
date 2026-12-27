@@ -318,8 +318,14 @@ flowchart TD
     V -->|"Accept"| C["completed"]
     V -->|"Watch verified message"| Q["waiting_for_reply"]
     Q -->|"Reply or expiry"| N
+    V -->|"Follow-up"| N
+    C -->|"Follow-up"| N
 ```
 
+The two running boxes represent the same state on different events.
+[Follow-ups](#follow-ups-from-chat) can also create a new event during
+execution or an action wait. Check the current revision and any existing
+writer receipt before resuming.
 Cancelling any nonterminal task ends it. Cancelling only a reply watch
 restores the prior reviewable outcome. Read the [writer contract](ACTIONS.md)
 before attaching an action. A verified readback and a direct reply answer
@@ -756,8 +762,8 @@ stored binding, never from model-supplied task or account overrides.
 ## Follow-ups from chat
 
 On the hosted Worker, a chat or space reply never runs shell work. It hands
-the work to a task, and each task runs in its own session with its own
-[development machine](CLOUDFLARE.md#development-machine). The agent first
+the work to a task. Each task runs in its own session. Eligible tasks can
+attach a dedicated [development machine](CLOUDFLARE.md#development-machine). The agent first
 lists tasks. When the request is the same piece of work as an open task, one
 that ships with it, the agent calls `follow_up_task` with the task's ID and
 the message. Otherwise it starts a new task with `create_task` and
@@ -788,25 +794,24 @@ can answer an existing question through the authenticated local or hosted Team A
 ```
 
 Other changes are `start` for an unstarted task, `followup` with a `message`,
-`accept` for a submitted result, `edit` with `details` and `cancel` with a
+`accept` for a submitted result, `edit` with `details` for recorded work and `cancel` with a
 `reason`. Each command must
 match the current revision, space account and task state. The task records who
 started, followed up, answered or accepted. The response contains the task summary and
-`worker_admitted: false`; the hosted scheduler runs a started or answered task
-later. These controls cannot submit a worker outcome, grant an account or
+`worker_admitted: false`. The [scheduler](#hosted-execution) handles an eligible
+event later. The [portable contract](../checks/desk-contract.rs) checks
+follow-up attribution and refuses viewers. These controls cannot submit a worker outcome, grant an account or
 authorize a send.
 
 ## Boundaries
 
-Tasks and their answers remain private to the bound member/project scope, except
-a shared space's tasks, which belong to the space. Any contributor of the space
-can start, answer, edit, accept or cancel them with [`space_task_change`](#space-task-decisions),
-which records `started_by`, `answered_by` and `accepted_by`. The API offers no
-follow-up for space tasks. The hosted scheduler runs every active member's private
-tasks and every open space's tasks, one turn at a time under one organization quota.
-A space task's turn runs as the member who last started or answered it, in a space
-turn admitted for them, so each check of the turn rechecks that they still
-contribute; a member who left fails the attempt with that reason. Task
+[Organization work](#organization-work) exposes summaries. The underlying
+task, answers and controls remain in the bound member/project or space scope.
+A contributor can start, follow up, answer, edit, accept or cancel a space task
+with [`space_task_change`](#space-task-decisions). The [scheduler](../crates/runtime/desk/src/desk/team.rs)
+walks events back to the latest attributed start, answer or follow-up. It
+admits a space turn for that contributor and rechecks their authority at
+dispatch. A member who left cannot continue the task. Task
 execution reads shared organizational memory through existing membership permissions.
 No task answer automatically becomes an organizational memory or user approval.
 The local executor also installs scoped native history recall. It can retrieve
@@ -1008,7 +1013,7 @@ the specified revisions enter the prompt. Use `memory: []` to omit them.
 The request byte limit covers each model request, including its envelope.
 Each admitted run consumes one run from this assignment's budget and permits
 one model request with the configured output limit. This budget is separate
-from the owner's task quota.
+from the organization task quota.
 
 The [Rust scheduler](../crates/runtime/desk/src/desk/team/standing.rs)
 rechecks the catalog, selected inputs, member clock and authority at admission,
@@ -1067,8 +1072,9 @@ preview and approval, automatic rollover, recovery and restoration.
 Set the Worker's `TASK_QUOTA` binding to a JSON string such as
 `{"window_ms":3600000,"turns":4,"requests":12}`. Each field must be a positive
 32-bit unsigned integer. Pick limits for the workload. The first reservation
-starts a fixed window shared across the caller's private task sessions in this
-organization. The owner sees limits, charges and `reset_at_ms` in
+starts a fixed window shared by eligible member and space tasks. The
+[reservation and dispatch checks](../crates/runtime/desk/src/desk/team.rs)
+both charge the host policy scope. The owner sees limits, charges and `reset_at_ms` in
 `snapshot.task_worker.quota`. An expired window stays visible until the next
 charge. Foreground chat and memory review keep their independent limits.
 
@@ -1086,7 +1092,7 @@ caller. After metering begins, removal fails closed. Change the limits at a
 window boundary. Invalid or changed policy blocks new charges while settlement
 and acknowledgment recovery continue.
 
-Each session's [shared alarm](CLOUDFLARE.md#private-scheduled-memory-review)
+Each session's [shared alarm](CLOUDFLARE.md#one-alarm-per-private-session)
 keeps task retries due when review pauses and restores the review deadline after
 a task acknowledgment drains. Task prompts remain ineligible as human evidence.
 [Space task decisions](#space-task-decisions) require space admission
@@ -1096,8 +1102,8 @@ and space-owned grants.
 
 On both the local and [hosted Team API](CLOUDFLARE.md#worker-and-adapter-coverage),
 `tasks` with `delegate` takes the same `id`, `role` and `details` as `create`
-and explicitly starts the task. The example Worker runs automatic turns
-only for its configured owner. `ScopedTasks::delegate`
+and explicitly starts the task. The [hosted scheduler](#hosted-execution)
+reserves eligible member and space work under the configured owner. `ScopedTasks::delegate`
 commits the original `TaskDelegation`, running task and start outbox event in one
 SQL transaction. Use a stable ID across ambiguous responses. `delegated` verifies
 the original intent and reads current state; a retry never restarts terminal work

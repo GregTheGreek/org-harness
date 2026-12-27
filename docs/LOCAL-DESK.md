@@ -647,7 +647,7 @@ that no host opened or refused within a minute also reads as `failed`. Any
 contributor can stop a running
 reply with `space_stop {space, request}`.
 
-The agent runs in the space's own session, created on the first mention, with
+The agent runs in the space’s own session, created for its first admitted reply, with
 the space's account, organization memory and the space's notes, never a member's
 private memory, preferences, transcripts or connectors. Its prompt holds the
 colleagues' messages since its last reply, each labeled with the sender's

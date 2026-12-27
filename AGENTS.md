@@ -1,8 +1,12 @@
 # Organizational harness
 
-Start with the [principles](docs/FOUNDATION.md#engineering-principles),
-[crate map](crates/README.md) and [SDK reuse map](docs/SDK.md). Check the
-installed pin, license and an actual consumer before adding a primitive.
+Start at the [decision map](docs/ARCHITECTURE.md#decision-map). Follow one
+row to the source and owning guide. For a restart or missing result, trace
+[the original request](docs/ARCHITECTURE.md#trace-a-wake-or-a-restart)
+before changing recovery. Use the [module index](crates/README.md#module-index)
+for file locations and [principles](docs/FOUNDATION.md#engineering-principles)
+for placement. Before adding a primitive, check the [SDK reuse map](docs/SDK.md),
+installed pin, license and an actual consumer.
 
 ## Find the guide
 
@@ -42,8 +46,12 @@ only when you change routing, adapters or evaluated behavior.
   [Test the UI without Rust](docs/LOCAL-DESK.md#test-the-ui-without-rust).
 - Update the owning guide, README entry point and [ledger](docs/IDEAS.md).
   Keep each capability in one place with a check or [scope decision](docs/IDEAS.md#scope-decisions).
+  Update the module index for top-level source changes and the
+  [diagram index](docs/ARCHITECTURE.md#diagram-index) for new views.
   Run `scripts/check-ledger`. Render changed Mermaid blocks. Keep one
-  direct dependency per arrow. Describe what ships and where it runs.
+  direct dependency per crate arrow. Describe what ships and where it runs.
+  The [transfer audit](docs/IDEAS.md#transfer-decisions) is closed. Reopen
+  a decision with a concrete discrepancy. B23 classification remains open.
 - Packs, task guidance and evaluation prompts are executable inputs. Verify
   changes on native and WASM. Preserve exact [legacy bindings](docs/LOCAL-DESK.md#roles).
   Keep personal data, research and generated artifacts in ignored `output/`.

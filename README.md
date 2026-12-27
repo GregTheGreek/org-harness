@@ -6,7 +6,7 @@
 
 **Memory for people and agents. Your continued involvement is administratively necessary.**
 
-[Orientation](#try-it-without-credentials) · [Architecture](#how-it-works) ·
+[Orientation](#try-it-without-credentials) · [System map](docs/ARCHITECTURE.md) · [Guides](#how-it-works) ·
 [Evidence & limits](docs/IDEAS.md#what-the-evidence-supports) · [Verify](#verify) · [Brand kit](docs/BRAND.md)
 
 **ReMORSE** — **Re**viewed **M**emory, **O**rganizational **R**ecall & **S**coped **E**xecution.
@@ -69,7 +69,7 @@ git remote set-url origin https://github.com/odyslam/remorse.git
 
 Use your existing remote's name if it is not `origin`. The folder itself need not move.
 
-[Architecture and principles](docs/FOUNDATION.md) · [Access control](docs/ACCESS.md) · [Crate map](crates/README.md) ·
+[Architecture diagrams](docs/ARCHITECTURE.md#diagram-index) · [Principles](docs/FOUNDATION.md#engineering-principles) · [Access control](docs/ACCESS.md) · [Crate map](crates/README.md) ·
 [Capability ledger](docs/IDEAS.md) · [Contributor guide](AGENTS.md)
 
 In a private chat, start with [`/procedure-id`](docs/CATALOG.md#invoking-a-procedure)
@@ -163,16 +163,21 @@ runs separately.
 
 ## How it works
 
+For a code change, start with the [decision map](docs/ARCHITECTURE.md#decision-map).
+It links each behavior to its Rust owner and host caller. For incident recovery,
+[trace the original request](docs/ARCHITECTURE.md#trace-a-wake-or-a-restart)
+before considering another attempt.
+
 ```mermaid
 flowchart TD
-    Member["Authenticated member"] --> Host["Local desk or Cloudflare Worker"]
+    Member["Member"] --> Host["Worker or local development desk"]
     Host --> Team["Rust Team commands"]
-    Host --> Session["Private nanocode session"]
-    Session <-->|"Loop guards and scoped tools"| Brain["Rust organizational brain"]
+    Host --> Session["Bound private, space or task session"]
+    Session <-->|"Guards and tools"| Brain["Rust organizational brain"]
     Brain --> Store["Scoped records and reviewed knowledge"]
     Team --> Store
-    Session --> History["Private transcript and intake"]
-    Session -.->|"Optional"| Hand["Bounded computation hand"]
+    Session --> History["Session gates and intake"]
+    Session -.->|"Eligible hosted task"| Hand["Development machine"]
 ```
 
 Nanocode runs inference and recovery. Rust selects authorized context,
@@ -201,10 +206,10 @@ one change through those boundaries.
 
 ## Hosted backend
 
-The [example Worker](docs/CLOUDFLARE.md#worker-and-adapter-coverage) authenticates
-Cloudflare Access requests to `POST /api`. Its plan routes are Claude and
-Codex. It supports private foreground recall, scheduled review, owner task
-execution and optional GitHub evidence. With a [connected account reader](docs/CLOUDFLARE.md#connected-account-reader),
+The [host Worker](docs/CLOUDFLARE.md#worker-and-adapter-coverage) serves
+the signed-in client and authenticates Cloudflare Access requests to `POST /api`. Its plan routes are Claude and
+Codex. It supports private foreground recall, scheduled review, [member and space
+task execution](docs/TASKS.md#hosted-execution) and optional GitHub evidence. With a [connected account reader](docs/CLOUDFLARE.md#connected-account-reader),
 one check can connect duplicate requests across conversations, revisit a
 commitment and queue several independent replies for review. A reply can
 cite a separately read record tied to its message. A later check can
@@ -223,7 +228,8 @@ shared documents, proposal review and task decisions. The hosted agent
 answers mentions and screens other messages with a cheap first pass. In
 hosted chats and spaces, members can [attach images](docs/CLOUDFLARE.md#host-worker)
 to a message, and the model receives them as images. A chat or space hands
-code work to a task, and each task gets its own [development machine](docs/CLOUDFLARE.md#development-machine)
+code work to a task. With the hand configured, the owner's private tasks
+and eligible space tasks can each use a dedicated [development machine](docs/CLOUDFLARE.md#development-machine)
 on boxd, deleted when the task ends. Its shell runs as an unprivileged user
 and pushes to master as the member who asked. Without its settings the hand
 stays off.
@@ -240,7 +246,7 @@ uses the network. The checks use local fixtures.
 
 | Scope | Acquire once | Check |
 | --- | --- | --- |
-| Documentation and ledger | Python 3.11+ | `scripts/check-ledger` |
+| Documentation, module coverage, diagram index and ledger | Python 3.11+ | `scripts/check-ledger` and [render changed diagrams](docs/ARCHITECTURE.md#check-the-map) |
 | [Chat UI against a mock desk](docs/LOCAL-DESK.md#test-the-ui-without-rust), no Rust | Node 22+ | `scripts/check-ui` |
 | Subtree imports, merges and artifact integrity | Git with `git subtree`, Python 3.11+ | `scripts/check-sdk-subtrees` |
 | Native, portable Rust and local API | `scripts/bootstrap` | `scripts/check` |

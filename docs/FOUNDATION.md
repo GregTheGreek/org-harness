@@ -20,6 +20,10 @@ an upstream feature is available.
 
 ## Architecture
 
+Use the [system map](ARCHITECTURE.md) for object boundaries, decision owners
+and a [diagram index](ARCHITECTURE.md#diagram-index). This view follows the
+policy inside one bound session.
+
 Follow one private session through the [local host](LOCAL-DESK.md#choose-a-mode)
 or the [Worker](CLOUDFLARE.md#worker-and-adapter-coverage). Both use the
 same Rust decisions. The local process supplies SQLite and native transport.
@@ -36,10 +40,12 @@ flowchart TD
     U --> R
     L --> P["Bound provider through authorized transport"]
     L --> Q["Private gates and inbox"]
-    U -.->|"Propose"| D["Draft or learning proposal"]
-    D --> A["Human reviews exact revision and audience"]
-    A -->|"Approved copy"| M["Canonical memory"]
-    A -->|"Separate writer approval"| W["Host checks account and claims dispatch"]
+    U -.->|"Draft"| D["Draft revision"]
+    D --> A["Separate writer approval and account check"]
+    A --> W["Claim dispatch and reconcile readback"]
+    Q -.->|"Eligible evidence"| E["Private learning proposal"]
+    E --> C["Review audience, evidence and revision"]
+    C --> M["Canonical memory"]
 ```
 
 The approval arrows are distinct operations. A member may endorse wording
@@ -108,37 +114,28 @@ brief, propagate to every space or launch follow-up work.
 
 ## Host composition
 
-Private sessions share only authorized knowledge. The [local desk](LOCAL-DESK.md#spaces)
-also supports attributed space messages and optional agent mentions. The
-[hosted Team API](CLOUDFLARE.md#full-desk-handler) supports people-only messages.
-The hosted workspace manages creation, membership and archive state. Its model
-adapter still refuses space execution. A contributor's private account and
-transcript remain outside the space.
+The [Worker](CLOUDFLARE.md#host-worker) serves the signed-in client and
+routes `POST /api`. The [local desk](LOCAL-DESK.md#choose-a-mode) exposes
+the same Rust Team handler over loopback for development. The narrower
+[`Workspace` adapter](CLOUDFLARE.md#hosted-workspace-api) manages reviewed
+bindings and spaces. It does not define the Worker's complete API.
 
-Hosted foreground inference and private memory review have authenticated backend APIs.
-[Connection learning](CLOUDFLARE.md#connection-learning) uses an independent
-one-time grant. Only the reviewed member can sample assignments and approve a
-personal note or a versioned procedure. [Scheduled attention](CLOUDFLARE.md#scheduled-attention)
-has separate consent and coverage. A [reader](CLOUDFLARE.md#connected-account-reader)
-maps service data into messages and work. Rust verifies selected accounts,
-direct replies and exact links. A model can judge meaning and propose
-text. The host binds the account and the source determines the thread and
-parent. Each change needs a decision in a joint review. Rust validates
-the full batch and commits it once. The owner can [select private sessions](CLOUDFLARE.md#selected-private-sessions). The
-session object projects visible turns from SQL. The private attention object
-assembles the model input. The organization stores coverage receipts and any
-proposed task or draft. [Organization work](TASKS.md#organization-work)
-exposes new task titles and progress plus an outcome and counts per
-check. The review controls, supporting evidence and drafts stay private.
-The workspace now prepares reviewed immutable sessions and returns verified bindings
-to the host's private-object provisioner. The full portable control RPC retains
-action/task commands and human answers; the narrower workspace/chat APIs do not
-compose all those controls. A headless example Worker supplies Access admission,
-private routing and a shared session alarm for admitted tasks and opt-in review.
-The [owner quota](TASKS.md#hosted-task-quota) covers private task sessions.
-It cannot bound all paid execution. The Worker keeps space-agent execution
-disabled. Deployment and live provider qualification require
-[separate evidence](IDEAS.md#acceptance-beyond-local-checks).
+Both hosts admit [space replies](BRAIN.md#shared-space-transport-admission)
+under the space's own account. The Worker also screens ordinary posts in a
+tool-free first pass. A [task](TASKS.md#hosted-execution) has its own
+session, event and execution permit. The organization scheduler coordinates
+eligible members and spaces under one [quota](TASKS.md#hosted-task-quota).
+Only eligible tasks can use the [development machine](CLOUDFLARE.md#development-machine).
+
+[Private review](CLOUDFLARE.md#private-scheduled-memory-review),
+[connection learning](CLOUDFLARE.md#connection-learning) and
+[attention](CLOUDFLARE.md#scheduled-attention) have separate triggers and
+evidence. A model can interpret meaning and suggest text. The host binds
+identity and source access. Rust checks the current record, evidence and
+review before mutation. [Organization work](TASKS.md#organization-work)
+exposes task and attention summaries while drafts and supporting private
+evidence retain their original scope. See the [decision map](ARCHITECTURE.md#decision-map)
+and [acceptance limits](IDEAS.md#acceptance-beyond-local-checks).
 
 ## Adding a capability
 

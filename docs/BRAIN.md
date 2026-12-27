@@ -219,6 +219,8 @@ brain for a replacement turn. Private-session behavior is unchanged.
 The local desk admits one agent turn for an authorized contributor's mention
 through [space conversation handling](../apps/local/src/desk/conversation.rs).
 It rechecks the sender before provider dispatch. Ordinary messages run no model.
-The hosted Team API stores attributed messages, but the hosted private-session
-adapter still refuses space execution. The [comparison](SDK.md#live-codex-comparison)
+The [host Worker](CLOUDFLARE.md#hosted-workspace-api) also screens ordinary
+posts in a tool-free first pass. A reply requires a separate space admission.
+[Space tasks](TASKS.md#space-task-decisions) have their own session and sender.
+The hosted API cannot steer a running space reply. The [comparison](SDK.md#live-codex-comparison)
 uses two private sessions with shared memory and does not exercise space turns.

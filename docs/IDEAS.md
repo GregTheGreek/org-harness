@@ -1,51 +1,11 @@
 # Capability ledger
 
-**Can one person correct a decision once and trust the next colleague
-to use it?** The [release exercise](#first-acceptance-case) follows five
-members through conflicting dates, a concurrent edit and a pending message.
-Local workerd checks the resulting state with scripted choices.
-In the [latest launch trial](#launch-trial-after-recovery-changes), the
-harness refreshed and verified the engineer’s existing checklist on all
-four first attempts. Three of four complete launches passed unaided.
-The same two synthetic cases ran twice each. In the separate
-[routing trial](#routing-transfer-trial), both arms discovered a stale
-guide, proposed the right change and used the approved copy in both cases.
-In a separate [memory review exercise](#semantic-memory-review), Codex
-left four cases alone, proposed two corrections and suggested one new rule.
-All proposals stayed private across restart. In [six larger handoffs](#memory-across-handoffs),
-a returning colleague used the approved revision in both published cases
-and the existing rule in all four remaining cases. The right guide ranked
-first on every initial related search. The [weak-label exercise](#weak-labels-and-conflicting-evidence)
-removes those clues and tests competing evidence during approval. Its
-[frozen rerun](#scope-and-effective-conditions) passed six of six handoffs.
-The scripted member omitted a prerequisite at publication, so correct
-timing in the colleague’s draft remains unproven.
-The latest [loop comparison](#loop-judgment) passed one of seven frozen
-cases with the harness and none with vanilla. Both arms had two errors.
-On four separate workflows the harness passed all four and vanilla passed
-three. The harness used more tokens on that suite.
-The separate [communication trial](#communication-judgment) tests routing,
-with a blinded review of what the drafts actually claimed.
-In the [latest routing trials](#routing-under-uncertainty), adaptive routing
-met all six model targets, up from four. It passed five cases overall
-and fixed Astra passed four. All 12 attempts preserved approvals.
-Selection added latency, and the multi-turn cost estimates were almost
-identical. These were experiments. Automatic classification is [open](#model-classification).
-
-The [procedure revision trial](#learning-from-repeated-procedure-use)
-passed three synthetic cases. A new chat used a recurring correction.
-One-off exceptions and conflicting requests left the existing method in place.
-[Eight later cases](#learning-priorities-and-continuation) exercised learning
-with empty proposal queues, interruption priorities, a scheduled report,
-a historical branch and an expired reply watch. All eight passed.
-The [private discovery exercise](#private-discovery-and-follow-through)
-passed four of five cases. The remaining case correctly withheld a decision
-but failed the frozen comparison between provider text and the saved answer.
-
-**One capability is open.** [B23](#model-classification) tracks automatic
-model selection separately from helper isolation and configured model roles.
-The main tables keep each ID beside its contract or open question. Gaps in
-numbering point to [SDK responsibilities and exclusions](#scope-decisions).
+**Source transfer is closed.** All inventoried behaviors have a disposition.
+[Transfer decisions](#transfer-decisions) cover the original scope. The
+[system map](ARCHITECTURE.md) locates the implementation and its controls.
+[B23](#model-classification) remains the one open product question. It is
+independent of the completed audit. For measured outcomes, see the
+[evidence overview](#evidence-overview).
 
 | Scope | Checked | SDK | Excluded | Open | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -73,8 +33,8 @@ mechanism does not change its state.
 **Checked** means a credential-free check exercises the stated contract.
 The evidence and limits column identifies the host, data and failure modes
 covered. Run `scripts/check-ledger` to validate IDs, counts, decisions,
-evidence mappings, guide links, SDK pin references and workspace dependency
-arrows. Run the referenced checks to verify behavior.
+evidence mappings, guide links, [module coverage](../crates/README.md#module-index),
+[diagram coverage](ARCHITECTURE.md#diagram-index), SDK pin references and workspace dependency arrows. Run the referenced checks to verify behavior.
 
 ## Navigate the ledger
 
@@ -93,13 +53,16 @@ to distinguish a passing fixture from a measured business outcome.
 
 ### Transfer decisions
 
-The 15 exclusions apply to specific product surfaces. A review of 80
-omitted tool entry points recovered six reusable behaviors below. Use
+The 15 product exclusions stand. Of 80 previously omitted tool entry points,
+15 led to six reusable behaviors, 35 already had equivalents, one combined
+existing operations and 29 belong to host integrations. The two inventories
+overlap. All entries were reviewed and have a disposition. Use
 [private research rows](DELIVERABLES.md#private-research-rows) (F13),
 [task groups](TASKS.md#task-groups) (T14), [capture handling](LOCAL-DESK.md#private-captures)
 (C19) and [adapter primitives](CATALOG.md#deferred-reads) (B24–B26).
-The remaining surfaces use installed tools, compose existing operations
-or belong to a host. The private inventory records each decision separately.
+The detailed source inventory stays private. Reopen a decision when a concrete
+observable behavior lacks an owner or contradicts the stated contract. Link
+the reproducer and update that ID, its owning guide and its check together.
 
 A checked row covers the behavior and limits in that row. SDK rows reuse a
 nanocode primitive. Exclusions and non-features are deliberate skips.
@@ -127,13 +90,13 @@ the revision numbers.
 | Nanocode Rust core/runtime | SQL, gate log, query projection, lifecycle hooks, inbox, subagents, Code Mode, hands | Add a generic primitive only when these cannot express the contract. No application-specific policy in the SDK. |
 | Rust organizational harness | `Brain`, scoped stores, `HarnessPolicy`, portable `org-harness-desk` controls, backend adapters, task permits, history policy | Memory, source authority, executive guidance, review, task and attention semantics |
 | Cloudflare host | SDK Cloudflare `Session.run`, SQL, Plans and Durable Object storage/RPC | Authenticated admission, object routing, secrets, deadlines, scheduling and transport. Decisions remain in Rust. |
-| Presentation (separate project) | Optional local preview in `apps/ui` | Both backend hosts serve JSON. Clients consume canonical commands and receipts. Human approval cannot be inferred from client text or model output. |
+| Client | [Hosted client and local preview](LOCAL-DESK.md#preview-the-chat-ui) in `apps/ui` | The Worker serves the authenticated app. Both hosts expose JSON. Clients consume canonical commands and receipts. Human approval cannot be inferred from client text or model output. |
 
 Cross-session history composes existing `SqlGates`, `GateLogIndex` and `LogQueryTools`.
 It needs no new SDK inference loop, transcript format or TypeScript memory implementation.
-The organization object stores bindings and shared knowledge. Private session objects own native transcripts.
+The organization object stores bindings and scoped records. Session objects own native transcripts.
 
-The [architecture](FOUNDATION.md#architecture) and [workspace dependencies](../crates/README.md#workspace-dependencies)
+The [system map](ARCHITECTURE.md#system-boundaries) and [workspace dependencies](../crates/README.md#workspace-dependencies)
 show how the optional CRM adapter stays separate from the foundation.
 Generic evidence extraction has no connector, local
 account, source-day or business-destination requirement.
@@ -217,7 +180,7 @@ Shared organizational policy must not silently disappear when the backend change
 | G07 | No fallback to a different backend or missing guards | Unavailable policy fails closed, rejected work stops, tool-boundary revocation prevents next model egress | Checked | Full recovery fault-injection sweep and deployment |
 | G08 | Bind hand attachment to an explicit resource grant. | Rust one-use lease and canonical tools-only catalog; authenticated desk issue/inspect/revoke through host-selected scope and policy, review CAS and explicit uncertainty; nanocode Remote/HandCore and dispatch/result authority rechecks. On the boxd machine, a root-owned [start wrapper](../scripts/boxd-hand/start) reads the one-use grant file, deletes it and runs `hand-attach` as a separate hand user | Checked | Production authentication integration and cloud deployment; live boxd attach and release need the authorized [smoke run](../scripts/boxd-machine); hosted Pi attachment fails setup until its embedded execution path supports this contract |
 | G10 | Push the development machine's work from the GitHub account of the member who asked, never a shared token. | [GitHubPush.ts](../apps/cloudflare/host/GitHubPush.ts) keeps each member's GitHub App user token sealed in the `github/<organization>` directory object. The `github_push` tool gives the machine a one-use grant to create a temporary branch with the sender's token. The host makes those commits again as the App's bot, which GitHub signs, with the sender as co-author, and the sender's token moves master. The machine holds no GitHub credential. See [GitHub pushes](CLOUDFLARE.md#github-pushes). | Checked | The machine check runs the real push script and git against a local stand-in for GitHub. The live GitHub App, its installation and the ruleset that blocks force pushes need the repository owner. The agent can read a grant during its two minutes. |
-| G11 | Chats and spaces hand code work to tasks, and each task owns one development machine. | A chat or space reply has no machine, shell or push tool. Its agent routes work with `list_tasks`, `follow_up_task` and `create_task` and names the task it used ([Follow-ups from chat](TASKS.md#follow-ups-from-chat)). Each task runs in its own session, as the member who started or followed it up, on a fresh copy of the template that no other task uses. Up to `max_machines` task turns and awake machines run at once. A task that completes, is cancelled or is archived loses its machine to a delete ([Development machine](CLOUDFLARE.md#development-machine)). | Checked | Live boxd forks, deletes and parallel turns on the deployed host are unverified. No UI yet shows a task's own transcript or offers a message box for it. |
+| G11 | Chats and spaces hand code work to tasks. Each attached machine belongs to one task. | A chat or space reply has no machine, shell or push tool. Its agent routes work with `list_tasks`, `follow_up_task` and `create_task` and names the task it used ([Follow-ups from chat](TASKS.md#follow-ups-from-chat)). Each task has a session. The owner’s private tasks and eligible space tasks can attach a dedicated copy of the template. A space task runs as the latest member to start, answer or follow up. Up to `max_machines` task turns and awake machines run at once. A task that completes, is cancelled or is archived loses its machine to a delete ([Development machine](CLOUDFLARE.md#development-machine)). | Checked | Live boxd forks, deletes and parallel turns on the deployed host are unverified. No UI yet shows a task's own transcript or offers a message box for it. |
 
 ## Private history
 
@@ -244,9 +207,9 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | ID | Capability | Owner / existing implementation | State | Evidence and limits |
 | --- | --- | --- | --- | --- |
 | S01 | A member can create a space and assign viewers or contributors while retaining private sessions. | `organization::Space`, `Scope::space`, scope-keyed stores; authenticated hosted workspace create/member/archive controls through Rust `desk::hosted` | Checked | Renaming remains separate. Members can already exchange attributed messages through S08. No account or private transcript access follows from creation. |
-| S02 | Each turn and each steered message records its sender; the guard rechecks all of them. | `spaces::SpaceTurns`, `Brain::authorize`, `HarnessPolicy` | Checked | Exact-request `Brain::for_space_turn`, composed catalog checks and pre-dispatch authorization tested natively/WASM, including a revoked queued sender and no-tool request. The local desk admits `@agent` mentions from authenticated contributors; Cloudflare space admission remains disabled. |
+| S02 | Each turn and each steered message records its sender; the guard rechecks all of them. | `spaces::SpaceTurns`, `Brain::authorize`, `HarnessPolicy` | Checked | Exact-request `Brain::for_space_turn`, composed catalog checks and pre-dispatch authorization tested natively/WASM, including a revoked queued sender and no-tool request. Both hosts admit contributor mentions. The Worker also screens ordinary posts (S09). It cannot steer an active space reply. |
 | S03 | Space proposals wait in a shared queue any contributor can accept, recording the reviewer. | [Space learning](LOCAL-DESK.md#space-learning) on both Team APIs uses `SpaceMember` and the existing proposal store. | Checked | A contributor selects one canonical post, or asks the space's agent to remember something. Any contributor can review it. Only the original reviewer can reconcile an interrupted write with current authority. Publishing to organization memory requires their own grant. No automatic space history sweep. |
-| S04 | Space-owned drafts, tasks and documents record the contributor who approved, answered or accepted. | Local and hosted [document revisions](DELIVERABLES.md#space-documents) retain authors across edits and restart. [Task decisions](TASKS.md#space-task-decisions) use `SpaceMember`. [Portable checks](../checks/desk-contract.rs) verify answer and acceptance identity, stale and viewer denial and read-only archive. | Checked | [Draft approval](LOCAL-DESK.md#space-writers) and [host controls](../apps/cloudflare/checks/host.ts) check attribution, revocation and review without dispatch. Space agent execution is outside this control path. |
+| S04 | Space-owned drafts, tasks and documents record the contributor who approved, answered or accepted. | Local and hosted [document revisions](DELIVERABLES.md#space-documents) retain authors across edits and restart. [Task decisions](TASKS.md#space-task-decisions) use `SpaceMember`. [Portable checks](../checks/desk-contract.rs) verify answer, follow-up and acceptance identity, stale and viewer denial and read-only archive. | Checked | [Draft approval](LOCAL-DESK.md#space-writers) and [host controls](../apps/cloudflare/checks/host.ts) check attribution, revocation and review without dispatch. Space agent execution is outside this control path. |
 | S05 | Isolate space memory and list space foreground sessions for current members. | `MemoryAccess::shared` and `member_history_tool`. The [Team catalog](LOCAL-DESK.md#space-history) pages exact space/account foreground IDs on both hosts. [Desk checks](../checks/desk-contract.rs) cover stale cursors, archive access and background exclusion. | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover an empty space catalog, member removal and the agent session a hosted mention creates. Local mentions check real reply linkage. |
 | S06 | A space never uses a member's private connected account. | [Space writer controls](LOCAL-DESK.md#space-writers) require one exact host grant for connected review. [Native/WASM](../checks/desk-contract.rs), [local HTTP](../scripts/check-team) and [Worker](../apps/cloudflare/checks/host.ts) cover account, scope, expiry, revocation, connection changes and attributed approval. | Checked | Host-configured authority only. No provider probe or dispatch. Execution requires fresh checks against the live connection and reviewer at claim time. |
 | S08 | Members can post attributed messages and ask the agent with an explicit mention. | `spaces::SpaceMessages`; desk `space_create`/`space_member`/`space_messages`/`space_send`/`space_stop` in the shared `Team` handler; both hosts run mentions through `SpaceTurns` and `Brain::for_space_turn` in the space's own session and record why an unanswered mention was refused | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover a scripted reply, busy, stop, provider failure, recovery and refusal reasons. A second mention cannot steer a running reply. |
@@ -281,7 +244,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | T07 | One-shot external follow-up is distinct from recurring automation. | Up to [three pending checks](TASKS.md#scheduled-task-checks) with distinct IDs, private notes and one armed timer. An explicit wait resumes the saved plan after each wake. | Checked | [Portable handoffs](../checks/task-followup-contract.rs) check partial edits, reordering, restart, serial wakes, retirement, wake budgets and private scope. [C04](TASKS.md#direct-reply-watches) handles direct replies separately from timers. No parallel watches on one task. |
 | T08 | Require a durable question, supported wait or reviewable handoff before a normal task stop. | Rust [turn-stop guard](PROMPTS.md#attached-tasks) and task state | Checked | [Reviewable](TASKS.md#lifecycle) stores a summary. The guard does not inspect the referenced work. Compare the claimed revision, coverage and effects with canonical records before counting an outcome. |
 | T09 | Reviewable is distinct from human acceptance. | Hosted owner acceptance after review and refusal for an unrelated member | Checked | Validate real workflow decisions. |
-| T10 | An authorized worker can execute tasks while the desk stays available. | Local worker, Rust owner pass, [cross-session quotas](TASKS.md#hosted-task-quota), SDK wake indexes, session driver and independent acknowledgment recovery. | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) exercise signed cancellation after dispatch. [Recovery](../apps/cloudflare/checks/host-tasks.mjs) covers interrupted handoff, settlement and acknowledgment. Production faults remain unverified. |
+| T10 | An authorized worker can execute tasks while the desk stays available. | Local worker, [member and space scheduling](TASKS.md#hosted-execution), [organization quota](TASKS.md#hosted-task-quota), SDK wake indexes, session driver and independent acknowledgment recovery. | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) exercise signed cancellation after dispatch. [Recovery](../apps/cloudflare/checks/host-tasks.mjs) covers interrupted handoff, settlement and acknowledgment. Production faults remain unverified. |
 | T11 | Per-event permits survive state changes without renewing old authority. | Rust checks the latest event, reservation, original start and timeout before provider admission. Cold settlement rejects withdrawn success. [Transport checks](../apps/cloudflare/checks/host-tasks.mjs) withdraw at both dispatch awaits. [Worker HTTP](../apps/cloudflare/checks/host.ts) cancels after a tool read during the next scripted Codex request. | Checked | [Account loss](../checks/attention-contract.rs) revokes and reconnects the reviewed account across cold restart. The old event cannot charge again or settle as success. A sent request can still have effects. |
 | T12 | Run an approved procedure on a recurring local schedule. | [Standing assignments](TASKS.md#standing-assignments) pin source scope, procedure, budget and calendar. | Checked | Private chat lists assignments and proposes revisions or retirement. [Live handoffs](#organizational-handoff-gate) distinguish the schedule revision from the procedure version. Owner controls alone grant or revoke authority. One tool-free response per admitted run. |
 | T13 | Keep recent generated work visible without losing recovery evidence. | [Retention](TASKS.md#generated-run-retention) uses reviewed per-assignment limits, pins and an archive. | Checked | Reversible report visibility only. No automatic deletion. |
@@ -324,7 +287,7 @@ Worker accepts attributed posts but refuses agent execution in spaces.
 | B18 | Bound and isolate helper calls. | [Selected text](CLOUDFLARE.md#isolated-analysis-and-background-research), [source summaries](../apps/local/src/crm/semantic/checks.rs) and [first passes](../apps/cloudflare/src/FirstPass.ts) use separate nanocode sessions. In an isolated experiment, [Rust](../apps/cloudflare/bridge/src/chat/routing.rs) admits an explicit pair, charges one selector attempt and binds the executor for the turn. | Checked | [Routing guards](../checks/routing-contract.rs) and [chat policy](../apps/cloudflare/checks/chat-policy.ts) cover pressure, unsafe context, fallback, duplicate charges and drift. Only the experimental selector can vary models or effort automatically. Acknowledged recovery checks the stored model before submission. [Local history](../apps/cloudflare/bridge/src/chat/routing/history.rs) checks 24 entries including the current request. [Worker checks](../apps/cloudflare/checks/escalation.ts) cover withheld history, escalation after uncertainty, image turns, return to light work and failure expiry. The [selector](../crates/core/harness/src/routing.rs) judges the hardest operation with no access to tools or approvals. |
 | B19 | Recovery remains usable when agent startup or a connector fails. | [`account_recovery`](CATALOG.md#account-recovery) reads the exact scoped catalog and optional private binding without inference. Native/WASM and authenticated HTTP checks cover stale pins, changed configuration, affected capabilities and a reviewed replacement after repair. | Checked | Trusted hosts verify and repair connectors, then refresh the reviewed catalog. Recorded availability cannot attest live access, expand grants or retry work. |
 | B20 | Keep optional workflows outside the foundation. | Separate `workflows/crm-core` and `workflows/crm` crates; generic `evidence::media` and `evidence::extract`; dependency gate and native/WASM extraction parity | Checked | Additional host adapters must enforce their own source coverage, exact-model capabilities and publication approvals |
-| B21 | The owner picks the model for each role from the models the connected plan serves. | Worker `model_roles` and `Model.roles`: chat, decision and hand, defaulting to the host's model and the plan's cheapest model for decisions. A session keeps the model it started with; a new chat model starts a space's next reply in a new session | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover owner-only changes, refusal of a model the plan does not serve, the new space session and its model. Tasks and attention keep the host's model. The hand role is stored for the development hand. The decision model also decides whether an owner's private chat message wakes the [development machine](CLOUDFLARE.md#development-machine). |
+| B21 | The owner picks the model for each role from the models the connected plan serves. | Worker `model_roles` and `Model.roles`: chat, decision and hand, defaulting to the host's model and the plan's cheapest model for decisions. A session keeps the model it started with; a new chat model starts a space's next reply in a new session | Checked | [Worker checks](../apps/cloudflare/checks/host.ts) cover owner-only changes, refusal of a model the plan does not serve, the new space session and its model. Tasks and attention keep the host's model. The hand role is stored. [Task provisioning](../apps/cloudflare/host/DirectoryObject.ts) uses `MODEL` even with a machine. The decision model can assess whether an eligible task needs a [development machine](CLOUDFLARE.md#development-machine). |
 | B22 | Transfer a single procedure between member catalogs. | [Export, preview, approval and readback](CATALOG.md#transfer-one-procedure) use scoped catalog pins, local dependencies and collision-safe IDs. | Checked | Imports start unselected. Members review free text and destination tool meaning. No transcript, grant or automatic assignment transfers. |
 | B24 | Resume a deferred lookup without repeating the start. | [Read receipts](CATALOG.md#deferred-reads) bind scope, session, catalog, capability, arguments and ticket. | Checked | Rust adapter API only. An uncertain start needs reconciliation. The host supplies the authenticated reader and polling. |
 | B25 | Inspect the actual shape of JSON results. | [Observed paths](CATALOG.md#inspect-observed-json) distinguish array elements, scalar types and truncation. | Checked | One sample or exact saved revision. No discovery call to an external tool, inferred grant or persistent schema. |
@@ -401,7 +364,8 @@ and asks the host to open the exact binding; it is not the full local review des
 The hosted memory-review API has proposal editing, correction approval and schedule
 controls. The [host Worker](CLOUDFLARE.md#host-worker) routes authenticated
 Team commands at `/api`. The narrower Workspace and Chat adapters expose
-different command sets. Neither backend serves the optional preview client.
+different command sets. The Worker also serves the authenticated client. The local desk supports
+a [separate preview](LOCAL-DESK.md#preview-the-chat-ui).
 
 ## Verification map
 
@@ -443,7 +407,7 @@ workerd and `scripts/check-eval` for scripted model behavior.
 | C15 | [Identical evidence](../checks/attention-priority-contract.rs) and [session reconsideration](../checks/attention-inbox-contract.rs) preserve mutes and completed work. |
 | C16 | [Portable receipts](../checks/action-resolution-contract.rs) and [hosted recovery](../apps/cloudflare/checks/resumption.ts) cover duplicate, cancelled, expired and missed notifications. |
 | Hosted memory review and export | `scripts/check-review`: shared native/WASM privacy, input provenance, completion and budget contract; `apps/cloudflare/checks/review.ts`: all four native backends, real workerd alarms, atomic alarm rollback, no automatic replay after SIGKILL, private proposals, approval/readback reconciliation and mid-request revocation; `checks/review-contract.rs`: saved edits, exact correction targets, explicit audience and stale approvals; removed asset routes are refused. |
-| Headless host admission and credentials | `apps/cloudflare/checks/host.ts`: actual Access-authenticated Worker routes with synthetic identity/vault, no assets, owner-only JSON controls, owner-only teammate sign-in days, self-set display names and unsupported setup rejection; `host-tasks.mjs`: mocked transport settlement-only retries, sent restart, exact acknowledgments and no replay (not native task inference); `host-controls.ts`: redacted state, explicit SDK sign-in, cancellation, post-injection authorization and no hidden retry. These are not deployed Access or provider acceptance. |
+| Host admission and credentials | `apps/cloudflare/checks/host.ts`: actual Access-authenticated Worker routes with synthetic identity/vault, signed-in client assets, owner-only JSON controls, owner-only teammate sign-in days, self-set display names and unsupported setup rejection; `host-tasks.mjs`: mocked transport settlement-only retries, sent restart, exact acknowledgments and no replay (not native task inference); `host-controls.ts`: redacted state, explicit SDK sign-in, cancellation, post-injection authorization and no hidden retry. These are not deployed Access or provider acceptance. |
 | Shared session alarm | `checks/desk-contract.rs` exercises early delivery, ties, recovery and independent deadlines on native and WASM. `host-tasks.mjs` checks exact millisecond deadlines across the WASM bridge and preserves an older acknowledgment through review controls, failed delivery and restart. `host.ts --codex` checks restoration of the exact private review deadline after a seeded acknowledgment drains in the same workerd object, member and task-source refusals, and rejection of approval before editing. |
 | Hosted task execution | `checks/desk-contract.rs` compares native/WASM quota reset, policy loss, cancellation at settlement, reservation recovery, changed timeout policy and newer follow-ups. `host-tasks.mjs` injects lost replies and races, tightens limits on a warm desk and checks rollback after an oversized mutation response. `host.ts --codex` runs workerd alarms, Rust inference, a durable answer, timed follow-up, owner-only acceptance and signed in-flight cancellation against synthetic provider responses. |
 | Hosted foreground conversation | `apps/cloudflare/bridge/src/chat.rs`, `apps/cloudflare/checks/chat-policy.ts` (WASM by default, optional native comparison), `apps/cloudflare/checks/chat.ts`: four-backend workerd HTTP, public partial output, current memory, private handoff and paging, pending-review drafts, exact scope, stop, timeout, persistent budgets and SIGKILL/no-replay; no static UI routes are served. |
@@ -454,7 +418,7 @@ workerd and `scripts/check-eval` for scripted model behavior.
 | S03 | [Portable checks](../checks/space-learning-contract.rs) recover a committed write without a second publication and reject a forgotten note, an archived space and the wrong reviewer. [Local HTTP](../scripts/check-team) verifies the organization copy after restart. [Worker HTTP](../apps/cloudflare/checks/host.ts) exercises the space audience, peer isolation and a refused organization grant. |
 | S09, B21 | [Worker first pass and model roles](../apps/cloudflare/checks/host.ts) on scripted Claude and Codex plans. |
 | B22 | [Portable catalog contracts](../checks/transfer-contract.rs) and [hosted cross-member import](../apps/cloudflare/checks/procedure.ts) verify collision handling, target dependencies, exact approval, restart and readback. |
-| S01–S02, S04–S06, S08 | `scripts/check-team` and `apps/cloudflare/checks/host.ts` two-member chat, author attribution, host writer grants, removal, revocation and archive. [Portable desk](../checks/desk-contract.rs) covers task decisions, session paging and retired IDs. See `crates/org-harness/tests/spaces.rs`; `checks/spaces-contract.rs` native/WASM and pre-dispatch denial; `checks/hosted-desk-contract.rs` plus workerd workspace member/CAS/archive checks. Local and hosted mentions run; other hosted space-scope execution remains refused. |
+| S01–S02, S04–S06, S08 | `scripts/check-team` and `apps/cloudflare/checks/host.ts` two-member chat, author attribution, host writer grants, removal, revocation and archive. [Portable desk](../checks/desk-contract.rs) covers task decisions, session paging and retired IDs. See `crates/org-harness/tests/spaces.rs`; `checks/spaces-contract.rs` native/WASM and pre-dispatch denial; `checks/hosted-desk-contract.rs` plus workerd workspace member/CAS/archive checks. Both hosts run mentions. [Hosted task checks](../apps/cloudflare/checks/machine.ts) exercise separate space task sessions and contributor follow-ups. |
 | F01–F02, F04–F09, B08 | [Workflow guidance](../crates/org-harness/tests/workflow.rs), [artifacts](../crates/org-harness/tests/artifacts.rs), [local operator](../apps/local/src/operator.rs), [hand](../apps/cloudflare/checks/hand.ts) and B04. Human usefulness and delivery remain separate. |
 | P01–P10, P14, B01–B02, B05 | [Backend refusal](../crates/org-harness/tests/backend.rs), [prompt](../crates/org-harness/tests/prompt.rs), [native guards](../apps/local/src/backend/guard_checks.rs), [catalog](../checks/catalog-contract.rs), [roles](../checks/roles-contract.rs) and [hosted inference](../apps/cloudflare/checks/inference.ts). |
 | P11 | [Brain](../crates/org-harness/tests/brain.rs) covers reference and import bounds, scope, stale revisions and revocation. [Worker](../apps/cloudflare/checks/host.ts) covers document selection. Hosted inference checks exact reads across restart and [repeated scripted compaction](../apps/cloudflare/checks/compaction.ts). |
@@ -629,6 +593,19 @@ host commands and issue evidence. [Loop checks](../apps/cloudflare/checks/infere
 inspect effective instructions, account identity and procedure bodies on four
 backends. Drift blocks use until [reviewed replacement](CATALOG.md).
 Neither synthetic identity nor a valid manifest proves live source access.
+
+## Evidence overview
+
+Use the outcome closest to the claim. Each linked section describes its own
+tasks, controls and limitations. Scores across these exercises are separate.
+
+| Question | Evidence to inspect |
+| --- | --- |
+| Can another member use a correction? | [Scripted release](#first-acceptance-case), [independent launches](#launch-trial-after-recovery-changes), [organizational handoff gate](#organizational-handoff-gate) |
+| Did the agent leave weak evidence alone? | [Semantic review](#semantic-memory-review), [larger histories](#memory-across-handoffs), [conflicting evidence](#weak-labels-and-conflicting-evidence), [effective dates](#scope-and-effective-conditions) |
+| Did the model choose well? | [Loop and workflow comparison](#loop-judgment), [communication](#communication-judgment), [task sweeps](#task-sweep-judgment), [private discovery](#private-discovery-and-follow-through) |
+| Did it learn the right method? | [Revisions](#learning-from-repeated-procedure-use), [learning and continuation](#learning-priorities-and-continuation), [reviewed procedure transfer](#routing-transfer-trial) |
+| Can a model switch pay for itself? | [Routing under uncertainty](#routing-under-uncertainty). Experimental results leave [B23](#model-classification) open. |
 
 ## Research-to-implementation reconciliation
 

@@ -1,18 +1,23 @@
 # Backend vs UI gaps
 
-The backend can do about 30 things a person would use that the app never offers. The most urgent are steering a reply while it's being written, sending a follow-up while a reply runs, and everything after a task is created: answering, accepting and cancelling it.
+Use this as a client inventory. [Installed Worker routes](CLOUDFLARE.md#worker-and-adapter-coverage),
+[access rules](ACCESS.md) and [client code](../apps/ui) determine what an
+authenticated member can do. A gap here is separate from the [transfer
+ledger](IDEAS.md#transfer-decisions). Check the exact operation, subcommand
+and caller before adding a control.
 
-This compares every request the desk and the hosted Worker accept with what `apps/ui` actually sends and shows, as of master on December 27, 2026. At that point the app sent 38 of the 95 kinds of request the backend accepts, and many of those 38 have sub-actions it never uses. The table lists only the features a person would touch, most useful first. "Missing" means the app has no trace of it, "Partial" means the app shows it but you can't act on it, and "Hidden by choice" means the app's code says it was left out deliberately. Everything here works on the hosted app unless the row says otherwise. When you wire one up, remove its row.
+Missing means there is no client control. Partial means the app covers
+some actions. Hidden by choice records an intentional omission. Keep the
+existing numbers stable and remove an entry when all its actions ship.
 
 | # | Feature | What it does for you | App today | Suggested home |
 | --- | --- | --- | --- | --- |
 | 2 | Steer a reply in progress | Correct the agent while it's still writing ("use last quarter, not this one") without stopping and starting over. | **Missing.** While a reply runs, Send turns into Stop. | Keep the message box open during a reply; a "Correct this reply" send option. |
 | 3 | Queue the next message | Type your next request while a reply runs; it sends when the reply finishes. You can reorder, edit or delete queued messages. | **Missing.** Same Stop button; you have to wait. | Queued messages stacked under the running reply, each with edit and remove. |
-| 4 | Start a task | Moves a task that was created but never started into running. | **Done.** Start sits beside Archive in the task panel and Activity for a member's private tasks and an open space's tasks to its contributors. Tasks the agent records when someone asks start on their own. | — |
 | 5 | Answer a task that needs you | A task can pause and ask you something; your answer resumes it. Works for private tasks and space tasks. | **Partial.** Activity shows "Needs your answer" but has no way to answer. | Answer box in the task's detail panel. |
 | 6 | Accept or cancel a finished task | Approve a task's result, or cancel a task with a reason. | **Partial.** Activity shows "Ready for review" with no buttons. | Accept and Cancel in the task's detail panel. |
 | 7 | Create or hand off a task yourself | Write a task (title, why, details) and give it to yourself or to an agent role. | **Missing.** Only the agent creates tasks today. | "New task" button on the Activity page. |
-| 8 | Edit a task, nudge it, schedule a check-in | Change a task's text, send it a follow-up message, set a time for it to check back, or cancel that check-in. | **Missing.** | Task detail panel. |
+| 8 | Edit a task, nudge it, schedule a check-in | Change task text, send a follow-up or manage a check-in. | **Missing.** Activity can start a recorded task. [Member and space follow-ups](TASKS.md#follow-ups-from-chat) are available through chat or the API. | Task detail panel. |
 | 9 | Review drafts before they go out | The agent prepares reply drafts (for example to email threads it watches). You can see the exact text and recipients, edit them, change reply-all/cc, approve the wording, or dismiss the draft. | **Missing.** The app receives the drafts on every load and never shows them. | A "Drafts" section, or cards in the chat or task that produced them. |
 | 10 | Morning plan | Each morning: what happened, a suggested "One Thing" for the day and other priorities, built from your real tasks, drafts and follow-ups. You pick or type your focus and commit the day's plan. | **Missing.** | A "Today" page, or a card at the top of All chats in the morning. |
 | 11 | Documents the agent writes | The agent can save reports and files as versioned documents. You can list, read, download and write them. | **Missing.** | A "Documents" page in the left rail. |
@@ -35,7 +40,7 @@ This compares every request the desk and the hosted Worker accept with what `app
 | 28 | Space outgoing drafts | Space contributors draft a message to an outside destination, preview it and approve it together. Needs the host to configure where spaces may send. | **Missing.** | Drafts tab in a space. |
 | 29 | Learn from your connected work | Start or discard a learning pass over your connected accounts, and edit or approve the work guide it writes. | **Partial.** Memories shows the result if a pass already exists; you can't start, discard, or touch the guide. | Memories, next to the connected-work suggestion. |
 | 30 | Restore an older procedure guide (owner) | Bring back a previous version of a starter procedure. | **Partial.** Only the newest offer shows. | "Earlier versions" on the procedure card in Memories. |
-| 31 | Development machine controls (owner) | See which cloud machine each task has and put it to sleep. | **Missing.** Chats no longer hold machines; tasks show no machine yet. | Task detail in Activity. |
+| 31 | Development machine controls (owner) | Inspect the [machine pool](CLOUDFLARE.md#development-machine) and release machines. | **Missing.** Chats no longer hold machines; tasks show no machine yet. | Task detail in Activity. |
 | 32 | Chat memory review on/off and retry | Pause or resume memory suggestions from a chat, and retry after a failed review. | **Hidden by choice.** It runs by default, so the app offers no switch. | Chat menu, if people ask for it. |
 | 33 | Workflow on/off switches | Turn learning from documents and follow-ups from documents on or off. | **Hidden by choice.** Workflows shows status only, on purpose. | The existing Workflows cards already carry the switch data. |
 | 34 | Background task runner status | Whether the automatic runner is busy and how much of its usage window is left. | **Missing.** | A small status line on Activity. |

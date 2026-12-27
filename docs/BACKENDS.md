@@ -48,8 +48,9 @@ execution, tool dispatch and the next model round, including after tools return.
 
 This table covers adapters. The [example Worker](CLOUDFLARE.md#worker-and-adapter-coverage)
 enables Claude and Codex, with [private history](CLOUDFLARE.md#private-history)
-in foreground chat. The Worker restart check uses scripted Codex. The hand
-transport remains optional and disconnected in this Worker.
+in foreground chat. The Worker restart check uses scripted Codex. Eligible tasks can use an optional
+[development machine](CLOUDFLARE.md#development-machine). Chat and space
+replies hand shell work to a task.
 
 | Backend | Native Rust loop | Local WASM/workerd with scripted provider |
 | --- | --- | --- |
@@ -68,7 +69,7 @@ silently migrated to a different backend.
 
 ## Cloudflare host
 
-The [headless Worker](CLOUDFLARE.md#host-worker) accepts Claude or ChatGPT
+The [host Worker](CLOUDFLARE.md#host-worker) accepts Claude or ChatGPT
 subscription plans. Configure `modelProvider` as `codex` for OpenAI GPT models.
 The SDK handles device authorization, refresh and relay delivery. Local API-key
 environment variables do not provision the Worker.
