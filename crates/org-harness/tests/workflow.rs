@@ -223,7 +223,10 @@ fn task_workflow_only_advertises_installed_catalog_contracts() {
         "dismiss_task",
     ]);
     assert!(writable.contains("same ID and exact revision"));
-    assert!(writable.contains("Pass start:false unless the person wants work to begin now"));
+    assert!(
+        writable
+            .contains("Record by default. Pass start:true only when the person asks to begin now")
+    );
     assert!(!writable.contains("schedule_current_task_follow_up"));
 }
 

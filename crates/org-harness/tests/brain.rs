@@ -734,6 +734,40 @@ fn artifact_tools_preserve_private_scope_membership_and_memory_approval_boundari
 }
 
 #[test]
+fn starting_work_requires_an_explicit_first_request() -> Result {
+    runtime()?.block_on(async {
+        let root = root()?;
+        let sql = open(&root, "starts.sqlite")?;
+        let source = binding("owner", "executive", "origin", "work")?;
+        let brain = Brain::open(sql.clone(), scope("owner", "executive"), source.clone(), limits()).await?;
+        let tools = brain.tools(Arc::new(Factory(source)))?;
+        let details = json!({"title":"Follow up","rationale":"Requested","description":"Prepare a draft for review."});
+        for (id, start) in [("omitted", None), ("later", Some(false)), ("now", Some(true))] {
+            let mut input = json!({"request_id":id,"details":details});
+            if let Some(start) = start {
+                input["start"] = json!(start);
+            }
+            let (ok, task) = call(&tools, "create_task", input.clone(), "origin").await?;
+            assert!(ok, "{task}");
+            if start == Some(true) {
+                assert_eq!(task["state"]["status"], "running");
+                assert_eq!(task["state"]["cause"]["started_by"], "owner");
+            } else {
+                assert_eq!(task["state"]["status"], "recorded");
+                assert_eq!(task["revision"], 1);
+            }
+            input["start"] = json!(start != Some(true));
+            let (ok, same) = call(&tools, "create_task", input, "origin").await?;
+            assert!(ok);
+            assert_eq!(same, task);
+        }
+        drop((tools, brain));
+        sql.close().await?;
+        Ok(())
+    })
+}
+
+#[test]
 fn session_references_are_bounded_fresh_and_never_include_work_contents() -> Result {
     runtime()?.block_on(check_references())
 }
@@ -765,7 +799,7 @@ async fn check_references() -> Result {
     let (ok, task) = call(
         &tools,
         "create_task",
-        json!({"request_id":"plan","details":details}),
+        json!({"request_id":"plan","details":details,"start":true}),
         "origin",
     )
     .await?;

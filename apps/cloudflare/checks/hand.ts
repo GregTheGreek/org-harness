@@ -497,7 +497,7 @@ try {
   }
   await first.ended
   if (provider !== 'pi') {
-    const task = await call(owner, id, 'create_task', { request_id: 'offline-task', details: { title: 'Compute offline', rationale: 'Need a checked total', description: 'Calculate from the provided file, then leave a reviewable handoff; do not send.' } })
+    const task = await call(owner, id, 'create_task', { request_id: 'offline-task', start: true, details: { title: 'Compute offline', rationale: 'Need a checked total', description: 'Calculate from the provided file, then leave a reviewable handoff; do not send.' } })
     await send({ op: 'attach_task', scope: owner, task: task.id })
     const manifest = await send(session(owner, task.session, { op: 'manifest' }))
     const control = { binding: manifest.binding, workbench: limits, expires: Date.now() + 300000 }

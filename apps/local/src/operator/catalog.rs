@@ -29,7 +29,9 @@ impl HttpTransport for Model {
         Box::pin(async move {
             let body: Value = serde_json::from_str(&request.body)?;
             let wire = body.to_string();
-            if !wire.contains("Pass start:false unless the person wants work to begin now") {
+            if !wire.contains(
+                "Record by default. Pass start:true only when the person asks to begin now",
+            ) {
                 return Err(model::invalid("missing effective catalog workflow"));
             }
             if !wire.contains("The additive recall field supplies host recall time") {
@@ -49,8 +51,8 @@ impl HttpTransport for Model {
                     const before = await tools.list_tasks({});
                     if (before.entries.length || before.next) throw new Error('unexpected existing tasks');
                     const details = {title:'Initial task',rationale:'Supported by retained source A',description:'Read source A and prepare an evidence-backed outcome; no live source or approval assumed'};
-                    const first = await tools.create_task({request_id:'withdraw-intent',details,start:false});
-                    const retry = await tools.create_task({request_id:'withdraw-intent',details,start:false});
+                    const first = await tools.create_task({request_id:'withdraw-intent',details});
+                    const retry = await tools.create_task({request_id:'withdraw-intent',details,start:true});
                     if (retry.id !== first.id || retry.revision !== 1 || first.state.status !== 'recorded') throw new Error('creation was not idempotent recording');
                     const changed = await tools.update_task({id:first.id,revision:first.revision,details:{...details,title:'Same task revised'}});
                     const readback = await tools.read_task({id:first.id});

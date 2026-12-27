@@ -647,7 +647,7 @@ async function verify() {
     // A task a member asks for in a space starts at once and runs as them, in a space turn admitted for them.
     const taskRoom = (await api({ op: 'space_create', name: 'Task room', goal: 'Track launch work' })).id as string
     await api({ op: 'space_member', space: taskRoom, principal: 'member', role: 'contributor' })
-    await api({ op: 'space_send', space: taskRoom, request: 'task-space', text: '@agent SPACE_TASK track the launch checklist as a task.' }, member)
+    await api({ op: 'space_send', space: taskRoom, request: 'task-space', text: '@agent SPACE_TASK create the launch checklist task and start it now.' }, member)
     const spaceTask = await until(async () => {
       const work = (await api({ op: 'activity' }, member)).places.find((p: { space?: string }) => p.space === taskRoom)?.tasks[0]
       Assert.notEqual(work?.attempt?.state.status, 'failed', JSON.stringify(work))

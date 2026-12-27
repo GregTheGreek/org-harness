@@ -48,7 +48,7 @@ fn guidance(names: &[&str], catalog: bool) -> String {
         ),
         (
             &["list_tasks", "read_task", "create_task"][..],
-            "Use create_task for requested work with evidence, gaps, constraints, choices and success criteria. Reuse request_id on uncertain retries. Pass start:false unless the person wants work to begin now. Read the returned state before claiming a start.",
+            "Use create_task for requested work with evidence, gaps, constraints, choices and success criteria. Reuse request_id on uncertain retries. Record by default. Pass start:true only when the person asks to begin now. Read the returned state before claiming a start.",
         ),
         (
             &["propose_followup", "org_sources_read", "list_tasks"][..],

@@ -136,8 +136,7 @@ try {
   await denied(session(owner, 'owner-session', { ...handTool, context: { ...handTool.context, subagent: { id: 1 } } }), /not authorized/)
 
   const details = { title: 'Investigate renewal', rationale: 'Need evidence', description: 'Read current authorized sources, draft next steps, and ask before sending.' }
-  // A task someone asks for starts at once, as them.
-  const task = await call(owner, 'owner-session', 'create_task', { request_id: 'renewal', details })
+  const task = await call(owner, 'owner-session', 'create_task', { request_id: 'renewal', details, start: true })
   Assert.deepEqual([task.revision, task.state], [2, { status: 'running', cause: { kind: 'start', started_by: 'owner' } }])
   const work = await call(engineer, 'engineering-session', 'organization_work', {})
   Assert.deepEqual(work.entries, [{ member: 'owner', task: task.id, revision: 2, title: details.title, status: 'running' }])
@@ -194,6 +193,12 @@ try {
   await denied(session(owner, task.session, tool('accept_task', {}, task.session)), /not authorized/)
   await send(session(owner, task.session, { op: 'task_change', revision: 5, change: { command: 'accept' } }))
   await denied(session(owner, task.session, tool('current_task_read', {}, task.session)), /terminal/)
+
+  for (const intent of [{ request_id: 'log' }, { request_id: 'defer', start: false }]) {
+    const recorded = await call(owner, 'owner-session', 'create_task', { ...intent, details })
+    Assert.deepEqual([recorded.revision, recorded.state], [1, { status: 'recorded' }])
+    Assert.deepEqual(await call(owner, 'owner-session', 'create_task', { ...intent, details, start: true }), recorded)
+  }
 
   await send({ op: 'initialize', owner }, '/small?small')
   await denied({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } }, /response exceeds/, '/small?small')

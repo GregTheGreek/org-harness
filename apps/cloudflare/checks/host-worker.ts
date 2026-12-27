@@ -296,7 +296,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         throw new Error('Space images missing or delivered again')
       const toolResult = Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
       if (body.includes('SPACE_TASK')) return toolResult ? Provider.response(null, 'claude', 'Task started.')
-        : Provider.response({ name: 'create_task', input: { request_id: 'space-checklist',
+        : Provider.response({ name: 'create_task', input: { request_id: 'space-checklist', start: true,
           details: { title: 'Space launch checklist', rationale: 'Asked for in the space.', description: 'Prepare the launch checklist.' } } }, 'claude')
       if (!toolResult) return Provider.response({ name: 'memory_search', input: { query: 'launch' } }, 'claude')
       // A provider failure after the tool call leaves the native turn open, as a live outage does.

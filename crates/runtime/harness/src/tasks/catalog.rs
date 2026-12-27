@@ -51,7 +51,7 @@ impl TaskCatalog {
         self.directory = Some(directory);
         self
     }
-    /// Starts each task `create_task` records, as the member who asked: the member
+    /// Allows an explicit start on creation as the requesting member, the owner
     /// of a private session, or the sender of a space session's open turn.
     pub fn with_start(mut self, turns: crate::spaces::SpaceTurns) -> Self {
         self.turns = Some(turns);
@@ -108,7 +108,7 @@ impl TaskCatalog {
             ),
             (
                 "create_task",
-                "Record source-grounded work the person requested. On a host with automatic start, omitting start can launch a new task immediately as the requesting member. Pass start:false to track work for later or whenever immediate execution is unclear. Check the returned state before reporting that work began. First list tasks to avoid duplicates. Supply a stable request_id for this intent; reuse it after an uncertain response. The host chooses scope, account, department policy and attached session. No delegation, send or approval occurs. Member task titles are visible to the whole organization. Keep private material out of titles. Include underlying job, evidence, constraints and success criteria in details.",
+                "Record source-grounded work the person requested. Omit start or pass start:false to track work for later. Set start:true only when the person asks to begin now. Only a new task on a host with a bound requester can start this way. Retrying cannot start a recorded task. Check the returned state before reporting that work began. First list tasks to avoid duplicates. Supply a stable request_id for this intent; reuse it after an uncertain response. The host chooses scope, account, department policy and attached session. No delegation, send or approval occurs. Member task titles are visible to the whole organization. Keep private material out of titles. Include underlying job, evidence, constraints and success criteria in details.",
                 json!({"request_id":{"type":"string"},"details":details.clone(),"start":{"type":"boolean"}}),
                 vec!["request_id", "details"],
             ),
@@ -257,7 +257,7 @@ impl TaskCatalog {
                     return Err(Error::RevisionConflict);
                 }
                 // Only the call that records the task starts it; a retry returns it as it is.
-                let asker = match created && args.start != Some(false) {
+                let asker = match created && args.start {
                     true => self.asker().await?,
                     false => None,
                 };
@@ -476,9 +476,8 @@ struct Proposal {
 struct Create {
     request_id: RequestId,
     details: TaskDetails,
-    /// False records the task without starting it.
     #[serde(default)]
-    start: Option<bool>,
+    start: bool,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

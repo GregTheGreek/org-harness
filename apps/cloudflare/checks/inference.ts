@@ -271,7 +271,7 @@ try {
   await denied({ ...session(owner, '01a29970-b4fd-7569-bbcb-21508112cead', { ...tool('history_query', { session: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', query }, '01a29970-b4fd-7569-bbcb-21508112cead'), context: { ...tool('', {}, '01a29970-b4fd-7569-bbcb-21508112cead').context, subagent: {} } }), history: true }, /not authorized/)
   await denied({ target: '01a29970-b4fd-7569-bbcb-21508112cead', read: prepared.history_read.read }, /binding|conflict/, '/history-probe')
   await denied({ target: 'unbound-object', read: prepared.history_read.read }, /not found/, '/history-probe')
-  const task = await call(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', 'create_task', { request_id: 'renewal', details: { title: 'Investigate renewal', rationale: 'Need evidence', description: 'Read current authorized sources, draft next steps, and ask before sending.' } })
+  const task = await call(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', 'create_task', { request_id: 'renewal', start: true, details: { title: 'Investigate renewal', rationale: 'Need evidence', description: 'Read current authorized sources, draft next steps, and ask before sending.' } })
   // A task someone asks for starts at once, so its turn runs without a separate start.
   Assert.equal(task.state.status, 'running')
   await send({ op: 'attach_task', scope: owner, task: task.id })
@@ -404,7 +404,7 @@ try {
     Assert.ok(created.ok, created.error)
     const saved = await inference(owner, id, 'before-compact', [
       { name: 'artifacts_write', input: { id: 'outline', expected: null, document } },
-      { name: 'create_task', input: { request_id: 'review', details: { title: 'Review', rationale: 'Open issue', description: 'UNRESOLVED_TASK_BODY' } } },
+      { name: 'create_task', input: { request_id: 'review', start: true, details: { title: 'Review', rationale: 'Open issue', description: 'UNRESOLVED_TASK_BODY' } } },
       null,
     ], { compactWindow, prompt: compactDecision })
     Assert.equal(saved.turn.report.status, 'completed')
