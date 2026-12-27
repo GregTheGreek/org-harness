@@ -146,5 +146,8 @@ The [weak-label exercise](docs/IDEAS.md#weak-labels-and-conflicting-evidence)
 covers harder searches and a competing edit during approval. Its
 [frozen rerun](docs/IDEAS.md#scope-and-effective-conditions) distinguishes
 the reviewer’s conditional proposal from what a member publishes.
+The [loop comparison](docs/IDEAS.md#loop-judgment) includes failures
+and timeouts. [Communication checks](docs/IDEAS.md#communication-judgment)
+separate routing, wording, conflicting evidence and private briefings.
 All exercises use synthetic organizations. Real workloads and production
 deployments need separate validation.

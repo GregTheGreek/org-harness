@@ -496,6 +496,24 @@ metered at 29,467 input, zero cached and 379 output tokens ($0.250896
 list equivalent). Reviews containing independent observations now exclude
 task creation in the prompt and in Rust. The old failure remains counted.
 
+A [complete rerun](https://github.com/odyslam/org-harness/commit/3f76e1ca43c21530c1547f0632c581c8127eb11a)
+with unchanged cases and grader passed **4/4**. The conflicting records
+produced a private decision, zero tasks and zero drafts. All four calls
+were metered at 29,251 input including 5,504 cached and 254 output
+tokens ($0.2023376 list equivalent). The same build also passed offline
+replay of 32 earlier communication responses.
+
+**Owner briefing.** On that build, a separate live diagnostic with
+drafts disabled passed **3/3**. It checked a quiet review, a material
+update with no action, and a decision alongside an independent update.
+The grader checked the source pointers, sections and persisted outcomes
+after restart. All three calls were metered at 22,201 input including
+5,504 cached and 210 output tokens ($0.1441776 list equivalent).
+No briefing created tasks or drafts. The check did not grade every
+factual implication, long-term usefulness or the cost of interruptions.
+Both diagnostics used synthetic records, without external accounts or
+sends. The seven-task comparison belongs to the earlier build.
+
 ## Hosted workspace checks and limits
 
 The [portable contract](../checks/hosted-desk-contract.rs) checks reviewed session
@@ -571,8 +589,12 @@ still exceed the host budget before filtering. A useful next exercise is
 to place a resolved obligation outside the first page and require either
 the right decision or explicit incomplete coverage. Meeting preparation
 still needs a reader that joins the right invitation and correspondence.
-A contact name cannot establish identity. Bulk task mutations remain
-outside the model surface. Compaction strategy remains with nanocode.
+A contact name cannot establish identity. A task-focused sweep that
+combines several unstarted suggestions with findings needs a single
+durable write for work and its review receipt. Ordinary task proposals
+currently persist separately. The briefing deliberately excludes that
+path. Bulk task mutations remain outside the model surface. Compaction
+strategy remains with nanocode.
 
 These limits guide [acceptance](#acceptance-beyond-local-checks).
 The [scope decisions](#scope-decisions) still apply. Keep business adapters,
