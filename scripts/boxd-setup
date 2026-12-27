@@ -188,7 +188,7 @@ if [ -n "$git_name" ]; then
 else
   echo 'No --git-name/--git-email: the agent cannot commit until a rerun sets them.'
 fi
-if [ -n "$dry" ] || [ ! -d /home/agent/work/org-harness/.git ]; then
+if [ -n "$dry" ] || ! sudo -n test -d /home/agent/work/org-harness/.git; then
   as agent git clone "$repo" /home/agent/work/org-harness
 fi
 if [ -n "$warm" ]; then
