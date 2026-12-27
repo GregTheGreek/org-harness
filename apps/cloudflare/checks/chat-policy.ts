@@ -38,7 +38,7 @@ Assert.throws(() => Engine.create({ module, limits, chat: true, alarm: true,
 const engine=Engine.create({module,chat:true,limits,sql:{transaction(_kind,_op,statements){return statements.map(([query,...params])=>{const stmt=db.prepare(query.replace(/\$([0-9]+)/g,'?$1'));stmt.setReturnArrays(true);return stmt.all(...params as (string|number|null)[]) as unknown as (string|number|null)[][]})}}})
 const scope={organization:'org',principal:'owner',project:'executive'},identity={scope,session:'session'}
 const binding={session:'session',context:{scope,task:'session',read_account:'business',revision:'fixture-v1',preferences:[],operating_policy:'Memory never grants permission'}}
-const policy={max_turns:2,requests_per_turn:1,timeout_ms:60000,request_bytes:1024}
+const policy={max_turns:2,requests_per_turn:2,timeout_ms:60000,request_bytes:1024}
 const trace:unknown[]=[]
 function run(command:unknown,allowed=true):any {
  const tables=(db.prepare("SELECT name,sql FROM sqlite_master WHERE type='table' AND name LIKE 'org_%'").all() as {name:string;sql:string}[]).map(t=>({...t,rows:db.prepare('SELECT * FROM '+t.name).all()}))
@@ -47,12 +47,20 @@ function run(command:unknown,allowed=true):any {
  try{result={value:engine.execute(command)};db.exec('COMMIT')}catch(error){db.exec('ROLLBACK');result={error:(error as Error).message}}
  trace.push({wire:JSON.stringify(command),tables,result});Assert.equal('value' in result,allowed,JSON.stringify(result));return result.value
 }
+const selection = {provider:'claude',model:'claude-opus-5-6'}
+const routing = {alternate:'claude-haiku-5-5',context_window:200000,max_tokens:1024,timeout_ms:5000}
 let active:string|null=null
-const control=(command:unknown,allowed=true,extra={})=>run({op:'control',identity,process:'host-one',policy,active,command,...extra},allowed)
+const control=(command:unknown,allowed=true,extra={})=>run({op:'control',identity,process:'host-one',policy,routing,active,command,...extra},allowed)
 run({op:'bind',binding,selection:{provider:'unknown',model:'model'}},false)
 run({op:'bind',binding,selection:{provider:'codex',model:'model'}},false)
-run({op:'bind',binding,selection:{provider:'claude',model:'model'}})
-run({op:'bind',binding,selection:{provider:'claude',model:'model'}})
+for (const alternate of [selection.model,'gpt-6.2-astra','claude-a/b']) run({op:'bind',binding,selection,routing:{...routing,alternate}},false)
+run({op:'bind',binding,selection,routing:{...routing,timeout_ms:0}},false)
+run({op:'bind',binding,selection,routing:{...routing,effort:{base:'low',light:'high'}}},false)
+run({op:'bind',binding,selection,routing})
+run({op:'bind',binding,selection})
+control({op:'read'},true,{routing:null})
+control({op:'send',request:'first',prompt:'forbidden'},false,{routing:null})
+control({op:'send',request:'first',prompt:'forbidden'},false,{policy:{...policy,timeout_ms:routing.timeout_ms}})
 run({op:'bind',binding,selection:{provider:'pi',model:'model'}},false)
 run({op:'authorization',identity:{...identity,scope:{...scope,principal:'peer'}}},false)
 Assert.equal(run({op:'authorization',identity}).command.op,'conversation_authorize')
@@ -71,6 +79,20 @@ control({op:'send',request:'first',prompt:'changed'},false)
 control({op:'send',request:'overlap',prompt:'No overlap',after:'first'},false)
 run({op:'check',process:'host-two',request:'first'},false)
 const check=()=>run({op:'check',process:'host-one',request:'first'})
+const route = (step:unknown,allowed=true,extra={})=>run({op:'route',process:'host-one',request:'first',step,...extra},allowed)
+const plan = {step:'plan',hand:false}, charge = {step:'charge',bytes:1024}, resolve = {step:'resolve',answer:'{"difficulty":"easy"}'}
+route(plan,false,{process:'foreign'})
+route(plan,false,{request:'stale'})
+Assert.equal(route(plan).action,'classify')
+route(plan,false)
+route(resolve,false)
+run({op:'dispatch',process:'host-one',request:'first',bytes:1},false)
+route({...charge,bytes:1025},false)
+Assert.equal(route(charge).authorized,true)
+route(charge,false)
+route({...resolve,model:'foreign'},false)
+Assert.deepEqual(route(resolve).route,{model:routing.alternate,request:'first',reason:'classified_easy',charged:true})
+route(resolve,false)
 Assert.deepEqual(check().budget,{remaining:1,recovering:false})
 run({op:'dispatch',process:'host-one',request:'first',bytes:1025},false)
 run({op:'dispatch',process:'host-one',request:'first',bytes:1024})

@@ -14,6 +14,7 @@ pub mod preferences;
 pub mod procedures;
 pub mod prompt;
 pub mod roles;
+pub mod routing;
 mod session;
 pub mod tasks;
 pub mod work_history;

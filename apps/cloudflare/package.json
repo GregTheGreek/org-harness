@@ -11,7 +11,7 @@
     "deploy": "node host/deploy.mjs",
     "check:runtime": "node checks/session.ts && node checks/run.ts && node checks/pinned-memory.ts",
     "check:chat": "node checks/chat.ts",
-    "check:chat-policy": "node checks/chat-policy.ts",
+    "check:chat-policy": "node checks/chat-policy.ts && node checks/routing.ts",
     "check:host": "node checks/host-controls.ts && node checks/host-tasks.mjs && node checks/host.ts && node checks/host.ts --codex && node checks/host.ts --decision && node checks/machine.ts"
   },
   "dependencies": {

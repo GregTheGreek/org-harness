@@ -371,7 +371,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   if (command.op === 'page' || command.op === 'queue') return json(200, result.conversation)
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })
-  return json(200, { conversation: result.conversation, host: { ...result.host, enabled: true, backend: env.MODEL_PROVIDER, model: setup.model,
+  return json(200, { conversation: result.conversation, host: { ...result.host, enabled: true, backend: env.MODEL_PROVIDER, model: (result.host.routing as { model: string } | undefined)?.model ?? setup.model,
     turns_remaining: Math.max(0, Host.chatPolicy.max_turns - (result.conversation.turns?.length ?? 0)) } })
 }
 

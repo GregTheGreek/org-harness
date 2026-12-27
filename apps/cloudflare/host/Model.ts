@@ -2,6 +2,7 @@ import { Pool } from 'nanocode-ts/plans'
 import { Plans as PlanModels } from 'nanocode-ts/client'
 import * as Cloudflare from 'nanocode-ts/plans/cloudflare/egress'
 import * as PlanTransport from './PlanTransport.ts'
+import type { Routing } from '../src/Chat.ts'
 export { PlanVault } from 'nanocode-ts/plans/cloudflare'
 
 type Env = PlanTransport.route.Env & { PLANS: DurableObjectNamespace; ORGANIZATION: string }
@@ -54,6 +55,14 @@ export function configuration(env: Env, selection?: { provider: string; model: s
     codex_options: { subscription_https: true, max_output_tokens: max_tokens },
   }
   return { provider, model, subscription: true, endpoint, max_tokens }
+}
+
+export function routing(env: Env & { MODEL_ROUTING?: string }, selection: { provider: string; model: string }): Routing | undefined {
+  if (env.MODEL_ROUTING === undefined) return
+  const { base, ...config } = JSON.parse(env.MODEL_ROUTING) as Routing & {base: string}
+  if (!available(env).includes(base) || !config.alternate || !PlanModels.serves(selection.provider, config.alternate))
+    throw new Error('Routing requires a configured chat model and an alternate on the same plan')
+  if (selection.model === base) return config
 }
 
 export function dispatch(env: Env) {

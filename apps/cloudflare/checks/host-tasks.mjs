@@ -25,7 +25,7 @@ await esbuild.build({ absWorkingDir: root, stdin: {
     wasm: 'export default globalThis.organizationModule',
     ui: 'export default {}',
     chat: 'export async function create(options){globalThis.chatCount++; return globalThis.createChat(options)}',
-    model: 'export class PlanVault {}; export const configuration=(_,{provider,model})=>({provider,model,max_tokens:4096}); export const account=()=>({}); export const dispatch=()=>async(request,signal,timing,before)=>{await before();signal.throwIfAborted();globalThis.physicalCount++;return new Response(\"ok\")}',
+    model: 'export class PlanVault {}; export const routing=()=>undefined; export const configuration=(_,{provider,model})=>({provider,model,max_tokens:4096}); export const account=()=>({}); export const dispatch=()=>async(request,signal,timing,before)=>{await before();signal.throwIfAborted();globalThis.physicalCount++;return new Response(\"ok\")}',
   }[args.path], loader:'js'}))
 }}]})
 const {SessionObject,DirectoryObject,Organization,Host}=await import(pathToFileURL(out))

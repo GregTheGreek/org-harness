@@ -10,8 +10,8 @@ import commands from './worker.ts'
 export { OrganizationObject, SmallObject } from './worker.ts'
 
 type Env = { COMPARISON?: string; ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; CHATS: DurableObjectNamespace }
-type Setup = { binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; policy?: Partial<Chat.Policy> }
-type Script = { answer?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
+type Setup = { binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; routing?: Chat.Routing; policy?: Partial<Chat.Policy> }
+type Script = { answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
 function compared(organization: Session.Organization): Session.Organization {
   return { async execute(input) {
     const result = await organization.execute(input)
@@ -56,6 +56,7 @@ export class ChatObject extends DurableObject<Env> {
       const organization = live?.arm === 'vanilla' ? compared(this.organization()) : this.organization()
       return Chat.create({ module, agentModule: agent, storage: this.ctx.storage, organization, binding: input.binding,
         limits: { page_items: 10, request_bytes: 2_097_152, result_bytes: 2_097_152, state_bytes: 2_097_152, tool_output_tokens: 4096 }, sqlValueBytes: 2_097_152,
+        routing: live?.routing ?? input.routing,
         configuration: { scope: input.binding.session, session_id: input.binding.session, provider: input.provider,
           model: live?.model ?? input.model ?? (input.provider === 'claude' ? 'claude-haiku-5-5' : input.provider === 'antigravity' ? 'gemini-4-neon' : 'gpt-6.2-astra'),
           subscription: !!live, endpoint: live ? 'https://chatgpt.com/backend-api/codex/' : 'https://fixture.invalid',
@@ -89,9 +90,11 @@ export class ChatObject extends DurableObject<Env> {
           }
           if (!plan) throw new Error('Missing script')
           const step = plan.steps.shift()!
+          const answer = plan.verdict ?? plan.answer
+          delete plan.verdict
           await this.ctx.storage.put('fixtureScript', plan)
           if (plan.revoke) await this.organization().execute({ op: 'member', ...plan.revoke, membership: { status: 'revoked' } })
-          const response = Provider.response(step, input.provider, plan.answer)
+          const response = Provider.response(step, input.provider, answer)
           if (!plan.slow) return response
           const body = await response.text()
           const marker = input.provider === 'claude' ? 'event: content_block_stop' : 'event: response.output_item.done'

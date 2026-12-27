@@ -33,6 +33,7 @@ export type Env = {
   READ_ACCOUNT: string
   CONTEXT_REVISION: string
   OPERATING_POLICY: string
+  MODEL_ROUTING?: string
   MODEL_PROVIDER: string
   MODEL: string
   /** JSON: sign-in email to member, `{ "a@b.c": { "principal": "id", "project": "id" } }`. Access must also allow each email. */

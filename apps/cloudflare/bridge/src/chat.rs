@@ -1,3 +1,4 @@
+mod routing;
 use crate::Limits;
 use nanocode::gates::log::{GateStore, Session, SqlGates};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
@@ -98,6 +99,12 @@ pub enum Command {
     Bind {
         binding: Box<SessionBinding>,
         selection: Selection,
+        routing: Option<routing::Config>,
+    },
+    Route {
+        process: String,
+        request: RequestId,
+        step: routing::Step,
     },
     Authorization {
         identity: Identity,
@@ -109,6 +116,9 @@ pub enum Command {
         identity: Identity,
         process: String,
         policy: Policy,
+        routing: Option<Box<routing::Config>>,
+        #[serde(default)]
+        hand: bool,
         active: Option<RequestId>,
         command: Input,
     },
@@ -153,6 +163,8 @@ struct State {
     binding: SessionBinding,
     selection: Selection,
     execution: Option<Execution>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    router: Option<routing::Router>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -165,6 +177,8 @@ struct Execution {
     request_bytes: u32,
     stopping: bool,
     native_started: bool,
+    #[serde(default)]
+    route: routing::Phase,
     #[serde(default)]
     recovering: bool,
     #[serde(default)]
@@ -235,7 +249,12 @@ pub async fn execute(
         sql: "CREATE TABLE IF NOT EXISTS org_chat_host (id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL)", params: vec![],
     }]).await?;
     let registry = SessionRegistry::open(sql.clone()).await?;
-    if let Command::Bind { binding, selection } = command {
+    if let Command::Bind {
+        binding,
+        selection,
+        routing,
+    } = command
+    {
         binding.authorize(binding.context().scope())?;
         if selection.model.trim().is_empty() {
             return Err(Error::InvalidInput("model is required".into()));
@@ -250,6 +269,9 @@ pub async fn execute(
                     "Codex requires a native UUIDv7 session".into(),
                 ));
             }
+        }
+        if let Some(config) = &routing {
+            config.validate(&selection)?;
         }
         if let Some(old) = load(&*sql).await? {
             if old.binding != *binding || old.selection != selection {
@@ -270,6 +292,7 @@ pub async fn execute(
                     binding: *binding,
                     selection,
                     execution: None,
+                    router: routing.map(routing::Router::new),
                 },
             )
             .await?;
@@ -280,6 +303,16 @@ pub async fn execute(
     let log = ConversationLog::open(sql.clone(), state.binding.clone(), limits.state_bytes).await?;
     match command {
         Command::Bind { .. } | Command::AttentionPrompt { .. } => unreachable!(),
+        Command::Route {
+            process,
+            request,
+            step,
+        } => {
+            active(&state, &log, &process, &request, true).await?;
+            let result = routing::advance(&mut state, &log, step).await?;
+            save(&*sql, limits, &state).await?;
+            Ok(result)
+        }
         Command::RecoveryEvidence { binding, selection } => {
             if *binding != state.binding
                 || selection != state.selection
@@ -331,6 +364,8 @@ pub async fn execute(
             identity,
             process,
             policy,
+            routing,
+            hand,
             active,
             command,
         } => {
@@ -468,6 +503,9 @@ pub async fn execute(
                             return Err(Error::RequestConflict);
                         }
                     } else {
+                        if let Some(router) = &state.router {
+                            router.admit(routing.as_deref(), hand, &policy)?;
+                        }
                         if conversation.turns.len() >= policy.max_turns.get() as usize {
                             return Err(Error::InvalidInput(
                                 "session turn budget exhausted; host review required".into(),
@@ -522,6 +560,11 @@ pub async fn execute(
                             request_bytes: policy.request_bytes.get(),
                             stopping: false,
                             native_started: false,
+                            route: if state.router.is_some() {
+                                routing::Phase::Pending
+                            } else {
+                                routing::Phase::Disabled
+                            },
                             recovering: recover.is_some(),
                             refusal: None,
                             event: event.clone(),
@@ -531,7 +574,7 @@ pub async fn execute(
                             let _ = log.observe_prompt(&request, &prompt).await;
                         }
                         dispatch = Some(
-                            json!({"request":request,"prompt":prompt,"deadline_ms":deadline,"event":event,"recover":recover,"hedge":{"cap_percent":0}}),
+                            json!({"request":request,"prompt":prompt,"deadline_ms":deadline,"event":event,"recover":recover,"hedge":{"cap_percent":0},"route":state.router.is_some()}),
                         );
                     }
                 }
@@ -542,6 +585,11 @@ pub async fn execute(
                 && stop.is_none()
                 && let Some(turn) = conversation.turns.last()
             {
+                if let Some(receipt) = state.router.as_ref().and_then(|r| r.last.as_ref())
+                    && receipt.request == turn.request
+                {
+                    host["routing"] = json!(receipt);
+                }
                 if let Some(observation) = log.grounding(&turn.request).await? {
                     host["vision_grounding"] = observation;
                 }
@@ -566,6 +614,7 @@ pub async fn execute(
             let remaining = run
                 .requests_limit
                 .checked_sub(run.requests)
+                .and_then(|n| n.checked_sub(run.route.cost()))
                 .ok_or(Error::InvalidRecord)?;
             let mut budget = json!({"remaining":remaining,"recovering":run.recovering});
             if run.event.is_none()
@@ -639,8 +688,11 @@ pub async fn execute(
         } => {
             active(&state, &log, &process, &request, true).await?;
             let run = state.execution.as_mut().ok_or(Error::InvalidRecord)?;
+            if !run.route.resolved() {
+                return Err(Error::AccessDenied);
+            }
             let refusal = run.refusal.or_else(|| {
-                if run.requests >= run.requests_limit {
+                if run.requests >= run.requests_limit - run.route.cost() {
                     Some(Refusal::Requests)
                 } else if bytes > u64::from(run.request_bytes) {
                     Some(Refusal::Bytes)
@@ -689,6 +741,9 @@ pub async fn execute(
                         && row["request_id"].as_str() != Some(request.as_str()))
                 {
                     continue;
+                }
+                if let Some(router) = &mut state.router {
+                    router.observe(event);
                 }
                 let kind = event["type"].as_str();
                 if run.event.is_none()
@@ -742,7 +797,9 @@ pub async fn execute(
                 }
                 Err(StopReason::Failed)
             } else if let Some(report) = report.filter(|r| {
-                r["request_id"].as_str() == Some(request.as_str()) && r["status"] == "completed"
+                run.route.resolved()
+                    && r["request_id"].as_str() == Some(request.as_str())
+                    && r["status"] == "completed"
             }) {
                 Ok(report["ok"]["message"]
                     .as_str()

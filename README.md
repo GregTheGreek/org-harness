@@ -31,7 +31,8 @@ defaults to the organization. Personal preferences, private conversations and dr
 
 **One model loop. The committee declined a second.** Nanocode runs inference and durable recovery.
 Portable Rust adds organizational memory, context, learning, task continuity and approval boundaries.
-Hosts authenticate members and supply resources. Optional workflows do not define the core.
+Hosts authenticate members and supply resources. Optional [adaptive routing](docs/CLOUDFLARE.md#adaptive-model-routing)
+can select a model for a new conversation and adjust reasoning effort as the work changes.
 
 A [task sweep](docs/CLOUDFLARE.md#task-sweeps) can turn changes across
 selected accounts into a short private briefing and proposals for review.

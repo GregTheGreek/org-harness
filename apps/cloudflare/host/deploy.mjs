@@ -34,6 +34,7 @@ async function settings(file = Path.join(root, 'deploy.local.json')) {
 
 /** The Worker's plain settings. None of them is a secret. */
 const variables = value => ({
+  ...('modelRouting' in value ? { MODEL_ROUTING: JSON.stringify(value.modelRouting) } : {}),
   ...(value.attentionReader ? { ATTENTION_READER: value.attentionReader } : {}),
   ...(value.githubIssues ? { GITHUB_ISSUES: JSON.stringify(value.githubIssues) } : {}),
   ...(value.modelProvider === 'codex' ? { RELAY_URL: value.relayUrl } : {}),

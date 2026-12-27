@@ -18,12 +18,13 @@ const send = (request:string,prompt:string,after:string|null=null,acknowledge:st
 export type Comparison = {
   arm: 'vanilla' | 'harness'
   model: string
+  routing?: import('../src/Chat.ts').Routing
   dispatch(request: unknown, signal: AbortSignal): Promise<string>
 }
 
 export async function open(provider: string, signal?: AbortSignal, comparison?: Comparison) {
   const key = comparison ? '/' + crypto.randomUUID() : ''
-  const settings = comparison ? JSON.stringify({ key, arm: comparison.arm, model: comparison.model }) : ''
+  const settings = comparison ? JSON.stringify({ key, arm: comparison.arm, model: comparison.model, routing: comparison.routing }) : ''
   Assert.ok(['claude', 'codex', 'antigravity', 'pi'].includes(provider))
 
   const root = Path.resolve('../..')

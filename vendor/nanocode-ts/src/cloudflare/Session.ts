@@ -54,6 +54,10 @@ export async function drive(
       throw new Error('Native cancellation is unconfirmed')
   }
   await check(options)
+  if (options.settings) {
+    await runtime.settings(options.settings)
+    await check(options)
+  }
   const submitted = await runtime.submit(session, { request_id: request, prompt, metadata })
   if (submitted.submitted !== 'accepted')
     throw new Error('Native admission is uncertain; do not replay')
@@ -97,6 +101,7 @@ export declare namespace drive {
     request: string
     prompt: string
     metadata: unknown
+    settings?: Contracts.RuntimeSettings
     recover: string | null
     signal: AbortSignal
     check(): Promise<void>

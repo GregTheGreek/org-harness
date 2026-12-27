@@ -297,7 +297,12 @@ file. Only build a capability here when these foundations cannot express it.
   Cancellation targets only an accepted request. The pinned `Session.ask`
   generates a new ID and drains pending work. Here an unexpected pending request, refusal or mismatched receipt stops
   the turn. Only a specifically acknowledged interrupted request can be cancelled
-  before a new submission. Review keeps its own private cursor and approval state.
+  before a new submission. Optional `Session.drive` settings delegate to
+  `runtime.settings` after pending work is resolved and before submission.
+  [Adaptive routing](CLOUDFLARE.md#adaptive-model-routing) uses this for
+  reasoning effort. Codex can send a `configuration_update` while retaining
+  the opening effort in the cache prefix. Read the latest update when
+  checking effective effort. Review keeps its own private cursor and approval state.
 - **Capability setup:** reject enabled backends missing required hooks, tool/hand
   contracts or subagent support. Four advertised providers do not establish
   feature parity; inspected native wrappers/services have narrower subagent or

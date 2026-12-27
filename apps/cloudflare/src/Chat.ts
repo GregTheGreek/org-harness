@@ -2,13 +2,17 @@ import * as Native from 'nanocode-ts/cloudflare/session'
 import type { Contracts } from 'nanocode-ts'
 import * as Engine from './Engine.ts'
 import * as Turn from './Turn.ts'
+import * as FirstPass from './FirstPass.ts'
 import * as Session from './Session.ts'
 
 export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
 export type Command = { op: 'queue'; command: unknown } | { op: 'page'; window: unknown } | { op: 'receipt'; request: string } | { op: 'read'; event?: unknown } | { op: 'send'; request: string; prompt: string; after: string | null; acknowledge: string | null; event?: unknown } | { op: 'stop'; request: string }
-type Dispatch = { request: string; prompt: string; deadline_ms: number; recover: string | null; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
+export type Routing = { alternate: string; context_window: number; timeout_ms: number; max_tokens: number; effort?: { base: Contracts.Thinking; light: Contracts.Thinking } }
+type Routed = { action: 'run'; route: { model: string; thinking?: Contracts.Thinking } }
+type Selector = { action: 'classify'; instructions: string; prompt: string; model: string; timeout_ms: number; max_tokens: number }
+type Dispatch = { route: boolean; request: string; prompt: string; deadline_ms: number; recover: string | null; hedge: NonNullable<Contracts.AgentConfiguration['hedge']>; event?: unknown }
 type Reply = { conversation: unknown; host: unknown; dispatch: Dispatch | null; stop: string | null }
 type Active = { request: string; abort: AbortController; done: Promise<void> }
 
@@ -20,14 +24,14 @@ export async function authorizeTurn(organization: Session.Organization, execute:
 }
 
 export async function create(options: create.Options) {
-  options = { ...options, configuration: structuredClone(options.configuration), binding: structuredClone(options.binding), policy: structuredClone(options.policy), limits: { ...options.limits } }
+  options = { ...options, routing: structuredClone(options.routing), configuration: structuredClone(options.configuration), binding: structuredClone(options.binding), policy: structuredClone(options.policy), limits: { ...options.limits } }
   if (!Number.isSafeInteger(options.configuration.max_tokens) || options.configuration.max_tokens <= 0)
     throw new Error('Positive provider output-token policy required')
   const { sql, execute } = Engine.bind(options, 'chat')
   const process = crypto.randomUUID()
   const identity: Identity = { scope: options.binding.context.scope, session: options.binding.session }
   const authorize = (who = identity, event?: unknown) => authorizeTurn(options.organization, execute, who, event)
-  execute({ op: 'bind', binding: options.binding, selection: { provider: options.configuration.provider, model: options.configuration.model } })
+  execute({ op: 'bind', binding: options.binding, routing: options.routing, selection: { provider: options.configuration.provider, model: options.configuration.model } })
   await authorize(identity, options.event)
   await Session.connect({ organization: options.organization, ...identity, provider: options.configuration.provider, model: options.configuration.model, ...options.connection, sourceEvent: options.event })
   let active: Active | undefined
@@ -72,20 +76,47 @@ export async function create(options: create.Options) {
     const timer = setTimeout(() => job.abort.abort(), input.deadline_ms - Date.now())
     try {
       await check()
+      const host = { ...options.connection }
+      const base = options.configuration
+      let route: Routed['route'] = { model: base.model }
+      if (input.route) {
+        const step = (step: object) => command('route', { step })
+        const plan = step({ step: 'plan', hand: !!host.hand }) as Routed | Selector
+        if (plan.action === 'classify') {
+          const signal = AbortSignal.any([job.abort.signal, AbortSignal.timeout(plan.timeout_ms)])
+          const configuration = { ...base, model: plan.model, max_tokens: plan.max_tokens }
+          if (base.provider === 'codex') configuration.codex_options = { ...base.codex_options, max_output_tokens: plan.max_tokens }
+          let answer: string | null = null
+          try {
+            answer = await FirstPass.run({
+              module: options.agentModule, sql, configuration, instructions: plan.instructions,
+              prompt: plan.prompt, signal, send: options.dispatch, check,
+              charge(bytes) {
+                if ((step({ step: 'charge', bytes }) as { authorized: boolean }).authorized !== true)
+                  throw new Error('Routing charge unconfirmed')
+              },
+            })
+            signal.throwIfAborted()
+          } catch { answer = null }
+          await check()
+          route = (step({ step: 'resolve', answer }) as Routed).route
+        } else route = plan.route
+      }
       const connection = await Session.connect({ organization: options.organization, ...identity,
-        provider: options.configuration.provider, model: options.configuration.model, ...options.connection, budget, sourceEvent: input.event, signal: job.abort.signal,
+        provider: base.provider, model: route.model, ...host, budget, sourceEvent: input.event, signal: job.abort.signal,
         ...(input.event ? {} : { turn: { request: input.request, prompt: input.prompt }, onResolutions(page: unknown) { resolutions = page } }) })
       report = await Native.run({
         module: options.agentModule, sql,
         session: identity.session, request: input.request, metadata: input.event ?? {}, recover: input.recover,
         prompt: input.prompt, check, signal: job.abort.signal,
+        ...(route.thinking ? { settings: { thinking: route.thinking } } : {}),
         published(events) {
           if (job.abort.signal.aborted) return
           try { command('events', { events }) }
           catch { job.abort.abort() }
         },
         configuration: {
-          ...Turn.configuration(options.configuration, identity.session), ...connection.configuration, scope: identity.session, hedge: input.hedge,
+          ...Turn.configuration({ ...base, model: route.model }, identity.session), ...connection.configuration, scope: identity.session, hedge: input.hedge,
         },
         runtime: {
           ...connection.options,
@@ -125,7 +156,7 @@ export async function create(options: create.Options) {
       const started_at_ms = await authorize(who, event)
       if (command.op === 'read') command = { op: 'read' }
       if (command.op === 'send' && active && command.request !== active.request) throw new Error('Previous execution is still settling')
-      const result = execute({ op: 'control', identity: who, process, policy: options.policy, active: active?.request ?? null,
+      const result = execute({ op: 'control', identity: who, process, policy: options.policy, routing: options.routing, hand: !!options.connection?.hand, active: active?.request ?? null,
         command: command.op === 'send' ? { ...command, started_at_ms } : command }) as Reply
       if (result.dispatch) {
         if (active) throw new Error('Previous native execution is still settling')
@@ -155,6 +186,7 @@ export declare namespace create {
     binding: { session: string; context: { scope: Session.Scope }; [field: string]: unknown }
     configuration: Contracts.AgentConfiguration & { provider: Contracts.ModelProvider; model: string; max_tokens: number }
     policy: Policy
+    routing?: Routing | undefined
     dispatch: Turn.ProviderDispatch
     cells?: Contracts.RuntimeOptions['cells']
     connection?: Pick<Session.connect.Options, 'hand' | 'history' | 'github' | 'readback'>

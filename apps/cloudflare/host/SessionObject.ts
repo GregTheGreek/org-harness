@@ -147,7 +147,7 @@ export class SessionObject extends DurableObject<Env> {
     return this.#chat ??= (async () => {
       const setup = await this.#setup()
       const local = this.#history()
-      return Chat.create({ ...this.#options(setup),
+      return Chat.create({ ...this.#options(setup), routing: Model.routing(this.env, setup),
         // A space's agent never uses a member's connectors.
         ...this.#handOptions({ ...(setup.binding.context.scope.principal.startsWith('space:') ? {} : GitHub.connection(this.env, this.ctx.storage)), history: {
           bind: local.bind,
@@ -309,7 +309,7 @@ export class SessionObject extends DurableObject<Env> {
           })
         const work: Promise<unknown>[] = []
         await this.#handReady()
-        const chat = await Chat.create({ ...this.#options(setup), dispatch: taskDispatch, event: task.event,
+        const chat = await Chat.create({ ...this.#options(setup), routing: Model.routing(this.env, setup), dispatch: taskDispatch, event: task.event,
           ...this.#handOptions({ ...GitHub.connection(this.env, this.ctx.storage),
             readback: this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : undefined }),
           finished: (_request, report) => { outcome.report = report as { status?: string } | null },

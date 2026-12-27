@@ -469,6 +469,60 @@ Use [queued private messages](LOCAL-DESK.md#queued-private-messages)
 to preserve a separate follow-up while a turn runs. Only explicit
 promotion can admit that text as a new user turn.
 
+### Adaptive model routing
+
+Routing is opt-in for new hosted foreground sessions. To enable it, put
+`modelRouting` in the host settings. The deploy script serializes the object
+as `MODEL_ROUTING`. For example, on a plan serving both of these models,
+
+```json
+{
+  "modelRouting": {
+    "base": "gpt-6.3-astra",
+    "alternate": "gpt-6.2-sol",
+    "context_window": 500000,
+    "timeout_ms": 15000,
+    "max_tokens": 1024,
+    "effort": { "base": "high", "light": "low" }
+  }
+}
+```
+
+Set `base` to the configured chat role. Choose two distinct models on the
+same Codex or Claude plan with the tools your work requires. The host
+operator confirms model availability and supplies the alternate's context
+window in tokens. Use an effort pair supported by both models or omit it
+for opening-turn selection only. For `Chat.create`, pass the object without
+`base` as `routing` alongside the existing model configuration. A chat
+request cannot specify a router, model or reasoning setting.
+
+1. [Rust](../crates/core/harness/src/routing.rs) checks the current prompt,
+   up to four preceding exchanges, last-turn tool names and failures,
+   compactions and token pressure. It skips classification for slash commands,
+   attachments, tasks, spaces, exact catalog pins, hands, recovery, unsafe
+   or incomplete context, and turns with just one request available.
+2. An eligible turn gets one isolated nanocode request to the alternate,
+   with no organizational tools, hand, memory injection or approval authority.
+   Its native session has a separate ID in the same private SQL store.
+   The selector shares the turn's request count, byte limit and deadline.
+   `timeout_ms` must be shorter than the turn deadline. A charged attempt
+   counts even on failure. A valid `{"difficulty":"easy"}` selects the light
+   setting. Other answers, malformed output and selector failures use the
+   base setting. Withdrawal or cancellation stops the turn.
+3. The first execution pins the chosen model for the session. When `effort`
+   is present, later turns adjust reasoning on that model. A hard follow-up
+   to an easy opening therefore uses higher effort on the alternate.
+   Request a new session to change the model. The main turn retains the
+   original memory, task and action-review hooks.
+
+Read `host.routing` on the latest turn for the selected model, reason,
+request ID, whether the selector was charged and optional thinking level.
+Existing fixed sessions stay fixed. If a routed session's configuration
+changes, reads and stops remain available. Restore its exact configuration
+or use a fresh session for new work. Use a separate hand session when
+the alternate is pinned. [Worker checks](../apps/cloudflare/checks/routing.ts)
+inspect the outgoing model, effective effort and isolation across restarts.
+
 ### Private receipts and waits
 
 For a single request use `{"op":"conversation_receipt","session":"…","request":"…"}`.
