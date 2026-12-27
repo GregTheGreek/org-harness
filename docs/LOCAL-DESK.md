@@ -453,8 +453,9 @@ the caller manages, `candidates` lists the active members not in it yet, and the
 space's members dialog offers them with an Add button. Adding someone who is not an
 active member answers 409 with that reason.
 
-Messages are people talking to each other: an ordinary post runs no model and
-starts no turn. Each post records its sender and rechecks current space and organization
+Messages are people talking to each other: an ordinary post starts no agent turn.
+On the host Worker a post without a mention gets a cheap [first pass](#the-agent-in-a-space)
+that may start one. Each post records its sender and rechecks current space and organization
 membership, so removed or revoked members lose the history at once. A retry with
 the same `request` and text returns the recorded message. A refused space operation
 answers 409 without saying whether the space exists; only lost sign-in answers 401.

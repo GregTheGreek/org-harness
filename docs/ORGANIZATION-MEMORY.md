@@ -29,6 +29,10 @@ different questions.
 
 ## Use it
 
+These steps use the local desk. On the hosted Worker, Cloudflare Access
+signs members in and the deploy settings' `members` list admits them; see
+[Access control](ACCESS.md).
+
 1. Start `scripts/desk` and authenticate JSON commands with the private owner bearer.
 2. Use `team_set` to add a stable member/project ID and explicit project/organization
    read/write grants. Active members can read organization memory. A member has one
@@ -47,7 +51,7 @@ The [desk](LOCAL-DESK.md) shows the audience before saving.
 [Organization work](TASKS.md#organization-work) gives active members
 a read-only view of task titles and attention outcomes.
 
-Membership changes invalidate that member's access links. Reissuing a link
+On the local desk, membership changes invalidate that member's access links. Reissuing a link
 invalidates the previous one. Restart invalidates every link, while membership,
 shared notes, personal desks and pause settings survive. Revoked members cannot
 get another link until restored. A project reassignment removes access to the old
@@ -333,8 +337,9 @@ notes (its project memory). Space IDs never reuse a member or project ID.
   The space's agent also queues what a contributor asks it to
   [remember](#remember-requests).
   `SpaceMember` lets contributors publish an edited copy to the space or to
-  organization memory under their own grant, approve the space's drafts, and start,
-  answer, follow up, accept or cancel its tasks. Each records that member: the
+  organization memory under their own grant, approve the space's drafts, and answer,
+  edit, accept or cancel its tasks (`space_task_change`; space tasks cannot be
+  started yet). Each records that member: the
   note's `MemberReview` reviewer, the draft's approval actor, and the task's
   `answered_by` and `accepted_by`.
 - **Accounts:** a space session must bind the space's own account. Draft approval

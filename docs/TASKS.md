@@ -730,8 +730,9 @@ start execution, submit a worker outcome, grant an account or authorize a send.
 
 Tasks and their answers remain private to the bound member/project scope, except
 a shared space's tasks, which belong to the space. Any contributor of the space
-can start, answer, follow up, accept or cancel them through
-`SpaceMember`, which records `answered_by` and `accepted_by`. Every start records
+can answer, edit, accept or cancel them with [`space_task_change`](#space-task-decisions),
+which records `answered_by` and `accepted_by`. The API offers no start or follow-up
+for space tasks, and no executor runs them. Every start records
 the member who started it as `started_by` in the `start` cause. The automatic executor requires a member scope and cannot run space tasks. Task
 execution reads shared organizational memory through existing membership permissions.
 No task answer automatically becomes an organizational memory or user approval.
