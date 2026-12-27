@@ -2645,8 +2645,9 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
   the hand sends only its grant as a bearer. Access bypasses `/hand/*`. The
   route answers 404 unless the machine is attaching or attached to that exact
   session, and the one-use grant then authenticates the connection.
-- **Who:** the owner's messages in their private chats, and every
-  contributor's messages in any space. Viewers cannot start a space reply.
+- **Who:** the owner's messages in their private chats, the owner's private
+  task turns (see [Tasks](#github-pushes) below), and every contributor's
+  messages in any space. Viewers cannot start a space reply.
   The organization admits hand commands in a space scope only between turns
   or during an admitted contributor's turn. Every machine bills the owner's
   boxd account.

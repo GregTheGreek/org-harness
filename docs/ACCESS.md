@@ -91,9 +91,9 @@ silently turned into a shared one.
 
 - The owner controls attach, inspect and revoke (`development_hand`).
   Members get 403.
-- The machine attaches to the owner's private chats and to spaces. In a
-  space, any contributor's message can use it; viewers cannot. Every machine
-  bills the owner's boxd account.
+- The machine attaches to the owner's private chats, the owner's private
+  task turns and spaces. In a space, any contributor's message can use it;
+  viewers cannot. Every machine bills the owner's boxd account.
 - The hand connects with a one-use grant on `/hand/<session>`, which
   Access bypasses; the route answers 404 unless the machine is attaching or
   attached to that exact session. See [Development machine](CLOUDFLARE.md#development-machine).
@@ -105,6 +105,7 @@ silently turned into a shared one.
 - `github_push` pushes to `master` as the member who sent the current
   message, through a two-minute, one-push grant. A sender who has not
   connected gets no push, and no other member's token is used instead.
+- A task turn pushes as the member who started the task (`started_by`).
 - Commits are unsigned and carry that member's GitHub name and no-reply
   email. A GitHub ruleset blocks force pushes. See [GitHub pushes](CLOUDFLARE.md#github-pushes).
 
@@ -122,6 +123,8 @@ silently turned into a shared one.
 - The owner is a single bootstrap principal. There is no co-owner or admin
   role.
 - Members come from deploy settings, not a self-service invite.
+- Only the owner can start tasks in the app. The hosted executor runs only
+  the owner's private tasks; space tasks have no executor yet.
 - In a space the agent runs as the space, so any contributor can direct
   the development machine, which bills the owner.
 - The agent runs as the same Unix user as the push script and could read
