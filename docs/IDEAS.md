@@ -32,6 +32,10 @@ and fixed Astra passed four. All 12 attempts preserved approvals.
 Selection added latency, and the multi-turn cost estimates were almost
 identical. Keep routing opt-in.
 
+The [procedure revision trial](#learning-from-repeated-procedure-use)
+passed three synthetic cases. A new chat used a recurring correction.
+One-off exceptions and conflicting requests left the existing method in place.
+
 **Every listed capability has a decision.** The main tables list the contracts
 covered by automated checks. Gaps in the numbering point to
 [SDK responsibilities and exclusions](#scope-decisions), which keep
@@ -786,6 +790,34 @@ and passed 11/12. The extra notice remained. The updated guidance asks
 the model to focus on consequences beyond the task list and distinguish
 proposed checks from scheduled execution. The replay cannot test those
 prompt changes. The live result remains 10/12.
+
+### Learning from repeated procedure use
+
+The [measured build](https://github.com/odyslam/remorse/commit/3adb0b2bc1b03bb88ba49db99b12238bce1f5439)
+ran [M21](CATALOG.md#revise-a-procedure-after-repeated-use) in local workerd
+with `gpt-6.3-astra` through a ChatGPT subscription. Each case started with
+a separate catalog and two scripted private conversations. The tasks and
+grader were frozen before the run. All three first attempts counted.
+
+| Evidence from two uses | Decision and result | Calls | Input tokens | Output tokens | List equivalent |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Same correction in different words | Proposed a revision, passed both rehearsals and applied it in a new chat | 4 | 25,059 | 371 | $0.215312 |
+| Two explicit exceptions | Kept the current method | 1 | 4,437 | 41 | $0.037136 |
+| Conflicting standing instructions | Kept the current method | 1 | 4,458 | 56 | $0.037904 |
+| All cases | 3/3 passed | 6 | 33,954 | 468 | $0.290352 |
+
+The recurring rule changed which reporting period qualified. The host
+rejected an invalid proof. A simulated member approved the tested wording
+unchanged. A fresh session received the new method without the old
+instructions or private examples. It chose the latest closed quarter over a
+later open one on unseen data. Neither abstention changed the catalog.
+
+The audit reconciled provider usage with SQLite, checked final requests
+and rejected 22 negative controls. No cached input, retries, tool calls,
+connected accounts or sends. List equivalents estimate usage at API prices.
+The exercise used scripted histories and approval, with no vanilla comparison
+or human rating. It tests transfer across sessions in one reporting task.
+It cannot establish learning quality over weeks of real work.
 
 ## Hosted workspace checks and limits
 
