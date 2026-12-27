@@ -28,6 +28,7 @@ const ICONS = {
   numbers: '<path d="M10 7h9.5M10 12h9.5M10 17h9.5M4 5.5 5.5 4.5v5M3.8 14.3a1.3 1.3 0 1 1 2.2 1L3.8 18h2.6"/>',
   mic: '<path d="M12 3.75a3 3 0 0 0-3 3v5.25a3 3 0 0 0 6 0V6.75a3 3 0 0 0-3-3Z"/><path d="M6 11.25a6 6 0 0 0 12 0M12 17.25v3"/>',
   link: '<path d="M10.5 13.5a3.75 3.75 0 0 0 5.3 0l2.9-2.9a3.75 3.75 0 0 0-5.3-5.3l-.9.9M13.5 10.5a3.75 3.75 0 0 0-5.3 0l-2.9 2.9a3.75 3.75 0 0 0 5.3 5.3l.9-.9"/>',
+  archive: '<rect x="4" y="5" width="16" height="4" rx="1"/><path d="M5.5 9v9a1.5 1.5 0 0 0 1.5 1.5h10a1.5 1.5 0 0 0 1.5-1.5V9M10 13h4"/>',
   people: '<circle cx="9" cy="8.5" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="16.5" cy="9.5" r="2.5"/><path d="M16 14.2a4.5 4.5 0 0 1 4.5 4.8"/>',
 };
 const setIcon = (e, name) => { e.replaceChildren(); e.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`); return e; };
@@ -691,6 +692,11 @@ function row(chat, where) {
   if (unread) { const d = node('span', 'dot'); d.title = 'Unread'; icon.append(d); }
   text.append(node('span', 'name', titleOf(chat))); if (detail) text.append(node('span', 'detail', detail));
   link.append(icon, text); wrap.append(link);
+  // A private main chat shows an archive button at its top right on hover or keyboard focus; the More menu still has it too.
+  if (!chat.parent && !space && !isArchived(chat) && manageable(chat)) {
+    const archive = iconButton('archive', 'Archive', e => { e.stopPropagation(); setArchived(chat, true); });
+    archive.classList.add('row-archive'); archive.setAttribute('aria-label', 'Archive chat'); wrap.append(archive);
+  }
   if (isRunning(chat)) { const s = node('span', 'spin'); s.title = 'Agent is working'; wrap.append(s); }
   else if (chat.parent) wrap.append(node('span', `state${failed ? ' failed' : ''}`, failed ? 'Failed' : 'Done'));
   if (!threads.length) return [wrap];

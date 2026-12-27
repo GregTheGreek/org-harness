@@ -418,6 +418,23 @@ test('a member reads a space they only view, and archived spaces are read-only',
   await expect(page.locator('#notice')).toHaveText(/^This space is archived\./)
 })
 
+test('hovering a private chat shows an archive button at its top right', async ({ page, open }) => {
+  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  const row = page.locator('#chats .row').filter({ hasText: 'Draft a reply to the vendor' })
+  const archive = row.locator('.row-archive')
+  await expect(archive).toHaveCSS('opacity', '0')
+  await row.hover()
+  await expect(archive).toHaveCSS('opacity', '1')
+  const box = await row.boundingBox(), at = await archive.boundingBox()
+  expect(at.x + at.width).toBeGreaterThan(box.x + box.width - 12)
+  expect(at.y).toBeLessThan(box.y + 12)
+  await shot(page, 'row-archive')
+  await archive.click()
+  await expect(page.locator('#chats')).not.toContainText('Draft a reply to the vendor')
+  await expect(page.locator('#notice')).toContainText('This chat is archived.')
+  await expect(page.locator('#chats .row').filter({ has: page.locator('.name', { hasText: /^Launch$/ }) }).locator('.row-archive')).toHaveCount(0)
+})
+
 test('archiving moves a chat under Archived and back, without asking', async ({ page, open }) => {
   await open('/?chat=01900000-0000-7000-8000-000000000001')
   const sidebar = page.locator('#chats'), menu = page.locator('#chat-menu')

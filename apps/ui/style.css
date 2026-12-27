@@ -60,6 +60,11 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .section .count { color: var(--muted); padding-right: 4px; }
 .row { display: flex; align-items: center; gap: 8px; border-radius: 6px; padding-right: 4px; margin-bottom: 2px; }
 .row:hover, .row.on { background: var(--selected); }
+.row { position: relative; }
+.row-archive { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; padding: 4px; border-radius: 5px; background: var(--selected); color: var(--muted); opacity: 0; pointer-events: none; }
+.row:hover .row-archive, .row:focus-within .row-archive { opacity: 1; pointer-events: auto; }
+.row-archive:hover { color: inherit; }
+@media (hover: none) { .row-archive { display: none; } }
 .row-link { flex: 1; min-width: 0; border: 0; background: none; padding: 6px 0 6px 9px; display: flex; align-items: flex-start; gap: 7px; text-align: left; border-radius: 6px; }
 .row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 20px; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .row.new .name { font-weight: 600; }
