@@ -70,8 +70,9 @@ export const taskRetryMs = 60_000
 export const sqlValueBytes = Sql.valueLimitBytes
 export const deskBytes = sqlValueBytes
 export const limits = { page_items: 50, request_bytes: deskBytes, result_bytes: deskBytes, state_bytes: sqlValueBytes, tool_output_tokens: 4096 }
-// One alarm run can last 15 minutes, so a turn stops at 10.
-export const chatPolicy: Chat.Policy = { max_turns: 500, requests_per_turn: 30, timeout_ms: 600_000, request_bytes: 2_000_000 }
+// One alarm run can last 15 minutes, so a turn stops at 10. Raised from 30 requests for testing: multi-step code work
+// ran out long before the deadline. The deadline and the turn limit still bound a runaway reply.
+export const chatPolicy: Chat.Policy = { max_turns: 500, requests_per_turn: 200, timeout_ms: 600_000, request_bytes: 2_000_000 }
 // Images on one message. Base64 makes four full ones about 1.4 MB: they fit one desk request (deskBytes) and leave
 // room in one model request (chatPolicy.request_bytes) for the conversation. Each also fits one SQLite value.
 export const imagePolicy = { images: 4, bytes: 256 * 1024 }
