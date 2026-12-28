@@ -254,7 +254,9 @@ export class DirectoryObject extends DurableObject<Env> {
     const records = await this.#records()
     const owned = records.find(({ entry }) => entry.session === session)
     if (owned) {
-      if (owned.record.state === 'Attached' && owned.record.session === session && await this.#hand(session).ready().catch(() => false)) {
+      // A grant that would expire during the coming turn is renewed now: an expired lease refuses every hand call mid-turn.
+      const lasts = (owned.record.expires_at_ms ?? 0) - Date.now() >= Math.min(Host.chatPolicy.timeout_ms, settings.leaseMs / 2)
+      if (owned.record.state === 'Attached' && owned.record.session === session && lasts && await this.#hand(session).ready().catch(() => false)) {
         await this.machineTouch(session)
         return { name: owned.entry.name, record: owned.record }
       }

@@ -65,7 +65,8 @@ impl ConversationLog {
         Ok(())
     }
 
-    /// The turns, each settled turn with the tool names it called under `steps`. A running turn has them in its state.
+    /// The turns, each settled turn with the tool names it called under `steps`. A running turn has them in its state. A task
+    /// turn's prompt is what a person wrote for it, empty when nobody did.
     pub async fn transcript(&self) -> Result<Value, Error> {
         let conversation = self.load().await?;
         let rows = self
@@ -89,6 +90,10 @@ impl ConversationLog {
         let mut turns = Vec::with_capacity(conversation.turns.len());
         for turn in &conversation.turns {
             let mut value = serde_json::to_value(turn)?;
+            // A task turn's prompt is the host's event wrapper for the model; people see only what a person wrote.
+            if let Some(said) = crate::tasks::task_event_said(&turn.prompt) {
+                value["prompt"] = json!(said);
+            }
             if let Some(names) = steps.get(turn.request.as_str()) {
                 value["steps"] = json!(names);
             }

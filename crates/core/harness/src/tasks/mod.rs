@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) use store::SCHEMA as TABLE;
 pub use store::{
     GroupCommand, GroupRef, ModelInput, ProposalGroup, ScopedTasks, StagedProposal, TaskGroup,
-    TaskSearch, TaskSearchPage, task_event_turn,
+    TaskSearch, TaskSearchPage, task_event_said, task_event_turn,
 };
 mod reply;
 pub use reply::{ReplyObservation, ReplyWait};
@@ -640,6 +640,23 @@ fn transition(state: &TaskState, change: TaskChange, now_ms: i64) -> Result<Task
             cause: ResumeCause::UserFollowup {
                 message,
                 followed_by: None,
+            },
+        },
+        // A message to a task waiting on its question is the answer, whichever control sent it.
+        (
+            TaskState::WaitingForInput {
+                input_kind: TaskInputKind::Question,
+                request,
+                question,
+            },
+            TaskChange::Followup { message },
+        ) => TaskState::Running {
+            cause: ResumeCause::InputAnswered {
+                input_kind: TaskInputKind::Question,
+                request: request.clone(),
+                question: question.clone(),
+                answer: message,
+                answered_by: None,
             },
         },
         (TaskState::WaitingForReply { summary, .. }, TaskChange::CancelReply {}) => {

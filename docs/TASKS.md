@@ -814,8 +814,13 @@ The chat app opens each task as a thread. The hosted Worker's
 
 Each settled turn carries `steps`, the names of the tools it called, oldest
 first and at most the last 32. A running turn has them in its state. The read
-takes no process, so it never settles a running turn. The thread's box sends a
-`followup` change, or the answer to the task's pending question.
+takes no process, so it never settles a running turn. Each turn's `prompt` is
+what a person typed for it: the follow-up's message or the question's answer.
+It is empty for a turn nobody wrote, such as the start or a scheduled
+check-in. The host's event wrapper that the model reads never appears. The
+thread's box sends a `followup` change, or the answer to the task's pending
+question. A `followup` change to a task waiting on its question becomes that
+answer, from any control, so a message from a stale view still answers.
 
 ## Space task decisions
 

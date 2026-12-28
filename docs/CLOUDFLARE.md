@@ -2782,11 +2782,18 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
   task's next turn gets the full hand. A failed call is reported, never run
   again. The attached hand is named `workbench`, and its instructions say
   that it is the boxd machine and that reports of shell work name the
-  machine and full paths.
+  machine and full paths. Both instructions tell the agent to check visual
+  work on the machine itself, such as with `scripts/check-ui`, and never to ask
+  a person to run anything or send screenshots. They also tell it to commit
+  without asking, with an inline `Remorse agent` identity: the machine has none,
+  and `github_push` remakes each commit as the App's bot with the asker as
+  co-author.
 - **Pool:** each task that needs a machine gets a fresh copy of the
   `template` snapshot (default `org-harness-template`) and keeps it until the
   task ends. No other task or chat uses it. A dropped or failed attachment is
-  settled and started again on the same machine. At most `max_machines`
+  settled and started again on the same machine, and so is an attachment
+  whose grant would expire within the next turn (10 minutes, or half the lease
+  when that is shorter), since an expired lease refuses every hand call. At most `max_machines`
   (default 20) machines are awake at once. To make room, an idle automatic
   attachment of another task goes to sleep and keeps its disk. When every
   awake machine is busy or held, the turn runs without one and says so.

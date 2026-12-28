@@ -451,6 +451,7 @@ try {
   // The task's turn has its machine's shell: an attached hand switches the turn to Code Mode.
   Assert.deepEqual(tools(firstRun.requests[3]!), ['exec', 'wait'])
   Assert.match(firstRun.requests[3]!, /This `workbench` hand is the organization's remote development machine/)
+  Assert.match(firstRun.requests[3]!, /never ask a person to run commands, run the app locally or send screenshots[^"]*Commit without asking/)
   Assert.match(firstRun.requests[4]!, /auto-16/)
   Assert.equal(first.state.status, 'reviewable')
   Assert.deepEqual(ops(), ['CreateVmFromSnapshot', 'WakeVm', 'FsWrite', 'Exec start'])
@@ -638,7 +639,9 @@ try {
   const commentedTask = await task(routes, steeredTask.revision, member)
   Assert.equal(commentedTask.session, spaceTask.session)
   Assert.equal(commentedTask.attempt!.state.status, 'finished', JSON.stringify(commentedTask))
-  Assert.equal(((await api({ op: 'task_conversation', session: spaceTask.session }, 200, member)).turns as unknown[]).length, 3)
+  // The thread shows what each person typed, never the host's wrapper for the model; its start turn has no message.
+  const typed = ((await api({ op: 'task_conversation', session: spaceTask.session }, 200, member)).turns as { prompt: string }[]).map(turn => turn.prompt)
+  Assert.deepEqual(typed, ['', 'Also change the parameters of the xyz route.', 'Rename the route to /v2/projects.'])
   console.log('PASS in a space, a contributor\'s request starts a task on its own machine, another contributor\'s follow-up joins it on that machine, someone other than its starter steers it from the thread itself, and members read its thread')
 
   // At most three machines are awake. Held ones are never put to sleep, so a fourth task runs without a machine.

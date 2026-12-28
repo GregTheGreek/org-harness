@@ -901,6 +901,16 @@ async fn task_decision_contract(
     assert!(call(team,peer,followup.clone()).await.is_err());
     let steered=call(team,owner,followup).await?;
     assert_eq!(steered["task"]["state"]["cause"]["followed_by"],owner.as_str());
+    // A follow-up to a task waiting on its question is the answer, from any control.
+    let steering=tasks.read(binding.context().task()).await?;
+    let asking=tasks.change(&binding,steering.revision(),TaskChange::RequestInput{
+        request:RequestId::new("time")?,message:"Which time?".into()
+    },3).await?;
+    let replied=call(team,owner,action(asking.revision(),json!({"command":"followup","message":"option 2"}))).await?;
+    assert_eq!(replied["task"]["state"]["cause"]["kind"],"input_answered");
+    assert_eq!(replied["task"]["state"]["cause"]["request"],"time");
+    assert_eq!(replied["task"]["state"]["cause"]["answer"],"option 2");
+    assert_eq!(replied["task"]["state"]["cause"]["answered_by"],owner.as_str());
     let task=tasks.read(binding.context().task()).await?;
     assert!(call(team,owner,action(task.revision(),json!({"command":"outcome","summary":"forged"}))).await.is_err());
     let ready=tasks.change(&binding,task.revision(),TaskChange::Outcome{summary:"Reviewed schedule".into()},3).await?;
