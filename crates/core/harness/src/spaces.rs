@@ -505,6 +505,38 @@ impl SpaceMessages {
             .collect()
     }
 
+    pub async fn posted(
+        &self,
+        organization: &Organization,
+        space: &Scope,
+        request: &RequestId,
+        reader: &PrincipalId,
+    ) -> Result<SpaceMessage, Error> {
+        organization.space_contributor(space, reader)?;
+        let key = serde_json::to_string(space)?;
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "space_messages.posted",
+                &[SqlStatement {
+                    sql: POSTED,
+                    params: vec![&key, request.as_str()],
+                }],
+            )
+            .await?;
+        let post = message(
+            rows.first()
+                .and_then(|rows| rows.first())
+                .ok_or(Error::NotFound)?,
+        )?;
+        if &post.request != request {
+            return Err(Error::InvalidRecord);
+        }
+        organization.space_contributor(space, &post.sender)?;
+        Ok(post)
+    }
+
     /// Appends `text` from `sender`. Retrying the same request with the same
     /// sender and text returns the recorded message; anything else under that
     /// request ID is a conflict. With `after`, the post is refused when a
@@ -671,7 +703,7 @@ pub enum Act {
     Quiet,
     /// The agent answers it.
     Reply,
-    /// The agent files a memory suggestion for a member to approve.
+    /// Maintain the space's notes without posting a reply.
     Remember,
     /// The agent records work for a member to start.
     Task,

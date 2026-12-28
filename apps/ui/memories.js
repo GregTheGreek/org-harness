@@ -1,12 +1,8 @@
 'use strict';
 // Memories: suggested memories, what is saved and manual notes. Rust decides what is suggested, who may read or write each
 // audience and what each save records; this page shows that and sends only what the member chose.
-// Suggestions come from two places. Imported documents: the desk record from `snapshot`, decided with `change`
-// (accept_learning, accept_shared_learning, accept_correction, dismiss_learning). Chats on the hosted Worker: each private
-// session's `memory_review` proposals, saved with `edit` then a separate `approve`, or dismissed. Connected work on the
-// hosted Worker: the private observation in a `connection_learning` review, saved with `edit_memory` then `approve_memory`.
-// Spaces: each open space's `space_learning` queue, where the space's agent files what a contributor asked it to remember,
-// saved with `review` to the space's notes or the organization. Its saved notes come from `space_learning` `notes`.
+// Chats maintain scoped notes automatically. Explicit reviews, selected space posts, imports and connected work
+// can still have suggestions. Load the reviews before listing notes so any older chat suggestions settle on this visit.
 // Saved notes use `memory_search`, `memory_read`, `memory_write` and `memory_forget`.
 // Follow-ups: open to-do lines the desk found in imported documents (`snapshot` `visible_attention`), marked done or
 // dismissed with `change` `attention`. Procedure upgrades: the owner's `guidance_preview` offer for each starter procedure,
@@ -53,6 +49,11 @@
       // Only the owner may adopt a starter procedure. An offer the owner declined on this device stays hidden until it changes.
       upgrades = snapshot.member?.owner !== true ? [] : (await Promise.all(STARTERS.map(id => api({op: 'guidance_preview', id}).catch(() => null))))
         .filter(offer => offer?.status === 'offer' && localStorage.getItem(`declined-${offer.approval.digest}`) === null);
+      // Each private chat on the hosted Worker keeps its own review. The local desk has no such review, and task and space
+      // sessions are refused, so those chats add nothing.
+      const reviews = await Promise.all((sessions.entries || []).filter(e => !e.space && !e.parent).map(e =>
+        api({op: 'memory_review', session: e.session, command: {op: 'read'}}).then(r => ({session: e.session, title: e.title, revision: r.revision, pending: r.pending || []}), () => null)));
+      chats = reviews.filter(Boolean);
       const pages = await Promise.all(audiences().map(async ({id}) => {
         const entries = [];
         for (let after = null; ;) {
@@ -62,11 +63,6 @@
           after = page.next;
         }
       }));
-      // Each private chat on the hosted Worker keeps its own review. The local desk has no such review, and task and space
-      // sessions are refused, so those chats add nothing.
-      const reviews = await Promise.all((sessions.entries || []).filter(e => !e.space && !e.parent).map(e =>
-        api({op: 'memory_review', session: e.session, command: {op: 'read'}}).then(r => ({session: e.session, title: e.title, revision: r.revision, pending: r.pending || []}), () => null)));
-      chats = reviews.filter(Boolean);
       // Contributors review a space's queue. A space that refuses, such as one just archived, adds nothing.
       const queues = await Promise.all((snapshot.spaces || []).filter(s => s.role === 'contributor' && s.state === 'open').map(async s => {
         try {
@@ -230,8 +226,7 @@
       })});
   }
 
-  // What a contributor asked a space's agent to remember. It saves to the space's notes, or to the organization when the
-  // member may write there; the space excerpt stays out of an organization copy.
+  // A contributor selected a post for review. Keep the space excerpt out of an organization copy.
   function spaceSuggestion(space, candidate) {
     const key = `p:${space.id}:${candidate.id}`, inference = candidate.inference, target = candidate.target;
     const state = formOf(key, () => ({audience: 'project', title: candidate.title, summary: inference ? inference.summary : firstLine(candidate.excerpt),
@@ -309,7 +304,8 @@
     const key = `s:${entry.audience}:${entry.id}`, item = node('article', 'wf-card mem-card mem-saved'); item.dataset.memory = `${entry.audience}:${entry.id}`;
     const shown = details.get(`${key}:${entry.revision}`), state = forms.get(key);
     item.append(cardHead(entry.title, entry.modified_at_ms, chip(entry.audience, entry.space)));
-    const origin = entry.provenance?.kind === 'member_review' ? `${ORIGIN.member_review} ${entry.provenance.principal === me ? 'you' : people[entry.provenance.principal] || entry.provenance.principal}` : ORIGIN[entry.provenance?.kind] || 'Origin unknown';
+    const learned = entry.provenance?.kind === 'inference' && entry.provenance.sources?.some(s => s.reference.startsWith('message:'));
+    const origin = learned ? 'Learned from conversation' : entry.provenance?.kind === 'member_review' ? `${ORIGIN.member_review} ${entry.provenance.principal === me ? 'you' : people[entry.provenance.principal] || entry.provenance.principal}` : ORIGIN[entry.provenance?.kind] || 'Origin unknown';
     const shared = entry.audience !== 'personal';
     if (state) {
       // Editing replaces this exact revision; a newer save by someone else makes the desk refuse it.
@@ -398,8 +394,8 @@
     const fromSpaces = spaces.flatMap(space => space.candidates.filter(c => c.current && ['proposed', 'writing', 'blocked'].includes(c.state.status)).map(c => [space, c]))
       .sort(([, a], [, b]) => b.observed_at_ms - a.observed_at_ms).map(([space, c]) => spaceSuggestion(space, c));
     const pending = [...upgrades.map(upgradeItem), ...(sample ? [sampleSuggestion(sample)] : []), ...fromChats, ...fromSpaces, ...fromDesk];
-    page.querySelector('.wf-count').textContent = `${pending.length} to review, ${saved.length} saved`;
-    body.append(section('Suggested'), ...(pending.length ? pending : [node('div', 'wf-empty', 'Nothing to review.')]));
+    page.querySelector('.wf-count').textContent = (pending.length ? `${pending.length} to review, ` : '') + `${saved.length} saved`;
+    if (pending.length) body.append(section('Suggested'), ...pending);
     if (followUps.length) body.append(section('Follow-ups from your documents'), ...followUps.sort((a, b) => b.created_at_ms - a.created_at_ms).map(followUpItem));
     body.append(section('Saved'), ...(saved.length ? saved.map(savedItem) : [node('div', 'wf-empty', 'No saved memories yet.')]));
   }

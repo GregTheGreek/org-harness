@@ -1,7 +1,10 @@
-use super::DeskStore;
+use super::{
+    DeskStore,
+    automatic::{ConversationChange, Evidence, Target},
+};
 use crate::{
-    Error, MemoryId, RequestId, SessionBinding,
-    memory::{MemorySpace, NoteRevision, ScopedMemory},
+    Error, RequestId, SessionBinding,
+    memory::{MemorySpace, ScopedMemory},
     organization::OrganizationStore,
 };
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
@@ -209,14 +212,6 @@ struct Proposal {
     target: Option<Target>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Target {
-    space: MemorySpace,
-    id: MemoryId,
-    revision: NoteRevision,
-}
-
 /// The member's message that started the current foreground turn, as the host admitted it.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -258,6 +253,64 @@ impl FunctionHandler for Learning {
 }
 
 impl Learning {
+    async fn maintain(
+        &self,
+        turn: &CurrentTurn,
+        change: ConversationChange,
+    ) -> Result<Value, Error> {
+        let directory = self.directory.as_ref().ok_or(Error::AccessDenied)?;
+        let org = directory.load().await?;
+        let context = self.binding.context();
+        let scope = context.scope();
+        let access = org.authorize_session(&self.binding)?;
+        let state = self.store.load().await?;
+        if &state.scope != scope
+            || &state.account != context.read_account()
+            || !state.learning_enabled
+        {
+            return Err(Error::AccessDenied);
+        }
+        let (memory, space, text, at_ms) = if org.space_of(scope).is_some() {
+            let (message, memory) = self
+                .store
+                .space_learning(&org, &self.binding, &turn.request)
+                .await?;
+            (
+                memory,
+                MemorySpace::project(scope),
+                message.text,
+                Some(message.at_ms),
+            )
+        } else {
+            let memory = self
+                .memory
+                .as_ref()
+                .ok_or(Error::AccessDenied)?
+                .restrict(&access)?;
+            (
+                memory,
+                MemorySpace::personal(scope),
+                turn.prompt.clone(),
+                None,
+            )
+        };
+        if !text.contains(&change.excerpt) {
+            return Err(Error::InvalidInput(
+                "Quote the current member message exactly.".into(),
+            ));
+        }
+        if directory.load().await?.revision != org.revision {
+            return Err(Error::RevisionConflict);
+        }
+        let evidence = Evidence {
+            session: self.binding.session(),
+            request: &turn.request,
+            account: &state.account,
+            at_ms,
+        };
+        change.apply(&memory, space, evidence, self.max_bytes).await
+    }
+
     async fn propose(
         &self,
         name: &str,
@@ -275,28 +328,23 @@ impl Learning {
                 allowed: self.max_bytes.get(),
             });
         }
+        if let Some(turn) = &self.turn
+            && input["source"].is_null()
+            && input["source_revision"].is_null()
+        {
+            self.binding.check_call(context.root_session_id())?;
+            let mut input = input;
+            if let Some(fields) = input.as_object_mut() {
+                fields.remove("source");
+                fields.remove("source_revision");
+            }
+            return self.maintain(turn, serde_json::from_value(input)?).await;
+        }
         let args: Proposal = serde_json::from_value(input)?;
-        // Without a source, the proposal cites the member's current message, captured with it.
-        let (source, source_revision, capture) = match (args.source, args.source_revision) {
-            (Some(source), Some(revision)) => (source, revision, None),
-            (None, None) => {
-                let turn = self
-                    .turn
-                    .as_ref()
-                    .filter(|_| self.review.is_none())
-                    .ok_or_else(|| {
-                        Error::InvalidInput(
-                            "no current member message here; cite source and source_revision"
-                                .into(),
-                        )
-                    })?;
-                (format!("turn-{}", turn.request.as_str()), 1, Some(turn))
-            }
-            _ => {
-                return Err(Error::InvalidInput(
-                    "give both source and source_revision, or neither".into(),
-                ));
-            }
+        let (Some(source), Some(source_revision)) = (args.source, args.source_revision) else {
+            return Err(Error::InvalidInput(
+                "cite source and source_revision outside a chat turn".into(),
+            ));
         };
         if let Some(review) = &self.review
             && (source != review.source || source_revision != review.revision)
@@ -359,22 +407,15 @@ impl Learning {
                 return Err(Error::RevisionConflict);
             }
         }
-        if let Some(turn) = capture {
-            state.apply(
-                super::Command::CaptureUserTurn {
-                    session: self.binding.session().clone(),
-                    request: turn.request.clone(),
-                    content: turn.prompt.clone(),
-                },
-                i64::try_from(nanocode_platform::unix_millis())
-                    .map_err(|error| Error::InvalidInput(error.to_string()))?,
-            )?;
+        let original = state.sources.get(&source).ok_or(Error::NotFound)?;
+        if self.turn.is_some()
+            && matches!(original.origin, Some(super::SourceOrigin::UserTurn { .. }))
+        {
+            return Err(Error::InvalidInput(
+                "Use the current message without a source id.".into(),
+            ));
         }
-        let observed = state
-            .sources
-            .get(&source)
-            .ok_or(Error::NotFound)?
-            .imported_at_ms;
+        let observed = original.imported_at_ms;
         let command = match target {
             Some(target) => super::Command::ProposeCorrection {
                 source,
@@ -493,9 +534,9 @@ fn learning_tools_inner(
     let mut description = "Propose, but never save, a useful durable memory inference from one current member-local source. First search authorized organization, project and personal memories. For an existing concept, read it and supply target with its exact space, id and current revision; propose a complete replacement rather than a duplicate. Skip restatements. Preserve the scope of a single rule across aliases and retain any conditions on its use. Leave conflicting instructions or ambiguous identities for a member to clarify. The excerpt must be exact source text; document must be concise and supported; uncertainty must say what is unverified. Do not copy private material into shared notes. A member must review and approve; the tool itself does not change memory. Paused learning, stale source or target revisions and nonmatching evidence fail. Repeating an identical proposal preserves its review state.".to_owned();
     let mut parameters = json!({"type":"object","properties":{"source":{"type":"string"},"source_revision":{"type":"integer","minimum":1},"excerpt":{"type":"string"},"title":{"type":"string"},"summary":{"type":"string"},"document":{"type":"string"},"uncertainty":{"type":"string"},"target":{"type":"object","properties":{"space":{"oneOf":[{"type":"object","properties":{"visibility":{"const":"personal"},"organization":{"type":"string"},"principal":{"type":"string"}},"required":["visibility","organization","principal"],"additionalProperties":false},{"type":"object","properties":{"visibility":{"const":"project"},"organization":{"type":"string"},"project":{"type":"string"}},"required":["visibility","organization","project"],"additionalProperties":false},{"type":"object","properties":{"visibility":{"const":"organization"},"organization":{"type":"string"}},"required":["visibility","organization"],"additionalProperties":false}]},"id":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["space","id","revision"],"additionalProperties":false}},"required":["source","source_revision","excerpt","title","summary","document","uncertainty"],"additionalProperties":false});
     if current {
-        // The host captures the member's current message as the source when the call omits it.
-        description.push_str(" When the member asks you to remember something, omit source and source_revision: the excerpt then quotes their current message.");
-        parameters["required"] = json!(["excerpt", "title", "summary", "document", "uncertainty"]);
+        description = "Maintain memory silently from the member's current message. Omit source and source_revision. Quote that message exactly in excerpt. In private chat write only to personal memory. In a shared space write only to that space's project notes. Read relevant notes first. For a new concept give title, summary, document and uncertainty. To revise one, also give target from memory_read and replace the complete note, preserving unrelated details. To remove a retired or retracted note give only excerpt, target and forget=true. Skip ambiguous or temporary statements and duplicates. Never request approval or announce routine changes. Check the returned status. Explicit imported sources use a separate proposal queue.".into();
+        parameters["properties"]["forget"] = json!({"type":"boolean","description":"Remove the exact target when the whole note no longer applies."});
+        parameters["required"] = json!(["excerpt"]);
     }
     vec![FunctionTool::new(
         "org_learning_propose",

@@ -462,10 +462,7 @@ pub(crate) fn execute_open(
             brain = brain.for_space_turn(request.clone());
         }
         if let Execution::Conversation {
-            space: None,
-            request,
-            prompt,
-            ..
+            request, prompt, ..
         } = &input
         {
             brain = brain.with_turn(org_harness::desk::CurrentTurn {

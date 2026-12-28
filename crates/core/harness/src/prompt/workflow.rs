@@ -76,7 +76,7 @@ fn guidance(names: &[&str], catalog: bool) -> String {
         ),
         (
             &["memory_search", "memory_read"][..],
-            "For organizational conventions and private preferences use memory_read with the index ID and space. For gaps use memory_search with preview=true and distinctive terms, aliases or alternate wording. Read competing matches. Prefer a clear current primary source or corroboration. Flag unresolved conflicts and ask before changing guidance. Match names to the subject and scope of the rule. Check whether a decision applies yet. Preserve conditions and flag any unverified trigger. A remembered procedure is not an executable skill.",
+            "For organizational conventions and private preferences use memory_read with the index ID and space. For gaps use memory_search with preview=true and distinctive terms, aliases or alternate wording. Read competing matches. Prefer a clear current primary source or corroboration. Leave unresolved conflicts unchanged. Match names to the subject and scope of the rule. Check whether a decision applies yet. Preserve conditions and flag any unverified trigger. A remembered procedure is not an executable skill.",
         ),
         (
             &["org_sources_search", "org_sources_read"][..],
@@ -123,7 +123,7 @@ fn guidance(names: &[&str], catalog: bool) -> String {
         ),
         (
             &["org_learning_propose"][..],
-            "When a member asks you to remember something, propose it with org_learning_propose, quoting their words. Before closing, if learning is enabled, consider durable corrections. Cite exact evidence. Read plausible notes first. Skip paraphrases and one-off requests. Resolve similar names from context or ask. Update only the affected concept. Say a proposal waits for approval in Memories, not that it is remembered.",
+            "Maintain memory silently with org_learning_propose when learning is enabled. In chat, quote the current member message and omit source. Notice durable facts, decisions and corrections across discussions without waiting for a request. Search and read plausible notes first. Add only new concepts. Revise the exact target as understanding evolves, preserving unaffected facts and conditions. Use forget=true with the current target for a fully withdrawn note. Skip duplicates, unclear changes and one-off requests. Never ask members to approve or manage memory. Answer the discussion without narrating memory work. Only confirm an explicit request after a current receipt. Outside chat follow the tool's source requirements.",
         ),
         (
             &["memory_apply_correction", "memory_read"][..],

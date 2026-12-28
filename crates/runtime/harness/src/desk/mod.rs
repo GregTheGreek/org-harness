@@ -1,3 +1,4 @@
+pub mod automatic;
 pub mod hosted;
 mod tools;
 pub use org_harness_core::desk::*;

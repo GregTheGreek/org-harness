@@ -45,6 +45,37 @@ impl DeskStore {
             max_bytes,
         })
     }
+    pub async fn space_learning(
+        &self,
+        org: &crate::organization::Organization,
+        binding: &crate::SessionBinding,
+        request: &crate::RequestId,
+    ) -> Result<(crate::spaces::SpaceMessage, ScopedMemory), Error> {
+        use crate::spaces::{SpaceMessages, SpaceTurns};
+        if binding.context().scope() != &self.scope
+            || binding.context().read_account() != &self.account
+        {
+            return Err(Error::AccessDenied);
+        }
+        let turn = SpaceTurns::open(self.sql.clone())
+            .await?
+            .authorize(org, binding)
+            .await?
+            .filter(|turn| &turn.request == request)
+            .ok_or(Error::AccessDenied)?;
+        let post = SpaceMessages::open(self.sql.clone())
+            .await?
+            .posted(org, &self.scope, request, &turn.sender)
+            .await?;
+        if post.sender != turn.sender {
+            return Err(Error::AccessDenied);
+        }
+        let memory = MemoryStore::open(self.sql.clone())
+            .await?
+            .scoped(MemoryAccess::shared(self.scope.clone()).with_project(Access::Write));
+        Ok((post, memory))
+    }
+
     pub async fn load(&self) -> Result<DeskState, Error> {
         let scope = serde_json::to_string(&self.scope)?;
         let rows = self

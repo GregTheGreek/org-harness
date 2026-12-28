@@ -92,9 +92,9 @@ The directory and note revisions are separate.
    {"op":"space_learning","space":"planning","command":{"op":"propose","revision":0,"seq":3,"request":"release-date"}}
    ```
 
-   On the hosted Worker, the space's agent also files a proposal when a
-   contributor asks it to [remember](ORGANIZATION-MEMORY.md#remember-requests)
-   something. Its source is the turn's message.
+   This queue is for explicit selections. The Space agent
+   [maintains its notes](ORGANIZATION-MEMORY.md#remember-requests)
+   separately, without asking contributors to review them.
 
 2. Read the queue again. Inspect the excerpt, source post and current
    evidence. Repeating the selection at the current revision returns
@@ -231,8 +231,8 @@ agent since, not when colleagues have kept talking.
 On the [host Worker](ADAPTERS.md#hosted-workspace-api), a message without an
 agent mention can get a first pass, including one that names a person with `@`. The
 pass reads the space's last twelve messages on the owner's decision model, with
-no tools, and returns one act: `quiet`, `reply`, `remember` (propose a memory
-for a member to approve) or `task` (record work for a member to start). The prompt asks it to act
+no tools, and returns `quiet`, `reply`, `remember` (silently add, update or
+forget a Space note) or `task` (record work for a member to start). The prompt asks it to act
 on clear questions, requests and decisions and stay out of chatter and
 questions put to a person. For any act except `quiet`, the Worker tries to
 start an ordinary space turn on the chat model. Admission can still fail. A message stays eligible for a
@@ -242,7 +242,9 @@ can pick up the newest pending message.
 `space_messages` shows `reply` `{status: "pending"}` on a message still waiting
 for its pass, `{status: "considering"}` while the pass or the reply it chose
 starts, and `{status: "considered"}` once the agent stayed quiet; the UI marks
-considered messages as seen by the agent. A failed proactive reply stays hidden.
+considered messages as seen by the agent. A `remember` turn uses the same
+indicator through completion. It exposes only memory tools and never posts
+a reply. A failed proactive reply stays hidden.
 Each space runs at most 200 passes and 40 acts per UTC day. The Worker log
 records why a message got no pass, or which act its pass chose, without its
 text.

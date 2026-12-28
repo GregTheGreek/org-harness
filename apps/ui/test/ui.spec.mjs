@@ -608,7 +608,7 @@ test('a suggestion saves to the organization in one click, with editing optional
   await expect(saved.locator('.mem-audience')).toHaveText('Organization')
 })
 
-test('the default chat review and connection sample save into memory', async ({ page, open }) => {
+test('an explicitly configured chat review and connection sample save into memory', async ({ page, open }) => {
   await open('/')
   await page.click('#view-memories')
   const body = page.locator('#memories .wf-body'), chat = body.locator('[data-suggestion="1-1"]'), sample = body.locator('[data-suggestion=connection]')
@@ -922,7 +922,8 @@ test('a newcomer sees empty states', async ({ page, open }) => {
   await expect(thread(page)).toContainText('What can I help with?')
   await shot(page, 'empty')
   await page.click('#view-memories')
-  await expect(page.locator('#memories')).toContainText('Nothing to review.')
+  await expect(page.locator('#memories .wf-count')).toHaveText('1 saved')
+  await expect(page.locator('#memories')).not.toContainText('Suggested')
   await expect(page.locator('#memories .mem-saved h3')).toHaveText(['Travel policy'])
   await page.click('#view-activity')
   await expect(page.locator('#activity .act-pill')).toHaveCount(0)

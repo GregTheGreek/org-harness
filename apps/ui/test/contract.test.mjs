@@ -65,7 +65,7 @@ const HOSTED = {
   'teammate_sign_ins.teammates[].first_seen': ['null|string', 'apps/cloudflare/host/Worker.ts', 'first_seen: days[email]?.first ?? null'],
   'teammate_sign_ins.teammates[].last_seen': ['null|string', 'apps/cloudflare/host/Worker.ts', 'last_seen: days[email]?.last ?? null'],
 }
-// What the space's agent files when asked to remember: only a model writes the inference, so the local desk records none.
+// Legacy suggestions can carry a model inference which the credential-free local desk cannot produce.
 for (const [field, types] of [['', 'object'], ['.summary', 'string'], ['.document', 'string'], ['.uncertainty', 'string']])
   HOSTED[`space_learning.candidates.*.inference${field}`] = [types, 'crates/core/harness/src/desk/types.rs', field ? `pub ${field.slice(1)}: String,` : 'pub inference: Option<LearningInference>,']
 for (const op of ['github', 'github_disconnect'])

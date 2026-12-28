@@ -13,6 +13,7 @@ export type Organization = { execute(command: unknown): Promise<unknown> }
 type Manifest = {
   binding: { session: string; context: { scope: Scope } }
   policy_hooks: { turn_start: boolean; before_tool: boolean; turn_stop: boolean }
+  memory_only?: boolean
   catalog_execution?: { provider: string; model: string } | null
   project_instructions: string
   tools: Contracts.HostTool[]
@@ -64,7 +65,9 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   if (manifest.policy_hooks?.turn_start !== true || manifest.policy_hooks?.before_tool !== true)
     throw new Error('organization manifest does not provide required loop guards')
 
-  if (options.history) await options.history.bind(manifest.binding)
+  if (manifest.memory_only && (options.hand || options.machine || options.exec || options.vfs))
+    throw new Error('A memory turn cannot operate a development machine')
+  if (options.history && !manifest.memory_only) await options.history.bind(manifest.binding)
   options.signal?.throwIfAborted()
 
   if (options.hand) await options.hand.bind(manifest.binding)
@@ -74,7 +77,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
     throw new Error('brain and hand tool names must be distinct')
 
   const vfs = remote ? undefined : options.vfs
-  const tools = [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : []), ...(options.exec ? [execTool] : []), ...(options.push?.run ? [pushTool] : []), ...(options.questionTools ?? [])]
+  const tools = manifest.memory_only ? manifest.tools : [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : []), ...(options.exec ? [execTool] : []), ...(options.push?.run ? [pushTool] : []), ...(options.questionTools ?? [])]
   if (new Set(tools.map(tool => tool.name)).size !== tools.length) throw new Error('Host tool names must be distinct')
   if (manifest.catalog_execution) {
     const contracts = tools.map(({ name, description, parameters }) => ({ name, description, parameters }))
@@ -87,7 +90,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
     options: {
       ...(remote ? { remote } : {}),
       ...(vfs ? { workspace: vfs } : {}),
-      instructions: [manifest.project_instructions, remote?.instructions, vfs ? vfsInstructions : null, options.machine ? machineInstructions : null, options.tasks ? taskInstructions : null, options.push ? pushInstructions(options.push) : null].filter(Boolean).join('\n\n'),
+      instructions: [manifest.project_instructions, remote?.instructions, vfs ? vfsInstructions : null, options.machine ? machineInstructions : null, !manifest.memory_only && options.tasks ? taskInstructions : null, !manifest.memory_only && options.push ? pushInstructions(options.push) : null].filter(Boolean).join('\n\n'),
       loopGuard: async (invocation, signal) => {
         const { resolutions, ...decision } = await execute({
           op: 'guard', invocation,
@@ -100,6 +103,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
       },
       tools: {
         call: async (name, input, signal, context) => {
+          if (manifest.memory_only && !tools.some(tool => tool.name === name)) throw new Error('Tool unavailable during memory maintenance')
           if (options.machine && name === machineTool.name) return await options.machine.attach(signal)
           if (options.exec && name === execTool.name) {
             const { cmd, workdir } = (input ?? {}) as { cmd?: unknown; workdir?: unknown }
@@ -178,7 +182,7 @@ export declare namespace connect {
     onTurnContext?(context: readonly string[]): void
     sourceEvent?: unknown
     readback?: unknown
-    /** The member's message that started this foreground turn. Rust captures it when the agent proposes a memory without a source. */
+    /** The member's message that started this foreground turn. Rust checks memory evidence against the original post in a space. */
     turn?: { request: string; prompt: string }
     github?: {
       source: unknown

@@ -11,10 +11,14 @@ private foreground session enables review with the host's
 [`reviewPolicy`](../apps/cloudflare/host/Host.ts): a pass at most every 15
 minutes, only after new human messages and once the reply has finished, up to
 6 model requests a pass and 20 passes (120 requests) over the thread's life.
-Review stops while 10 proposals wait for the member. A review left incomplete
-resumes at the member's next message while that budget lasts. The budget never
-renews. Proposals appear in Memories and save only after the member approves them.
-An explicit `enable`, `retry` or `pause` replaces the default for that chat.
+Each default pass can stage up to 10 changes. After a successful pass the
+host applies supported additions, corrections and withdrawals to personal
+memory. A read or the next alarm can finish outstanding changes. Edited
+copies, joint review and publication to another audience remain separate.
+An incomplete pass resumes at the member's next message while the budget
+lasts. The budget never renews. An explicit `enable`, `retry` or `pause`
+replaces the default for that thread. Explicit review produces suggestions
+for the member to inspect and publish.
 
 To read or change one chat's review, send an authenticated JSON POST to `/api` with the
 registered private foreground session ID. The Worker derives the principal,

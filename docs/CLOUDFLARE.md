@@ -58,11 +58,12 @@ and model use first.
 
 | Request | What can happen | Where to check |
 | --- | --- | --- |
+| `snapshot`, initial `space_messages` or `space_learning` | Settle eligible older conversation suggestions in personal or Space memory. Only contributors trigger this for a Space. | [Conversation memory](ORGANIZATION-MEMORY.md#remember-requests) |
 | Owner `snapshot` | With a source configured, the [Worker](../apps/cloudflare/host/Worker.ts) checks whether to start or renew a finite attention series. This may populate an empty catalog. Explicit enable or pause replaces the default. | [Attention defaults](../apps/cloudflare/host/Attention.ts) and [grant limits](ATTENTION.md#scheduled-attention) |
 | `connection_learning` with `control.op=read` | When idle with no prior default or explicit control, the [directory](../apps/cloudflare/host/DirectoryObject.ts) can populate the owner's catalog, select its first available account and attempt one assignment sample. The [Memories client](../apps/ui/memories.js) issues this request. | [Connection learning](REVIEW.md#connection-learning) and [default checks](../apps/cloudflare/checks/host-tasks.mjs) |
 | `space_messages` | Settle an existing reply. When idle, use the newest queued mention in the returned page, otherwise consider its last post if pending. The Worker checks the original sender's authority. | [Space handling](../apps/cloudflare/host/SpaceAgent.ts) and [message states](SPACES.md#the-agent-in-a-space) |
 | Private conversation polling after restart | An eligible saved handoff can resume the same request under the original limits. A duplicate does not grant a fresh turn. | [Admission and recovery](ADAPTERS.md#api-admission-and-recovery) |
-| `memory_review` with `command.op=read` | Reconcile alarm deadlines. An older pending task missing from the schedule can become due immediately. Existing retry times survive. | [Alarm adapter](../apps/cloudflare/src/Alarm.ts) and [session recovery](REVIEW.md#one-alarm-per-private-session) |
+| `memory_review` with `command.op=read` | Apply pending personal changes from default review and reconcile alarm deadlines. An older pending task missing from the schedule can become due immediately. Existing retry times survive. | [Alarm adapter](../apps/cloudflare/src/Alarm.ts) and [session recovery](REVIEW.md#one-alarm-per-private-session) |
 | Owner `attention_catalog` | Calls the configured reader's `/catalog` endpoint for a preview. Treat discovery as an external read. | [Worker](../apps/cloudflare/host/Worker.ts) and [reader contract](ATTENTION.md#connected-account-reader) |
 | Owner `settings` | A provider status check may advance pending sign-in. It does not grant model or business-action approval. | [Plan control](../apps/cloudflare/host/Settings.ts) and [configuration](#configure-a-plan) |
 
@@ -445,8 +446,9 @@ read/send/stop HTTP transport, not static assets or a browser application. Neith
 The Rust `bridge/src/chat.rs` contract reuses `ConversationLog`, `SessionRegistry`
 and nanocode's native gate store. The SDK owns native inbox execution. Rust owns
 memory policy, task admission and approval. A foreground turn's tool list and
-tool calls carry its admitted message, so the agent can file a
-[remember request](ORGANIZATION-MEMORY.md#remember-requests) for approval.
+tool calls carry its admitted message so the agent can [maintain notes](ORGANIZATION-MEMORY.md#remember-requests)
+within the conversation’s audience. A background Space memory turn gets
+only search, read and learning tools. Its output stays out of the conversation.
 
 ### Branch at an earlier answer
 

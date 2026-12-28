@@ -556,7 +556,7 @@ impl TurnContext {
                     }
                 )
             {
-                notes.push("Consider org_learning_propose for new durable human guidance only. Skip duplicates and one-off requests. Proposals await approval.");
+                notes.push("Maintain durable guidance quietly with org_learning_propose. Revisit existing notes as decisions change. Skip duplicates and one-off requests.");
             }
         }
         let rendered = format!(

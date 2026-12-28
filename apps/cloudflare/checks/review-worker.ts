@@ -85,7 +85,8 @@ export class ReviewObject extends ChatObject {
   pauseOnConfirm() { this.pauseBeforeConfirmation = true; return true }
   holdEvidence() { this.hold = true; return true }
   fixtureFailAlarm() { this.failAlarm = true; return true }
-  override async alarm() { await (await this.reviewer()).alarm() }
+  async automatic() { await this.ctx.storage.put('automatic', true); return true }
+  override async alarm() { await (await this.reviewer()).alarm(await this.ctx.storage.get('automatic') === true) }
   async fixtureAlarm() { this.ctx.waitUntil(this.alarm()); return true }
 }
 const http = Desk.create<Env, string, Review.Command | { op: 'export'; after: number; gates: number }>({ requestBytes: () => 100000,
@@ -103,7 +104,7 @@ export default { async fetch(request: Request, env: Env) {
   if (path === '/review-fixture') {
     const input = await request.json() as { session: string; op: string; value: Script }
     const stub = env.CHATS.get(env.CHATS.idFromName(input.session)) as unknown as ReviewObject
-    return Response.json({ value: input.op === 'script' ? await stub.reviewScript(input.value) : input.op === 'alarm' ? await stub.fixtureAlarm() : input.op === 'pause-confirm' ? await stub.pauseOnConfirm() : input.op === 'hold' ? await stub.holdEvidence() : input.op === 'fail-alarm' ? await stub.fixtureFailAlarm() : input.op === 'fail-before' ? await stub.fixturePublicationFailure('before') : input.op === 'fail-after' ? await stub.fixturePublicationFailure('after') : await stub.reviewRequests() })
+    return Response.json({ value: input.op === 'automatic' ? await stub.automatic() : input.op === 'script' ? await stub.reviewScript(input.value) : input.op === 'alarm' ? await stub.fixtureAlarm() : input.op === 'pause-confirm' ? await stub.pauseOnConfirm() : input.op === 'hold' ? await stub.holdEvidence() : input.op === 'fail-alarm' ? await stub.fixtureFailAlarm() : input.op === 'fail-before' ? await stub.fixturePublicationFailure('before') : input.op === 'fail-after' ? await stub.fixturePublicationFailure('after') : await stub.reviewRequests() })
   }
   return chat.fetch(request, env)
 } }

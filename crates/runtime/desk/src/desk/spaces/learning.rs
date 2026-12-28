@@ -1,10 +1,38 @@
 use super::{super::backend::SpaceLearning, *};
 use org_harness_runtime::{
-    desk::{DeskStore, LearningState},
+    desk::{DeskStore, LearningState, automatic},
     memory::{MemoryLimits, MemorySpace, MemoryStore},
     spaces::SpaceMember,
 };
 use std::num::NonZeroU32;
+
+pub(super) async fn settle_pending(
+    sql: Arc<dyn Sql + Send + Sync>,
+    policy: &Policy,
+    org: &Organization,
+    principal: &PrincipalId,
+    scope: &Scope,
+) -> Result<DeskStore> {
+    let access = org.space_reviewer(scope, principal).map_err(refused)?;
+    let account = &org.space_of(scope).ok_or(Error::InvalidRecord)?.1.account;
+    let desk = DeskStore::open(
+        sql.clone(),
+        scope.clone(),
+        account.clone(),
+        policy.workspace_bytes.min(policy.request_bytes),
+    )
+    .await?;
+    let memory = MemoryStore::open(sql.clone()).await?.scoped(access);
+    let posts = SpaceMessages::open(sql).await?;
+    automatic::settle_pending(
+        &desk,
+        &memory,
+        Some((org, principal, &posts)),
+        policy.request_bytes,
+    )
+    .await?;
+    Ok(desk)
+}
 
 pub async fn learning(
     sql: Arc<dyn Sql + Send + Sync>,
@@ -17,14 +45,7 @@ pub async fn learning(
     let org = directory.load().await?;
     let scope = Scope::space(org.organization.clone(), &space);
     let access = org.space_reviewer(&scope, principal).map_err(refused)?;
-    let account = &org.space_of(&scope).ok_or(Error::InvalidRecord)?.1.account;
-    let desk = DeskStore::open(
-        sql.clone(),
-        scope.clone(),
-        account.clone(),
-        policy.workspace_bytes.min(policy.request_bytes),
-    )
-    .await?;
+    let desk = settle_pending(sql.clone(), policy, &org, principal, &scope).await?;
     let member = SpaceMember::new(directory.clone(), scope.clone(), principal.clone());
     let result = match command {
         SpaceLearning::Read {} => {

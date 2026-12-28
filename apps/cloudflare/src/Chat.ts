@@ -233,7 +233,7 @@ export async function create(options: create.Options) {
           tools: { call: async (name, value, signal, context) => {
             await check()
             if (job.automatic) throw new Error('Status updates cannot use tools')
-            const result = questionTools.some(q => q.name === name)
+            const result = questionTools.some(q => q.name === name) && tools.some(tool => tool.name === name)
               ? await questions.call(command, name, value, context, AbortSignal.any([job.abort.signal, signal]), research, options.standingPlan)
               : await connection.options.tools!.call(name, value, signal, context)
             await check()

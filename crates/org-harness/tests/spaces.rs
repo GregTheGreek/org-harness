@@ -528,6 +528,83 @@ fn space_guard_rechecks_every_sender_of_the_running_turn() -> Result {
 }
 
 #[test]
+fn older_chat_suggestions_settle_once_using_only_the_original_space_post() -> Result {
+    runtime()?.block_on(async {
+        let (sql, directory) = founders().await?;
+        let org = directory.load().await?;
+        let bytes = limits().state_bytes;
+        let posts = SpaceMessages::open(sql.clone()).await?;
+        let request = RequestId::new("early-post")?;
+        let text = "The launch price is per seat.";
+        posts
+            .post(
+                &org,
+                &space(),
+                request.clone(),
+                who("alice"),
+                text.into(),
+                0,
+                None,
+                1,
+                bytes,
+            )
+            .await?;
+        let desk =
+            DeskStore::open(sql.clone(), space(), AccountId::new(SPACE_ACCOUNT)?, bytes).await?;
+        let mut state = desk.load().await?;
+        state.apply(
+            Command::CaptureUserTurn {
+                session: SessionId::new("space-session")?,
+                request,
+                content: format!("Earlier context. {text}"),
+            },
+            1,
+        )?;
+        for excerpt in [text, "Earlier context."] {
+            state.apply(
+                Command::ProposeInference {
+                    source: "turn-early-post".into(),
+                    source_revision: 1,
+                    excerpt: excerpt.into(),
+                    title: "Price".into(),
+                    summary: excerpt.into(),
+                    document: excerpt.into(),
+                    uncertainty: "One contributor".into(),
+                },
+                1,
+            )?;
+        }
+        desk.save(&state).await?;
+        let reader = who("carol");
+        let memory = MemoryStore::open(sql)
+            .await?
+            .scoped(org.space_reviewer(&space(), &reader)?);
+        let settle =
+            || automatic::settle_pending(&desk, &memory, Some((&org, &reader, &posts)), bytes);
+        let result = settle().await?;
+        assert_eq!(result.candidates.len(), 2);
+        for c in result.candidates.values() {
+            if c.excerpt == text {
+                let LearningState::Saved { receipt } = &c.state else {
+                    return Err("expected a saved space note".into());
+                };
+                assert_eq!(receipt.space, MemorySpace::project(&space()));
+                let record = memory.read(&receipt.space, &receipt.id).await?;
+                assert_eq!(record.note()?.document, text);
+                assert!(matches!(
+                    record.note()?.provenance,
+                    Provenance::Inference { .. }
+                ));
+            } else {
+                assert!(matches!(c.state, LearningState::Dismissed { .. }));
+            }
+        }
+        assert_eq!(settle().await?.revision, result.revision);
+        Ok(())
+    })
+}
+
+#[test]
 fn space_review_records_the_contributor_who_decided() -> Result {
     runtime()?.block_on(async {
         let (sql, directory) = founders().await?;

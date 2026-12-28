@@ -238,14 +238,10 @@ fn foreground_learning_uses_only_the_admitted_message() -> Result<()> {
         wait(url,token,&session,1,"completed").await?;
         let snapshot=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
         let desk=&snapshot["desk"];
-        assert_eq!(desk["sources"].as_object().unwrap().len(),1);
-        assert_eq!(desk["sources"]["turn-remember"]["content"],prompt);
-        let candidates=desk["candidates"].as_object().unwrap();
-        assert_eq!(candidates.len(),1);
-        let proposal=candidates.values().next().unwrap();
-        assert_eq!(proposal["source"],"turn-remember");
-        assert_eq!(proposal["excerpt"],"Use short replies.");
-        assert_eq!(proposal["state"]["status"],"proposed");
+        assert!(desk["candidates"].as_object().unwrap().is_empty());
+        let notes=api(url,token,json!({"op":"memory_search","audience":"personal","query":"Short replies"}),StatusCode::OK).await?;
+        assert_eq!(notes["entries"][0]["title"],"Length");
+        assert_eq!(notes["entries"][0]["provenance"]["kind"],"inference");
         assert_eq!(calls.load(Ordering::SeqCst),2);
         drop(server);
         Ok(())

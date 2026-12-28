@@ -899,12 +899,29 @@ async function verify() {
       Assert.deepEqual(await waitFor('p3', reply => reply?.status === 'completed'), { status: 'completed', answer: 'Space answer' })
       const used = (await fixture()).passes.slice(before)
       Assert.deepEqual(used, ['gpt-6.2-astra', 'gpt-6.2-astra', 'gpt-6.2-astra'])
-      // A memory the first pass spots waits for a member's approval in the space's queue, like an asked one.
-      await api({ op: 'space_send', space: room, request: 'p5', text: 'PROACTIVE_REMEMBER we agreed: Launch moves to Monday.' }, member)
-      Assert.equal((await waitFor('p5', reply => reply?.status === 'completed'))?.answer, 'Noted for approval.')
-      const queue = await api({ op: 'space_learning', space: room, command: { op: 'read' } })
-      const filed = (Object.values(queue.candidates) as { source: string; excerpt: string; state: { status: string } }[]).filter(c => c.state.status === 'proposed')
-      Assert.deepEqual(filed.map(c => c.excerpt), ['Launch moves to Monday.'])
+      const notes = async () => (await api({ op: 'space_learning', space: room, command: { op: 'notes', after: null } })).entries
+      const maintain = async (request: string, text: string, actor: string) => {
+        await api({ op: 'space_send', space: room, request, text: 'PROACTIVE_REMEMBER ' + text }, actor)
+        await waitFor(request, reply => {
+          if (reply) Assert.ok(['pending', 'considering', 'considered'].includes(reply.status), JSON.stringify(reply))
+          return reply?.status === 'considered'
+        })
+        Assert.deepEqual((await said(request)).reply, { status: 'considered' })
+        Assert.deepEqual((await api({ op: 'space_learning', space: room, command: { op: 'read' } })).candidates, {})
+      }
+      await maintain('p5', 'we agreed: Launch moves to Monday.', member)
+      const added = await notes()
+      Assert.equal(added.length, 1)
+      Assert.equal(added[0].summary, 'Launch moves to Monday.')
+      Assert.equal(added[0].provenance.kind, 'inference')
+      await maintain('p5-change', 'Launch now Tuesday.', owner)
+      const revised = await notes()
+      Assert.equal(revised.length, 1)
+      Assert.equal(revised[0].id, added[0].id)
+      Assert.equal(revised[0].summary, 'Launch now Tuesday.')
+      Assert.equal(revised[0].revision, 2)
+      await maintain('p5-forget', 'Launch cancelled.', member)
+      Assert.deepEqual(await notes(), [])
       // A message that came in while a reply ran waits unread, and gets its pass once that reply ends.
       await api({ op: 'space_send', space: room, request: 'p6', text: '@agent SPACE_HOLD sketch the timeline' })
       await holding()
@@ -919,7 +936,7 @@ async function verify() {
       Assert.deepEqual(roles, { chat: 'gpt-6.2-astra', decision: 'gpt-6.2-astra', hand: 'gpt-6.2-astra' })
       await api({ op: 'model_roles', roles: { ...roles, chat: 'gpt-unknown' } }, owner, 400)
       Assert.deepEqual((await api({ op: 'snapshot' }, member)).models, { available: ['gpt-6.2-astra'], roles })
-      console.log('PASS hosted first pass: every message read, addressed ones and chatter quiet, one sent during a reply passed after it, marked reply answered on the decision model, proposal for approval, owner-only role models')
+      console.log('PASS hosted first pass: every message read, addressed ones and chatter quiet, one sent during a reply passed after it, marked reply answered on the decision model, quiet space memory lifecycle, owner-only role models')
       await api({ op: 'space_stop', space: room, request: 's6' }, member, 409)
       await api({ op: 'space_messages', space: room }, token('stranger@example.test'), 403)
       await api({ op: 'space_member', space: room, principal: 'member', role: 'viewer' })
@@ -1468,22 +1485,15 @@ async function verify() {
     }
     console.log('PASS connection learning: scoped sample, quiet, restart, independent approvals, reviewed guide in fresh native session')
     if (!decision) {
-      // Asked to remember, the agent files a suggestion from the member's own message. Nothing is saved until a member saves it.
-      type Candidate = { id: string; source: string; state: { status: string } }
       const prompt = 'REMEMBER_PRIVATE Remember this: Launch reviews happen on Thursdays.'
       const asked = await api({ op: 'session_new', role: 'executive' })
       await api({ op: 'session_create', session: asked.session, role: 'executive', digest: asked.digest })
       await api({ op: 'conversation_send', session: asked.session, request: 'remember-private', prompt })
       await completed(0, asked.session)
       const { desk } = await api({ op: 'snapshot' })
-      const suggestion = (Object.values(desk.candidates) as Candidate[]).find(c => c.source === 'turn-remember-private')
-      Assert.equal(suggestion?.state.status, 'proposed')
-      Assert.equal(desk.sources['turn-remember-private'].content, prompt)
-      Assert.equal((await api({ op: 'memory_search', audience: 'personal', query: 'Thursdays' })).entries.length, 0)
-      await api({ op: 'change', revision: desk.revision, command: { op: 'accept_learning', id: suggestion!.id, title: 'Launch reviews', summary: 'Launch reviews happen on Thursdays.', document: 'Launch reviews happen on Thursdays.' } })
-      Assert.deepEqual((await api({ op: 'memory_search', audience: 'personal', query: 'Launch reviews' })).entries.map((e: { title: string }) => e.title), ['Launch reviews'])
-      Assert.equal((await api({ op: 'memory_search', audience: 'personal', query: 'Launch reviews' }, member)).entries.length, 0)
-      // In a space, the suggestion waits in the space's queue for any contributor, and saves to the space's notes.
+      Assert.ok(!Object.values(desk.candidates).some(c => (c as { source: string }).source === 'turn-remember-private'))
+      Assert.equal((await api({ op: 'memory_search', audience: 'personal', query: 'Thursdays' })).entries.length, 1)
+      Assert.equal((await api({ op: 'memory_search', audience: 'personal', query: 'Thursdays' }, member)).entries.length, 0)
       const room = (await api({ op: 'space_create', name: 'Memory room', goal: 'Keep decisions' })).id as string
       await api({ op: 'space_member', space: room, principal: 'member', role: 'contributor' })
       await api({ op: 'space_send', space: room, request: 'remember-space', text: '@agent SPACE_REMEMBER remember that Demo day moves to Friday.' }, member)
@@ -1495,14 +1505,11 @@ async function verify() {
         await new Promise(resolve => setTimeout(resolve, 20))
       }
       const queue = await api({ op: 'space_learning', space: room, command: { op: 'read' } })
-      const filed = (Object.values(queue.candidates) as (Candidate & { excerpt: string })[]).filter(c => c.state.status === 'proposed')
-      Assert.deepEqual(filed.map(c => [c.source, c.excerpt]), [['turn-remember-space', 'Demo day moves to Friday.']])
-      Assert.equal((await api({ op: 'space_learning', space: room, command: { op: 'notes', after: null } })).entries.length, 0)
-      await api({ op: 'space_learning', space: room, command: { op: 'review', revision: queue.revision, decision: { op: 'accept_shared_learning', id: filed[0]!.id, audience: 'project',
-        title: 'Demo day', summary: 'Demo day moves to Friday.', document: 'Demo day moves to Friday.', evidence: 'In Memory room: “Demo day moves to Friday.”', uncertainty: 'Stated once in chat.' } } })
+      Assert.deepEqual(queue.candidates, {})
       for (const identity of [owner, member])
-        Assert.deepEqual((await api({ op: 'space_learning', space: room, command: { op: 'notes', after: null } }, identity)).entries.map((e: { title: string }) => e.title), ['Demo day'])
-      console.log('PASS hosted remember: private chat and space agent file a suggestion from the member\'s message; a member approves it into memory')
+        Assert.deepEqual((await api({ op: 'space_learning', space: room, command: { op: 'notes', after: null } }, identity)).entries.map((e: { summary: string }) => e.summary), ['Demo day moves to Friday.'])
+      Assert.equal((await api({ op: 'memory_search', audience: 'organization', query: 'Demo day moves' })).entries.length, 0)
+      console.log('PASS hosted remember: private and space notes saved from admitted messages in the original audience')
     }
     if (!decision) {
       await api({ op: 'attention_catalog' }, member, 403)

@@ -9,7 +9,7 @@ use org_harness::{
     memory::{MemoryLimits, MemoryMutation, MemoryStore},
     organization::{Membership, OrganizationStore},
     prompt::{HarnessPolicy, PolicyDecision, PolicyHooks, PolicyInvocation},
-    spaces::SpaceTurns,
+    spaces::{Act, SpaceTriage, SpaceTurns},
     tasks::{TaskAttempts, TaskBindingFactory, TaskChange, TaskState, TaskSummary, TaskTools},
 };
 use org_harness_desk::desk::learning::observation;
@@ -116,6 +116,12 @@ pub enum SessionCommand {
         provider: String,
         model: String,
         tools: Vec<org_harness::catalog::ToolContract>,
+    },
+    Learn {
+        binding: Box<SessionBinding>,
+        request: org_harness::RequestId,
+        at_ms: Option<i64>,
+        change: Box<org_harness::desk::automatic::ConversationChange>,
     },
     ReviewPublication {
         binding: Box<SessionBinding>,
@@ -453,6 +459,24 @@ pub async fn execute(
                 }
             }
             let space = space.is_some();
+            let memory_only = if space
+                && let Some(request) = brain.request()
+                && matches!(
+                    &*command,
+                    SessionCommand::Manifest {} | SessionCommand::Tool { .. }
+                ) {
+                SpaceTriage::open(sql.clone())
+                    .await?
+                    .triaged(&scope, &[request])
+                    .await?
+                    .get(request)
+                    .and_then(|t| t.act)
+                    == Some(Act::Remember)
+            } else {
+                false
+            };
+            let history = history && !memory_only;
+            let github = github.filter(|_| !memory_only);
             let foreground_request = turn.as_ref().filter(|_| !space).map(|t| t.request.clone());
             if let Some(turn) = turn {
                 // A task turn's input is its task event, never a member's message.
@@ -472,7 +496,16 @@ pub async fn execute(
             let brain = Arc::new(brain);
             let mut policy = HarnessPolicy::from_brain(brain.clone())?;
             let mut tools = brain.tools(Arc::new(Factory(binding.clone())))?;
+            if memory_only {
+                tools.retain(|tool| {
+                    matches!(
+                        tool.definition().name(),
+                        "memory_search" | "memory_read" | "org_learning_propose"
+                    )
+                });
+            }
             let attached = match brain.tasks().read(binding.context().task()).await {
+                Ok(_) if memory_only => return Err(Error::AccessDenied),
                 Ok(task) => {
                     task.authorize(&binding)?;
                     policy = policy.task(brain.tasks().clone(), limits.result_bytes)?;
@@ -539,6 +572,42 @@ pub async fn execute(
                     brain.authorize().await?;
                     policy.check_installation(&provider, &model, &tools)?;
                     Ok(json!({"authorized":true}))
+                }
+                SessionCommand::Learn {
+                    binding: attached_binding,
+                    request,
+                    at_ms,
+                    change,
+                } => {
+                    if *attached_binding != binding || attached || space {
+                        return Err(Error::AccessDenied);
+                    }
+                    brain.authorize().await?;
+                    let state = brain.desk().load().await?;
+                    let personal = org_harness::memory::MemorySpace::personal(&scope);
+                    if !state.learning_enabled
+                        || change.target.as_ref().is_some_and(|t| t.space != personal)
+                    {
+                        return Ok(json!({"status":"skipped"}));
+                    }
+                    let memory = MemoryStore::open(sql)
+                        .await?
+                        .scoped(current.authorize_session(&binding)?);
+                    let evidence = org_harness::desk::automatic::Evidence {
+                        session: &session,
+                        request: &request,
+                        account: &state.account,
+                        at_ms,
+                    };
+                    match change
+                        .apply(&memory, personal, evidence, limits.result_bytes)
+                        .await
+                    {
+                        Err(Error::RevisionConflict | Error::NotFound) => {
+                            Ok(json!({"status":"superseded"}))
+                        }
+                        result => result,
+                    }
                 }
                 SessionCommand::ReviewPublication {
                     binding: attached,
@@ -873,7 +942,7 @@ pub async fn execute(
                     .map(|event| event.name())
                     .collect::<Vec<_>>();
                     Ok(
-                        json!({"binding":binding,"tools":definitions,"project_instructions":project_instructions,"lifecycle_events":lifecycle_events,"policy_hooks":policy.required_hooks(),"catalog_execution":brain.catalog().map(|r| &r.catalog.execution)}),
+                        json!({"binding":binding,"tools":definitions,"memory_only":memory_only,"project_instructions":project_instructions,"lifecycle_events":lifecycle_events,"policy_hooks":policy.required_hooks(),"catalog_execution":brain.catalog().map(|r| &r.catalog.execution)}),
                     )
                 }
                 SessionCommand::Lifecycle {

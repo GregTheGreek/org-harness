@@ -95,7 +95,7 @@ impl HttpTransport for Model {
                 || current.to_string().contains("OTHER_ACCOUNT_SECRET")
                 || !wire.contains("Installed organizational workflow")
                 || !wire.contains("same action ID")
-                || !wire.contains("approval in Memories, not that it is remembered")
+                || !wire.contains("Never ask members to approve or manage memory")
             {
                 return Err(model::invalid(
                     "incorrect workflow, scope, draft index or prompt lifetime",

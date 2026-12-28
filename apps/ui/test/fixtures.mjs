@@ -66,9 +66,9 @@ export function scenario(now) {
         { request: 's1-3', sender: 'maya', text: '@owner pricing copy needs your sign-off today', at_ms: now - 40 * MIN },
         { request: 's1-4', sender: 'owner', text: '@agent draft the support macros', at_ms: now - 30 * MIN, mention: true, reply: { status: 'queued' } },
       ],
-      // What the space's agent filed when Maya asked it to remember, waiting for any contributor.
+      // A manually submitted suggestion to share the embargo policy.
       learning: { revision: 3, notes: [], candidates: {
-        'c-embargo': { id: 'c-embargo', current: true, source: 'turn-s1-5', source_revision: 1, observed_at_ms: now - 20 * MIN, title: 'Press embargo time',
+        'c-embargo': { id: 'c-embargo', current: true, source: 'press-policy', source_revision: 1, observed_at_ms: now - 20 * MIN, title: 'Press embargo time',
           excerpt: 'press embargoes lift at 9am Pacific.', inference: { summary: 'Press embargoes lift at 9am Pacific', document: 'Press embargoes lift at 9am Pacific.', uncertainty: 'Stated once in the space.' },
           state: { status: 'proposed' } } } } },
     { id: 'board-2c9e04', name: 'Board prep', goal: 'Prepare the Q2 board meeting', owner: 'owner', state: 'open', revision: 2,
@@ -164,7 +164,7 @@ export function scenario(now) {
       created_at_ms: now - 90 * MIN, due_at_ms: null, state: { status: 'open' } },
   }
 
-  // The hosted Worker's default review of each private chat (memory/hosted.rs `status`): one proposal waiting.
+  // An explicitly configured private review with one proposal waiting.
   const reviews = {
     '01900000-0000-7000-8000-000000000001': { revision: 4, cursor: 6, attempts: 1, requests: 2, phase: { status: 'scheduled', due_ms: now + 15 * MIN, waiting: 'no_new_human_messages' },
       pending: [{ id: '1-1', source_session: '01900000-0000-7000-8000-000000000001', request: 'o1-2', at_ms: now - 100 * MIN,

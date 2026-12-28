@@ -195,8 +195,11 @@ impl ScopedMemory {
         let dialect = self.store.sql.dialect();
         let claim = if marker.is_none()
             && mutation.expected.is_none()
-            && matches!(&mutation.replacement, NoteState::Active { note } if matches!(note.provenance, Provenance::MemberReview { .. }))
-        {
+            && matches!(&mutation.replacement, NoteState::Active { note } if match &note.provenance {
+                Provenance::MemberReview { .. } => true,
+                Provenance::Inference { sources, .. } => sources.iter().any(|s| s.reference.starts_with("message:")),
+                _ => false,
+            }) {
             if dialect == SqlDialect::Postgres {
                 statements.push(SqlStatement {
                     sql: LOCK_REVIEW,
@@ -305,8 +308,22 @@ impl ScopedMemory {
     }
 
     pub async fn receipt(&self, mutation: &MemoryMutation) -> Result<Option<MemoryReceipt>, Error> {
-        self.access.check(&mutation.space, false)?;
-        let space = serde_json::to_string(&mutation.space)?;
+        let Some(receipt) = self.receipt_for(&mutation.space, &mutation.request).await? else {
+            return Ok(None);
+        };
+        if receipt != mutation.receipt()? {
+            return Err(Error::RequestConflict);
+        }
+        Ok(Some(receipt))
+    }
+
+    pub async fn receipt_for(
+        &self,
+        audience: &MemorySpace,
+        request: &crate::RequestId,
+    ) -> Result<Option<MemoryReceipt>, Error> {
+        self.access.check(audience, false)?;
+        let space = serde_json::to_string(audience)?;
         let rows = self
             .store
             .sql
@@ -315,21 +332,20 @@ impl ScopedMemory {
                 "memory.receipt",
                 &[SqlStatement {
                     sql: RECEIPT,
-                    params: vec![&space, mutation.request.as_str()],
+                    params: vec![&space, request.as_str()],
                 }],
             )
             .await?;
         let Some(row) = rows.first().ok_or(Error::InvalidRecord)?.first() else {
             return Ok(None);
         };
-        let expected = mutation.receipt()?;
-        if text(row, 0)? != expected.mutation_digest
-            || text(row, 1)? != expected.id.as_str()
-            || text(row, 2)? != expected.revision.get().to_string()
-        {
-            return Err(Error::RequestConflict);
-        }
-        Ok(Some(expected))
+        Ok(Some(MemoryReceipt {
+            space: audience.clone(),
+            request: request.clone(),
+            mutation_digest: text(row, 0)?.to_owned(),
+            id: MemoryId::new(text(row, 1)?)?,
+            revision: NoteRevision::new(text(row, 2)?.parse().map_err(|_| Error::InvalidRecord)?)?,
+        }))
     }
 
     pub async fn read(&self, space: &MemorySpace, id: &MemoryId) -> Result<MemoryRecord, Error> {

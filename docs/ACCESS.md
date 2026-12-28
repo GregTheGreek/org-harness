@@ -70,13 +70,14 @@ Only the owner edits them. See [Roles](LOCAL.md#roles).
 
 | Audience | Who reads | Who writes |
 | --- | --- | --- |
-| Personal | The member | The member |
-| Project (or space notes) | Members of that project or space | Members with a project write grant; space contributors through review |
+| Personal | The member | The member and their private threads |
+| Project (or space notes) | Members of that project or space | Members with a project write grant, space contributors and their space agent for that space’s own notes |
 | Organization | Every active member | Members with an organization write grant, through explicit review |
 
-Learning never publishes by itself. A proposal waits for a member to review
-the exact text, evidence, uncertainty and audience. A personal note is never
-silently turned into a shared one.
+[Conversation memory](ORGANIZATION-MEMORY.md#remember-requests) updates
+automatically within the existing audience. Sharing a personal note or
+publishing a space note to the organization requires a member to review
+the exact text, evidence, uncertainty and audience.
 
 ## The agent in a space
 

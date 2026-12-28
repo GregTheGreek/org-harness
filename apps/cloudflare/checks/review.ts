@@ -469,6 +469,43 @@ try {
  Assert.match(views[3],/PRIVATE_NEAR_QUALIFIER/)
  Assert.doesNotMatch(JSON.stringify(views),/PRIVATE_NEAR_EARLIER|PRIVATE_NEAR_LATER|PRIVATE_REVIEW_PREFERENCE|PEER_REVIEW_PRIVATE/)
  console.log('PASS opt-in adjacent private turns '+provider+': only immediate neighbors, no cursor overrun')
+ {
+   const automatic = '01a29970-b4fd-7569-bbcb-214eb1e7e5c0'
+   await admin({op:'register',scope:owner,binding:binding(automatic)})
+   await fixture(automatic,'setup',{binding:binding(automatic),provider})
+   await reviewFixture(automatic,'automatic')
+   let previous: string | null = null
+   let saved: {id:string; revision:number; kind:string} | undefined
+   const personal = {visibility:'personal',organization:'org',principal:'owner'}
+   for (const [request, text] of [['new','Plan on Mondays'],['change','Plan on Tuesdays instead'],['remove','Cancel planning']] as const) {
+     const state = await review({op:'read'},automatic)
+     await fixture(automatic,'script',{steps:[null]})
+     await api(send(request,text,previous),automatic)
+     await until(v=>v.conversation.turns.at(-1)?.state.status==='completed',automatic)
+     const window = await review({op:'export',after:state.cursor,gates:policy.page_gates},automatic)
+     const entry = window.entries.find((e:any)=>e.content.request===request)
+     const memory = saved ? {name:'memory_read',input:{space:personal,id:saved.id}} : {name:'memory_search',input:{space:personal,query:'Weekly plan'}}
+     const correction = saved ? {target:{space:personal,id:saved.id,revision:saved.revision,kind:saved.kind},conflict:text,forget:request==='remove'} : null
+     const change = {name:'org_learning_propose',input:{seq:entry.seq,entry:entry.entry,excerpt:text,title:'Weekly plan',summary:text,document:text,uncertainty:'One statement',correction}}
+     await reviewFixture(automatic,'script',{steps:[noSignal[0],memory,change,{name:'org_review_finish',input:{result:'proposals'}},null]})
+     await review({op:'enable',revision:state.revision,policy},automatic)
+     await reviewed(v=>v.cursor===window.through && !v.pending.length,automatic)
+     const search = {op:'search',audience:'personal',query:'Weekly plan',after:null}
+     const matches = await review(search,automatic)
+     Assert.deepEqual((await review(search,peer,'fixture-engineer')).entries,[])
+     if (request==='remove') Assert.deepEqual(matches.entries,[])
+     else {
+       Assert.equal(matches.entries.length,1)
+       Assert.equal(matches.entries[0].summary,text)
+       Assert.equal(matches.entries[0].provenance.kind,'inference')
+       Assert.equal(matches.entries[0].revision,saved ? 2 : 1)
+       if (saved) Assert.equal(matches.entries[0].id,saved.id)
+       saved = matches.entries[0]
+     }
+     previous = request
+   }
+   console.log('PASS private scheduled memory '+provider+' saves, updates and forgets without a member decision')
+ }
  const p=await review({op:'read'},peer,'fixture-engineer')
  await reviewFixture(peer,'script',{steps:noSignal,revoke:{scope:owner,revision:1,principal:'engineer'}})
  await review({op:'enable',revision:p.revision,policy},peer,'fixture-engineer')

@@ -166,16 +166,36 @@ function firstPass(body: string, payload: { model?: string; tools?: unknown[] },
   return Provider.response(null, provider, JSON.stringify({ act }))
 }
 const passMarker = 'Decide whether the agent in this shared space should act'
-// A member asks the agent to remember something: it proposes from their current message, then answers.
+// The reply can cite only the current post. The fixture deliberately emits text on background turns.
 function toolResultIn(body: string) {
   const latest = JSON.parse(body).messages.at(-1)
   return Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
+}
+let launch: {space: object; id: string; revision: number} | undefined
+function maintainLaunch(payload: { input: { type?: string; role?: string; output?: string }[]; tools?: { name: string }[] }, latest: string) {
+  const tools = (payload.tools ?? []).map(tool => tool.name)
+  if (tools.some(name => !['memory_search', 'memory_read', 'org_learning_propose'].includes(name))) throw new Error('Unexpected memory tool ' + tools)
+  const results = payload.input.slice(payload.input.findLastIndex(item => item.role === 'user')).filter(i => i.type === 'function_call_output')
+  const forget = latest.includes('Launch cancelled.')
+  const excerpt = forget ? 'Launch cancelled.' : latest.includes('Launch now Tuesday.') ? 'Launch now Tuesday.' : 'Launch moves to Monday.'
+  if (launch && !results.length) return Provider.response({ name: 'memory_read', input: { space: launch.space, id: launch.id } }, 'codex')
+  if (results.length === (launch ? 1 : 0)) {
+    if (launch && JSON.parse(results[0]!.output!).revision !== launch.revision) throw new Error('Stale launch note')
+    const input = forget ? { excerpt, target: launch, forget } :
+      { excerpt, target: launch, title: 'Launch', summary: excerpt, document: excerpt, uncertainty: 'Decision in chat.' }
+    return Provider.response({ name: 'org_learning_propose', input }, 'codex')
+  }
+  const result = JSON.parse(results.at(-1)!.output!)
+  if (result.status !== (forget ? 'forgotten' : 'saved')) throw new Error('Memory not maintained: ' + JSON.stringify(result))
+  const { space, id, revision } = result.receipt
+  launch = { space, id, revision }
+  return Provider.response(null, 'codex', 'This text must never reach the space.')
 }
 function remember(payload: { input: { type?: string; role?: string; output?: string }[] }, excerpt: string, answer?: string) {
   const turn = payload.input.slice(payload.input.findLastIndex(item => item.role === 'user'))
   const output = turn.find(item => item.type === 'function_call_output')?.output
   if (!output) return Provider.response({ name: 'org_learning_propose', input: { excerpt, title: 'Remembered', summary: excerpt, document: excerpt, uncertainty: 'Stated once in chat.' } }, 'codex')
-  if (JSON.parse(output).status !== 'proposed') throw new Error('Proposal not filed: ' + output)
+  if (JSON.parse(output).status !== 'saved') throw new Error('Memory not saved: ' + output)
   return Provider.response(null, 'codex', answer)
 }
 let reviewReads = 0
@@ -546,12 +566,12 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       // Earlier turns stay in the request, so only the latest message steers the fixture.
       const latest = JSON.stringify(payload.input.filter((item: { role?: string }) => item.role === 'user').at(-1))
       if (/Inspect authorized context|Continue with the reviewed note|github_issues_list|PRIVATE_/.test(body)) throw new Error('Space agent received private context')
-      if (!/s last message (for everyone in the space|is for you|holds a decision)/.test(latest) ||
+      if (!/s last message (for everyone in the space|is for you|may change)/.test(latest) ||
           (latest.includes('what should we check first') && !(latest.includes('owner: Context line from member') && latest.includes('Answer Ody Lam (@member)')))) throw new Error('Space prompt lost the conversation')
       if (latest.includes('SPACE_FAIL')) throw new Error('Synthetic provider failure')
       if (latest.includes('SPACE_HOLD')) { await new Promise<void>(resolve => { release = resolve }); release = undefined }
       if (latest.includes('SPACE_REMEMBER')) return remember(payload, 'Demo day moves to Friday.', 'Space answer')
-      if (latest.includes('PROACTIVE_REMEMBER')) return remember(payload, 'Launch moves to Monday.', 'Noted for approval.')
+      if (latest.includes('PROACTIVE_REMEMBER')) return maintainLaunch(payload, latest)
       return Provider.response(null, 'codex', 'Space answer')
     }
     if (decisionCheck && body.includes('WAKE_DRAFTS')) {

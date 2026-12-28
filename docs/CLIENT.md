@@ -98,8 +98,9 @@ The local server has no connected-source alarm or sampling transport.
 
 ## Memories
 
-The Memories page (`apps/ui/memories.js`) shows the signed-in member's suggested
-memories, what is saved in each audience they can read, and a form to write one.
+The Memories page (`apps/ui/memories.js`) lists saved notes by audience,
+including [automatic conversation memory](ORGANIZATION-MEMORY.md#remember-requests).
+Members can write a note or inspect suggestions when a separate review is pending.
 It uses only existing operations, so the server applies its usual access, review and
 revision checks. The hosted Worker's `POST /api` runs the same operations, so the
 page works unchanged behind Cloudflare Access.
@@ -109,10 +110,10 @@ page works unchanged behind Cloudflare Access.
 | Suggestions from imported documents | `snapshot`: current `desk.candidates` that are proposed, saving or blocked |
 | Save one privately, shared or as an update | `change` with `accept_learning`, `accept_shared_learning` or `accept_correction` at `desk.revision` |
 | Dismiss one | `change` with `dismiss_learning` |
-| Suggestions from hosted threads | `memory_review` `read` for each private session from `sessions` |
+| Explicit reviews of hosted threads | `memory_review` `read` for each private session from `sessions` |
 | Save one | `memory_review` `edit` with the reviewed copy, then a separate `approve` |
 | Dismiss one, or check and retry an unconfirmed save | `memory_review` `dismiss`, `reconcile` or `retry_publication` |
-| Suggestions from spaces | `space_learning` `read` for each open space where the member contributes |
+| Selected Space posts | `space_learning` `read` for each open space where the member contributes |
 | Save one to the space or organization, or dismiss it | `space_learning` `review` with `accept_shared_learning`, `accept_correction` or `dismiss_learning` |
 | Suggestion from connected work | `connection_learning` `read`: the review's `observation` |
 | Save it | `connection_learning` `edit_memory`, then `approve_memory` |
@@ -130,13 +131,13 @@ no explicit enable or pause.
 
 For a new note the form selects **Organization** and **Reference** when
 the member can publish there. Otherwise it starts on **Only me**.
-Chat suggestions keep their private starting audience. The picker offers
+Explicit thread reviews start with a private audience. The picker offers
 only audiences the member can write. A hosted member added from `MEMBERS`
 can share to their project and read organization memory. For direct API
 calls see [audience defaults](ORGANIZATION-MEMORY.md#what-crosses-a-boundary).
 Edit and Forget appear only on audiences the member can write. Preferences stay
 personal. Shared saves and edits ask for the member's own evidence and what could
-be wrong. A private save from a chat starts from the chat excerpt and the agent's
+be wrong. A private copy from an explicit review starts from the thread excerpt and the agent's
 uncertainty, which the member can change under **Edit before saving**; a shared
 copy never starts from the excerpt. A connected-work observation stays private, and
 the workspace records the sampled items as its evidence. Its guide suggestion is a

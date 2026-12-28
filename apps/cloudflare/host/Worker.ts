@@ -381,8 +381,8 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     for (const message of page.messages)
       if (!message.mention && !message.reply && Date.now() - message.at_ms < (message === newest ? 30 : 1) * 60_000) message.reply = { status: 'pending' }
   }
-  if (live) for (const message of (reply.ok as { messages: { request: string; reply?: unknown }[] }).messages)
-    if (message.request === live.request) message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial, ...(Array.isArray(live.state.steps) && live.state.steps.length ? { steps: live.state.steps } : {}), ...(live.question ? { question: live.question } : {}) }
+  if (live) for (const message of (reply.ok as { messages: { request: string; reply?: { status: string; [key: string]: unknown } }[] }).messages)
+    if (message.request === live.request && message.reply?.status === 'running') message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial, ...(Array.isArray(live.state.steps) && live.state.steps.length ? { steps: live.state.steps } : {}), ...(live.question ? { question: live.question } : {}) }
   // Once no reply runs, the agent answers the newest mention that came in while it was busy, for its sender. That reply's
   // prompt holds every message since the last reply, so it covers the earlier ones too. A repeated start is a replay.
   // Otherwise it takes its first pass, for its sender, over the newest message it has not read, such as one that came in while it

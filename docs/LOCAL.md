@@ -421,7 +421,7 @@ membership and review checks before and after the query. The model is instructed
 not to interpret assistant claims as human preferences. Unknown, missing or
 truncated history remains a limitation; it is not an empty successful review.
 This lookup does not copy assistant replies into new review sources or shared
-memory. All memory changes require member approval and shared changes require
+memory. This optional reviewer needs approval for its proposals and shared changes require
 sanitized evidence. The Rust controller and request guard live in the foundation;
 the local app supplies scheduling and transports, not a separate learning policy.
 

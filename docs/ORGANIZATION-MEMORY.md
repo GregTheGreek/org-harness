@@ -26,7 +26,7 @@ for the source turn, proposal and subsequent read. A hosted private thread
 [enables review on the first message](REVIEW.md#private-scheduled-memory-review).
 A local periodic reviewer requires [separate consent](LOCAL.md#optional-periodic-reviewer).
 
-The diagram follows reviewed learning. It excludes direct member edits
+The diagram follows reviewed sharing. It excludes [automatic conversation notes](#remember-requests), direct member edits
 and narrowly scoped [correction grants](PROMPTS.md#memory-discovery-and-authority).
 A session may recall old text after the canonical note changes. Search
 returns discovery metadata. The current note and source evidence answer
@@ -48,7 +48,7 @@ signs members in and the deploy settings' `members` list admits them; see
    on write. Specify `audience` for personal or project reads, edits and
    withdrawals. Include the current revision for changes. Sharing requires
    write access, evidence and uncertainty. A refused write stays unsaved.
-5. Learning publication requires review of the exact audience-safe text, evidence
+5. Sharing a private finding requires review of the exact audience-safe text, evidence
    and uncertainty. A personal preference is not silently converted into a shared
    preference or published with its private source material.
 
@@ -348,8 +348,7 @@ notes (its project memory). Space IDs never reuse a member or project ID.
 - **Context:** each turn's context names the space, its goal and the turn's sender.
 - **Review:** the [shared queue](SPACES.md#space-learning) accepts an
   explicit selection of one space post. It never sweeps private transcripts.
-  The space's agent also queues what a contributor asks it to
-  [remember](#remember-requests).
+  The Space agent [maintains its own notes](#remember-requests) directly.
   `SpaceMember` lets contributors publish an edited copy to the space or to
   organization memory under their own grant, approve the space's drafts, and start,
   follow up, answer, edit, accept or cancel [its tasks](TASKS.md#space-task-decisions).
@@ -405,7 +404,7 @@ temporary. Only the current window can supply new evidence. See the
 
 Retrying the same private proposal for the same session and request returns
 its pending ID without consuming another slot. At publication, SQL checks
-new member-reviewed additions against active notes in that audience. If
+new reviewed additions and conversation inferences against active notes in that audience. If
 kind, title, summary and document all match, a different approval conflicts
 even when the evidence or reviewer differs. No second note or approval
 receipt is created. Read current memory and decide whether to withdraw,
@@ -414,7 +413,7 @@ still use its receipt. This check leaves paraphrases, directly authored
 notes, targeted edits and starter procedure upgrades to their own rules.
 
 For an existing note, the reviewer must read the current revision before
-proposing a replacement. A person checks the revision, edits a separate
+proposing a replacement. For explicit publication a person checks the revision, edits a separate
 copy and approves the intended audience. See [hosted review](REVIEW.md#hosted-proposal-review-api). Access to another session through a history
 tool does not authorize scheduled learning from it. [Joint review](REVIEW.md#joint-correction-review)
 requires each source to opt into one coordinator under the same member,
@@ -439,7 +438,7 @@ That receipt can exist even with learning paused. The receipt does not copy
 the prompt into review sources or authorize model calls. Task events and
 other generated continuations cannot ground a human preference.
 
-A shared note records `MemberReview`: reviewer principal (from the authenticated
+A manually shared copy records `MemberReview`: reviewer principal (from the authenticated
 host binding, never request text), request ID, shareable evidence and uncertainty.
 This attests a member review, not independent verification of the source claim.
 The exact title, index summary, document, evidence and uncertainty are shared.
@@ -461,18 +460,36 @@ remains attached to the last reviewed revision, not an invented authorship claim
 
 ### Remember requests
 
-A member can ask the agent to remember something in a private workspace chat
-on either host, or in a hosted space. The host binds the admitted message
-to the tools for that turn. `org_learning_propose` then accepts a
-proposal without `source`. Rust stores that one message as a private source
-and files the proposal in the same database transaction. The excerpt must quote the
-message. Paused learning refuses it, and task turns carry no message.
+The agent maintains lasting facts, decisions and preferences as conversations
+evolve. No one needs to say “remember”, approve a change or respond to a
+memory notification. Private threads write only to that member’s personal
+memory. A Space writes only to its own notes. The hosted Space can act on
+ordinary posts quietly, including corrections and withdrawals. The local
+Space agent runs on mentions. Pausing learning prevents these writes.
 
-Nothing is saved until a member approves it in Memories. A private thread's
-suggestion joins the member's own suggestions. A space's waits in its
-[learning queue](SPACES.md#space-learning) for any contributor, who
-saves it to the space's notes or, with their own grant, the organization.
-The standalone CLI and local space agent still require an explicit source.
+For a foreground change the host binds the current message to
+`org_learning_propose`. Omit `source` and `source_revision` and quote the
+message exactly in `excerpt`. In a space the host checks the open turn, its
+contributor and the original post. Earlier messages and generated instructions
+cannot supply the quote. A task turn has no such authority.
+
+1. Search for the concept and read related notes. Skip transient, ambiguous
+   or already covered information.
+2. Give the title, summary, complete document and uncertainty for a new note.
+   To revise one, include its exact `target` from `memory_read` and preserve
+   unrelated details. To withdraw the entire note, give the excerpt, target
+   and `forget: true`.
+3. Check the result. The store checks the audience and revision and retains
+   a receipt. A forgotten note leaves a content-free marker. Replaying an
+   earlier save cannot restore it.
+
+The [default hosted reviewer](REVIEW.md#private-scheduled-memory-review)
+can also reconcile later evidence with personal notes. On the next workspace
+snapshot or contributor visit, eligible pending thread suggestions from the
+older flow settle in the original audience. The host checks the evidence
+again and skips stale revisions. Explicitly selected space posts, imported
+sources, manually edited review copies and publication to a wider audience
+keep their separate review flows. The standalone CLI requires a source.
 
 ### Recover a write
 

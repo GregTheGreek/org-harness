@@ -375,7 +375,8 @@ export class SessionObject extends DurableObject<Env> {
     return (await this.#reviewer()).evidence(read)
   }
   async review(identity: Chat.Identity, command: Review.Command) {
-    const result = await (await this.#reviewer()).control(identity, command)
+    const automatic = command.op === 'read' && await this.ctx.storage.get('reviewDefault') === 'on'
+    const result = await (await this.#reviewer()).control(identity, command, automatic)
     // An explicit enable, retry or pause through the API replaces the default from then on.
     if (command.op === 'enable' || command.op === 'retry' || command.op === 'pause') await this.ctx.storage.put('reviewDefault', command.op === 'pause' ? 'paused' : 'explicit')
     return result
@@ -763,7 +764,7 @@ export class SessionObject extends DurableObject<Env> {
       return
     }
     if (source === 'review') {
-      await (await this.#reviewer()).alarm()
+      await (await this.#reviewer()).alarm(await this.ctx.storage.get('reviewDefault') === 'on')
       return
     }
     try {

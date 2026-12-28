@@ -351,23 +351,52 @@ fn learning_tool_enforces_session_scope_evidence_pause_and_budget_before_writing
             assert_eq!(state.candidates.len(), 1);
             assert_eq!(state.format, 2);
             assert!(matches!(state.candidates.values().next().unwrap().state, LearningState::Proposed));
-            // A request to remember cites the member's current message, which the proposal captures.
-            let turn = org_harness::desk::CurrentTurn { request: RequestId::new("remember-1")?, prompt: "Please remember: I prefer short replies.".into() };
-            let current = learning_tools_with_memory(binding("owner","imports")?,store.clone(),budget,memory,directory,Some(turn))?;
+            let chat = |request, prompt: &str| learning_tools_with_memory(binding("owner","imports").unwrap(),store.clone(),budget,memory.clone(),directory.clone(),Some(CurrentTurn {request: RequestId::new(request).unwrap(),prompt:prompt.into()}));
+            let current = chat("remember-1", "Please remember: I prefer short replies.")?;
             let required = |tool: &nanocode_tool_host::FunctionTool| serde_json::to_value(tool.definition().parameters()).map(|schema| schema["required"].to_string()).unwrap_or_default();
             assert!(required(&current[0]).contains("excerpt") && !required(&current[0]).contains("source"));
             assert!(required(&tools[0]).contains("\"source\""));
             let remember = |excerpt: &str| json!({"excerpt":excerpt,"title":"Reply length","summary":"Prefers short replies","document":"Keep replies short.","uncertainty":"Stated once."});
-            for (args, ok) in [(remember("I prefer long replies."), false), (json!({"source":"turn-remember-1","excerpt":"I prefer short replies.","title":"T","summary":"S","document":"D","uncertainty":"U"}), false), (remember("I prefer short replies."), true)] {
-                let result = current[0].execute(ToolInput::Function(serde_json::value::to_raw_value(&args)?), ToolContext::new("test","s","c",&[],usize::MAX)).await?;
-                assert_eq!(result.success, ok, "{args}");
-                assert_eq!(store.load().await?.sources.contains_key("turn-remember-1"), ok);
+            async fn invoke(tool: &nanocode_tool_host::FunctionTool, args: serde_json::Value) -> Option<serde_json::Value> {
+                let result = tool.execute(ToolInput::Function(serde_json::value::to_raw_value(&args).unwrap()), ToolContext::new("test","s","c",&[],usize::MAX)).await.unwrap();
+                result.success.then(|| serde_json::from_str(result.output.structured_result().as_str().unwrap()).unwrap())
             }
-            let state = store.load().await?;
-            let source = &state.sources["turn-remember-1"];
-            assert_eq!(source.content, "Please remember: I prefer short replies.");
-            assert!(matches!(&source.origin, Some(org_harness::desk::SourceOrigin::UserTurn { session, .. }) if session.as_str() == "s"));
-            assert_eq!(state.candidates.values().filter(|c| c.source == "turn-remember-1" && matches!(c.state, LearningState::Proposed)).count(), 1);
+            assert!(invoke(&current[0], remember("I prefer long replies.")).await.is_none());
+            let add = remember("I prefer short replies.");
+            let saved = invoke(&current[0], add.clone()).await.unwrap();
+            assert_eq!(saved["status"], "saved");
+            assert_eq!(saved["receipt"]["revision"], 1);
+            assert_eq!(invoke(&current[0], add.clone()).await.unwrap(), saved);
+            let id: MemoryId = serde_json::from_value(saved["id"].clone())?;
+            let note = memory.read(&space, &id).await?;
+            assert_eq!(note.note()?.document, "Keep replies short.");
+            assert!(matches!(note.note()?.provenance, memory::Provenance::Inference { .. }));
+            let target = json!({"space":space,"id":id,"revision":1});
+            let later = chat("remember-2", "Actually include the details now.")?;
+            let edit = json!({"excerpt":"include the details","title":"Reply length","summary":"Include details","document":"Give detailed replies.","uncertainty":"Stated once.","target":target});
+            let mut other = edit.clone();
+            other["target"]["space"] = json!(memory::MemorySpace::organization(&scope("owner")));
+            assert!(invoke(&later[0], other).await.is_none());
+            let revised = invoke(&later[0], edit.clone()).await.unwrap();
+            assert_eq!(revised["receipt"]["revision"], 2);
+            assert_eq!(memory.read(&space, &id).await?.note()?.document,"Give detailed replies.");
+            let last = chat("remember-3", "The reply length rule no longer applies.")?;
+            let mut forget = json!({"excerpt":"no longer applies","forget":true,"target":target});
+            assert!(invoke(&last[0],forget.clone()).await.is_none());
+            assert!(invoke(&last[0],json!({"excerpt":"no longer applies","forget":true})).await.is_none());
+            forget["target"]["revision"] = json!(2);
+            let removed = invoke(&last[0], forget.clone()).await.unwrap();
+            assert_eq!(removed["status"],"forgotten");
+            assert_eq!(invoke(&last[0], forget).await.unwrap(),removed);
+            assert_eq!(invoke(&current[0],add).await.unwrap()["status"],"superseded");
+            assert_eq!(invoke(&later[0],edit).await.unwrap()["current"],false);
+            assert!(memory.read(&space,&id).await.is_err());
+            assert_eq!(memory.inspect(&space,&id).await?.state, memory::NoteState::Forgotten);
+            assert_eq!(store.load().await?.candidates.len(),1);
+            let mut paused=store.load().await?;
+            paused.apply(Command::Settings { learning_enabled: false, attention_enabled: true }, 22)?;
+            store.save(&paused).await?;
+            assert!(invoke(&current[0],remember("I prefer short replies.")).await.is_none());
             let without = tools[0].execute(ToolInput::Function(serde_json::value::to_raw_value(&remember("I prefer short replies."))?), ToolContext::new("test","s","c",&[],usize::MAX)).await?;
             assert!(!without.success);
             Ok(())

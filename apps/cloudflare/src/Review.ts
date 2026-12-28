@@ -15,7 +15,7 @@ export type Command = { op: 'link'; revision: number; coordinator: string | null
 type State = { revision: number; cursor: number; attempts: number; requests: number; phase: { status: string; attempt?: string }; pending: unknown[]; last_review: { skipped: string | null; question: string | null } | null; group: unknown; comparison?: unknown; alarm_ms: number | null }
 type ControlResult<C extends Command> = C extends { op: 'inspect' | 'search' } ? unknown : State
 type Dispatch = { attempt: string; session: string; deadline_ms: number; instructions: string; prompt: string; tools: Contracts.HostTool[] }
-type Reply = { confirm_patterns?: EvidenceRequest[]; state: State; collection?: Collection; comparison?: unknown; dispatch: Dispatch | null; memory_request?: unknown; publication_done?: { id: string; request: string } | null }
+type Reply = { maintenance?: { id: string; request: unknown } | null; confirm_patterns?: EvidenceRequest[]; state: State; collection?: Collection; comparison?: unknown; dispatch: Dispatch | null; memory_request?: unknown; publication_done?: { id: string; request: string } | null }
 type Active = { abort: AbortController; done: Promise<void> }
 
 export function create(options: create.Options) {
@@ -101,6 +101,19 @@ export function create(options: create.Options) {
     const reply = await commit(command)
     return reply.collection ? collect(reply.collection) : reply
   }
+  let maintaining: Promise<void> | undefined
+  const maintain = () => maintaining ??= (async () => {
+    await authorize()
+    let reply = await settle({ op: 'maintain', identity })
+    while (reply.maintenance) {
+      const { id, request } = reply.maintenance
+      const result = await organization(request) as { status: string }
+      if (!['saved', 'forgotten', 'unchanged', 'superseded', 'skipped'].includes(result.status))
+        throw new Error('Memory change was not confirmed')
+      await authorize()
+      reply = await settle({ op: 'maintain', identity, completed: id })
+    }
+  })().finally(() => { maintaining = undefined })
   let active: Active | undefined
   const run = async (input: Dispatch, job: Active) => {
     const command = (op: string, fields = {}) => execute({ op, process, attempt: input.attempt, ...fields })
@@ -169,8 +182,9 @@ export function create(options: create.Options) {
       await authorize()
       return value
     },
-    async control<C extends Command>(who: Chat.Identity, command: C): Promise<ControlResult<C>> {
+    async control<C extends Command>(who: Chat.Identity, command: C, automatic = false): Promise<ControlResult<C>> {
       await authorize(who)
+      if (automatic && command.op === 'read' && read().state.pending.length) await maintain()
       if (active && (command.op === 'enable' || command.op === 'retry')) throw new Error('Previous review is still settling')
       let reply = await settle({ op: 'control', identity: who, command })
       if (reply.confirm_patterns) {
@@ -202,14 +216,15 @@ export function create(options: create.Options) {
       await authorize(who)
       return value as unknown
     },
-    async alarm() {
+    async alarm(automatic = false) {
       await authorize()
       if (active && read().state.phase.status !== 'running') {
         await active.done
         await settle()
         return
       }
-      const reply = await settle({ op: 'alarm', process })
+      if (automatic) await maintain()
+      const reply = await settle({ op: 'alarm', process, automatic })
       if (active && reply.state.phase.status !== 'running') active.abort.abort()
       await settle()
       if (!reply.dispatch) return
@@ -218,6 +233,7 @@ export function create(options: create.Options) {
       active = job
       job.done = run(reply.dispatch, job).finally(() => { if (active === job) active = undefined })
       await job.done
+      if (automatic) await maintain()
     },
     async dispose() { active?.abort.abort(); await active?.done },
   }

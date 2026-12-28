@@ -646,7 +646,9 @@ impl Backend {
             | Operation::SpaceSend { .. }
             | Operation::SpaceStop { .. } => Err(Error::AccessDenied.into()),
             Operation::Snapshot {} => {
-                let state = self.desk.load().await?;
+                let state =
+                    automatic::settle_pending(&self.desk, &self.memory, None, self.max_bytes)
+                        .await?;
                 let actions = self.actions.list(self.max_bytes).await?;
                 let now = super::now()?;
                 let mut visible: Vec<_> = if state.attention_enabled {
