@@ -33,8 +33,15 @@ async function settings(file = Path.join(root, 'deploy.local.json')) {
   if ('GITHUB_APP_PRIVATE_KEY' in value || 'githubAppPrivateKey' in value) throw new Error('Put GITHUB_APP_PRIVATE_KEY in host/.secrets.json only')
   if (value.githubApp && (typeof value.githubApp.client_id !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value.githubApp.repository ?? '') ||
       Object.keys(value.githubApp).some(key => !['client_id', 'repository'].includes(key)))) throw new Error('githubApp needs the GitHub App client_id and the owner/name repository it pushes to')
-  if (value.machine && (typeof value.machine.id !== 'string' || !Number.isSafeInteger(value.machine.lease_minutes) || value.machine.lease_minutes < 1 || value.machine.lease_minutes > 60 ||
-      Object.keys(value.machine).some(key => !['id', 'region', 'lease_minutes'].includes(key)))) throw new Error('machine needs an id and lease_minutes from 1 to 60, and may name a region')
+  if (value.machine) {
+    // Every machine is a copy of the template, so an `id` left from the single machine is accepted and ignored.
+    const machine = value.machine, positive = key => machine[key] === undefined || (Number.isSafeInteger(machine[key]) && machine[key] >= 1)
+    if (!Number.isSafeInteger(machine.lease_minutes) || machine.lease_minutes < 1 || machine.lease_minutes > 60 ||
+        !['idle_seconds', 'max_machines', 'keep_hours'].every(positive) ||
+        !['id', 'region', 'template'].every(key => machine[key] === undefined || (typeof machine[key] === 'string' && machine[key])) ||
+        Object.keys(machine).some(key => !['id', 'region', 'lease_minutes', 'idle_seconds', 'template', 'max_machines', 'keep_hours'].includes(key)))
+      throw new Error('machine needs lease_minutes from 1 to 60, and may name a region, a template and positive whole idle_seconds, max_machines and keep_hours')
+  }
   return value
 }
 

@@ -16,9 +16,9 @@
     "repository": "owner/name"
   },
   "machine": {
-    "id": "your-boxd-machine-id",
     "region": "your-boxd-region",
-    "lease_minutes": 60
+    "lease_minutes": 60,
+    "max_machines": 20
   },
   "members": {
     "teammate@example.com": {
