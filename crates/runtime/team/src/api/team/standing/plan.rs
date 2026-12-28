@@ -100,12 +100,13 @@ impl Team {
                     revision,
                     assignment: Box::new(draft),
                 };
-                let view = Box::pin(self.standing(
+                let view = Box::pin(self.standing_from(
                     principal,
                     assignment.clone(),
                     super::super::super::now()?,
                     host,
                     Command::Control { control },
+                    Some(session),
                 ))
                 .await?;
                 let review = &view["review"];

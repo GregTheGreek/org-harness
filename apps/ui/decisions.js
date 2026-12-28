@@ -28,6 +28,7 @@
   };
   let who, ready, hosted, learning, drafts = [], endorsed = [], plans = [], currentSpaceId, shared = [], refresh = 0;
   const reset = () => {
+    files = null;
     refresh++; who = ready = hosted = learning = currentSpaceId = null; drafts = []; shared = []; endorsed = []; plans = [];
     if ($('#dialog').dataset.kind === 'decision') $('#dialog').close();
   };
@@ -80,6 +81,46 @@
   async function complete(box, note) {
     box.replaceChildren(node('div', '', note), tools(invoke('Done', () => $('#dialog').close(), 'primary')));
     await loadChats(true); app.render();
+  }
+  const delivery = {
+    executing: 'The writer claimed this message. Delivery is in progress.',
+    outcome_unknown: 'The writer attempted delivery. The outcome is unknown.',
+    rejected: 'The provider rejected this message.',
+    accepted: 'The provider accepted this message. Verification is pending.',
+    verified: 'Delivery verified.',
+    dismissed: 'This message was dismissed.',
+    expired: 'This authorization has expired.',
+  };
+  async function authorization(space, {id, revision}) {
+    const box = sheet('Message authorization');
+    box.textContent = 'Checking authorization…';
+    const current = async () => {
+      const {actions} = await writer(space, {op: 'list'});
+      const row = actions.find(a => a.id === id);
+      if (row?.revision === revision && row.state.status === 'approved') return row;
+      box.textContent = delivery[row?.state.status] || 'This authorization has changed.';
+    };
+    try {
+      const row = await current();
+      if (!row) return;
+      const {expires_at_ms: expires, actor} = row.state.review;
+      box.replaceChildren(line('Account', row.message.account), line('To', recipient(row.message)), line('Revision', revision),
+        line('Authorized by', actor), line('Valid until', new Date(expires).toLocaleString()), text(row.message.body));
+      if (expires <= Date.now()) {
+        box.append(node('div', 'hint', 'This authorization has expired.'));
+        return;
+      }
+      box.append(node('div', 'hint', 'You can withdraw authorization until the writer claims this message.'),
+        tools(action(box, 'Withdraw authorization', async () => {
+          try {
+            await writer(space, {op: 'dismiss', id, revision, reason: 'Authorization withdrawn before dispatch'});
+          } catch (error) {
+            if (await current()) throw error;
+            return;
+          }
+          await complete(box, 'Authorization withdrawn.');
+        })));
+    } catch (error) { box.textContent = error.message; }
   }
   async function draft(row, space) {
     const box = sheet('Review draft'), {id, revision} = row;
@@ -247,13 +288,87 @@
     const rows = space ? (space === currentSpaceId ? shared : []) : drafts.filter(a => a.origin === session || (group.dataset.task && a.task === group.dataset.task));
     for (const row of rows) {
       if (!space && endorsed.includes(row.id)) continue;
+      if (space && delivery[row.state.status]) {
+        group.append(node('div', 'hint', recipient(row.message) + ' · ' + delivery[row.state.status]));
+        continue;
+      }
+      if (space && row.state.status === 'approved') {
+        if (row.state.review.expires_at_ms > Date.now())
+          group.append(invoke('Authorized message · ' + recipient(row.message), () => authorization(space, row)));
+        continue;
+      }
       group.append(invoke('Review draft · ' + recipient(row.message), () => draft(row, space)));
     }
-    if (!space && !group.dataset.task) for (const row of plans.filter(p => p.status === 'preview'))
+    if (!space && !group.dataset.task) for (const row of plans.filter(p => p.status === 'preview' && session && p.origin === session))
       group.append(invoke('Review schedule · ' + row.assignment, () => schedule(row.assignment)));
+  }
+  let files;
+  const fileRequest = (space, op, fields) => app.api(space
+    ? {op: 'space_artifact', space, command: {op, ...fields}}
+    : {op: op === 'files' ? 'artifact_files' : 'artifact_download', ...fields});
+  function downloadCard(view, entry) {
+    const {id, revision, title, bytes, kind} = entry;
+    const wrap = node('div', 'file-row'), problem = node('div', 'review-error');
+    problem.setAttribute('role', 'alert');
+    const get = invoke('Download', async () => {
+      get.disabled = true;
+      problem.textContent = '';
+      try {
+        const {info, base64, filename} = await fileRequest(view.space, 'download', {id, revision});
+        if (files !== view || !get.isConnected) return;
+        if (info.id !== id || info.session !== entry.session || info.revision !== revision ||
+            info.body_digest !== entry.body_digest || info.account !== entry.account) throw new Error('This file changed. Reopen the Thread.');
+        const data = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+        if (data.length !== bytes) throw new Error('The download was incomplete.');
+        const link = document.createElement('a');
+        link.download = filename;
+        link.href = URL.createObjectURL(new Blob([data], {type: 'application/octet-stream'}));
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 0);
+      } catch (error) { problem.textContent = error.message; }
+      finally { get.disabled = false; }
+    });
+    get.setAttribute('aria-label', 'Download ' + title + ', revision ' + revision);
+    const details = node('div', 'file-info');
+    details.append(node('strong', '', title), node('span', 'hint', kind.toUpperCase() + ' · Revision ' + revision + ' · ' + bytes.toLocaleString() + ' bytes'));
+    wrap.append(details, get, problem);
+    return wrap;
+  }
+  async function loadFiles(view, session, after = null) {
+    const page = node('div', 'file-page');
+    view.panel.append(page);
+    try {
+      const result = await fileRequest(view.space, 'files', {session, after});
+      if (files !== view) return;
+      for (const entry of result.entries) {
+        if (entry.session !== session) throw new Error('File does not belong to this Thread.');
+        page.append(downloadCard(view, entry));
+      }
+      if (result.next) {
+        const more = invoke('More files', () => { more.remove(); loadFiles(view, session, result.next); });
+        page.append(more);
+      }
+    } catch {
+      if (files !== view) return;
+      page.append(invoke('Retry loading files', () => { page.remove(); loadFiles(view, session, after); }, 'plain'));
+    }
+  }
+  function attachFiles(thread, chat) {
+    const last = chat?.turns.at(-1);
+    if (!last) { files = null; return; }
+    const key = JSON.stringify([who, chat.session, last.request, last.state.status, chat.turnRevision]);
+    if (key !== files?.key) {
+      files = {key, space: chat.space, panel: node('div', 'thread-files')};
+      const sessions = chat.kind === 'space' ? new Set(chat.turns.map(t => t.replySession).filter(Boolean)) : [chat.session];
+      for (const session of sessions) loadFiles(files, session);
+    }
+    thread.append(files.panel);
   }
   function attach(thread, chat, space) {
     if (!who) return;
+    attachFiles(thread, chat);
     const group = node('div', 'review-links'); group.id = 'review-links';
     const spaceId = chat?.space || '';
     const room = space || app.spaces().find(s => s.id === spaceId);
@@ -267,7 +382,7 @@
         const ticket = refresh;
         writer(room.id, {op: 'list'}).then(result => {
           if (ticket !== refresh || currentSpaceId !== room.id) return;
-          shared = pending(result.actions); links();
+          shared = result.actions.filter(a => ['pending_review', 'approved', 'executing', 'outcome_unknown', 'accepted'].includes(a.state.status)); links();
         }).catch(() => { if (currentSpaceId === room.id) { shared = []; links(); } });
       }
     }

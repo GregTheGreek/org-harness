@@ -29,6 +29,14 @@ const BY_SESSION: [&str; 2] = [
     "CREATE INDEX IF NOT EXISTS org_artifact_heads_session ON org_artifact_heads(scope,account,(record::jsonb->>'session'),(record::jsonb->>'task'),id)",
 ];
 const VERSIONS: &str = "CREATE TABLE IF NOT EXISTS org_artifact_versions (scope TEXT NOT NULL,account TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope,account,id,revision))";
+const FILE_INDEX: [&str; 2] = [
+    "CREATE INDEX IF NOT EXISTS org_artifact_session_files ON org_artifact_versions(scope,account,json_extract(record,'$.info.session'),id,revision)",
+    "CREATE INDEX IF NOT EXISTS org_artifact_session_files ON org_artifact_versions(scope,account,(record::jsonb#>>'{info,session}'),id,revision)",
+];
+const FILES: [&str; 2] = [
+    "SELECT json_extract(record,'$.info') FROM org_artifact_versions WHERE scope=$1 AND account=$2 AND json_extract(record,'$.info.session')=$3 AND (id,revision)>($4,$5) ORDER BY id,revision LIMIT CAST($6 AS INTEGER)",
+    "SELECT (record::jsonb->'info')::text FROM org_artifact_versions WHERE scope=$1 AND account=$2 AND record::jsonb#>>'{info,session}'=$3 AND (id,revision)>($4,$5) ORDER BY id,revision LIMIT CAST($6 AS BIGINT)",
+];
 const SAVE: &str = "INSERT INTO org_artifact_heads (scope,account,id,revision,record) SELECT $1,$2,$3,$4,$5 WHERE $6 = '0' OR EXISTS (SELECT 1 FROM org_artifact_heads WHERE scope=$1 AND account=$2 AND id=$3 AND revision=$6) ON CONFLICT(scope,account,id) DO UPDATE SET revision=excluded.revision,record=excluded.record WHERE org_artifact_heads.revision=$6 RETURNING record";
 const VERSION: &str = "INSERT INTO org_artifact_versions (scope,account,id,revision,record) SELECT $1,$2,$3,$4,$5 WHERE EXISTS (SELECT 1 FROM org_artifact_heads WHERE scope=$1 AND account=$2 AND id=$3 AND revision=$4 AND record=$6) ON CONFLICT(scope,account,id,revision) DO NOTHING";
 const READ: &str = "SELECT record FROM org_artifact_versions WHERE scope=$1 AND account=$2 AND id=$3 AND revision=$4";
@@ -57,6 +65,10 @@ impl ScopedArtifacts {
                 },
                 SqlStatement {
                     sql: VERSIONS,
+                    params: vec![],
+                },
+                SqlStatement {
+                    sql: sql.dialect().pick(&FILE_INDEX),
                     params: vec![],
                 },
             ],
@@ -274,6 +286,45 @@ impl ScopedArtifacts {
         Ok((record, contributor))
     }
 
+    pub async fn files(
+        &self,
+        session: &SessionId,
+        after: Option<(ArtifactId, u64)>,
+        page_items: NonZeroU32,
+        result_bytes: NonZeroUsize,
+    ) -> Result<ArtifactPage<(ArtifactId, u64)>, Error> {
+        let scope = serde_json::to_string(&self.scope)?;
+        let count = (u64::from(page_items.get()) + 1).to_string();
+        let (id, revision) = after.as_ref().map_or_else(
+            || ("", String::new()),
+            |(id, n)| (id.as_str(), n.to_string()),
+        );
+        let rows = self
+            .sql
+            .run(
+                SqlAccess::Read,
+                "artifacts.files",
+                &[SqlStatement {
+                    sql: self.sql.dialect().pick(&FILES),
+                    params: vec![
+                        &scope,
+                        self.account.as_str(),
+                        session.as_str(),
+                        id,
+                        &revision,
+                        &count,
+                    ],
+                }],
+            )
+            .await?;
+        self.page(
+            rows.first().ok_or(Error::InvalidRecord)?,
+            page_items,
+            result_bytes,
+            |info| (info.id.clone(), info.revision),
+        )
+    }
+
     pub async fn list(
         &self,
         after: Option<&ArtifactId>,
@@ -298,7 +349,21 @@ impl ScopedArtifacts {
                 }],
             )
             .await?;
-        let rows = rows.first().ok_or(Error::InvalidRecord)?;
+        self.page(
+            rows.first().ok_or(Error::InvalidRecord)?,
+            page_items,
+            result_bytes,
+            |info| info.id.clone(),
+        )
+    }
+
+    fn page<C: Serialize>(
+        &self,
+        rows: &[nanocode_durability_core::SqlRow],
+        page_items: NonZeroU32,
+        result_bytes: NonZeroUsize,
+        cursor: impl Fn(&ArtifactInfo) -> C,
+    ) -> Result<ArtifactPage<C>, Error> {
         let mut page = ArtifactPage {
             entries: Vec::new(),
             next: None,
@@ -310,7 +375,7 @@ impl ScopedArtifacts {
                 .ok_or(Error::InvalidRecord)?;
             page.entries.push(self.decode_info(encoded)?);
             page.next = if index + 1 < rows.len() {
-                page.entries.last().map(|entry| entry.id.clone())
+                page.entries.last().map(&cursor)
             } else {
                 None
             };
@@ -319,7 +384,7 @@ impl ScopedArtifacts {
                 if page.entries.is_empty() {
                     return Err(error);
                 }
-                page.next = page.entries.last().map(|entry| entry.id.clone());
+                page.next = page.entries.last().map(&cursor);
                 budget(&page, result_bytes)?;
                 return Ok(page);
             }

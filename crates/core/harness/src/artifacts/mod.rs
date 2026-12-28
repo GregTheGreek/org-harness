@@ -187,9 +187,9 @@ impl Artifact {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct ArtifactPage {
+pub struct ArtifactPage<Cursor = ArtifactId> {
     pub entries: Vec<ArtifactInfo>,
-    pub next: Option<ArtifactId>,
+    pub next: Option<Cursor>,
 }
 
 #[derive(Deserialize)]

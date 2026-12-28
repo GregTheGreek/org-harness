@@ -349,6 +349,10 @@ body:has(#update:not([hidden])):has(#sidebar[hidden]) .foot { padding-bottom: ca
 .archived-toggle .chev svg { display: block; width: 12px; height: 12px; transform: rotate(90deg); transition: transform 0.15s; } .list-head.closed .chev svg { transform: none; }
 .archived-count { color: var(--muted); font-variant-numeric: tabular-nums; } .thread-cards[hidden] { display: none; }
 
+.file-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; width: min(100%, 420px); margin: 8px 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--side); }
+.file-row .file-info { flex: 1 1 10em; display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.file-row .review-error { flex-basis: 100%; }
+@media (min-width: 601px) { .thread-files { margin-left: 32px; } }
 .review-links { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px 0 16px 32px; }
 .review-links:empty, .review-error:empty { display: none; }
 .review-sheet { display: flex; flex-direction: column; gap: 14px; margin-top: 15px; overflow-wrap: anywhere; }

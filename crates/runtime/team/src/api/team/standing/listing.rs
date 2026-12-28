@@ -26,6 +26,7 @@ impl Last {
 
 const LIST: &str = "SELECT scope,json_object(
     'status',json_extract(record,'$.phase.status'),
+    'origin',json_extract(record,'$.origin'),
     'revision',json_extract(record,'$.revision'),
     'runs',json_extract(record,'$.runs'),
     'next_ms',json_extract(record,'$.phase.due_ms'),

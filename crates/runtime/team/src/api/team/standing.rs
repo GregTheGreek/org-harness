@@ -172,6 +172,8 @@ struct Grant {
 
 #[derive(Serialize, Deserialize, Default)]
 struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<SessionId>,
     revision: u64,
     runs: u32,
     last_due_ms: Option<i64>,
@@ -220,6 +222,19 @@ impl Team {
         now: i64,
         host: Host,
         command: Command,
+    ) -> Result<Value> {
+        self.standing_from(principal, id, now, host, command, None)
+            .await
+    }
+
+    async fn standing_from(
+        &self,
+        principal: &PrincipalId,
+        id: TaskId,
+        now: i64,
+        host: Host,
+        command: Command,
+        origin: Option<&SessionId>,
     ) -> Result<Value> {
         let org = self.directory.load().await?;
         let scope = org.access(principal)?.scope().clone();
@@ -302,6 +317,7 @@ impl Team {
                         proof,
                         execution: host.execution.clone(),
                     });
+                    state.origin = origin.cloned();
                     state.phase = Phase::Preview { review };
                 }
                 Control::Approve { revision, proof } => {

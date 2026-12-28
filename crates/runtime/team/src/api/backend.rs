@@ -94,6 +94,14 @@ pub enum SpaceWriter {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpaceArtifact {
+    Files {
+        session: SessionId,
+        after: Option<(ArtifactId, u64)>,
+    },
+    Download {
+        id: ArtifactId,
+        revision: std::num::NonZeroU64,
+    },
     List {
         after: Option<ArtifactId>,
     },
@@ -231,6 +239,10 @@ pub enum Operation {
     },
     MemberClock {
         command: clock::Command,
+    },
+    ArtifactFiles {
+        session: SessionId,
+        after: Option<(ArtifactId, u64)>,
     },
     ArtifactList {
         after: Option<ArtifactId>,
@@ -521,6 +533,11 @@ impl Backend {
                 Ok(value)
             }
             Operation::MemberClock { command } => Ok(self.records.member_clock(command).await?),
+            Operation::ArtifactFiles { session, after } => Ok(serde_json::to_value(
+                self.artifacts
+                    .files(&session, after, self.page_items, self.max_bytes)
+                    .await?,
+            )?),
             Operation::ArtifactList { after } => Ok(serde_json::to_value(
                 self.artifacts
                     .list(after.as_ref(), self.page_items, self.max_bytes)

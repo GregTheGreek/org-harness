@@ -10,7 +10,9 @@ automatically, including changes and withdrawals.
 A member can correct a procedure and, with a publishing grant, approve a
 copy for the team. Colleagues can reuse it while the Thread stays private.
 [Tracked Threads](docs/TASKS.md#a-tasks-thread) show routine results without
-asking for acceptance. Questions and external authorizations stay explicit.
+asking for acceptance. [Saved files](docs/DELIVERABLES.md#download-a-saved-revision)
+stay in their Thread. [Authorizations](docs/CLIENT.md#drafts-and-schedules)
+stay visible until withdrawal, expiry or dispatch.
 
 **Changing code?** Find the [decision owner](docs/ARCHITECTURE.md#decision-map),
 open the [implementation](crates/README.md#module-index) and run the

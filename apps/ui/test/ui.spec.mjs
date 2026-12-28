@@ -85,6 +85,36 @@ test('Space contributors authorize the displayed revision without dispatch @touc
   await expect(dialog).toContainText('No message was dispatched')
   await clickDecision(page, 'Done')
   await expect(review).toHaveCount(0)
+  await page.reload()
+  const authorized = thread(page).getByRole('button', { name: /Authorized message/ })
+  await authorized.click()
+  await expect(dialog).toContainText('team@example.test')
+  await clickDecision(page, 'Withdraw authorization')
+  await expect(dialog).toContainText('Authorization withdrawn.')
+  await clickDecision(page, 'Done')
+  await expect(authorized).toHaveCount(0)
+})
+
+test('a writer claim during withdrawal shows delivery status without promising cancellation', async ({ page, open }) => {
+  const space = 'launch-7f3a21'
+  await open('/?space=' + space, 'maya', () => control.edit(s => {
+    s.spaceDrafts = { [space]: [{ ...newDraft(), revision: 2, state: { status: 'approved', review: { actor: 'maya', expires_at_ms: Date.now() + 60000 } } }] }
+  }))
+  await thread(page).getByRole('button', { name: /Authorized message/ }).click()
+  const dialog = page.locator('#dialog')
+  await expect(dialog).toContainText('Withdraw authorization')
+  control.edit(s => {
+    const row = s.spaceDrafts[space][0]
+    row.revision++
+    row.state = { status: 'executing' }
+  })
+  await clickDecision(page, 'Withdraw authorization')
+  await expect(dialog).toContainText('Delivery is in progress.')
+  await expect(dialog).not.toContainText('Authorization withdrawn')
+  await expect(dialog.getByRole('button', { name: 'Withdraw authorization' })).toHaveCount(0)
+  await page.reload()
+  await expect(thread(page)).toContainText('Delivery is in progress.')
+  await expect(thread(page).getByRole('button', { name: /Authorized message/ })).toHaveCount(0)
 })
 
 test('viewers never request Space drafts and private decisions stay out of Spaces', async ({ page, open }) => {
@@ -99,10 +129,26 @@ test('viewers never request Space drafts and private decisions stay out of Space
   expect(calls).toEqual([])
 })
 
+test('a Thread downloads the displayed file revision after reload', async ({ page, open }) => {
+  const bytes = Buffer.from('month,cost\nJune,45')
+  const info = { session: reviewChat, id: 'costs', kind: 'csv', title: 'Project costs', bytes: bytes.length, revision: 1, account: 'reports', body_digest: 'fixture' }
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(s => {
+    s.files = { owner: [{ info, filename: 'artifact-costs-r1.csv', base64: bytes.toString('base64') }] }
+  }))
+  const get = thread(page).getByRole('button', { name: 'Download Project costs, revision 1' })
+  await expect(get).toBeVisible()
+  await page.reload()
+  const [file] = await Promise.all([page.waitForEvent('download'), get.click()])
+  expect(file.suggestedFilename()).toBe('artifact-costs-r1.csv')
+  const data = []
+  for await (const chunk of await file.createReadStream()) data.push(chunk)
+  expect(Buffer.concat(data)).toEqual(bytes)
+})
+
 test('a new member can approve a recurring report and manage it from Settings', async ({ page, open }) => {
   const confirmed = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'member_clock' && r.postDataJSON().command.op === 'confirm')
   await open('/?thread=' + reviewChat, 'owner', () => control.edit(s => {
-    s.plans = { owner: { brief: { revision: 1, status: 'preview', runs: 0, review: {
+    s.plans = { owner: { brief: { origin: reviewChat, revision: 1, status: 'preview', runs: 0, review: {
       assignment: { procedure: 'brief', expected: 'v1', instruction: 'Compare the approved reporting periods.', accounts: ['inbox'], memory: [],
         schedule: { revision: 1, zone: 'UTC', cron: '0 9 * * 1', gap: 'skip', fold: 'earlier' },
         budget: { runs: 3, timeout_ms: 30000, request_bytes: 120000, max_tokens: 1024, pages: 1, page_items: 5 } },
@@ -1536,6 +1582,21 @@ test('activity lists tasks by state', async ({ page, open }) => {
   await view.getByText('Draft the support macros').click()
   await expect(view.locator('.act-stats')).toHaveCount(0)
   await expect(view.locator('.act-title')).toHaveText('Draft the support macros')
+})
+
+test('action, reply and event waits need no member answer', async ({ page, open }) => {
+  await open('/', 'owner', () => control.edit(s => {
+    const jobs = s.spaceTasks['launch-7f3a21'].filter(t => !t.archived)
+    jobs[0].state = { status: 'waiting_for_event', event: 'release', source: 'tracker' }
+    jobs[1].state = { status: 'waiting_for_action', wait: { action: 'draft', action_revision: 2, payload_digest: 'd'.repeat(64) } }
+    jobs[2].state = { status: 'waiting_for_reply', summary: 'Awaiting confirmation', wait: { action: 'draft', expires_at_ms: Date.now() + 60000 } }
+  }))
+  await page.click('#view-activity')
+  const view = page.locator('#activity')
+  await view.locator('.act-chip', { hasText: 'Launch' }).click()
+  await expect(view.locator('.act-stat .n').first()).toHaveText('0')
+  for (const label of ['Waiting for an event', 'Waiting for action verification', 'Waiting for a reply'])
+    await expect(view.getByText(label, { exact: true })).toBeVisible()
 })
 
 test('a task archives from Activity, leaves the counts and unarchives from Archived', async ({ page, open }) => {

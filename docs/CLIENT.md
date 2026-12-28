@@ -110,9 +110,15 @@ pending private drafts even when the original Thread is unavailable.
 Contributors to an open Space can review its drafts in that Space. Only a
 current writer grant offers **Authorize message**. Check the connection and
 expiry. This records permission for one payload. Delivery is separate.
+After a reload, open **Authorized message** in the Space to check the exact
+copy and **Withdraw authorization** before a writer claims it. If the writer
+claims it during withdrawal, the dialog shows the current delivery status.
+An unknown outcome means delivery has yet to be confirmed.
 
 In a hosted private Thread ask for a recurring report. **Review schedule**
-shows the procedure, accounts, model, time zone, upcoming dates and limits.
+appears in the originating Thread. It shows the procedure, accounts, model,
+time zone, upcoming dates and limits. Older previews without an origin stay
+available from Settings.
 **Approve schedule** grants those runs. Decline to retire a preview. In
 Settings → **Drafts and schedules**, pause active schedules or retire them.
 Refresh a paused or stale preview and check the new dates before approving.

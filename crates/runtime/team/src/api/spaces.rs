@@ -483,6 +483,19 @@ pub async fn artifact(
     )
     .await?;
     let value = match command {
+        SpaceArtifact::Files { session, after } => serde_json::to_value(
+            store
+                .files(
+                    &session,
+                    after,
+                    policy.memory_page_items,
+                    policy.request_bytes,
+                )
+                .await?,
+        )?,
+        SpaceArtifact::Download { id, revision } => {
+            store.read(&id, Some(revision.get())).await?.download()?
+        }
         SpaceArtifact::List { after } => serde_json::to_value(
             store
                 .list(

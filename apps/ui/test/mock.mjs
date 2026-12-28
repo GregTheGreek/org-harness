@@ -135,8 +135,22 @@ const handlers = {
     if (command.op !== 'confirm' || clock.revision !== command.revision) refuse('Clock changed')
     return clocks[p] = { revision: clock.revision + 1, zone: command.zone }
   },
+  space_artifact(p, { space, command }) {
+    spaceOf(space, p)
+    const items = state.spaceFiles?.[space] || []
+    if (command.op === 'files') return { entries: items.filter(f => f.info.session === command.session).map(f => f.info), next: null }
+    if (command.op === 'download') return items.find(f => f.info.id === command.id && f.info.revision === command.revision) || refuse('File unavailable')
+    refuse('Invalid operation')
+  },
+  artifact_files(p, { session }) {
+    const items = state.files?.[p] || []
+    return { entries: items.filter(f => f.info.session === session).map(f => f.info), next: null }
+  },
+  artifact_download(p, { id, revision }) {
+    return state.files?.[p]?.find(f => f.info.id === id && f.info.revision === revision) || refuse('File unavailable')
+  },
   standing_list(p, { page }) {
-    const rows = Object.entries(state.plans?.[p] || {}).map(([assignment, { status, revision }]) => ({ assignment, status, revision }))
+    const rows = Object.entries(state.plans?.[p] || {}).map(([assignment, { status, revision, origin }]) => ({ assignment, status, revision, origin }))
     return { items: rows.slice(0, page.limit), next: null }
   },
   standing(p, { assignment, control }) {
@@ -185,7 +199,7 @@ const handlers = {
     if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('Access denied')
     const actions = state.spaceDrafts?.[space] || []
     if (command.op === 'list') return { actions }
-    const row = draftOf(actions, command.preview || command)
+    const row = (command.op === 'dismiss' && actions.find(a => a.id === command.id && a.revision === command.revision && a.state.status === 'approved')) || draftOf(actions, command.preview || command)
     if (command.op === 'revise') return revise(row, command)
     if (command.op === 'dismiss') { row.state.status = 'dismissed'; return { ok: true } }
     if (!state.writerExpiry) refuse('Writer unavailable')
@@ -193,7 +207,8 @@ const handlers = {
       message: row.message, scope: { space }, payload_digest: 'fixture-digest' }
     if (command.op === 'preview') return { preview, grant_expires_at_ms: state.writerExpiry }
     if (command.op !== 'approve' || JSON.stringify(preview) !== JSON.stringify(command.preview) || command.expires_at_ms !== state.writerExpiry) refuse('Wrong preview')
-    row.state.status = 'approved'
+    row.revision++
+    row.state = { status: 'approved', review: { actor: p, expires_at_ms: state.writerExpiry } }
     return { dispatched: false }
   },
   snapshot: (p) => snapshot(p),

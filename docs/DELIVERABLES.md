@@ -4,6 +4,18 @@ The operator and task worker can produce saved text, Markdown, CSV and JSON file
 The authenticated artifact API reads and edits their exact stored bytes.
 Saving a task summary alone does not create a file.
 
+## Download a saved revision
+
+Open the Thread that produced the file. **Download** shows the title,
+format, revision and size. Each revision keeps its original bytes after
+a later edit. The file stays within the same account and audience.
+
+For private Threads, request `artifact_files` with the session ID. For a
+Space, use the `files` command of `space_artifact` with its agent or task
+session. Pass the returned `next` as `after` until null. Pages include
+metadata only. Download a positive revision by ID with `artifact_download`
+or the Space's `download` command. Every request checks current access.
+
 ## Choose the destination
 
 | Need | Operation | What survives |

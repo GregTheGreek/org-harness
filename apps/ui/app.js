@@ -138,7 +138,7 @@ async function spaceTurns(id, known = []) {
   for (let after = turns.at(-1)?.seq || 0; ;) {
     const page = await api({op: 'space_messages', space: id, after});
     // A message the agent read and left to people stays chatter, marked as read.
-    turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, prompt: m.text, images: m.images, at_ms: m.at_ms, seq: m.seq, mention: !!m.mention, state: m.reply?.status === 'considered' ? {status: 'completed', considered: true} : m.reply || {status: 'completed'}})));
+    turns.push(...page.messages.map(m => ({request: m.request, sender: m.sender, replySession: m.reply_session, prompt: m.text, images: m.images, at_ms: m.at_ms, seq: m.seq, mention: !!m.mention, state: m.reply?.status === 'considered' ? {status: 'completed', considered: true} : m.reply || {status: 'completed'}})));
     if (page.next == null) return turns;
     after = page.next;
   }
