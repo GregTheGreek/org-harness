@@ -156,7 +156,7 @@ host route.
 
 | View | Follow the arrows |
 | --- | --- |
-| Composition | [System](#system-boundaries) · [Host and library dependencies](../crates/README.md#workspace-dependencies) · [Policy and approvals](FOUNDATION.md#architecture) |
+| Composition | [Space and Thread](../README.md#terminology) · [System](#system-boundaries) · [Host and library dependencies](../crates/README.md#workspace-dependencies) · [Policy and approvals](FOUNDATION.md#architecture) |
 | Deployment and identity | [Object keys](CLOUDFLARE.md#object-topology) · [Access](ACCESS.md#layers) · [Computation](WORKBENCH.md#where-computation-happens) · [GitHub push](MACHINES.md#github-pushes) |
 | Execution | [Native loop](PROMPTS.md#inside-one-turn) · [Task lifecycle](TASKS.md#lifecycle) · [Alarms and recovery](#trace-a-wake-or-a-restart) · [Writer lifecycle](ACTIONS.md#writer-lifecycle) |
 | Knowledge | [Audiences](ORGANIZATION-MEMORY.md#what-crosses-a-boundary) · [Correction across members](#trace-a-correction-across-members) |

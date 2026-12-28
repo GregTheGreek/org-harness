@@ -41,6 +41,19 @@ are simulated. For an interactive preview, run `scripts/check-ui` and
   with `@agent`. Follow [Threads in the side panel](docs/CLIENT.md#activity).
   [Membership](docs/ACCESS.md) determines who can participate.
 
+```mermaid
+flowchart TD
+    Members["Members direct the agent with @agent"] --> Space["Space: coordinates and runs no shell work"]
+    Space -->|"Spins off one per job"| Thread["Thread: works in the background as the member who asked"]
+    Thread --> Needs{"Needs a repository, build, tests or git?"}
+    Needs -->|"No"| VFS["Own virtual filesystem: files and builtin shell, no network"]
+    Needs -->|"Yes: attaches"| Hand["Own dedicated hand: a development machine that replaces the virtual filesystem"]
+    Thread -.->|"Recorded internally as"| Record["Task record and nanocode session"]
+```
+
+A private conversation coordinates the same way. Only a Thread it or a Space
+spins off gets a virtual filesystem or a [hand](docs/MACHINES.md#development-machine).
+
 In the hosted app, ask the agent for two independent jobs in a private
 Thread or a Space. It can [start both](docs/TASKS.md#follow-ups-from-chat) without a click,
 subject to [worker capacity](docs/SCHEDULING.md#hosted-execution).
