@@ -510,15 +510,22 @@ pub async fn execute(
             }
             let brain = Arc::new(brain);
             let mut policy = HarnessPolicy::from_brain(brain.clone())?;
-            let mut tools = brain.tools(Arc::new(Factory(binding.clone())))?;
-            if memory_only {
+            let factory = Arc::new(Factory(binding.clone()));
+            let mut tools = if memory_only {
+                let mut tools = brain.tools_with_default_space(
+                    factory,
+                    remorse::memory::MemorySpace::project(&scope),
+                )?;
                 tools.retain(|tool| {
                     matches!(
                         tool.definition().name(),
                         "memory_search" | "memory_read" | "org_learning_propose"
                     )
                 });
-            }
+                tools
+            } else {
+                brain.tools(factory)?
+            };
             let attached = match brain.tasks().read(binding.context().task()).await {
                 Ok(_) if memory_only => return Err(Error::AccessDenied),
                 Ok(task) => {

@@ -171,24 +171,27 @@ function toolResultIn(body: string) {
   const latest = JSON.parse(body).messages.at(-1)
   return Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
 }
-let launch: {space: object; id: string; revision: number} | undefined
 function maintainLaunch(payload: { input: { type?: string; role?: string; output?: string }[]; tools?: { name: string }[] }, latest: string) {
   const tools = (payload.tools ?? []).map(tool => tool.name)
   if (tools.some(name => !['memory_search', 'memory_read', 'org_learning_propose'].includes(name))) throw new Error('Unexpected memory tool ' + tools)
   const results = payload.input.slice(payload.input.findLastIndex(item => item.role === 'user')).filter(i => i.type === 'function_call_output')
   const forget = latest.includes('Launch cancelled.')
   const excerpt = forget ? 'Launch cancelled.' : latest.includes('Launch now Tuesday.') ? 'Launch now Tuesday.' : 'Launch moves to Monday.'
-  if (launch && !results.length) return Provider.response({ name: 'memory_read', input: { space: launch.space, id: launch.id } }, 'codex')
-  if (results.length === (launch ? 1 : 0)) {
-    if (launch && JSON.parse(results[0]!.output!).revision !== launch.revision) throw new Error('Stale launch note')
+  if (!results.length) return Provider.response({ name: 'memory_search', input: { query: 'Launch' } }, 'codex')
+  const { space, entries } = JSON.parse(results[0]!.output!)
+  if (space.visibility !== 'project') throw new Error('Silent recall searched the wrong audience')
+  const found = entries.find((note: { title: string }) => note.title === 'Launch')
+  const launch = found && { space, id: found.id, revision: found.revision }
+  if (launch && results.length === 1) return Provider.response({ name: 'memory_read', input: { space, id: launch.id } }, 'codex')
+  if (results.length === (launch ? 2 : 1)) {
+    if (launch && JSON.parse(results[1]!.output!).revision !== launch.revision) throw new Error('Stale launch note')
     const input = forget ? { excerpt, target: launch, forget } :
       { excerpt, target: launch, title: 'Launch', summary: excerpt, document: excerpt, uncertainty: 'Decision in chat.' }
     return Provider.response({ name: 'org_learning_propose', input }, 'codex')
   }
   const result = JSON.parse(results.at(-1)!.output!)
   if (result.status !== (forget ? 'forgotten' : 'saved')) throw new Error('Memory not maintained: ' + JSON.stringify(result))
-  const { space, id, revision } = result.receipt
-  launch = { space, id, revision }
+  if (launch && result.receipt.id !== launch.id) throw new Error('Updated a different launch note')
   return Provider.response(null, 'codex', 'This text must never reach the space.')
 }
 function remember(payload: { input: { type?: string; role?: string; output?: string }[] }, excerpt: string, answer?: string) {

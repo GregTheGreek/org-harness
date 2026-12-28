@@ -241,7 +241,10 @@ for its pass, `{status: "considering"}` while the pass or the reply it chose
 starts, and `{status: "considered"}` once the agent stayed quiet; the UI marks
 considered messages as seen by the agent. A `remember` turn uses the same
 indicator through completion. It exposes only memory tools and never posts
-a reply. A failed proactive reply stays hidden.
+a reply. In that turn, search and read default to the current Space's
+project. The agent looks up the current note and targets its exact revision
+when a decision changes. It can recover that reference after a restart.
+A failed proactive reply stays hidden.
 Each space runs at most 200 passes and 40 acts per UTC day. The Worker log
 records why a message got no pass, or which act its pass chose, without its
 text.

@@ -190,10 +190,21 @@ impl Brain {
     }
 
     pub fn tools(&self, factory: Arc<dyn TaskBindingFactory>) -> Result<Vec<FunctionTool>, Error> {
+        self.tools_with_default_space(
+            factory,
+            MemorySpace::organization(self.binding.context().scope()),
+        )
+    }
+
+    pub fn tools_with_default_space(
+        &self,
+        factory: Arc<dyn TaskBindingFactory>,
+        default_space: MemorySpace,
+    ) -> Result<Vec<FunctionTool>, Error> {
         let binding = &self.binding;
         let limits = self.limits.memory;
         let mut tools = MemoryTools::new(binding.clone(), self.memory.clone(), limits)?
-            .with_default_space(MemorySpace::organization(binding.context().scope()))?
+            .with_default_space(default_space)?
             .with_membership(self.directory.clone())
             .with_recall_context()
             .into_tools();
