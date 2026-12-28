@@ -781,11 +781,20 @@ names. A chat or space reply never runs shell work. It hands the work to a
 thread. Each thread runs in its own session and works either in its own
 [virtual filesystem](CLOUDFLARE.md#development-machine) or on a dedicated
 [development machine](CLOUDFLARE.md#development-machine) it attaches. The
-agent first lists tasks. When the request is the same piece of work as an
-open thread, one that ships with it, the agent calls `follow_up_task` with the
-task's ID and the message. Otherwise it starts a new thread with `create_task`
-and `"start": true`. Its reply names the thread in a sentence or two and says
-whether it is new.
+agent checks `list_tasks` first. A request to do the work is sufficient to
+start it. The person need not say “start now”.
+
+- Give each independent job its own `create_task` call with a distinct
+  `request_id` and `start: true`. Keep dependent steps in one thread.
+- Send related work to an already started, open thread with `follow_up_task`.
+  A follow-up can resume work, so never use it just to save a note for later.
+- For tracking only, later work or unclear timing, set `start: false`.
+  An already recorded task still needs the member's Start action.
+
+Dispatch every requested job before replying. Read each returned state and
+tell the person which threads started, which were updated and which stayed
+idle. A running state admits work to the queue. The [scheduler](#hosted-execution)
+decides when a worker can take it.
 
 `follow_up_task` acts like a person steering the task. A running, waiting or
 reviewable task gets a `followup` change. A task waiting on a question gets
@@ -798,7 +807,7 @@ the thread itself (`space_task_change` with `followup`); viewers cannot.
 A follow-up to a running task makes its current turn stop at the next model
 request, because the task moved to a newer event. That attempt ends as failed,
 and the task's next turn reads the follow-up in the same session. The host
-runs up to `max_machines` task turns at once, one per task. A follow-up never
+runs independent [task turns in parallel](#hosted-execution). A follow-up never
 runs beside an earlier turn of its own task. If the earlier turn still settles
 when the follow-up is admitted, the session runs it next.
 
@@ -923,9 +932,17 @@ tasks without an open client. An admitted start, delegation,
 answer, matching one-shot notification or follow-up produces the event that can
 authorize a new turn.
 
+When `create_task` or `follow_up_task` succeeds with a running task, the
+[Rust bridge](../apps/cloudflare/bridge/src/service.rs) tags the tool reply
+with `task_ready`. The [session](../apps/cloudflare/host/SessionObject.ts)
+wakes the directory after the write commits, while the parent conversation
+can still be dispatching work. The end of the chat turn wakes it again in
+case a notification was lost. Both wakes use the same reservation checks.
+
 1. The directory arms a retry before calling `Team::task_pass_parallel` with
-   the host's limit, one task turn per development machine it may wake (one
-   without machines). Rust checks the
+   the host's limit. Without a development machine pool, two independent
+   tasks can run at once. With a pool, the limit is its `max_machines`.
+   These slots are shared across private chats and spaces. Rust checks the
    configured owner and current membership. The local and hosted workers use
    the same revision check to select runnable work. The hosted pass commits the
    reservation, outbox acknowledgment and nanocode `WakeIndex` changes together

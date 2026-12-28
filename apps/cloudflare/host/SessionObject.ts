@@ -71,6 +71,8 @@ export class SessionObject extends DurableObject<Env> {
    * Only a task turn (`task`) gets the development machine: a machine it attaches mid-turn is reached through dev_machine_exec.
    * A chat or space turn gets none, and its agent hands shell work to tasks instead. */
   #handOptions(connection: NonNullable<Chat.create.Options['connection']>, task: boolean): Pick<Chat.create.Options, 'connection' | 'cells'> {
+    connection.onTaskReady = () => this.ctx.waitUntil(Host.directory(this.env).wake(this.#origin)
+      .catch(() => console.error('Task wake failed; settlement will wake the scheduler again')))
     // A thread works in its virtual filesystem until it attaches its own machine, which replaces it.
     Object.defineProperty(connection, 'vfs', { get: () => task && !this.#handLive ? this.#vfs() : undefined, enumerable: true })
     if (!this.env.LOADER || !Host.devMachine(this.env)) return { connection }
@@ -324,7 +326,7 @@ export class SessionObject extends DurableObject<Env> {
             if (this.#busy === 1) await this.#markTurn(null).catch(error => console.error('chat turn marker not cleared:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
             this.#busy--
             await this.#drainConversation()
-            // A turn may have started or followed up a task; the scheduler runs it now, and its machine is reached through the origin.
+            // Cover a lost tool reply or wake after the organization committed the task.
             await Host.directory(this.env).wake(this.#origin).catch(() => {})
           }))
         } })

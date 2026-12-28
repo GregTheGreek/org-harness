@@ -229,13 +229,12 @@ fn task_workflow_only_advertises_installed_catalog_contracts() {
         "dismiss_task",
     ]);
     assert!(writable.contains("same ID and exact revision"));
-    assert!(
-        writable
-            .contains("Record by default. Pass start:true only when the person asks to begin now")
-    );
+    assert!(writable.contains("Pass start:true when the person asks you to do the work"));
+    assert!(writable.contains("Pass start:false for tracking only, later work or unclear timing"));
     assert!(!writable.contains("follow_up_task"));
     let steering = tool_guidance(&["list_tasks", "read_task", "follow_up_task"]);
     assert!(steering.contains("ships with an open task"));
+    assert!(steering.contains("Dispatch all independent jobs"));
     assert!(!writable.contains("schedule_current_task_follow_up"));
 }
 

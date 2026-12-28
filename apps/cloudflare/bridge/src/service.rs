@@ -10,7 +10,7 @@ use org_harness::{
     organization::{Membership, OrganizationStore},
     prompt::{HarnessPolicy, PolicyDecision, PolicyHooks, PolicyInvocation},
     spaces::SpaceTurns,
-    tasks::{TaskAttempts, TaskBindingFactory, TaskChange, TaskTools},
+    tasks::{TaskAttempts, TaskBindingFactory, TaskChange, TaskState, TaskSummary, TaskTools},
 };
 use org_harness_desk::desk::learning::observation;
 use serde::Deserialize;
@@ -975,6 +975,14 @@ pub async fn execute(
                         .await
                         .map_err(|error| Error::InvalidInput(error.to_string()))?;
                     let mut reply = json!({"success":output.success,"output":output.output.structured_result()});
+                    if output.success && matches!(name.as_str(), "create_task" | "follow_up_task") {
+                        let task: TaskSummary = serde_json::from_str(
+                            reply["output"].as_str().ok_or(Error::InvalidRecord)?,
+                        )?;
+                        if matches!(task.state, TaskState::Running { .. }) {
+                            reply["task_ready"] = json!(true);
+                        }
+                    }
                     if !attached && issues.is_some() && name == "memory_read" && output.success {
                         let record: Value = serde_json::from_str(
                             reply["output"].as_str().ok_or(Error::InvalidRecord)?,

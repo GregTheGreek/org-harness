@@ -109,8 +109,8 @@ impl TaskCatalog {
             ),
             (
                 "create_task",
-                "Record source-grounded work the person requested. Omit start or pass start:false to track work for later. Set start:true only when the person asks to begin now. Only a new task on a host with a bound requester can start this way. Retrying cannot start a recorded task. Check the returned state before reporting that work began. First list tasks to avoid duplicates. Supply a stable request_id for this intent; reuse it after an uncertain response. The host chooses scope, account, department policy and attached session. No delegation, send or approval occurs. Member task titles are visible to the whole organization. Keep private material out of titles. Include underlying job, evidence, constraints and success criteria in details.",
-                json!({"request_id":{"type":"string"},"details":details.clone(),"start":{"type":"boolean"}}),
+                "Create one self-contained task per independent job. Choose start for each task. A request to do the work means start:true. For a reminder, a backlog item or unclear timing use start:false. Only a new task on a host with a bound requester can start this way. Retrying cannot start a recorded task. Check the returned state before reporting that work began. First list tasks to avoid duplicates. Supply a stable request_id for this intent; reuse it after an uncertain response. The host chooses scope, account, department policy and attached session. No delegation, send or approval occurs. Member task titles are visible to the whole organization. Keep private material out of titles. Include underlying job, evidence, constraints and success criteria in details.",
+                json!({"request_id":{"type":"string"},"details":details.clone(),"start":{"type":"boolean","description":"True for work the person wants done now, false for tracking only or later. Omission records without starting."}}),
                 vec!["request_id", "details"],
             ),
             (

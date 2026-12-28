@@ -652,24 +652,62 @@ async function verify() {
       await until(async () => {
         const r = await reply(request)
         Assert.notEqual(r?.status, 'interrupted', JSON.stringify(r))
-        return r?.status === 'completed'
+        return r?.status === 'completed' || undefined
       })
     }
-    // A task a member asks for in a space starts at once and runs as them, in a space turn admitted for them.
     const taskRoom = (await api({ op: 'space_create', name: 'Task room', goal: 'Track launch work' })).id as string
     await api({ op: 'space_member', space: taskRoom, principal: 'member', role: 'contributor' })
-    await api({ op: 'space_send', space: taskRoom, request: 'task-space', text: '@agent SPACE_TASK create the launch checklist task and start it now.' }, member)
-    const spaceTask = await until(async () => {
-      const work = (await api({ op: 'activity' }, member)).places.find((p: { space?: string }) => p.space === taskRoom)?.tasks[0]
-      Assert.notEqual(work?.attempt?.state.status, 'failed', JSON.stringify(work))
-      return work?.state.status === 'reviewable' ? work : undefined
-    })
-    Assert.deepEqual([spaceTask.details.title, spaceTask.state.summary, spaceTask.attempt.state.status], ['Space launch checklist', 'Checklist ready.', 'finished'])
-    Assert.equal((await until(async () => {
-      const r = ((await api({ op: 'space_messages', space: taskRoom })).messages as { request: string; reply?: { status: string; answer?: string } }[]).find(m => m.request === 'task-space')?.reply
-      return r?.status === 'completed' ? r : undefined
-    })).answer, 'Task started.')
-    console.log('PASS hosted space task: a member asks, the agent records it, it starts as that member and runs to a result')
+    const privateChat = await api({ op: 'session_new', role: 'executive' })
+    await api({ op: 'session_create', session: privateChat.session, role: 'executive', digest: privateChat.digest })
+    type Work = { session: string; details: { title: string }; state: { status: string; summary?: string }; attempt?: { state: { status: string } } }
+    const holding = async () => ((await (await fetch(base + '/__fixture/in-flight')).json()) as { waiting: boolean }).waiting
+    for (const scope of ['Private', 'Space']) {
+      // An earlier chat's pending alarm could hide a missing wake in this one.
+      await until(async () => (await (await fetch(base + '/__fixture/task-alarm')).json()) === null || undefined)
+      const shared = scope === 'Space', request = 'task-batch'
+      const prompt = 'TASK_BATCH prepare a launch checklist and review the budget. Save the venue search for later.'
+      if (shared) await api({ op: 'space_send', space: taskRoom, request, text: '@agent ' + prompt }, member)
+      else await api({ op: 'conversation_send', session: privateChat.session, request, prompt })
+      await until(async () => await holding() || undefined)
+      const work = async () => {
+        const places = (await api({ op: 'activity' }, shared ? member : owner)).places
+        const place = places.find((p: { space?: string; kind: string }) => shared ? p.space === taskRoom : p.kind === 'private')
+        return (place.tasks as Work[]).filter(t => t.details.title.startsWith(scope + ' '))
+      }
+      // Hold both child requests at the provider. A serial executor cannot reach this point.
+      const simultaneous = await until(async () => {
+        const pending = await (await fetch(base + '/__fixture/executing')).json() as string[]
+        return pending.length === 2 ? pending : undefined
+      })
+      Assert.deepEqual(simultaneous, [scope + ' budget review', scope + ' launch checklist'])
+      const batch = await work()
+      Assert.equal(batch.length, 3, 'a retry must reuse its task')
+      Assert.equal(new Set(batch.map(task => task.session)).size, 3)
+      for (const task of batch) {
+        if (task.details.title === scope + ' venue search') {
+          Assert.equal(task.state.status, 'recorded')
+          Assert.ok(!task.attempt)
+        } else Assert.deepEqual([task.state.status, task.attempt?.state.status], ['running', 'reserved'])
+      }
+      await fetch(base + '/__fixture/executing', { method: 'POST' })
+      const finished = await until(async () => {
+        const tasks = await work()
+        for (const task of tasks) Assert.notEqual(task.attempt?.state.status, 'failed', JSON.stringify(task))
+        return tasks.filter(task => task.attempt?.state.status === 'finished').length === 2 ? tasks : undefined
+      })
+      Assert.ok(await holding(), 'both tasks must run before the parent reply finishes')
+      for (const task of finished) {
+        if (task.attempt) Assert.deepEqual([task.state.status, task.state.summary], ['reviewable', task.details.title + ' ready.'])
+        else Assert.equal(task.state.status, 'recorded')
+      }
+      await fetch(base + '/__fixture/in-flight', { method: 'POST' })
+      Assert.equal((await until(async () => {
+        const reply = shared ? (await api({ op: 'space_messages', space: taskRoom })).messages.at(-1)?.reply
+          : (await api({ op: 'conversation', session: privateChat.session })).conversation.turns.at(-1)?.state
+        return reply?.status === 'completed' ? reply : undefined
+      })).answer, 'Two started, one saved.')
+      console.log('PASS ' + scope + ' tasks execute concurrently as their sender before the parent reply, one retry and one deferred item')
+    }
     await api({ op: 'model_roles', roles })
     // Delete: only the chat's member and the space's owner. Rust removes the records, the Worker erases the session
     // objects, a repeat succeeds so a failed erase can finish, and a deleted chat's ID is never bound again.

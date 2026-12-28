@@ -6,8 +6,12 @@ import * as Session from '../src/Session.ts'
 import { DurableObject } from 'cloudflare:workers'
 import { handoffStep } from './handoff-provider.ts'
 import * as Provider from './Provider.ts'
-import Worker, { SessionObject as HostedSession, OrganizationObject as HostedOrganization, type Env } from '../host/Worker.ts'
-export { DirectoryObject, PlanVault } from '../host/Worker.ts'
+import Worker, { DirectoryObject as HostedDirectory, SessionObject as HostedSession, OrganizationObject as HostedOrganization, type Env } from '../host/Worker.ts'
+export { PlanVault } from '../host/Worker.ts'
+
+export class DirectoryObject extends HostedDirectory {
+  async taskAlarm() { return this.ctx.storage.getAlarm() }
+}
 
 declare const decisionCheck: boolean
 declare const handoffCheck: boolean
@@ -143,6 +147,7 @@ export class MockPlans extends DurableObject<FixtureEnv> {
 }
 
 let release: (() => void) | undefined
+const executing = new Map<string, () => void>()
 let jwks = ''
 let keyReads = 0
 let blockedFetches = 0
@@ -262,11 +267,31 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (JSON.parse(body).messages?.some((m: { content?: unknown }) => Array.isArray(m.content) && m.content.some((p: { type: string; text?: string }) => p.type === 'text' && p.text === '')))
       throw new Error('Empty text block')
     if (body.includes(passMarker)) return firstPass(body, JSON.parse(body), 'claude')
-    // The task a member asked for in a space runs as them: its start names them.
-    if (body.includes('<task_start>') && body.includes('Space launch checklist')) {
-      if (!/started_by\\*"\s*:\s*\\*"member/.test(body)) throw new Error('Space task lost its starter')
-      const done = JSON.parse(body).messages.at(-1)?.content?.some?.((part: { type: string }) => part.type === 'tool_result')
-      return done ? Provider.response(null, 'claude', 'Done.') : Provider.response({ name: 'current_task_outcome', input: { revision: 2, summary: 'Checklist ready.' } }, 'claude')
+    if (body.includes('<task_start>')) {
+      const title = body.match(/(?:Space|Private) (?:launch checklist|budget review)/)?.[0]
+      if (!title) throw new Error('Unexpected task dispatch')
+      if (title.startsWith('Space') ? !/started_by\\*"\s*:\s*\\*"member/.test(body) : !/started_by\\*"\s*:\s*\\*"owner/.test(body))
+        throw new Error('Task lost its starter')
+      if (toolResultIn(body)) return Provider.response(null, 'claude', 'Done.')
+      if (executing.has(title)) throw new Error('Duplicate task dispatch')
+      await new Promise<void>(resolve => executing.set(title, resolve))
+      executing.delete(title)
+      return Provider.response({ name: 'current_task_outcome', input: { revision: 2, summary: title + ' ready.' } }, 'claude')
+    }
+    if (body.includes('TASK_BATCH')) {
+      const scope = body.includes('You are the agent in the shared space') ? 'Space' : 'Private'
+      const created = JSON.parse(body).messages.flatMap((m: { content: unknown }) => Array.isArray(m.content) ? m.content : [])
+        .filter((part: { name?: string }) => part.name === 'create_task').length
+      const work = ['launch checklist', 'budget review', 'venue search', 'launch checklist']
+      const job = work[created]
+      if (job) {
+        const title = scope + ' ' + job
+        return Provider.response({ name: 'create_task', input: { request_id: job.replace(' ', '-'), start: job !== 'venue search',
+          details: { title, rationale: 'Requested in this chat.', description: title } } }, 'claude')
+      }
+      await new Promise<void>(resolve => { release = resolve })
+      release = undefined
+      return Provider.response(null, 'claude', 'Two started, one saved.')
     }
     // The space request carries only the space's conversation, never the member's private chat.
     if (body.includes('You are the agent in the shared space')) {
@@ -295,9 +320,6 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (pictures.some(p => p.type !== 'base64') || pictures.map(p => p.media_type).join() !== types.join() || (types.length > 0 && !body.includes('[attached an image]')))
         throw new Error('Space images missing or delivered again')
       const toolResult = Array.isArray(latest?.content) && latest.content.some((part: { type: string }) => part.type === 'tool_result')
-      if (body.includes('SPACE_TASK')) return toolResult ? Provider.response(null, 'claude', 'Task started.')
-        : Provider.response({ name: 'create_task', input: { request_id: 'space-checklist', start: true,
-          details: { title: 'Space launch checklist', rationale: 'Asked for in the space.', description: 'Prepare the launch checklist.' } } }, 'claude')
       if (!toolResult) return Provider.response({ name: 'memory_search', input: { query: 'launch' } }, 'claude')
       // A provider failure after the tool call leaves the native turn open, as a live outage does.
       const asked = JSON.stringify(JSON.parse(body).messages.filter((m: { content: unknown }) => JSON.stringify(m.content).includes('You are the agent in the shared space')).at(-1))
@@ -734,6 +756,11 @@ export default {
     }
     if (decisionCheck && url.pathname === '/__fixture/decision' && request.method === 'POST')
       return Response.json(Decision.inspect(await request.json() as string[]))
+    if (url.pathname === '/__fixture/executing') {
+      if (request.method === 'POST') for (const finish of executing.values()) finish()
+      return Response.json([...executing.keys()].sort())
+    }
+    if (url.pathname === '/__fixture/task-alarm') return Response.json(await (Host.directory(env) as DirectoryObject).taskAlarm())
     if (url.pathname === '/__fixture/in-flight') {
       if (request.method === 'POST') release?.()
       return Response.json({ waiting: !!release })

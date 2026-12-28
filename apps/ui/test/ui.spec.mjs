@@ -749,6 +749,36 @@ test('a space task archives from the panel row and unarchives from its Archived 
   await expect(panel.locator('.details-group-head')).toHaveText([/^Waiting\s*2$/, /^Done\s*1$/])
 })
 
+test('a chat shows new background work without opening Activity or pressing Start', async ({ page, open }) => {
+  const session = '01900000-0000-7000-8000-000000000001'
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await open('/?chat=' + session, 'owner', () => control.edit(state => { state.tasks.owner.find(t => t.id === 'faq').origin = session }))
+  const panel = page.locator('#details')
+  await expect(panel.locator('.act-start')).toHaveCount(1)
+  await page.locator('#message').fill('Prepare the launch notes and review the budget')
+  await page.keyboard.press('Enter')
+  await expect(thread(page)).toContainText('Thinking…')
+  control.edit(state => {
+    const saved = state.tasks.owner.find(t => t.id === 'faq')
+    for (const title of ['Launch notes', 'Budget review']) {
+      state.tasks.owner.push({ ...saved, id: title, session: title, origin: session, details: { ...saved.details, title },
+        state: { status: 'running', cause: { kind: 'start', started_by: 'owner' } } })
+    }
+  })
+  const running = panel.locator('.details-group', { hasText: 'Running' })
+  await expect(running.getByText('Launch notes')).toBeVisible()
+  await expect(running.getByText('Budget review')).toBeVisible()
+  await expect(running.locator('.detail')).toHaveText(['Queued', 'Queued'])
+  control.edit(state => {
+    for (const task of state.tasks.owner.filter(t => t.origin === session && t.state.status === 'running'))
+      task.attempt = { revision: task.revision, state: { status: 'reserved', started_at_ms: Date.now() } }
+  })
+  await expect(running.locator('.detail')).toHaveText(['Running', 'Running'], { timeout: 6000 })
+  await expect(running.locator('.act-start')).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Start “Write the launch FAQ”' })).toHaveCount(1)
+  await shot(page, 'chat-started-threads')
+})
+
 test('the owner starts a recorded task from the panel row and from Activity', async ({ page, open }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await open('/?chat=01900000-0000-7000-8000-000000000001', 'owner', () => control.edit(state => { state.tasks.owner.find(t => t.id === 'faq').origin = '01900000-0000-7000-8000-000000000001' }))

@@ -244,6 +244,7 @@ async function deliver(job) {
     sent = true; release(job.images);
     if (job.session === current && !job.space) reviewed = null;
     await loadChat(job.session, job.space);
+    if (!isRunning(chatOf(job.session))) window.activity?.load(true);
   } catch (error) { if (generation === authGeneration) { if (sent) problem = error.message; else job.problem = error.message; } }
   finally {
     if (generation === authGeneration) {
@@ -1543,6 +1544,7 @@ setInterval(async () => {
   try {
     if (shared || !(live || open)) await loadChats(true);
     else { if (live) await loadChat(live.session); if (open) await loadChat(current); }
+    if (live && !isRunning(chatOf(live.session))) window.activity?.load(true);
     if (problem === UNREACHABLE) problem = null;
   } catch (error) { problem = error.message; }
   polling = false; if (shape() !== before) render();
@@ -1580,7 +1582,7 @@ for (const e of document.querySelectorAll('[data-icon]')) setIcon(e, e.dataset.i
 $('#view-team').addEventListener('click', showTeam);
 $('#me').addEventListener('click', showSettings);
 // The activity view (activity.js) is separate; it reads through this API and opens chats here.
-window.chatApp = {api, markdown, titleOf, chats: () => chats, signedIn: () => !!token, open: openChat, spaces: () => spaces, showSpace, renderSidebar, showSidebar,
+window.chatApp = {api, markdown, titleOf, isRunning, chats: () => chats, signedIn: () => !!token, open: openChat, spaces: () => spaces, showSpace, renderSidebar, showSidebar,
   navigate, linkOf, render, sentImages, member: () => member, current: () => current, missing: () => missing, ready: () => ready, addChat: chat => { if (!chatOf(chat.session)) chats.push(chat); return chatOf(chat.session); },
   where: () => ({session: rootOf(chatOf(current))?.session || current, space: rootOf(chatOf(current))?.space || null})};
 if (!token) problem = 'Open a private desk URL to sign in.';

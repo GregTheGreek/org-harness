@@ -5,7 +5,7 @@ export type Scope = { organization: string; principal: string; project: string }
 
 export type HistoryRead = { target_session: string; read: unknown }
 
-type ToolResult = { success: boolean; output: unknown; note_read?: unknown }
+type ToolResult = { success: boolean; output: unknown; note_read?: unknown; task_ready?: boolean }
 type ToolReply = ToolResult | { source_correction: { draft: unknown; session: string } } | { github_read: { read: unknown; revision: number; grant?: object } } | { history_read: HistoryRead } | { history_search: { reads: { target: { session: string } }[] } }
 
 export type Organization = { execute(command: unknown): Promise<unknown> }
@@ -41,7 +41,7 @@ const vfsInstructions = `This thread works in its own virtual filesystem under $
 const machineInstructions = 'When the work needs more than the virtual filesystem, this thread can get its own dedicated remote development machine (boxd), asleep while unused. When the work needs a real shell, a repository, a build, tests or git, call dev_machine_attach instead of saying you cannot, then follow what it returns. Until its shell is attached you have no machine: never say you ran, downloaded, cloned or changed anything on one, and never ask a person to run commands, run the app locally or send screenshots: check visual work on the machine yourself. Commit there without asking, with git -c user.name=\'Remorse agent\' -c user.email=agent@remorse.invalid commit: github_push remakes each commit as the GitHub App\'s bot with the person who asked as co-author.'
 /** A chat or space turn holds no machine, so its reply stays short and the next message never waits behind shell work. */
 const taskInstructions = `This conversation is a coordination space: it never runs shell work itself, so its replies stay short and the next message never waits. Running commands, reading or changing code, builds, tests, git and pushes each happen in a thread it spins off. A thread works in the background as the person who asked, in its own virtual filesystem or on its own dedicated development machine, and pushes as that person. People open a thread to follow it and message it directly.
-When someone asks for that kind of work, call list_tasks first (threads are tasks in your tools). If an open thread covers the same piece of work, one that would ship together with it, send the request into that thread with follow_up_task, even when another person started it. Otherwise start a new thread with create_task and start:true, with a self-contained description; pass start:false only when the person asks to record the work for later. Then end the reply at once, in one or two plain sentences that name the thread you used and say whether it is new, such as: Started a new thread, "Make the save button green". Or: Added this to the open thread "API routes for projects".
+Threads are tasks in your tools. Route every requested job before replying, including when some belong to existing threads. Briefly name the new and updated threads and distinguish work saved for later.
 Never do the work here, wait for a thread, poll it or claim its result: people follow each thread, its progress and its result in the thread itself.`
 
 export async function connect(options: connect.Options): Promise<connect.ReturnType> {
@@ -147,6 +147,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
             if (name === 'memory_read') note = reply.note_read
           }
           if (!result.success) throw new Error(typeof result.output === 'string' ? result.output : JSON.stringify(result.output))
+          if (result.task_ready) options.onTaskReady?.()
           return result.output
         },
       },
@@ -172,6 +173,7 @@ export declare namespace connect {
     /** Offers a task's agent a shell tool for a machine attached during its turn, whose hand cannot join that turn. Set with `machine`. */
     exec?: { run(cmd: string, workdir: string | undefined, signal: AbortSignal): Promise<string> }
     budget?(): Promise<unknown>
+    onTaskReady?(): void
     onResolutions?(page: unknown): void
     onTurnContext?(context: readonly string[]): void
     sourceEvent?: unknown

@@ -63,8 +63,8 @@ export type DeskHost = Session.Organization & { desk(command: unknown): Promise<
 // The member whose desk tasks run here with no client. Task turns run at once up to `taskParallel`, each in its own session.
 export const taskMember = 'owner'
 export const taskStaleMs = 20 * 60_000
-/** How many task turns run at once: one per development machine the host may wake, or one without machines. */
-export const taskParallel = (env: Env) => devMachine(env)?.maxMachines ?? 1
+/** Allow a pair of independent tasks to overlap without a machine pool. With a pool, respect its configured capacity. */
+export const taskParallel = (env: Env) => devMachine(env)?.maxMachines ?? 2
 export const taskUnconfirmed = 'Task turn did not confirm cleanly. Inspect the task, its drafts and native history before a new follow-up; dispatched effects may already exist.'
 export const taskRetryMs = 60_000
 export const sqlValueBytes = Sql.valueLimitBytes

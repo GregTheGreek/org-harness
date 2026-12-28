@@ -56,11 +56,11 @@ fn guidance(names: &[&str], catalog: bool) -> String {
         ),
         (
             &["list_tasks", "read_task", "create_task"][..],
-            "Use create_task for requested work with evidence, gaps, constraints, choices and success criteria. Reuse request_id on uncertain retries. Record by default. Pass start:true only when the person asks to begin now. Read the returned state before claiming a start.",
+            "Use create_task for each independent job with a self-contained description, evidence, constraints and success criteria. Pass start:true when the person asks you to do the work. No special start phrase is needed. Pass start:false for tracking only, later work or unclear timing. Give each job a distinct request_id and reuse it on uncertain retries. Check every returned state before reporting what started or stayed recorded.",
         ),
         (
             &["list_tasks", "read_task", "follow_up_task"][..],
-            "Before creating work, check open tasks with list_tasks. Send work that ships with an open task into it with follow_up_task. Create a new task for separate work. Name the task you used.",
+            "Check list_tasks first. Use follow_up_task when requested work ships with an open task that has started, even if a teammate started it. Never use a follow-up to save work for later. Keep dependent steps together. Dispatch all independent jobs requested in this turn before replying, without waiting for one to finish. Name each thread and flag any work you could not start.",
         ),
         (
             &["propose_followup", "org_sources_read", "list_tasks"][..],

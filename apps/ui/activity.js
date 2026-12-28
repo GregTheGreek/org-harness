@@ -388,8 +388,12 @@
     window.threads?.sync();
   }
 
-  // Keep counts current, and follow running work closely while the view is open.
-  setInterval(() => { if (!document.hidden && app.signedIn() && Date.now() - loadedAt > (open ? 3000 : 10000)) load(); }, 1000);
+  // A chat can start several threads before it finishes replying.
+  setInterval(() => {
+    if (document.hidden || !app.signedIn()) return;
+    const live = open || app.chats().some(app.isRunning) || data?.places.some(p => p.tasks.some(t => !t.archived && statusOf(t)[0] === 'run'));
+    if (Date.now() - loadedAt > (live ? 3000 : 10000)) load();
+  }, 1000);
   window.activity = {sync: renderHere, load, data: () => data, find, statusOf, rank, failed, canArchive, hide: () => { if (open) { open = false; view.hidden = true; render(); } }};
   if (app.signedIn()) load();
 })();

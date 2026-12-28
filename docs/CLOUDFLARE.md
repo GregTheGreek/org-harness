@@ -301,7 +301,9 @@ account, policy, task or scope fails instead of silently replacing its authority
 Host-only commands include member administration, an exact authorized memory
 correction, task attachment, and explicit human task transitions. They are separate
 from the model tool manifest. The [task catalog](TASKS.md#tracking-work-from-an-operator-turn)
-records work by default. Only a new request with `start:true` can start work on creation.
+records work by default. The agent sets `start:true` for each new job the person
+asks it to do. A [running tool result](TASKS.md#hosted-execution) wakes the task
+scheduler even while the parent reply is in flight.
 A reviewable outcome still requires separate acceptance and gives no permission to send.
 
 Every command runs inside a synchronous Durable Object transaction. SQL errors,
@@ -2729,19 +2731,18 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
 - **Routing:** a chat or space reply has no virtual filesystem, machine,
   shell or push tool. Its instructions call it a coordination space whose
   shell work, code changes, builds, tests, git and pushes happen in threads it
-  spins off. The agent calls `list_tasks`, then either sends the request into
-  an open thread that ships with it (`follow_up_task`) or starts a new thread
-  (`create_task` with `start: true`). It ends the reply in a sentence or two
-  that names the thread and says whether it is new, such as `Started a new
-  thread, "Make the save button green"`. The reply stays short, so
-  the next message in the chat or space never waits behind shell work.
+  spins off. The agent checks `list_tasks`, sends related requests to an
+  existing thread with `follow_up_task` and starts a separate thread for each
+  independent job with `create_task` and `start: true`. It identifies each
+  thread in a short reply without waiting for the work to finish.
 - **Threads:** each thread runs in its own session, with its own transcript, as
   the member who started it or last followed it up (see
   [Tasks](TASKS.md#follow-ups-from-chat)). `follow_up_task` works like a person
   steering the task: it records a follow-up, or answers the task's pending
   question, and the task's next turn reads it. Space contributors can follow
-  up a task another member started. Up to `max_machines` task turns run at
-  once, each in its own session.
+  up a task another member started. The host runs up to `max_machines`
+  task turns at once with a machine pool, or two without one. Existing
+  [task quotas](TASKS.md#hosted-task-quota) apply across both kinds of chat.
 - **Request:** owner-only desk operation `development_hand` on `/api`.
   `{"op":"development_hand","action":"enable","session":"<task-session>"}` requires an
   open task with an already provisioned session. It attaches that task's
