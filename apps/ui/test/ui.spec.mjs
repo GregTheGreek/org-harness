@@ -1162,7 +1162,8 @@ test('the panel beside a space chat lists its work by state and opens a task as 
   await page.click('#details-toggle')
   await panel.getByText('Draft the support macros').click()
   await expect(page.locator('#title')).toHaveText('Draft the support macros')
-  await expect(panel).toBeHidden()
+  await expect(panel).toBeVisible()
+  await expect(panel.locator(".details-head h2")).toHaveText("Launch")
 })
 
 test('a space overview lists threads by state, and a thread opens as a chat with its tools folded', async ({ page, open }) => {
