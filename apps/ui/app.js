@@ -85,7 +85,7 @@ let sides = stored('chat-own-side', {});
 
 function lock() {
   authGeneration++; token = null; sessionStorage.removeItem('remorse-token');
-  release(attached); attached = []; attachError = null; chats = []; spaces = []; names = {}; email = ''; current = null; missing = null; listing = null; outbox.forEach(j => release(j.images)); outbox = []; $('#dialog').close?.(); $('#dialog').replaceChildren(); ready = false; spacesEnabled = false; reviewed = null; host = {enabled: false}; member = ''; query = '';
+  clearDrafts(); chats = []; spaces = []; names = {}; email = ''; current = null; missing = null; listing = null; outbox.forEach(j => release(j.images)); outbox = []; $('#dialog').close?.(); $('#dialog').replaceChildren(); ready = false; spacesEnabled = false; reviewed = null; host = {enabled: false}; member = ''; query = '';
   owner = false; plan = null; planLink = null; planProblem = null; planBusy = false; planConfirm = null; planCode = ''; clearTimeout(planTimer);
   models = openai = null; openaiBusy = false; openaiProblem = null; openaiConfirm = false; clearTimeout(openaiTimer);
   window.heartbeatView?.reset();
@@ -153,6 +153,9 @@ const sortChats = () => chats.sort((a, b) => (b.turns.at(-1)?.at_ms || 0) - (a.t
 async function loadChats(quiet = false) {
   try {
     const [snapshot, page] = await Promise.all([api({op: 'snapshot'}), api({op: 'sessions'})]);
+    const scope = JSON.stringify(snapshot.records.scope);
+    if (draftScope && scope !== draftScope) { lock(); return; }
+    draftScope = scope;
     host = snapshot.foreground || {enabled: false}; member = snapshot.member?.principal || ''; owner = snapshot.member?.owner === true;
     names = snapshot.people || {}; email = snapshot.member?.email || ''; models = snapshot.models || null;
     window.heartbeatView?.identify(snapshot);
@@ -222,8 +225,11 @@ async function openChat(session) {
 // Messages to one chat go in the order they were written. A lost response can hide accepted work, so a retry
 // resends the same session and request IDs.
 function post(job) {
-  if (!outbox.includes(job)) outbox.push(job);
-  if (job.sending) return;
+  if (!outbox.includes(job)) {
+    if (chatOf(job.session)?.kind === 'task') job.task = window.threads.target(chatOf(job.session));
+    outbox.push(job);
+  }
+  if (job.sending || job.editing) return;
   const earlier = outbox.slice(0, outbox.indexOf(job)).filter(j => j.sending && (j.session ? j.session === job.session : j.blank === job.blank && !job.session));
   job.sending = true; job.problem = null;
   job.done = Promise.allSettled(earlier.map(j => j.done)).then(() => deliver(job));
@@ -233,11 +239,10 @@ async function deliver(job) {
   const generation = authGeneration;
   let sent = false;
   try {
-    if (chatOf(job.session)?.kind === 'task') await window.threads.send(chatOf(job.session), job);
+    if (job.session?.startsWith('task:')) await window.threads.send(chatOf(job.session), job);
     else if (job.space) {
-      // A picked suggestion names the message it answers, so a newer question to the agent makes it stale.
-      const answered = job.choice ? chatOf(job.session)?.turns.find(t => t.request === job.answering)?.seq : undefined;
-      await api({op: 'space_send', space: job.space, request: job.request, text: job.prompt, ...(answered ? {after: answered} : {}), ...sentImages(job)});
+      if (job.choice && !job.sequence) throw new Error('This reply is missing its original message. Refresh the Space.');
+      await api({op: 'space_send', space: job.space, request: job.request, text: job.prompt, ...(job.choice ? {after: job.sequence} : {}), ...sentImages(job)});
     } else {
       if (!job.session) {
         job.review = job.review || await api({op: 'session_new', role: 'executive', previous: null});
@@ -245,6 +250,12 @@ async function deliver(job) {
         await api({op: 'session_create', session, role: 'executive', previous: null, digest});
         // The new chat takes the place of the blank one it was written in, in the page and in history.
         if (!current && !listing && !missing && job.blank === blank) { current = session; showLink(true); }
+        const key = draftKey(job.blank);
+        if (draft.key === key) draft.key = draftKey(session);
+        if (drafts.has(key)) {
+          const pending = drafts.get(key);
+          drafts.delete(key); pending.key = draftKey(session); drafts.set(pending.key, pending);
+        }
         job.session = session;
       }
       await window.decisions?.clockReady();
@@ -265,20 +276,22 @@ async function deliver(job) {
 }
 // Check the saved chat before letting the person edit and send again.
 async function discard(job) {
-  if (job.sending) return;
+  if (job.sending || job.editing) return;
+  job.editing = true;
   try {
     if (job.session) await loadChat(job.session, job.space);
     outbox = outbox.filter(j => j !== job);
     // A picked choice is not put back: its card returns. A draft in the box stays after the returned text, and its images join the returned ones.
-    if (!job.choice && !chatOf(job.session)?.turns.some(t => t.request === job.request)) { message.value = [job.prompt, message.value.trim()].filter(Boolean).join('\n'); attached = [...(job.images || []), ...attached]; grow(); }
+    if (!job.choice && !job.task && !chatOf(job.session)?.turns.some(t => t.request === job.request)) restoreMessage(job);
     else release(job.images);
   } catch (error) { job.problem = error.message; }
+  finally { job.editing = false; }
   render(true);
 }
 async function stop(turn) {
-  const space = isSpaceChat(chatOf(current)) && chatOf(current).space;
-  try { await api(space ? {op: 'space_stop', space, request: turn.request} : {op: 'conversation_stop', session: current, request: turn.request}); await loadChat(current); }
-  catch (error) { problem = error.message; }
+  const session = current, space = isSpaceChat(chatOf(session)) && chatOf(session).space;
+  try { await api(space ? {op: 'space_stop', space, request: turn.request} : {op: 'conversation_stop', session, request: turn.request}); await loadChat(session); }
+  catch (error) { if (current === session) problem = error.message; }
   render();
 }
 
@@ -324,15 +337,14 @@ function offerOf(blocked) {
 }
 let dismissed = stored('chat-dismissed', []); // chat/turn IDs only
 function dismiss(offer) { dismissed = [...dismissed, offer.key].slice(-200); store('chat-dismissed', dismissed); render(); $('#message').focus(); }
-// A pick is a regular reply in the chat it was offered in, sent only while that offer still stands.
-// `answering` names the turn it answers, for hosts that refuse a pick once a newer agent exchange exists.
 function choose(offer, option) {
   if (current !== offer.session || offerOf(false)?.key !== offer.key) { render(); return; }
-  post({session: current, blank, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${option.label}`, choice: true, answerTo: window.threads.pending(chatOf(current)), answering: offer.request, after: lastTurn()?.request || null, acknowledge: null, at: Date.now()});
+  pickReply(current, askingTurn(), option.label);
 }
-// Replies the agent suggested for its latest message, sent as the reader's own message. A space's main chat adds @Agent.
-function suggest(text) {
-  post({session: current, blank, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${text}`, after: lastTurn()?.request || null, acknowledge: null, at: Date.now()});
+function pickReply(session, turn, text) {
+  if (session !== current || outgoing().length || askingTurn()?.request !== turn.request) { render(); return; }
+  post({session, blank, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${text}`,
+    choice: true, answerTo: window.threads.pending(chatOf(session)), sequence: turn.seq, after: turn.request, acknowledge: null, at: Date.now()});
 }
 // Plain buttons under a reply: suggested replies, or the choices of the agent's question.
 function replyButtons(texts, pick) {
@@ -633,7 +645,34 @@ $('#dialog').addEventListener('click', e => { if (e.currentTarget.dataset.kind =
 // redrawn as JPEG at no more than 1568 px on its long edge, the most detail either model reads, then smaller until it fits.
 // `url` is the data URL sent; `preview` is a blob URL that shows it until the message is sent.
 const IMAGE_LIMIT = 4, IMAGE_BYTES = 256 * 1024, IMAGE_EDGE = 1568, IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-let attached = [], attachError = null;
+const drafts = new Map();
+const emptyDraft = key => ({key, text: '', images: [], pending: 0, error: null});
+let draft = emptyDraft(null), draftScope = null, stopDictation = () => {};
+const draftKey = (session, task, question) => JSON.stringify([session, task, question]);
+function clearDrafts() {
+  stopDictation();
+  for (const saved of drafts.values()) release(saved.images);
+  drafts.clear(); release(draft.images); draft = emptyDraft(null); draftScope = null;
+}
+function selectDraft(chat, question) {
+  const key = !token || listing || missing ? null : draftKey(current ?? (outgoing().length ? blank : null), chat?.taskSession, question?.id);
+  if (key === draft.key) return;
+  stopDictation();
+  draft.text = message.value;
+  if (draft.key && (draft.text || draft.images.length || draft.pending || draft.error)) drafts.set(draft.key, draft);
+  draft = drafts.get(key) || emptyDraft(key);
+  drafts.delete(key);
+  message.value = draft.text; grow();
+}
+function restoreMessage(job) {
+  const key = draftKey(job.session);
+  const target = key === draft.key ? draft : drafts.get(key) || emptyDraft(key);
+  const text = target === draft ? message.value : target.text;
+  target.text = [job.prompt, text].filter(Boolean).join('\n');
+  target.images = [...(job.images || []), ...target.images];
+  if (target === draft) { message.value = target.text; grow(); }
+  else drafts.set(key, target);
+}
 const sentImages = job => job.images?.length ? {images: job.images.map(i => i.url)} : {};
 const release = images => images?.forEach(i => URL.revokeObjectURL(i.preview));
 const dataUrlOf = blob => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = () => reject(r.error); r.readAsDataURL(blob); });
@@ -658,31 +697,36 @@ async function shrink(file) {
 function attachFiles(files) {
   const images = [...files].filter(f => f.type.startsWith('image/'));
   if (!images.length) return false;
-  attachError = null;
-  const room = IMAGE_LIMIT - attached.length;
-  if (images.length > room) attachError = `Attach up to ${IMAGE_LIMIT} images.`;
+  const target = draft, generation = authGeneration;
+  target.error = null;
+  const room = IMAGE_LIMIT - target.images.length - target.pending;
+  if (images.length > room) target.error = `Attach up to ${IMAGE_LIMIT} images.`;
+  const chosen = images.slice(0, Math.max(0, room));
+  target.pending += chosen.length;
   (async () => {
-    for (const file of images.slice(0, Math.max(0, room))) {
+    for (const file of chosen) {
       try {
         if (!IMAGE_TYPES.includes(file.type)) throw new Error('Unsupported type');
         const blob = await shrink(file), url = await dataUrlOf(blob);
-        if (attached.length < IMAGE_LIMIT) attached = [...attached, {url, preview: URL.createObjectURL(blob)}];
-      } catch (_) { attachError = 'Images must be PNG, JPEG, GIF or WebP.'; }
-      render();
+        if (generation !== authGeneration) return;
+        target.images.push({url, preview: URL.createObjectURL(blob)});
+      } catch (_) { target.error = 'Images must be PNG, JPEG, GIF or WebP.'; }
+      target.pending--;
+      if (target === draft) render();
     }
   })();
   render();
   return true;
 }
 function renderAttached(enabled) {
-  const strip = $('#attached'), key = attached.map(i => i.preview).join(' ');
+  const strip = $('#attached'), attached = draft.images, key = attached.map(i => i.preview).join(' ');
   for (const control of [$('#attach'), ...$('#format').children]) control.disabled = !enabled;
   strip.hidden = !attached.length;
   if (strip.dataset.key === key) return;
   strip.dataset.key = key;
   strip.replaceChildren(...attached.map(image => {
     const thumb = node('div', 'thumb'), img = node('img'); img.src = image.preview; img.alt = '';
-    const remove = iconButton('close', 'Remove image', () => { attached = attached.filter(i => i !== image); release([image]); attachError = null; render(); message.focus(); });
+    const remove = iconButton('close', 'Remove image', () => { draft.images = draft.images.filter(i => i !== image); release([image]); draft.error = null; render(); message.focus(); });
     thumb.append(img, remove);
     return thumb;
   }));
@@ -1231,7 +1275,7 @@ function render(jump = false) {
     if (tools?.length) reply.push(window.threads.fold(tools, status === 'running'));
     if (shown) { reply.push(markdown(answer)); asked = choicesOf(answer); }
     if (status === 'waiting') reply.push(markdown(turn.state.question));
-    if ((shown || status === 'waiting') && turn.state.suggestions?.length && turn === chat.turns.at(-1)) reply.push(suggested = replyButtons(turn.state.suggestions, suggest));
+    if ((shown || status === 'waiting') && turn.state.suggestions?.length && turn === chat.turns.at(-1)) reply.push(suggested = replyButtons(turn.state.suggestions, text => pickReply(chat.session, turn, text)));
     if (status === 'starting') reply.push(working('Starting…'));
     const question = status === 'running' && questionOf(chat)?.ticket.request === turn.request && questionOf(chat);
     if (question) {
@@ -1296,8 +1340,9 @@ function render(jump = false) {
   };
   let blocked = true;
   const asking = questionOf(chat), typesAnswer = !!asking && !asking.ticket.prompt.choices.length && answersQuestion(chat, asking);
+  selectDraft(chat, typesAnswer ? asking : null);
   const unsent = outgoing().find(j => !j.sending), sendingHere = outgoing().some(j => j.sending);
-  if (unsent) tell(unsent.problem || 'Not confirmed.', ['Retry', () => post(unsent)], ['Edit', () => discard(unsent)]);
+  if (unsent) tell(unsent.problem || 'Not confirmed.', ['Retry', () => post(unsent)], [unsent.task || unsent.choice ? 'Dismiss' : 'Edit', () => discard(unsent)]);
   else if (problem) tell(problem, ...(token ? [['Reload', () => loadChats()]] : []));
   else if (missing || listing) { /* the thread says it is opening or unavailable, or lists chats; nothing can be sent */ }
   else if (space?.role === 'viewer') tell('You can read this space, but not write in it.');
@@ -1314,7 +1359,9 @@ function render(jump = false) {
   else if (host.turns_remaining === 0) tell('The message limit is used up. Restart the server to continue.');
   else if (needsReview) tell('The last reply stopped early, but some work may have been done. Check it before you continue.', ['Continue', () => { reviewed = last.request; render(); }]);
   else blocked = false;
-  if (attachError) notice.append(node('div', 'notice-text error', attachError));
+  if (draft.images.length > IMAGE_LIMIT) notice.append(node('div', 'notice-text error', `Remove images to send up to ${IMAGE_LIMIT}.`));
+  else if (draft.error) notice.append(node('div', 'notice-text error', draft.error));
+  if (draft.pending) notice.append(node('div', 'notice-text', 'Preparing images…'));
   renderAttached(!blocked && !listing && !missing && !asking);
   const offer = offerOf(blocked); renderChoices(offer);
   // Whoever could answer the reply may pick a suggestion: the chat's owner, or a space's contributors.
@@ -1322,14 +1369,14 @@ function render(jump = false) {
 
   $('.foot').hidden = !!listing || !!missing; // nothing to send on a list page or an unavailable link
   // A message needs text or an image.
-  const typed = !!$('#message').value.trim() || (attached.length > 0 && !asking);
+  const typed = !!$('#message').value.trim() || (draft.images.length > 0 && !asking);
   // In a space, others keep writing while the agent works, so Stop shows only when the box is empty.
   // A space reply that is still starting has nothing to stop yet.
   const stops = chat?.kind !== 'task' && !!chat?.turns.some(t => t.state.status === 'running') && !((space || typesAnswer) && typed) && space?.role !== 'viewer';
   $('#message').placeholder = parent ? 'Message this thread' : space ? (phone.matches ? 'Message everyone' : 'Message everyone, or type @agent to ask the agent') : 'Type a message';
   const send = setIcon($('#send'), stops ? 'stop' : 'up');
   send.title = stops ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
-  send.disabled = stops ? false : blocked || !typed;
+  send.disabled = stops ? false : blocked || !typed || !!draft.pending || draft.images.length > IMAGE_LIMIT;
   // With text, or a reply to stop, Send takes the mic's place on the right; Send stays in the form, hidden, so it is never lost.
   const micShows = !!(window.SpeechRecognition || window.webkitSpeechRecognition) && !stops && !typed;
   send.hidden = micShows;
@@ -1340,7 +1387,7 @@ function render(jump = false) {
   const pending = chat?.kind === 'task' && window.threads.pending(chat);
   const answer = $('#answer-thread');
   answer.hidden = !pending || blocked;
-  answer.disabled = answer.hidden || !$('#message').value.trim();
+  answer.disabled = answer.hidden || !$('#message').value.trim() || !!draft.pending;
   if (pending) {
     $('#message').placeholder = 'Add context or type an answer';
     send.title = 'Add context'; send.setAttribute('aria-label', send.title);
@@ -1424,7 +1471,7 @@ message.addEventListener('keydown', e => {
   else return;
   e.preventDefault(); e.stopImmediatePropagation();
 });
-message.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (message.value.trim() || attached.length) $('#composer').requestSubmit(); } });
+message.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (message.value.trim() || draft.images.length) $('#composer').requestSubmit(); } });
 // Choices take keys only when focus is on the card, or from an empty box with arrow keys, so typing never picks one.
 const choiceButtons = () => [...$('#choices').querySelectorAll('.choice')];
 message.addEventListener('keydown', e => {
@@ -1443,12 +1490,18 @@ $('#composer').addEventListener('submit', e => {
   const last = lastTurn();
   if ($('#send').disabled) return;
   const live = chatOf(current)?.turns.find(t => t.state.status === 'running'), asking = questionOf(chatOf(current));
-  if (asking && !asking.ticket.prompt.choices.length && answersQuestion(chatOf(current), asking) && message.value.trim()) { answerQuestion(asking, message.value.trim()); message.value = ''; grow(); return; }
-  if (live && chatOf(current)?.kind !== 'task' && !(currentSpace() && (message.value.trim() || attached.length))) { stop(live); return; }
+  if (asking && !asking.ticket.prompt.choices.length && answersQuestion(chatOf(current), asking) && message.value.trim()) {
+    const text = message.value.trim();
+    message.value = ''; grow(); answerQuestion(asking, text); return;
+  }
+  if (live && chatOf(current)?.kind !== 'task' && !(currentSpace() && (message.value.trim() || draft.images.length))) {
+    if (e.submitter === $('#send')) stop(live);
+    return;
+  }
   const answerTo = e.submitter?.id === 'answer-thread' && window.threads.pending(chatOf(current));
   if (e.submitter?.id === 'answer-thread' && !answerTo) return;
-  const job = {session: current, blank, space: currentSpace()?.id, answerTo, request: crypto.randomUUID(), prompt: message.value.trim(), images: attached, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null, at: Date.now()};
-  message.value = ''; attached = []; attachError = null; grow(); post(job);
+  const job = {session: current, blank, space: currentSpace()?.id, answerTo, request: crypto.randomUUID(), prompt: message.value.trim(), images: draft.images, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null, at: Date.now()};
+  message.value = ''; draft.images = []; draft.error = null; grow(); post(job);
 });
 $('#new-chat').addEventListener('click', () => openChat(null));
 // The format buttons write Markdown into the box, which messages render. Each one toggles: applied again, it removes itself.
@@ -1702,19 +1755,28 @@ placeRail(); document.addEventListener('DOMContentLoaded', () => { if (token) lo
   if (!Recognition) return;
   setIcon(mic, 'mic');
   let listening = null;
-  const stop = () => { listening?.stop(); };
+  function finish(rec) {
+    if (listening !== rec) return;
+    listening = null; mic.classList.remove('on'); mic.setAttribute('aria-pressed', 'false'); mic.title = mic.ariaLabel = 'Dictate';
+  }
+  stopDictation = () => {
+    if (!listening) return;
+    const rec = listening;
+    finish(rec); rec.abort();
+  };
   mic.addEventListener('click', () => {
-    if (listening) return stop();
+    if (listening) return listening.stop();
     const rec = new Recognition(), base = box.value && !/\s$/.test(box.value) ? `${box.value} ` : box.value;
     rec.continuous = true; rec.interimResults = true; rec.lang = navigator.language || 'en-US';
     rec.onresult = event => {
+      if (listening !== rec) return;
       let text = '';
       for (const result of event.results) text += result[0].transcript;
       box.value = base + text; box.dispatchEvent(new Event('input', {bubbles: true}));
     };
-    rec.onend = rec.onerror = () => { listening = null; mic.classList.remove('on'); mic.setAttribute('aria-pressed', 'false'); mic.title = mic.ariaLabel = 'Dictate'; };
+    rec.onend = rec.onerror = () => finish(rec);
     try { rec.start(); } catch { return; }
     listening = rec; mic.classList.add('on'); mic.setAttribute('aria-pressed', 'true'); mic.title = 'Stop dictation';
   });
-  document.getElementById('composer')?.addEventListener('submit', stop);
+  document.getElementById('composer')?.addEventListener('submit', stopDictation);
 })();

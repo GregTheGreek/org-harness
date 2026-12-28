@@ -216,8 +216,84 @@ test('suggested replies send as a message and go once someone replies', async ({
   await open('/?space=board-2c9e04')
   const spaceSent = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'space_send')
   await suggestions.getByText('Share it with the board').click()
-  expect((await spaceSent).postDataJSON()).toMatchObject({ text: '@Agent Share it with the board' })
+  expect((await spaceSent).postDataJSON()).toMatchObject({ text: '@Agent Share it with the board', after: 2 })
   await expect(suggestions).toHaveCount(0)
+})
+
+test('a Space refuses a stale suggested reply even if the newer request has not rendered', async ({ page, open }) => {
+  await open('/?space=board-2c9e04')
+  const pick = thread(page).getByText('Share it with the board')
+  await expect(pick).toBeVisible()
+  await page.route('**/api', async route => {
+    if (route.request().postDataJSON().op === 'space_send') control.edit(state => {
+      state.spaces.find(s => s.id === 'board-2c9e04').messages.push({
+        sender: 'owner', request: 'later', text: '@agent use a different report', mention: true, at_ms: Date.now(),
+      })
+    })
+    await route.continue()
+  })
+  await pick.click()
+  await expect(page.locator('#notice')).toContainText('answer the newer question')
+  await page.locator('#notice').getByText('Dismiss').click()
+  await expect(thread(page)).toContainText('use a different report')
+  await expect(thread(page)).not.toContainText('Share it with the board')
+})
+
+test('private text and an image still being prepared stay with their chat across navigation @touch', async ({ page, open }) => {
+  await page.addInitScript(() => {
+    const original = window.createImageBitmap.bind(window)
+    window.createImageBitmap = async file => {
+      await new Promise(resolve => { window.finishImage = resolve })
+      return original(file)
+    }
+  })
+  await open('/?chat=' + reviewChat)
+  const box = page.locator('#message')
+  await box.fill('Private invoice details')
+  await page.locator('#picker').setInputFiles({ name: 'invoice.png', mimeType: 'image/png', buffer: await page.screenshot() })
+  await expect(page.locator('#notice')).toContainText('Preparing images')
+  await expect(page.locator('#send')).toBeDisabled()
+  if (test.info().project.name === 'iphone') await page.click('#show-side')
+  await page.locator('#chats').getByText('Board prep', { exact: true }).first().click()
+  await expect(box).toHaveValue('')
+  await page.evaluate(() => window.finishImage())
+  await box.fill('Public agenda')
+  await page.goBack()
+  await expect(box).toHaveValue('Private invoice details')
+  await expect(page.locator('#attached .thumb')).toHaveCount(1)
+  await page.goForward()
+  await expect(box).toHaveValue('Public agenda')
+  await expect(page.locator('#attached .thumb')).toHaveCount(0)
+  const posted = page.waitForRequest(r => r.url().endsWith('/api') && r.postDataJSON().op === 'space_send')
+  await page.click('#send')
+  const body = (await posted).postDataJSON()
+  expect(body.text).toBe('Public agenda')
+  expect(body.images).toBeUndefined()
+})
+
+test('editing an unconfirmed send cannot restore private text into a Space', async ({ page, open }) => {
+  await open('/?chat=' + reviewChat)
+  control.fail({ op: 'conversation_send' })
+  const box = page.locator('#message')
+  await box.fill('Only in this chat')
+  await box.press('Enter')
+  await expect(page.locator('#notice')).toContainText('refused')
+  let resume
+  const wait = new Promise(resolve => { resume = resolve })
+  await page.route('**/api', async route => {
+    if (route.request().postDataJSON().op === 'conversation') await wait
+    await route.continue()
+  })
+  await page.locator('#notice').getByText('Edit').click()
+  await page.locator('#chats').getByText('Board prep', { exact: true }).first().click()
+  await box.fill('Board message')
+  const read = page.waitForResponse(r => r.url().endsWith('/api') && r.request().postDataJSON().op === 'conversation')
+  resume()
+  await read
+  await page.goBack()
+  await expect(box).toHaveValue('Only in this chat')
+  await page.goForward()
+  await expect(box).toHaveValue('Board message')
 })
 
 test("the agent's question mid-reply takes a choice button or a typed answer", async ({ page, open }) => {
@@ -1494,6 +1570,28 @@ test('a thread that asked takes the answer, and its menu archives it', async ({ 
   await expect(page.locator('#chat-menu [role=menuitem]')).toHaveText(['Overview', 'Archive', 'Cancel thread'])
   await page.locator('#chat-menu').getByRole('menuitem', { name: 'Archive' }).click()
   await expect(page.locator('#notice')).toContainText('This thread is archived.')
+})
+
+test('a Thread retry cannot repeat an accepted follow-up at a new revision', async ({ page, open }) => {
+  await open('/?thread=support-macros')
+  await expect(page.locator('#title')).toHaveText('Draft the support macros')
+  const writes = []
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (body.op !== 'space_task_change') return route.continue()
+    writes.push(body)
+    await route.fetch()
+    await route.abort()
+  })
+  await page.locator('#message').fill('Only one follow-up')
+  await page.click('#send')
+  await expect(page.locator('#notice')).toContainText('unreachable')
+  await page.evaluate(() => window.activity.load(true))
+  await page.locator('#notice').getByText('Retry').click()
+  await expect(page.locator('#notice')).toContainText('Thread changed')
+  expect(writes).toHaveLength(1)
+  await page.locator('#notice').getByText('Dismiss').click()
+  await expect(thread(page).getByText('Only one follow-up', { exact: true })).toHaveCount(1)
 })
 
 test('a thread takes images, with or without words, and shows them without the stand-in text', async ({ page, open }) => {

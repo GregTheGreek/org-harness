@@ -265,11 +265,12 @@ const handlers = {
       .map(({ reply, mention, ...m }) => ({ ...m, ...(mention ? { mention } : {}), ...(reply ? { reply } : {}) }))
     return { messages, next: null }
   },
-  space_send: (p, { space, request, text, images }) => {
+  space_send: (p, { space, request, text, images, after }) => {
     const s = spaceOf(space, p)
     if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('Only contributors of an open space can write in it.')
     let m = s.messages.find(m => m.request === request)
     if (!m) {
+      if (after != null && s.messages.slice(after).some(m => m.mention)) refuse('someone asked the agent again since; answer the newer question')
       const mention = /(^|\s)@agent\b/i.test(text)
       const ids = store(`space/${space}`, images)
       m = { request, sender: p, text, ...withImages(ids), at_ms: Date.now(), ...(mention ? { mention, reply: { status: 'starting' } } : {}) }

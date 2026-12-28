@@ -273,12 +273,19 @@
     if (!FOLLOWS.includes(status)) return [`${act.statusOf(task)[1]}.`];
     return null;
   }
+  function target(chat) {
+    const hit = chat && found(chat);
+    if (!hit || hit.task.session !== chat.taskSession) return null;
+    return {session: hit.task.session, revision: hit.task.revision, space: hit.place.space};
+  }
   async function send(chat, job) {
-    const hit = found(chat);
-    if (!hit) throw new Error('This thread is not available.');
+    const hit = chat && found(chat);
+    if (!hit || !job.task || hit.task.session !== job.task.session || hit.place.space !== job.task.space)
+      throw new Error('This thread is not available.');
     const {place, task} = hit;
     if (job.answerTo && (task.state.status !== 'waiting_for_input' || task.state.request !== job.answerTo.request || task.revision !== job.answerTo.revision))
       throw new Error('The question changed. Check it before answering.');
+    if (task.revision !== job.task.revision) throw new Error('The Thread changed. Check its latest messages before sending again.');
     // With images and no words, the host writes "Sent an image." as the person's text.
     await change(place, task, job.answerTo ? {command: 'answer', request: job.answerTo.request, answer: job.prompt} : {command: 'followup', message: job.prompt}, app.sentImages(job));
   }
@@ -297,7 +304,7 @@
   }
   window.threads = {
     named: (chat, answer) => namedIn(chat, answer),
-    open, ensure: id => ensure(id), load, send, fold, actions, archive, blocker,
+    open, ensure: id => ensure(id), load, send, target, fold, actions, archive, blocker,
     pending(chat) {
       const task = chat?.kind === 'task' ? found(chat)?.task : null;
       return task?.state.status === 'waiting_for_input' ? {request: task.state.request, revision: task.revision} : null;

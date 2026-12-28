@@ -36,7 +36,7 @@ are simulated. For an interactive preview, run `scripts/check-ui` and
 
 - A **Thread** is one conversation with the agent. A nanocode session holds
   its execution history. A Thread doing tracked work also has a [task record](docs/TASKS.md#lifecycle)
-  for progress, follow-ups and acceptance.
+  for progress, follow-ups and acceptance. See [writing and replying](docs/CLIENT.md#writing-and-replying).
 - A **Space** is where members plan and direct work together. Direct the agent
   with `@agent`. Follow [Threads in the side panel](docs/CLIENT.md#activity).
   [Membership](docs/ACCESS.md) determines who can participate.

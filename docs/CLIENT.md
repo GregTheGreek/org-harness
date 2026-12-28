@@ -27,6 +27,22 @@ Use the [module index](../crates/README.md#module-index) for supporting files.
 Check owner, member and viewer states when changing visible actions.
 Only the authenticated host can authorize an operation.
 
+## Writing and replying
+
+Switch between private chats, Spaces and tracked Threads without moving a
+draft. Text and image previews stay in the tab with the conversation where
+you started them. A typed answer to a live agent question has its own draft.
+Leaving the conversation ends dictation. Reloading clears unsent drafts.
+
+Choosing a suggested reply sends it in the conversation that offered it.
+In a Space the choice mentions `@Agent` and identifies the original message.
+If someone has since asked the agent another question, review the newer
+exchange before replying. An ordinary post still goes to everyone.
+
+**Retry** uses the original request or tracked Thread revision. If the
+Thread has changed, check what it received before sending more.
+**Dismiss** closes the unconfirmed entry. It cannot undo a send.
+
 ## Drafts and schedules
 
 Select **Review draft** in the originating chat or Thread. Inspect the exact
