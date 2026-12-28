@@ -2787,7 +2787,7 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
   `template` snapshot (default `org-harness-template`) and keeps it until the
   task ends. No other task or chat uses it. A dropped or failed attachment is
   settled and started again on the same machine. At most `max_machines`
-  (default 5) machines are awake at once. To make room, an idle automatic
+  (default 20) machines are awake at once. To make room, an idle automatic
   attachment of another task goes to sleep and keeps its disk. When every
   awake machine is busy or held, the turn runs without one and says so.
   Machines asleep do not count toward the cap. Each machine is named after the

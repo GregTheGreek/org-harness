@@ -631,7 +631,15 @@ try {
   Assert.ok(!forkCalls().includes('CreateVmFromSnapshot'))
   // A space member reads the space task's thread through the same op.
   Assert.equal(((await api({ op: 'task_conversation', session: spaceTask.session }, 200, member)).turns as unknown[]).length, 2)
-  console.log('PASS in a space, a contributor\'s request starts a task on its own machine, another contributor\'s follow-up joins it on that machine, and members read its thread')
+  // Someone other than the thread's starter comments in the thread itself and steers it; its next turn runs as them.
+  await fetch(base + '/__fixture/script', { method: 'POST', body: JSON.stringify([shell, done(steeredTask.revision + 1), null]) })
+  const commented = await api({ op: 'space_task_change', space: room, id: steeredTask.id, revision: steeredTask.revision, change: { command: 'followup', message: 'Rename the route to /v2/projects.' } })
+  Assert.equal(commented.task.state.cause.followed_by, 'owner', JSON.stringify(commented))
+  const commentedTask = await task(routes, steeredTask.revision, member)
+  Assert.equal(commentedTask.session, spaceTask.session)
+  Assert.equal(commentedTask.attempt!.state.status, 'finished', JSON.stringify(commentedTask))
+  Assert.equal(((await api({ op: 'task_conversation', session: spaceTask.session }, 200, member)).turns as unknown[]).length, 3)
+  console.log('PASS in a space, a contributor\'s request starts a task on its own machine, another contributor\'s follow-up joins it on that machine, someone other than its starter steers it from the thread itself, and members read its thread')
 
   // At most three machines are awake. Held ones are never put to sleep, so a fourth task runs without a machine.
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')

@@ -792,7 +792,8 @@ reviewable task gets a `followup` change. A task waiting on a question gets
 the message as its answer. The tool refuses unstarted, completed and cancelled
 tasks. The change records the member who asked in `followed_by`, and the
 task's next turn runs as that member. In a space, any contributor can follow
-up a task another contributor started.
+up a task another contributor started, through the agent or by commenting in
+the thread itself (`space_task_change` with `followup`); viewers cannot.
 
 A follow-up to a running task makes its current turn stop at the next model
 request, because the task moved to a newer event. That attempt ends as failed,

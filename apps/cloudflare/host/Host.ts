@@ -101,7 +101,7 @@ export function devMachine(env: Env): DevMachine | null {
   // endpoint and root exist for the local check, which runs a stub boxd and a hand without the machine's /home/agent.
   // Every machine is a copy restored from the template snapshot. An `id` or `name` left from the single machine is ignored.
   const value = JSON.parse(env.BOXD_MACHINE) as { region?: unknown; endpoint?: unknown; root?: unknown; lease_minutes?: unknown; idle_seconds?: unknown; template?: unknown; max_machines?: unknown; keep_hours?: unknown }
-  const minutes = value.lease_minutes, idle = value.idle_seconds ?? 300, max = value.max_machines ?? 5, keep = value.keep_hours ?? 24
+  const minutes = value.lease_minutes, idle = value.idle_seconds ?? 300, max = value.max_machines ?? 20, keep = value.keep_hours ?? 24
   const template = value.template ?? 'org-harness-template'
   if (!Number.isSafeInteger(minutes) || (minutes as number) <= 0 || (minutes as number) * 60_000 > handPolicy.max_lease_ms ||
       (value.region !== undefined && typeof value.region !== 'string') || (value.endpoint !== undefined && typeof value.endpoint !== 'string') ||
