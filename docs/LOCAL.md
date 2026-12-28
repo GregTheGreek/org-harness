@@ -8,6 +8,19 @@ Local modes offer no host shell, arbitrary host file reads or send endpoint.
 The [virtual workspace](WORKBENCH.md) is available to operator and task
 turns. The periodic reviewer has no access to that tool.
 
+## Local state
+
+`scripts/serve` builds and runs `remorse-local serve`. The other launchers
+select the matching subcommand. A new workspace defaults to `output/local`.
+It holds `local.json`, `remorse.sqlite` and the process lock. Keep the entire
+directory together, including any SQLite journal files.
+
+On upgrade, pass the same state directory to the server and preview. The
+launchers recognize a previous default directory and require a choice if
+both exist. The server uses existing files and locks in place. Read the
+new `local-url.txt` on each start. Run `scripts/setup` to rewrite older chat
+settings and supply per-run consent separately.
+
 ## Choose a mode
 
 Start in a dedicated directory you can keep private. Reuse it after a restart.
@@ -17,14 +30,14 @@ includes the OS user and any process that can read the bearer or database.
 
 | Launcher | What it enables |
 | --- | --- |
-| `env -u DESK_CHAT_AUTHORIZE scripts/desk STATE_DIR` | [JSON commands](#connect-without-a-ui), source indexing, review by people, reminders and queue admission. No model worker. |
-| `scripts/desk-chat STATE_DIR` | [Foreground chat](#foreground-conversation-api) for one member, including authorized space mentions |
-| `scripts/desk-auto STATE_DIR` | [Periodic review](#optional-periodic-reviewer) for one member |
-| `scripts/desk-tasks STATE_DIR` | [Automatic task execution](TASKS.md#local-task-api) for one member |
-| `scripts/desk-auto-tasks STATE_DIR` | Both workers, each with its own consent and limits |
+| `env -u REMORSE_CHAT_AUTHORIZE scripts/serve STATE_DIR` | [JSON commands](#connect-without-a-ui), source indexing, review by people, reminders and queue admission. No model worker. |
+| `scripts/serve-chat STATE_DIR` | [Foreground chat](#foreground-conversation-api) for one member, including authorized space mentions |
+| `scripts/serve-review STATE_DIR` | [Periodic review](#optional-periodic-reviewer) for one member |
+| `scripts/serve-tasks STATE_DIR` | [Automatic task execution](TASKS.md#local-task-api) for one member |
+| `scripts/serve-workers STATE_DIR` | Both workers, each with its own consent and limits |
 
-All local launchers check `DESK_CHAT_AUTHORIZE`. Setting it opts into chat
-even with `scripts/desk` or a worker mode. Missing settings can then prevent
+All local launchers check `REMORSE_CHAT_AUTHORIZE`. Setting it opts into chat
+even with `scripts/serve` or a worker mode. Missing settings can then prevent
 startup. A credential alone never opts in. See [per-run consent](BACKENDS.md#per-run-consent).
 
 [Roles](#roles), [private documents](#select-private-documents), [spaces](SPACES.md#spaces),
@@ -35,8 +48,8 @@ and [retained history](#retained-foreground-history).
 
 ## Connect without a UI
 
-Run `env -u DESK_CHAT_AUTHORIZE scripts/desk "$HOME/remorse-local"`.
-The private `desk-url.txt` descriptor contains the origin and a `token` fragment.
+Run `env -u REMORSE_CHAT_AUTHORIZE scripts/serve "$HOME/remorse-local"`.
+The private `local-url.txt` descriptor contains the origin and a `token` fragment.
 Use the fragment value as a bearer. In a second terminal, run this read-only
 request. It checks the response without printing workspace data or credentials.
 
@@ -44,11 +57,11 @@ request. It checks the response without printing workspace data or credentials.
 python3 - <<'PYTHON'
 import http.client, json, urllib.parse
 from pathlib import Path
-descriptor = Path.home() / "remorse-local" / "desk-url.txt"
+descriptor = Path.home() / "remorse-local" / "local-url.txt"
 url = urllib.parse.urlsplit(descriptor.read_text().strip())
 token = urllib.parse.parse_qs(url.fragment)["token"][0]
 connection = http.client.HTTPConnection(url.netloc, timeout=10)
-connection.request("POST", "/api", json.dumps({"op": "snapshot"}), {
+connection.request("POST", "/api", json.dumps({"op": "snapshot", "format": "records"}), {
     "Authorization": "Bearer " + token, "Content-Type": "application/json",
 })
 response = connection.getresponse()
@@ -56,11 +69,15 @@ if response.status != 200:
     raise SystemExit(f"Snapshot failed with HTTP {response.status}")
 snapshot = json.load(response)
 connection.close()
-if "desk" not in snapshot:
+if "records" not in snapshot:
     raise SystemExit("Unexpected response")
 print("Snapshot received")
 PYTHON
 ```
+
+Request `"format": "records"` to get `snapshot.records`. Omitting the format
+keeps the original response key for existing clients. Both forms apply the
+same membership and payload limits.
 
 All GET routes return 404. Restart rotates credentials. The owner issues
 member credentials through `team_invite`. See [membership](ORGANIZATION-MEMORY.md#use-it).
@@ -73,13 +90,13 @@ existing login and `.env` settings, start the server in place of the first comma
 
 ```sh
 OPERATOR_AUTHORIZE=workspace-data-to-openai \
-DESK_CHAT_AUTHORIZE=workspace-data-to-openai \
-DESK_CHAT_MEMBER=owner DESK_CHAT_MAX_TURNS_PER_PROCESS=20 \
-  scripts/desk-chat "$HOME/remorse-local"
+REMORSE_CHAT_AUTHORIZE=workspace-data-to-openai \
+REMORSE_CHAT_MEMBER=owner REMORSE_CHAT_MAX_TURNS_PER_PROCESS=20 \
+  scripts/serve-chat "$HOME/remorse-local"
 ```
 
 The example allows 20 turns for this process.
-With these variables set, `scripts/desk`, `scripts/desk-tasks`, and the automatic
+With these variables set, `scripts/serve`, `scripts/serve-tasks`, and the automatic
 review servers can also enable chat. Task execution and memory review still need
 their own authorization. The host keeps provider credentials private.
 
@@ -119,7 +136,7 @@ It has no disposable attachment endpoint.
 catalog before confirming the session ID and digest with `session_create`.
 Use `session_review` for an explicit canonical UUID. The separate hosted
 [Workspace adapter](ADAPTERS.md#hosted-workspace-api) requires UUIDv7.
-See [session operations](../crates/runtime/desk/src/desk/sessions.rs).
+See [session operations](../crates/runtime/team/src/api/sessions.rs).
 
 Creation makes no model request. A stale digest requires fresh review. For
 a lost creation response, use the same ID and digest. The first start is
@@ -254,7 +271,7 @@ leaves native history and any approved memory in place.
 ## Select private documents
 
 The local and hosted Team APIs share these document selection commands. Use the
-authenticated member's `snapshot` to inspect `desk.sources`. Only select
+authenticated member's `snapshot` to inspect `records.sources`. Only select
 imported UTF-8 documents. The existing `change` operation with an `import`
 command stores a document in this member's workspace. Use it only for
 material approved for retention, search and the configured learning workflow.
@@ -313,8 +330,8 @@ conversation receipt to check admission if the response is lost.
 
 ## Where the pieces live
 
-[Team](../crates/runtime/desk/src/desk/team.rs) owns shared commands and
-admission. The [local host](../apps/local/src/desk) owns loopback HTTP,
+[Team](../crates/runtime/team/src/api/team.rs) owns shared commands and
+admission. The [local host](../apps/local/src/service) owns loopback HTTP,
 credentials, timers and file locks. See the [module index](../crates/README.md#module-index)
 for command handlers. A standalone operator cannot use the state directory
 while this server holds its lock.
@@ -352,8 +369,8 @@ stored revision and refuses any mismatch.
 | `{"op":"role_save","role":{"id":"research","expected":null,"name":"Research","instructions":"Cite the evidence for each finding."}}` | owner | new revision; `expected` is `null` to create |
 
 `session_new`, `session_review`, `session_create` and the task `create` command
-take any stored role ID. Bindings from earlier builds (`desk-v1`, `desk-v2`,
-`desk-v3`, `task-v1`) still resolve against the compiled packs. Catalogs, selected
+take any stored role ID. The [role resolver](../crates/runtime/team/src/roles.rs)
+loads the original compiled pack for older bindings. Catalogs, selected
 procedures and preference pins retain their existing checks. Built-in roles are
 seeded individually, so interrupted initialization never overwrites an edited role.
 
@@ -382,7 +399,7 @@ audience, even before the model chooses a memory search. Note bodies still requi
 tool reads. Snapshots remain in the native runtime history and are not imported as
 user-authored learning sources. See [the prompt contract](PROMPTS.md).
 
-Use `desk-auto` or `desk-auto-tasks` with [model settings](BACKENDS.md#local-setup)
+Use `serve-review` or `serve-workers` with [model settings](BACKENDS.md#local-setup)
 and an explicit provider choice. This Codex example permits recurring paid
 calls while the process runs. Adjust the interval, recheck delay and attempt
 count before launch. The operator limits apply separately to each review.
@@ -392,7 +409,7 @@ OPERATOR_AUTHORIZE=workspace-data-to-openai \
 AUTOREVIEW_AUTHORIZE=periodic-workspace-data-to-openai \
 AUTOREVIEW_MEMBER=owner AUTOREVIEW_INTERVAL_MS=300000 \
 AUTOREVIEW_RECHECK_MS=86400000 AUTOREVIEW_MAX_REVIEWS_PER_PROCESS=20 \
-  scripts/desk-auto "$HOME/remorse-local"
+  scripts/serve-review "$HOME/remorse-local"
 ```
 
 The reviewer scans one member's current local sources. Captured and imported
@@ -460,7 +477,7 @@ HISTORY_IMPORT_AUTHORIZE=copy-retained-user-prompts-for-review \
 With `HISTORY_IMPORT_AUTHORIZE`, `scripts/history` lists recognized foreground
 sessions for one active member, then copies one bounded page for a selected session
 without model calls. With the separately enabled `AUTOREVIEW_IMPORT_HISTORY` option,
-`desk-auto` cycles through those sessions, copying at most one page per review
+`serve-review` cycles through those sessions, copying at most one page per review
 interval before considering the next model review. This option also authorizes the
 copied text to become eligible for the already authorized model reviewer. It stops
 with the reviewer process or when its per-process review limit is exhausted.
@@ -541,7 +558,7 @@ remain in the member's durable workspace, including after dismissal.
 
 ### Import coverage
 
-`snapshot.desk.last_sweep.coverage` stores the last completed
+`snapshot.records.last_sweep.coverage` stores the last completed
 `learning_revision` and `attention_revision` for each imported source.
 A null or missing checkpoint means there is no verified pass for that phase.
 Pausing one phase keeps its last checkpoint while the other processes edits.
@@ -594,7 +611,7 @@ send review; local copy endorsements must never be converted implicitly.
 The service binds `127.0.0.1`, validates Host/Origin/Fetch Metadata, and requires a
 fresh per-process bearer token for every data/API request. The connection descriptor carries
 the token in its fragment; clients extract it and send a bearer header.
-`desk-url.txt` is a convenience for the local owner. Keep both private. Restart
+`local-url.txt` is a convenience for the local owner. Keep both private. Restart
 rotates the token; reread the descriptor. No CORS access is granted.
 
 No static assets are served and API paths do not map to files.
@@ -618,7 +635,7 @@ again by an unchanged import.
 
 ## Host policy and limits
 
-The first run writes `desk-config.json`. Stop the service before editing it.
+The first run writes `local.json`. Stop the service before editing it.
 It contains the trusted local scope and these explicit default host policies:
 
 | Setting | Default | Meaning |
@@ -642,8 +659,8 @@ is labelled non-atomic; it is not a transactional backup or migration importer.
 ## Verification
 
 `scripts/check` runs the Rust checks, native/WASM compile,
-real localhost API/restart acceptance (`scripts/check-desk`, `scripts/check-team`), and the existing
-scripted native-runtime integration scenarios. `check-desk` uses isolated local
+real localhost API/restart acceptance (`scripts/check-server`, `scripts/check-team`), and the existing
+scripted native-runtime integration scenarios. `check-server` uses isolated local
 state and no credentials. These checks do not prove model quality or end-to-end
 effectiveness; presentation acceptance belongs to a separate UI project.
 

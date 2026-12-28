@@ -4,7 +4,7 @@ The organizational harness uses the backend enabled by the host's nanocode insta
 A model served through Claude wire compatibility is not its own native backend.
 Check the [acceptance limits](#acceptance-limits) before relying on a provider.
 
-`org_harness::prompt::HarnessPolicy` implements nanocode Rust `LoopGuard`:
+`remorse::prompt::HarnessPolicy` implements nanocode Rust `LoopGuard`:
 
 - Turn start loads fresh authorized organizational memory and attached-task context.
 - Resume and pre-tool checks validate the current member, session and root authority.
@@ -77,7 +77,7 @@ environment variables do not provision the Worker.
 ## Local setup
 
 The local operator, task worker and periodic reviewer use one Rust composer.
-`org_harness::compose_harness` rejects a backend without native loop guards before building its runtime.
+`remorse::compose_harness` rejects a backend without native loop guards before building its runtime.
 The adapter adds policy separately from each backend's upstream prompt.
 
 | `OPERATOR_BACKEND` | Enabled local credential route | Authorization suffix |
@@ -95,7 +95,7 @@ For Codex subscription authentication, set `OPERATOR_AUTH_FILE` to an existing C
 Without this override, nanocode uses its own authentication file location.
 The SDK loads and refreshes credentials. The harness does not copy tokens or implement OAuth.
 
-To sign in without the Codex CLI, run `target/debug/org-harness-local login`.
+To sign in without the Codex CLI, run `target/debug/remorse-local login`.
 It prints the ChatGPT authorization URL on stdout and waits up to five minutes.
 The SDK listens for the redirect on `localhost:1455` or `1457` and writes the credential file.
 If the browser runs on another machine, paste the final callback URL into the command.
@@ -121,7 +121,7 @@ API-key mode requires `OPENAI_API_KEY` instead.
 
 The Claude backend can also use a Claude Pro or Max subscription instead of
 `ANTHROPIC_API_KEY`. Set `OPERATOR_AUTH=subscription`, then run
-`target/debug/org-harness-local login claude` or use the owner-only `settings_sign_in` command.
+`target/debug/remorse-local login claude` or use the owner-only `settings_sign_in` command.
 The SDK stores the credential in `$NANOCODE_HOME/claude.json` (default `~/.nanocode`).
 Anthropic may not support subscription access through third-party clients, and
 it can restrict the account. Requests go to the subscription Messages endpoint
@@ -147,7 +147,7 @@ export OPERATOR_MAX_OUTPUT_TOKENS=4096
 export OPERATOR_MAX_REQUEST_BYTES=2097152
 export OPERATOR_TIMEOUT_MS=120000
 
-target/debug/org-harness-local --operator-preflight
+target/debug/remorse-local --operator-preflight
 printf '%s\n' 'Inspect the imported notes and prepare a draft. Do not send.' |
   scripts/operator /path/to/state-state owner new executive
 )
@@ -181,7 +181,7 @@ its own choice for that process.
 | Process or feature | Additional environment for that invocation |
 | --- | --- |
 | [Standalone operator](LOCAL.md#standalone-operator) or [one task turn](TASKS.md#local-task-api) | No further model consent. Stop the server to release its lock. |
-| [Foreground chat](LOCAL.md#foreground-conversation-api) | `DESK_CHAT_AUTHORIZE=workspace-data-to-PROVIDER`, member and turn budget |
+| [Foreground chat](LOCAL.md#foreground-conversation-api) | `REMORSE_CHAT_AUTHORIZE=workspace-data-to-PROVIDER`, member and turn budget |
 | [Task worker](TASKS.md#local-task-api) | `TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-PROVIDER`, member, turn and request budgets |
 | [Periodic review](LOCAL.md#optional-periodic-reviewer) | `AUTOREVIEW_AUTHORIZE=periodic-workspace-data-to-PROVIDER`, member, cadence, recheck and attempt budget |
 | Capture new CLI prompts for review | `OPERATOR_RECORD_USER_TURNS=review-explicit-user-prompts` |
@@ -235,7 +235,7 @@ storage, returning redacted unavailable status instead of false signed-out statu
 See the [diagnostic boundary](IDEAS.md#credential-diagnostic-boundary); no automatic
 sign-in or model request is authorized by an error or a signed-out display.
 
-The internal `ORG_HARNESS_ENV_FILE` override lets setup validate its staged file
+The internal `REMORSE_ENV_FILE` override lets setup validate its staged file
 through the same literal loader; ordinary launchers default to the repository's
 `.env`. Exported shell values otherwise take precedence. `scripts/check-env`,
 `scripts/check-setup` and `scripts/check-settings` use synthetic inputs, isolated
@@ -263,7 +263,7 @@ below must be chosen explicitly; the live command has no spending defaults:
 | `LIVE_TIMEOUT_MS` | Positive wall-clock limit for each phase |
 | `LIVE_FRAME_BYTES` | Positive local tool-frame byte limit |
 
-`target/debug/org-harness-local --live-preflight` validates configuration and
+`target/debug/remorse-local --live-preflight` validates configuration and
 prints only non-secret policy, without making requests. The live transport checks
 the fixed Anthropic Messages URL and the exact outgoing output-token setting,
 and counts dispatched requests even when they fail. **These are resource limits,

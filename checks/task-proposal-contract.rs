@@ -1,5 +1,5 @@
 use super::*;
-use org_harness::tasks::{
+use remorse::tasks::{
     ScopedTasks, StagedProposal, TaskCatalog, TaskChange, TaskDetails, TaskState,
 };
 

@@ -2,7 +2,7 @@ use crate::{Result, fixture};
 use nanocode::{code_mode::remote::SocketPolicy, gates, log_query::QueryBounds};
 use nanocode_store_sqlite::{Sqlite, Synchronous};
 use nanocode_tool_host::{FunctionTool, Tool, ToolContext, ToolInput, contract::ToolOutputBody};
-use org_harness::{actions::ActionStore, history::history_tool, *};
+use remorse::{actions::ActionStore, history::history_tool, *};
 use serde_json::{Value, json};
 use std::{num::NonZeroUsize, path::Path, sync::Arc};
 

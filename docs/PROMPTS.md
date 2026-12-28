@@ -72,7 +72,7 @@ action are separate events. Follow the request ID through these checks.
 | [After tools](../crates/core/harness/src/conversation/phase.rs) | Pair observed calls and results by ID. A successful tool can supply evidence. It cannot certify the answer. Child work has its own request and result. |
 | [Task stop](#attached-tasks) | A still-running attached task blocks a normal stop. Record a question, supported wait or reviewable outcome. A private thread can finish directly. |
 | [Final response](../apps/cloudflare/bridge/src/chat.rs) | Settle the current request from its native report. Text deltas, a model call ending, an empty question header or suggested replies alone cannot finish a conversation. A question with content hands control to the person. |
-| [Stop and failure](../apps/local/src/desk/conversation.rs) | A stop accepted before settlement wins over late output. A hosted reply may resume within its original budget and deadline. An unconfirmed correction blocks restart. Check the receipt after interruption, budget exhaustion or a size refusal. Silence never promotes partial text to an answer. |
+| [Stop and failure](../apps/local/src/service/conversation.rs) | A stop accepted before settlement wins over late output. A hosted reply may resume within its original budget and deadline. An unconfirmed correction blocks restart. Check the receipt after interruption, budget exhaustion or a size refusal. Silence never promotes partial text to an answer. |
 | [Continuation](#session-continuity) | A later human message can use interrupted intent or a pending question as history. Reconcile uncertain effects before continuing. An oversized request needs a [reviewed handoff](LOCAL.md#clean-continuation-after-an-oversized-request). |
 | [Scheduled work](ATTENTION.md#scheduled-attention) | Review and attention have separate grants, budgets and cursors. A quiet check can finish without inference. A failed pass cannot advance the successful check time. |
 
@@ -150,7 +150,7 @@ a zone the member chose. No model tool can change this setting.
 
 Use the returned revision for subsequent commands. A stale revision
 requires a fresh read. Use `UTC` or an exact IANA name with a slash.
-The [portable clock](../crates/core/harness/src/desk/store/clock.rs)
+The [portable clock](../crates/core/harness/src/records/store/clock.rs)
 uses the same bundled time-zone rules on native and WASM. It never reads
 the server's zone. The next private turn and attention review include
 `observed_at_local` with the weekday, local date and time, UTC offset in
@@ -246,7 +246,7 @@ Both use the selected provider's disclosure value, for example
 `workspace-data-to-openai` for Codex. This sends the attachment and question
 to that provider. Its retention rules apply.
 
-Pipe one JSON request to `target/debug/org-harness-local inspect-attachment`.
+Pipe one JSON request to `target/debug/remorse-local inspect-attachment`.
 The example contains the five UTF-8 bytes of `hello`.
 
 ```json
@@ -326,7 +326,7 @@ policy requires a new local operator session. The public session binding and
 SDK persisted formats are unchanged; optional catalog pins are application context fields.
 
 [Role pins](LOCAL.md#roles) select the stored role revision and
-shared policy version. The [verifier](../crates/runtime/desk/src/roles.rs)
+shared policy version. The [verifier](../crates/runtime/team/src/roles.rs)
 reconstructs both exactly. Treat [legacy packs](../packs/legacy) as
 compatibility inputs. Never concatenate old and new role instructions.
 
@@ -364,7 +364,7 @@ Refresh mutable records through their own tools.
 For direct builder composition, `HarnessPolicy::tools(&names)` and the compatible
 `ClaudePrompt::tools(&names)` select the same
 guidance through `ContextSnapshot::tool_guidance`. The standalone
-`org_harness::prompt::tool_guidance` helper describes installed tools without
+`remorse::prompt::tool_guidance` helper describes installed tools without
 a binding. Calling the builder again replaces earlier guidance. The restricted
 composer supplies its actual manifest automatically. Application workflow text
 stays separate from the SDK's authentic upstream prompt and tool schemas.
@@ -508,7 +508,7 @@ freshness. Recall timestamps and elapsed milliseconds serialize as decimal strin
 so even full-range values survive Code Mode without numeric rounding; canonical
 record timestamps retain their existing representation.
 
-`org_harness::memory::MemoryRecall::new` is the portable pure projection. Runtime
+`remorse::memory::MemoryRecall::new` is the portable pure projection. Runtime
 tools supply the clock after an authorized read and apply the existing result-byte
 limit to the complete annotated result. Oversized recall fails without truncation
 or a memory mutation. Normal native tool journaling owns replay: a replayed tool

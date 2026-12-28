@@ -1,17 +1,17 @@
 use crate::{
     Result,
-    desk::{self, Policy},
+    service::{self, Policy},
 };
 use nanocode::gates::{
     self,
     log::{Head, Session},
 };
 use nanocode_store_sqlite::{Sqlite, Synchronous};
-use org_harness::{
+use remorse::{
     AccountId, Error, PrincipalId, RequestId, SessionId, SessionRegistry,
-    desk::{Command, DeskStore, HistoryMessage},
     history::{OperatorInputs, export},
     organization::OrganizationStore,
+    records::{Command, HistoryMessage, RecordStore},
 };
 use serde::Serialize;
 use std::{num::NonZeroU32, path::Path, sync::Arc, time::Duration};
@@ -77,11 +77,7 @@ fn coverage(after: u64, head: Head) -> Result<Option<(u64, Option<u64>)>> {
     Ok(Some((after.max(head.first().saturating_sub(1)), compacted)))
 }
 
-async fn access(
-    policy: &Policy,
-    sql: Arc<Sqlite>,
-    member: &PrincipalId,
-) -> Result<org_harness::Scope> {
+async fn access(policy: &Policy, sql: Arc<Sqlite>, member: &PrincipalId) -> Result<remorse::Scope> {
     let directory =
         OrganizationStore::open(sql, policy.scope.clone(), policy.workspace_bytes).await?;
     Ok(directory.load().await?.access(member)?.scope().clone())
@@ -127,14 +123,14 @@ pub(crate) async fn scan(
     if !crate::roles::is_operator_binding(&roles, &binding).await? {
         return Err("the selected session is not a recognized foreground operator session; no history was imported".into());
     }
-    let desk = DeskStore::open(
+    let records = RecordStore::open(
         sql.clone(),
         scope.clone(),
         AccountId::new("local-imports")?,
         policy.workspace_bytes,
     )
     .await?;
-    let state = desk.load().await?;
+    let state = records.load().await?;
     if !state.learning_enabled {
         return Ok(None);
     }
@@ -166,18 +162,18 @@ pub(crate) async fn scan(
             loop {
                 if access(policy, sql.clone(), member).await? != scope {
                     return Err::<
-                        Option<org_harness::desk::DeskState>,
+                        Option<remorse::records::ScopeRecords>,
                         Box<dyn std::error::Error + Send + Sync>,
                     >(
                         "member access changed; history was not imported".into()
                     );
                 }
-                let mut latest = desk.load().await?;
+                let mut latest = records.load().await?;
                 if !latest.learning_enabled {
                     return Ok(None);
                 }
-                latest.apply(command.clone(), desk::now()?)?;
-                match desk.save(&latest).await {
+                latest.apply(command.clone(), service::now()?)?;
+                match records.save(&latest).await {
                     Ok(saved) => break Ok(Some(saved)),
                     Err(Error::RevisionConflict) => nanocode_executor::yield_now().await,
                     Err(error) => break Err(error.into()),
@@ -203,7 +199,7 @@ async fn read_page(
     root: &Path,
     policy: &Policy,
     sql: Arc<Sqlite>,
-    binding: org_harness::SessionBinding,
+    binding: remorse::SessionBinding,
     after: u64,
 ) -> Result<Option<(u64, Option<u64>, u64, Vec<HistoryMessage>)>> {
     let session = binding.session();
@@ -289,18 +285,20 @@ pub fn run(root: &Path, member: &str, session: Option<&str>) -> Result<()> {
     {
         return Err("set HISTORY_IMPORT_AUTHORIZE=copy-retained-user-prompts-for-review to authorize copying retained user prompts into private review sources".into());
     }
-    let policy: Policy = serde_json::from_slice(&std::fs::read(root.join("desk-config.json"))?)?;
+    let policy: Policy = serde_json::from_slice(&std::fs::read(
+        root.join(crate::service::files(root)?.config),
+    )?)?;
     let member = PrincipalId::new(member)?;
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(".desk.lock"))?;
+        .open(root.join(crate::service::files(root)?.lock))?;
     lock.try_lock()
-        .map_err(|_| "stop the desk or operator before importing history")?;
+        .map_err(|_| "stop the server or operator before importing history")?;
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
-        let sql = Arc::new(Sqlite::exclusive(&root.join("desk.sqlite"), Synchronous::Full)?);
+        let sql = Arc::new(Sqlite::exclusive(&root.join(crate::service::files(root)?.database), Synchronous::Full)?);
         let result: Result<()> = async {
             if let Some(session) = session {
                 let session = SessionId::new(session)?;
@@ -308,8 +306,8 @@ pub fn run(root: &Path, member: &str, session: Option<&str>) -> Result<()> {
                     Some(result) => println!("{}", serde_json::to_string_pretty(&result)?),
                     None => {
                         let scope = access(&policy, sql.clone(), &member).await?;
-                        let desk = DeskStore::open(sql.clone(), scope, AccountId::new("local-imports")?, policy.workspace_bytes).await?;
-                        if desk.load().await?.learning_enabled {
+                        let records = RecordStore::open(sql.clone(), scope, AccountId::new("local-imports")?, policy.workspace_bytes).await?;
+                        if records.load().await?.learning_enabled {
                             println!("No new available history was copied; existing checkpoints remain unchanged.");
                         } else {
                             println!("Learning is paused; no history was copied and no checkpoint was advanced.");

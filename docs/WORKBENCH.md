@@ -165,7 +165,7 @@ There is no Office or PDF rendering, content verification or malware scan.
 ## Caller limits
 
 The reusable integration requires explicit positive limits. It has no unlimited default.
-The local host derives request, result and file bytes from `desk-config.json`'s `request_bytes`.
+The local host derives request, result and file bytes from `local.json`'s `request_bytes`.
 It derives scratch bytes from `workspace_bytes`, paths from `memory_page_items`, and timeout from `request_timeout_ms`.
 Shell memory uses four times `workspace_bytes`.
 
@@ -251,7 +251,7 @@ and the reply never exceeds that size. A new command fails while
 
 ### Agent user
 
-The hand refuses the shell unless `ORG_HARNESS_DEV_WRAPPER` names a wrapper
+The hand refuses the shell unless `REMORSE_DEV_WRAPPER` names a wrapper
 file. Each command runs as `WRAPPER bash -lc 'cd -- DIR && CMD'`. The
 wrapper switches to the unprivileged `agent` user, for example with
 `sudo -n -u agent -H --`. The `cd` runs as `agent`, so the hand user needs

@@ -25,20 +25,20 @@ export async function catalog(env: Host.Env): Promise<Health['catalog'] | null> 
   const github = GitHub.source(env)
   if (!github && !env.ATTENTION_READER) return null
   const organization = Host.organization(env), scope = Host.owner(env), execution = { provider: env.MODEL_PROVIDER, model: env.MODEL }
-  const desk = async (operation: unknown) => {
-    const reply = await organization.desk({ policy: Host.deskPolicy(env), principal: Host.taskMember, automatic: Host.taskMember, request: { kind: 'operation', operation } })
+  const team = async (operation: unknown) => {
+    const reply = await organization.team({ policy: Host.teamPolicy(env), principal: Host.taskMember, automatic: Host.taskMember, request: { kind: 'operation', operation } })
     if (!('ok' in reply)) throw new Error(reply.error)
     return reply.ok
   }
   await organization.execute({ op: 'initialize', owner: scope })
-  let health = await desk({ op: 'host_health' }) as Health
+  let health = await team({ op: 'host_health' }) as Health
   if (health.catalog.status !== 'unconfigured') return health.catalog
   const installed = env.ATTENTION_READER
     ? await organization.execute({ op: 'attention_catalog', scope, execution,
       registry: JSON.parse((await Feeds.read(env, '/catalog', { scope }, AbortSignal.timeout(Host.chatPolicy.timeout_ms))).body) })
     : await organization.execute({ op: 'github_catalog', scope, source: github, execution })
-  await desk({ op: 'catalog_replace', expected: null, catalog: installed })
-  health = await desk({ op: 'host_health' }) as Health
+  await team({ op: 'catalog_replace', expected: null, catalog: installed })
+  health = await team({ op: 'host_health' }) as Health
   return health.catalog
 }
 

@@ -5,7 +5,7 @@ use nanocode::{
     claude::transport::{HttpError, HttpFuture, HttpRequest, HttpResponse, HttpTransport},
 };
 use nanocode_http::types::{HeaderMap, HeaderValue, StatusCode};
-use org_harness::organization::Membership;
+use remorse::organization::Membership;
 use std::{
     num::NonZeroU32,
     sync::atomic::{AtomicU64, Ordering},
@@ -21,14 +21,14 @@ fn root(name: &str) -> Result<std::path::PathBuf> {
 }
 fn sql(root: &Path) -> Result<Arc<Sqlite>> {
     Ok(Arc::new(Sqlite::exclusive(
-        &root.join("desk.sqlite"),
+        &root.join("remorse.sqlite"),
         Synchronous::Full,
     )?))
 }
 fn create() -> Command {
     Command::Create {
         id: TaskId::new("release").unwrap(),
-        role: org_harness::RoleId::new("executive").unwrap(),
+        role: remorse::RoleId::new("executive").unwrap(),
         details: TaskDetails {
             title: "Prepare release review".into(),
             rationale: "Resolve evidence and scope".into(),
@@ -178,13 +178,13 @@ async fn execute_portable(root: &Path, policy: &Policy, phase: u64, due: i64) ->
     let current = tasks.read(&TaskId::new("release")?).await?;
     let binding = current.binding().clone();
     let brain = Arc::new(
-        org_harness::brain::Brain::open(
+        remorse::brain::Brain::open(
             organization.clone(),
             policy.scope.clone(),
             binding.clone(),
-            org_harness::brain::BrainLimits {
+            remorse::brain::BrainLimits {
                 state_bytes: policy.workspace_bytes,
-                memory: org_harness::memory::MemoryLimits {
+                memory: remorse::memory::MemoryLimits {
                     page_items: policy.memory_page_items,
                     result_bytes: policy.request_bytes,
                 },
@@ -203,7 +203,7 @@ async fn execute_portable(root: &Path, policy: &Policy, phase: u64, due: i64) ->
     tools.extend(
         TaskTools::new(binding.clone(), brain.tasks().clone(), policy.request_bytes)?.into_tools(),
     );
-    let prompt = org_harness::ClaudePrompt::from_brain(brain.clone())?
+    let prompt = remorse::ClaudePrompt::from_brain(brain.clone())?
         .task(brain.tasks().clone(), policy.request_bytes)?;
     let log = prepare_task_inbox(
         session_sql.clone(),
@@ -254,7 +254,7 @@ async fn execute_portable(root: &Path, policy: &Policy, phase: u64, due: i64) ->
         phase,
         due,
     });
-    let client = client.with_http_layer(org_harness::prompt::AuthorizedRequests::new(
+    let client = client.with_http_layer(remorse::prompt::AuthorizedRequests::new(
         binding.clone(),
         permit,
         crate::live::RequestBudget {
@@ -276,10 +276,10 @@ async fn execute_portable(root: &Path, policy: &Policy, phase: u64, due: i64) ->
         crate::hand::connect_empty(&hand_root, run::policy(15_000, policy.request_bytes.get())?)
             .await?;
     let hand_task = crate::run::AbortOnDrop(hand.task);
-    let runtime = org_harness::compose_claude_with_prompt(
+    let runtime = remorse::compose_claude_with_prompt(
         prompt,
         client,
-        org_harness::ClaudeOptions {
+        remorse::ClaudeOptions {
             model: ClaudeModel::Haiku55,
             thinking: nanocode::Thinking::Low,
             max_output_tokens: NonZeroU32::new(1024),
@@ -329,7 +329,7 @@ fn portable_brain_uses_split_sql_and_remote_hand_for_native_task_lifecycle() -> 
         .block_on(async {
             let root = root("split-brain")?;
             let policy = Policy::local()?;
-            let now = desk::now()?;
+            let now = service::now()?;
             let due = now + 60_000;
             let sql = sql(&root)?;
             apply(
@@ -391,7 +391,7 @@ fn portable_brain_uses_split_sql_and_remote_hand_for_native_task_lifecycle() -> 
                 *task.binding()
             );
             assert!(!root.join("operator-runtime").exists());
-            assert!(!root.join("hand/desk.sqlite").exists());
+            assert!(!root.join("hand/remorse.sqlite").exists());
             assert!(!root.join("hand/session.sqlite").exists());
             sql.close().await?;
             Ok(())
@@ -439,7 +439,7 @@ fn native_task_question_answer_followup_and_user_revision_survive_restarts() -> 
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
         let root = root("native")?;
         let policy = Policy::local()?;
-        let now = desk::now()?;
+        let now = service::now()?;
         let due = now + 60_000;
         let sql = sql(&root)?;
         apply(&policy, sql.clone(), policy.scope.principal(), create(), now).await?;
@@ -456,7 +456,7 @@ fn native_task_question_answer_followup_and_user_revision_survive_restarts() -> 
         let sql = self::sql(&root)?;
         let tasks = self::tasks(&policy, sql.clone()).await?;
         let waiting = tasks.read(initial.binding().context().task()).await?;
-        let TaskState::WaitingForInput { request, question, input_kind: org_harness::tasks::TaskInputKind::Question } = waiting.state() else { return Err("question not durable".into()); };
+        let TaskState::WaitingForInput { request, question, input_kind: remorse::tasks::TaskInputKind::Question } = waiting.state() else { return Err("question not durable".into()); };
         assert!(question.contains("Which release"));
         assert!(tasks.pending_events(initial.binding()).await?.is_empty());
         assert!(tasks.change(waiting.binding(), 2, TaskChange::Answer { request: request.clone(), answer: "stale".into() }, now).await.is_err());
@@ -578,8 +578,8 @@ fn task_admission_budgets_authentication_and_foreign_events_fail_closed() -> Res
                 PrincipalId::new("colleague")?,
                 Membership::Active {
                     project: policy.scope.project().clone(),
-                    project_access: org_harness::memory::Access::Write,
-                    organization_access: org_harness::memory::Access::Write,
+                    project_access: remorse::memory::Access::Write,
+                    organization_access: remorse::memory::Access::Write,
                 },
             )?;
             directory.save(&snapshot).await?;

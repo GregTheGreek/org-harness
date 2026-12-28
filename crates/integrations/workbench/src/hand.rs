@@ -6,7 +6,7 @@ use nanocode_tool_host::{
         CodeModeExecution, CodeModeHostError, CodeModeObserver, HostFuture, OwnedToolContext,
     },
 };
-use org_harness_runtime::{Error, SessionBinding};
+use remorse_runtime::{Error, SessionBinding};
 use serde_json::Value;
 use std::sync::Arc;
 

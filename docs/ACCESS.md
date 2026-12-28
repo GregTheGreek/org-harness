@@ -62,7 +62,7 @@ Only the owner edits them. See [Roles](LOCAL.md#roles).
   operation answers 409 without saying whether the space exists. See
   [Spaces](SPACES.md#spaces) and [Shared spaces](ORGANIZATION-MEMORY.md#shared-spaces).
 - **Space scope.** The reserved [principal and project](../crates/core/harness/src/identity.rs)
-  are `space:<id>`. The [account](../crates/runtime/desk/src/desk/spaces.rs)
+  are `space:<id>`. The [account](../crates/runtime/team/src/api/spaces.rs)
   is `space-<id>`. Each space has its own drafts, tasks, documents, imports,
   learning queue and notes.
 

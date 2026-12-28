@@ -1,14 +1,14 @@
 //! Member decisions in a shared space. The host authenticates the member; these
 //! commands recheck that they are still a contributor and record who decided.
 
-pub use org_harness_core::spaces::*;
+pub use remorse_core::spaces::*;
 
 use crate::{
     ActionId, Error, PrincipalId, Scope, SessionBinding,
     actions::{AccountAuthority, Action, ScopedActions},
-    desk::{Command, DeskState, DeskStore, LearningState},
     memory::{MemoryAccess, MemoryStore, NoteState, Provenance},
     organization::{Organization, OrganizationStore},
+    records::{Command, LearningState, RecordStore, ScopeRecords},
     tasks::{ScopedTasks, Task, TaskChange},
 };
 
@@ -36,10 +36,10 @@ impl SpaceMember {
 
     async fn review_queue(
         &self,
-        desk: &DeskStore,
+        records: &RecordStore,
         revision: u64,
-    ) -> Result<(DeskState, MemoryAccess), Error> {
-        let state = desk.load().await?;
+    ) -> Result<(ScopeRecords, MemoryAccess), Error> {
+        let state = records.load().await?;
         let organization = self.directory.load().await?;
         let access = organization.space_reviewer(&self.space, &self.member)?;
         let account = &organization
@@ -62,12 +62,12 @@ impl SpaceMember {
     /// Personal memory is never a space target.
     pub async fn review_learning(
         &self,
-        desk: &DeskStore,
+        records: &RecordStore,
         memory: &MemoryStore,
         revision: u64,
         command: Command,
         now_ms: i64,
-    ) -> Result<DeskState, Error> {
+    ) -> Result<ScopeRecords, Error> {
         let id = match &command {
             Command::AcceptSharedLearning { id, .. }
             | Command::AcceptCorrection { id, .. }
@@ -78,27 +78,27 @@ impl SpaceMember {
                 ));
             }
         };
-        let (mut state, access) = self.review_queue(desk, revision).await?;
+        let (mut state, access) = self.review_queue(records, revision).await?;
         state.apply_as(command, &self.member, now_ms)?;
         let candidate = state.candidates.get(&id).ok_or(Error::NotFound)?;
         if let LearningState::Writing { mutation } = &candidate.state {
             access.check(&mutation.space, true)?;
         } else {
-            return desk.save(&state).await;
+            return records.save(&state).await;
         }
-        let saved = desk.save(&state).await?;
-        self.finish_learning(desk, memory, saved.revision, &id)
+        let saved = records.save(&state).await?;
+        self.finish_learning(records, memory, saved.revision, &id)
             .await
     }
 
     pub async fn finish_learning(
         &self,
-        desk: &DeskStore,
+        records: &RecordStore,
         memory: &MemoryStore,
         revision: u64,
         id: &str,
-    ) -> Result<DeskState, Error> {
-        let (mut state, access) = self.review_queue(desk, revision).await?;
+    ) -> Result<ScopeRecords, Error> {
+        let (mut state, access) = self.review_queue(records, revision).await?;
         let candidate = state.candidates.get_mut(id).ok_or(Error::NotFound)?;
         let LearningState::Writing { mutation } = &candidate.state else {
             return Err(Error::RevisionConflict);
@@ -125,7 +125,7 @@ impl SpaceMember {
             },
             Err(error) => return Err(error),
         };
-        desk.save(&state).await
+        records.save(&state).await
     }
 
     /// Approves a space draft's exact copy, recording the member. The authority

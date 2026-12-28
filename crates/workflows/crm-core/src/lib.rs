@@ -5,7 +5,7 @@ pub mod semantic;
 mod store;
 pub use store::Store;
 
-use org_harness_core::{
+use remorse_core::{
     AccountId, Error, MemoryId, PrincipalId, RequestId, Revision, Scope, memory::MemorySpace,
 };
 use serde::{Deserialize, Serialize};

@@ -12,7 +12,7 @@ export async function verifyStanding({ api, editor, owner, restart }: Host) {
   const procedure = { id: 'brief', revision: 'v1', title: 'Brief', description: 'Summarize the closed period',
     required: [], instructions: 'Compare the approved reporting periods.' }
   await api({ op: 'catalog_replace', expected: previous.revision, catalog: { ...previous.catalog, procedures: [procedure],
-    accounts: [{ id: 'inbox', service: 'mail', label: 'Desk', self_identity: 'editor', configuration: 'r1', health: { status: 'available' } }] } }, editor)
+    accounts: [{ id: 'inbox', service: 'mail', label: 'Records', self_identity: 'editor', configuration: 'r1', health: { status: 'available' } }] } }, editor)
   const { catalog } = await api({ op: 'host_health' }, editor)
   const clock = (command: object) => api({ op: 'member_clock', command }, editor)
   const { revision } = await clock({ op: 'confirm', zone: 'UTC', revision: (await clock({ op: 'read' })).revision })

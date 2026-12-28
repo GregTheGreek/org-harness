@@ -205,7 +205,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(private["inbox"].as_object().unwrap().len(), 1);
     assert!(!private.to_string().contains("PRIVATE_OBSERVATION"));
     assert!(
-        org_harness::tasks::ScopedTasks::open(sql, policy.scope.clone(), policy.workspace_bytes)
+        remorse::tasks::ScopedTasks::open(sql, policy.scope.clone(), policy.workspace_bytes)
             .await?
             .list()
             .await?

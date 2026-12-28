@@ -1,8 +1,8 @@
 'use strict';
-// Activity: the work agents started, by where it lives and what started it. Reads the desk's `activity`
+// Activity: the work agents started, by where it lives and what started it. Reads the server's `activity`
 // operation, which returns only the caller's private tasks and the tasks of spaces they belong to now.
 // It shows task details, lifecycle and run receipts, never transcripts or model reasoning, and draws a
-// parent only where the desk recorded one. The chat app lends it `window.chatApp`; nothing else is shared.
+// parent only where the server recorded one. The chat app lends it `window.chatApp`; nothing else is shared.
 (() => {
   const app = window.chatApp;
   if (!app) return;
@@ -83,7 +83,7 @@
   }
   // The tasks a place lists now: each chat's and each loose task, with everything under them.
   const shown = (place, tree = treeOf(place)) => [...tree.groups.flatMap(g => g.tasks), ...tree.loose].flatMap(t => [t, ...descendants(place, t, tree)]);
-  // As the desk's archive_task: a private task, or a task of an open space the caller contributes to.
+  // As the server's archive_task: a private task, or a task of an open space the caller contributes to.
   const canArchive = place => place.kind === 'private' || (place.role === 'contributor' && place.state === 'open');
   async function setArchived(place, task, archived) {
     try { await app.api({op: 'archive_task', ...(place.kind === 'space' ? {space: place.space} : {}), id: task.id, archived}); } catch (error) { problem = error.message; render(); return; }
@@ -94,7 +94,7 @@
     b.title = task.archived ? 'Unarchive' : 'Archive'; b.setAttribute('aria-label', `${b.title} “${task.details.title}”`);
     return b;
   }
-  // As the desk's task start: an unstarted task the caller can act on, as for archive.
+  // As the server's task start: an unstarted task the caller can act on, as for archive.
   const canStart = (place, task) => canArchive(place) && task.state.status === 'recorded' && !task.archived;
   async function start(place, task) {
     const change = {id: task.id, revision: task.revision, change: {command: 'start'}};

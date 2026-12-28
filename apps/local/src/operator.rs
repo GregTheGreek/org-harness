@@ -1,22 +1,22 @@
 #[cfg(test)]
 use crate::roles::{LegacyRole, PromptVersion};
-use crate::{Result, desk::Policy, hand, run};
+use crate::{Result, hand, run, service::Policy};
 #[cfg(test)]
 use nanocode::Thinking;
 #[cfg(test)]
 use nanocode::{ClaudeClient, ClaudeModel};
 use nanocode::{PromptRequest, agent::events::AgentEventKind, gates};
 use nanocode_store_sqlite::{Sqlite, Synchronous};
-use org_harness::{
+use remorse::{
     AccountId, ContextSnapshot, PrincipalId, RoleId, SessionBinding, SessionId, SessionRegistry,
     TaskId, memory::MemoryLimits, organization::OrganizationStore,
 };
 #[cfg(test)]
-use org_harness::{
+use remorse::{
     Revision,
     actions::ActionStore,
-    desk::DeskStore,
     memory::{MemorySpace, MemoryStore},
+    records::RecordStore,
 };
 use std::{
     io::{Read, Write},
@@ -102,13 +102,15 @@ impl Config {
 pub fn run(root: &Path, member: &str, session: &str, role: &str) -> Result<()> {
     let config = Config::from_env()?;
     let client = config.client()?;
-    let policy: Policy = serde_json::from_slice(&std::fs::read(root.join("desk-config.json"))?)?;
+    let policy: Policy = serde_json::from_slice(&std::fs::read(
+        root.join(crate::service::files(root)?.config),
+    )?)?;
     let mut prompt = String::new();
     std::io::stdin()
         .take(u64::try_from(policy.request_bytes.get())?.saturating_add(1))
         .read_to_string(&mut prompt)?;
     if prompt.trim().is_empty() || prompt.len() > policy.request_bytes.get() {
-        return Err("prompt must be nonempty and fit the desk's request byte limit".into());
+        return Err("prompt must be nonempty and fit the server's request byte limit".into());
     }
     let member = PrincipalId::new(member)?;
     let session = if session == "new" {
@@ -127,9 +129,9 @@ pub fn run(root: &Path, member: &str, session: &str, role: &str) -> Result<()> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(".desk.lock"))?;
+        .open(root.join(crate::service::files(root)?.lock))?;
     lock.try_lock()
-        .map_err(|_| "stop the desk or other operator before starting this operator")?;
+        .map_err(|_| "stop the server or other operator before starting this operator")?;
     writeln!(
         std::io::stderr(),
         "Model requests are enabled: your prompt and accessed workspace data can be sent to the explicitly configured provider. No provider send tools are installed; drafts require review."
@@ -184,7 +186,7 @@ pub fn run(root: &Path, member: &str, session: &str, role: &str) -> Result<()> {
             .await?
         });
     drop(lock);
-    result.map_err(|error| format!("operator stopped: {error}. A draft may already exist; inspect the desk before retrying. If a session ID was printed, it may be used to resume.").into())
+    result.map_err(|error| format!("operator stopped: {error}. A draft may already exist; inspect the server before retrying. If a session ID was printed, it may be used to resume.").into())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -202,7 +204,7 @@ pub(crate) async fn turn(
     record_user_turns: bool,
 ) -> Result<()> {
     let sql = Arc::new(Sqlite::exclusive(
-        &root.join("desk.sqlite"),
+        &root.join(crate::service::files(root)?.database),
         Synchronous::Full,
     )?);
     let result = turn_open(
@@ -271,13 +273,13 @@ pub(crate) trait ConversationOutput: Send + Sync {
 pub(crate) enum Execution {
     Conversation {
         session: Option<SessionId>,
-        history: Option<org_harness::conversation::ForegroundHistory>,
+        history: Option<remorse::conversation::ForegroundHistory>,
         budget: (NonZeroU64, Arc<AtomicU64>),
         role: RoleId,
         prompt: String,
         request: String,
         output: Arc<dyn ConversationOutput>,
-        authorization: Arc<dyn org_harness::TurnAuthorization>,
+        authorization: Arc<dyn remorse::TurnAuthorization>,
         cancel: Option<nanocode_sync::oneshot::Receiver<()>>,
         timeout: Duration,
         /// A space's own registered session, for a turn a member asked of the
@@ -294,9 +296,9 @@ pub(crate) enum Execution {
         binding: Box<SessionBinding>,
     },
     AutomaticTask {
-        readback: Option<Box<org_harness::tasks::ReadbackRoute>>,
+        readback: Option<Box<remorse::tasks::ReadbackRoute>>,
         binding: Box<SessionBinding>,
-        authorization: Arc<dyn org_harness::TurnAuthorization>,
+        authorization: Arc<dyn remorse::TurnAuthorization>,
         timeout: Duration,
     },
 }
@@ -343,10 +345,7 @@ pub(crate) fn execute_open(
                 space: Some(binding),
                 request,
                 ..
-            } => Some((
-                binding.as_ref().clone(),
-                org_harness::RequestId::new(request)?,
-            )),
+            } => Some((binding.as_ref().clone(), remorse::RequestId::new(request)?)),
             _ => None,
         };
         let (mut binding, fresh) = match &input {
@@ -371,14 +370,14 @@ pub(crate) fn execute_open(
             Execution::Task { binding } | Execution::AutomaticTask { binding, .. } => {
                 binding.authorize(&scope)?;
                 if binding.context().revision().as_str() != "task-v1"
-                    && org_harness::roles::parse_pin(binding.context().revision()).is_none()
+                    && remorse::roles::parse_pin(binding.context().revision()).is_none()
                     && !(binding.context().revision().as_str() == "desk-v3"
                         && binding.context().catalog().is_some())
                 {
                     return Err("unsupported task policy version".into());
                 }
                 crate::roles::for_binding(&roles, binding).await?;
-                org_harness::tasks::ScopedTasks::open(
+                remorse::tasks::ScopedTasks::open(
                     sql.clone(),
                     scope.clone(),
                     policy.workspace_bytes,
@@ -408,8 +407,8 @@ pub(crate) fn execute_open(
                             role.policy,
                         )?
                         .with_preference_profile(
-                            org_harness::preferences::load(
-                                &org_harness::memory::MemoryStore::open(sql.clone())
+                            remorse::preferences::load(
+                                &remorse::memory::MemoryStore::open(sql.clone())
                                     .await?
                                     .scoped(access.clone()),
                                 policy.request_bytes,
@@ -431,7 +430,7 @@ pub(crate) fn execute_open(
             }
         };
         if fresh {
-            let catalog = org_harness::catalog::CatalogStore::open(
+            let catalog = remorse::catalog::CatalogStore::open(
                 sql.clone(),
                 scope.clone(),
                 binding.context().read_account().clone(),
@@ -445,11 +444,11 @@ pub(crate) fn execute_open(
                     .await?,
             );
         }
-        let mut brain = org_harness::brain::Brain::open(
+        let mut brain = remorse::brain::Brain::open(
             sql.clone(),
             policy.scope.clone(),
             binding.clone(),
-            org_harness::brain::BrainLimits {
+            remorse::brain::BrainLimits {
                 state_bytes: policy.workspace_bytes,
                 memory: MemoryLimits {
                     page_items: policy.memory_page_items,
@@ -465,14 +464,14 @@ pub(crate) fn execute_open(
             request, prompt, ..
         } = &input
         {
-            brain = brain.with_turn(org_harness::desk::CurrentTurn {
-                request: org_harness::RequestId::new(request)?,
+            brain = brain.with_turn(remorse::records::CurrentTurn {
+                request: remorse::RequestId::new(request)?,
                 prompt: prompt.clone(),
             })?;
         }
         let brain = Arc::new(brain);
-        let desk = brain.desk().clone();
-        let mut prompt_context = org_harness::prompt::HarnessPolicy::from_brain(brain.clone())?;
+        let records = brain.records().clone();
+        let mut prompt_context = remorse::prompt::HarnessPolicy::from_brain(brain.clone())?;
         if let Execution::AutomaticTask { authorization, .. }
         | Execution::Conversation { authorization, .. } = &input
         {
@@ -491,7 +490,7 @@ pub(crate) fn execute_open(
                 .request_budget(budget.0, budget.1.clone());
         }
         let role = crate::roles::for_tasks(&roles, &binding).await?;
-        let factory: Arc<dyn org_harness::tasks::TaskBindingFactory> =
+        let factory: Arc<dyn remorse::tasks::TaskBindingFactory> =
             if binding.context().catalog().is_some() || space.is_some() {
                 Arc::new(crate::task::PinnedBindingFactory(binding.context().clone()))
             } else {
@@ -508,12 +507,10 @@ pub(crate) fn execute_open(
             request,
             ..
         } = &input
-            && let Some(page) = brain
-                .resolutions(org_harness::RequestId::new(request)?)
-                .await?
+            && let Some(page) = brain.resolutions(remorse::RequestId::new(request)?).await?
         {
             prompt_context = prompt_context.with_resolutions(page.clone());
-            client = client.with_http_layer(org_harness::prompt::ResolutionInput::new(
+            client = client.with_http_layer(remorse::prompt::ResolutionInput::new(
                 brain.clone(),
                 page,
                 model.backend.as_str(),
@@ -526,7 +523,7 @@ pub(crate) fn execute_open(
             let [queued] = pending.as_slice() else {
                 return Err("task requires one queued continuation; start it, answer its question, or tick a due follow-up first".into());
             };
-            client = client.with_http_layer(org_harness::tasks::TaskInputLayer::new(
+            client = client.with_http_layer(remorse::tasks::TaskInputLayer::new(
                 tasks.clone(),
                 &binding,
                 queued,
@@ -538,7 +535,7 @@ pub(crate) fn execute_open(
                 _ => None,
             };
             tools.extend(
-                org_harness::tasks::TaskTools::new(binding.clone(), tasks, policy.request_bytes)?
+                remorse::tasks::TaskTools::new(binding.clone(), tasks, policy.request_bytes)?
                     .with_readback(readback)
                     .into_tools(),
             );
@@ -588,7 +585,7 @@ pub(crate) fn execute_open(
             && registry
                 .start_state(binding.context().scope(), binding.session())
                 .await?
-                == Some(org_harness::SessionStart::Prepared);
+                == Some(remorse::SessionStart::Prepared);
         if prepared && logs.facts().holds(binding.session().as_str()).await? {
             return Err("prepared session already has native state; refusing to replay it".into());
         }
@@ -609,7 +606,7 @@ pub(crate) fn execute_open(
                 return Err("session belongs to a different backend or model; restore its original selection or start a new session".into());
             }
         }
-        let mut workbench = org_harness_workbench::Workbench::new(
+        let mut workbench = remorse_workbench::Workbench::new(
             binding.clone(),
             brain.clone(),
             policy.workbench_limits()?,
@@ -625,7 +622,7 @@ pub(crate) fn execute_open(
         let hand = hand::connect_tools(root, socket, vec![workbench.into_tool()?]).await?;
         let hand_task = crate::run::AbortOnDrop(hand.task);
         let runtime = client
-            .with_http_layer(org_harness::prompt::authorize_requests(
+            .with_http_layer(remorse::prompt::authorize_requests(
                 binding.clone(),
                 brain.clone(),
             ))
@@ -698,27 +695,27 @@ pub(crate) fn execute_open(
             };
             agent.leave_interrupted_turns_to_host();
             if matches!(input, Execution::Foreground { .. }) {
-                org_harness::history::OperatorInputs::open(
+                remorse::history::OperatorInputs::open(
                     sql.clone(),
                     binding.clone(),
                     policy.workspace_bytes,
                 )
                 .await?
-                .record(&org_harness::RequestId::new(&request)?, prompt)
+                .record(&remorse::RequestId::new(&request)?, prompt)
                 .await?;
             }
             if record_user_turns {
-                let mut state = desk.load().await?;
+                let mut state = records.load().await?;
                 if state.learning_enabled {
                     state.apply(
-                        org_harness::desk::Command::CaptureUserTurn {
+                        remorse::records::Command::CaptureUserTurn {
                             session: session.clone(),
-                            request: org_harness::RequestId::new(&request)?,
+                            request: remorse::RequestId::new(&request)?,
                             content: prompt.clone(),
                         },
-                        crate::desk::now()?,
+                        crate::service::now()?,
                     )?;
-                    desk.save(&state).await?;
+                    records.save(&state).await?;
                 } else {
                     writeln!(
                         std::io::stderr(),
@@ -807,7 +804,7 @@ mod tests {
         HttpError, HttpFuture, HttpRequest, HttpResponse, HttpTransport,
     };
     use nanocode_http::types::{HeaderMap, HeaderValue, StatusCode};
-    use org_harness::{desk::Command, memory::*};
+    use remorse::{memory::*, records::Command};
     use serde_json::{Value, json};
     use std::sync::atomic::Ordering;
 
@@ -995,7 +992,7 @@ mod tests {
         }
     }
     #[test]
-    fn foreground_operator_reads_real_desk_prepares_draft_and_resumes_with_updated_memory()
+    fn foreground_operator_reads_real_records_prepares_draft_and_resumes_with_updated_memory()
     -> Result<()> {
         nanocode_executor::Builder::new_current_thread()
             .enable_all()
@@ -1008,15 +1005,18 @@ mod tests {
                 std::fs::write(root.join("host-secret.txt"), "HOST_SECRET_DO_NOT_EXPOSE")?;
                 let policy = Policy::local()?;
                 let scope = policy.scope.clone();
-                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
-                let desk = DeskStore::open(
+                let sql = Arc::new(Sqlite::open(
+                    &root.join("remorse.sqlite"),
+                    Synchronous::Full,
+                )?);
+                let records = RecordStore::open(
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
                     policy.workspace_bytes,
                 )
                 .await?;
-                let mut state = desk.load().await?;
+                let mut state = records.load().await?;
                 state.apply(
                     Command::Import {
                         id: "meeting".into(),
@@ -1025,20 +1025,20 @@ mod tests {
                     },
                     1,
                 )?;
-                desk.save(&state).await?;
-                let other_scope = org_harness::Scope::new(
+                records.save(&state).await?;
+                let other_scope = remorse::Scope::new(
                     scope.organization().clone(),
                     PrincipalId::new("other")?,
                     scope.project().clone(),
                 );
-                let other_desk = DeskStore::open(
+                let other_records = RecordStore::open(
                     sql.clone(),
                     other_scope,
                     AccountId::new("local-imports")?,
                     policy.workspace_bytes,
                 )
                 .await?;
-                let mut other_state = other_desk.load().await?;
+                let mut other_state = other_records.load().await?;
                 other_state.apply(
                     Command::Import {
                         id: "private".into(),
@@ -1047,17 +1047,17 @@ mod tests {
                     },
                     1,
                 )?;
-                other_desk.save(&other_state).await?;
-                drop(other_desk);
+                other_records.save(&other_state).await?;
+                drop(other_records);
                 let memory = MemoryStore::open(sql.clone())
                     .await?
                     .scoped(MemoryAccess::personal(scope.clone()).with_organization(Access::Write));
                 memory
                     .commit(&MemoryMutation {
                         space: MemorySpace::organization(&scope),
-                        id: org_harness::MemoryId::new("shared-rule")?,
+                        id: remorse::MemoryId::new("shared-rule")?,
                         expected: None,
-                        request: org_harness::RequestId::new("shared-rule")?,
+                        request: remorse::RequestId::new("shared-rule")?,
                         at_ms: 1,
                         replacement: NoteState::Active {
                             note: Note {
@@ -1067,7 +1067,7 @@ mod tests {
                                 document: "Shared org operating rule".into(),
                                 provenance: Provenance::MemberReview {
                                     principal: scope.principal().clone(),
-                                    request: org_harness::RequestId::new("shared-rule")?,
+                                    request: remorse::RequestId::new("shared-rule")?,
                                     evidence: "Reviewed team guidance".into(),
                                     uncertainty: "Verify it is current".into(),
                                 },
@@ -1077,9 +1077,9 @@ mod tests {
                     .await?;
                 let mutation = MemoryMutation {
                     space: MemorySpace::personal(&scope),
-                    id: org_harness::MemoryId::new("style")?,
+                    id: remorse::MemoryId::new("style")?,
                     expected: None,
-                    request: org_harness::RequestId::new("initial-style")?,
+                    request: remorse::RequestId::new("initial-style")?,
                     at_ms: 1,
                     replacement: NoteState::Active {
                         note: note("Initial style: warm"),
@@ -1087,7 +1087,7 @@ mod tests {
                 };
                 let receipt = memory.commit(&mutation).await?;
                 drop(memory);
-                drop(desk);
+                drop(records);
                 sql.close().await?;
                 drop(sql);
                 let calls = Arc::new(AtomicU64::new(0));
@@ -1096,7 +1096,7 @@ mod tests {
                     policy.clone(),
                     scope.principal().clone(),
                     None,
-                    org_harness::RoleId::new("executive")?,
+                    remorse::RoleId::new("executive")?,
                     "initial user request".into(),
                     client(calls.clone(), false, &root)?,
                     ClaudeModel::Haiku55,
@@ -1106,7 +1106,10 @@ mod tests {
                 )
                 .await?;
                 assert_eq!(calls.load(Ordering::SeqCst), 2);
-                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                let sql = Arc::new(Sqlite::open(
+                    &root.join("remorse.sqlite"),
+                    Synchronous::Full,
+                )?);
                 let registry = SessionRegistry::open(sql.clone()).await?;
                 let sessions = registry.sessions(&scope, policy.request_bytes).await?;
                 assert_eq!(sessions.len(), 1);
@@ -1118,16 +1121,16 @@ mod tests {
                 assert_eq!(actions.len(), 1);
                 assert!(matches!(
                     actions[0].state,
-                    org_harness::actions::ActionState::PendingReview
+                    remorse::actions::ActionState::PendingReview
                 ));
-                let desk = DeskStore::open(
+                let records = RecordStore::open(
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
                     policy.workspace_bytes,
                 )
                 .await?;
-                let learned = desk.load().await?;
+                let learned = records.load().await?;
                 assert_eq!(learned.format, 3);
                 let captured = learned
                     .sources
@@ -1137,24 +1140,24 @@ mod tests {
                 assert_eq!(captured.content, "initial user request");
                 assert!(matches!(
                     captured.origin,
-                    Some(org_harness::desk::SourceOrigin::UserTurn { .. })
+                    Some(remorse::records::SourceOrigin::UserTurn { .. })
                 ));
                 assert_eq!(learned.candidates.len(), 1);
                 let candidate = learned.candidates.values().next().unwrap();
                 assert!(candidate.inference.is_some());
                 assert!(matches!(
                     candidate.state,
-                    org_harness::desk::LearningState::Proposed
+                    remorse::records::LearningState::Proposed
                 ));
                 assert_eq!(candidate.excerpt, "Client asked for a follow-up.");
-                drop(desk);
+                drop(records);
                 let memory = MemoryStore::open(sql.clone())
                     .await?
                     .scoped(MemoryAccess::personal(scope.clone()));
                 memory
                     .commit(&MemoryMutation {
                         expected: Some(receipt.revision),
-                        request: org_harness::RequestId::new("correct-style")?,
+                        request: remorse::RequestId::new("correct-style")?,
                         at_ms: 2,
                         replacement: NoteState::Active {
                             note: note("Updated style: concise"),
@@ -1172,7 +1175,7 @@ mod tests {
                     policy.clone(),
                     scope.principal().clone(),
                     Some(sessions[0].clone()),
-                    org_harness::RoleId::new("executive")?,
+                    remorse::RoleId::new("executive")?,
                     "continue the task".into(),
                     client(calls.clone(), true, &root)?,
                     ClaudeModel::Haiku55,
@@ -1182,10 +1185,13 @@ mod tests {
                 )
                 .await?;
                 assert_eq!(calls.load(Ordering::SeqCst), 2);
-                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                let sql = Arc::new(Sqlite::open(
+                    &root.join("remorse.sqlite"),
+                    Synchronous::Full,
+                )?);
                 let mut small_pages = policy.clone();
                 small_pages.memory_page_items = std::num::NonZeroU32::new(1).unwrap();
-                let scoped_desk = DeskStore::open(
+                let scoped_records = RecordStore::open(
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
@@ -1193,7 +1199,7 @@ mod tests {
                 )
                 .await?;
                 assert_eq!(
-                    scoped_desk
+                    scoped_records
                         .load()
                         .await?
                         .sources
@@ -1214,7 +1220,7 @@ mod tests {
                     )
                     .await?;
                     pages += 1;
-                    let state = scoped_desk.load().await?;
+                    let state = scoped_records.load().await?;
                     if state.history.get(&sessions[0]).is_some_and(|progress| {
                         progress.through_seq == progress.available_through_seq
                     }) {
@@ -1223,7 +1229,7 @@ mod tests {
                     assert!(pages < 100);
                 }
                 assert!(pages > 1);
-                let scanned = scoped_desk.load().await?;
+                let scanned = scoped_records.load().await?;
                 assert_eq!(scanned.format, 4);
                 let captured: Vec<_> = scanned
                     .sources
@@ -1235,7 +1241,7 @@ mod tests {
                 assert!(captured.iter().any(|s| s.content == "continue the task"
                     && matches!(
                         s.origin,
-                        Some(org_harness::desk::SourceOrigin::HistoricalUserTurn { .. })
+                        Some(remorse::records::SourceOrigin::HistoricalUserTurn { .. })
                     )));
                 assert_eq!(
                     scanned.history[&sessions[0]].through_seq,
@@ -1274,7 +1280,7 @@ mod tests {
                 organization.set_member(
                     scope.principal(),
                     other.clone(),
-                    org_harness::organization::Membership::Active {
+                    remorse::organization::Membership::Active {
                         project: scope.project().clone(),
                         project_access: Access::Read,
                         organization_access: Access::Read,
@@ -1297,7 +1303,7 @@ mod tests {
                     .await
                     .is_err()
                 );
-                let mut paused = scoped_desk.load().await?;
+                let mut paused = scoped_records.load().await?;
                 paused.apply(
                     Command::Settings {
                         learning_enabled: false,
@@ -1305,9 +1311,9 @@ mod tests {
                     },
                     1,
                 )?;
-                scoped_desk.save(&paused).await?;
+                scoped_records.save(&paused).await?;
                 drop(directory);
-                drop(scoped_desk);
+                drop(scoped_records);
                 sql.close().await?;
                 drop(sql);
 
@@ -1317,7 +1323,7 @@ mod tests {
                     policy.clone(),
                     scope.principal().clone(),
                     Some(sessions[0].clone()),
-                    org_harness::RoleId::new("executive")?,
+                    remorse::RoleId::new("executive")?,
                     "x".repeat(70_000),
                     client(long_calls, true, &root)?,
                     ClaudeModel::Haiku55,
@@ -1326,15 +1332,18 @@ mod tests {
                     false,
                 )
                 .await?;
-                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
-                let history_desk = DeskStore::open(
+                let sql = Arc::new(Sqlite::open(
+                    &root.join("remorse.sqlite"),
+                    Synchronous::Full,
+                )?);
+                let history_records = RecordStore::open(
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
                     policy.workspace_bytes,
                 )
                 .await?;
-                let paused = history_desk.load().await?;
+                let paused = history_records.load().await?;
                 assert!(
                     crate::history_import::scan(
                         &root,
@@ -1346,7 +1355,7 @@ mod tests {
                     .await?
                     .is_none()
                 );
-                let still_paused = history_desk.load().await?;
+                let still_paused = history_records.load().await?;
                 assert_eq!(paused.revision, still_paused.revision);
                 let mut before = still_paused;
                 before.apply(
@@ -1356,7 +1365,7 @@ mod tests {
                     },
                     2,
                 )?;
-                let before = history_desk.save(&before).await?;
+                let before = history_records.save(&before).await?;
                 let mut tight_bytes = small_pages.clone();
                 tight_bytes.request_bytes = std::num::NonZeroUsize::new(64 * 1024).unwrap();
                 let error = crate::history_import::scan(
@@ -1373,7 +1382,7 @@ mod tests {
                     error.to_string().contains("no checkpoint was advanced"),
                     "{error}"
                 );
-                let after = history_desk.load().await?;
+                let after = history_records.load().await?;
                 assert_eq!(
                     before.history[&sessions[0]].through_seq,
                     after.history[&sessions[0]].through_seq
@@ -1390,7 +1399,7 @@ mod tests {
                     .await?
                     .is_some()
                 );
-                let recovered = history_desk.load().await?;
+                let recovered = history_records.load().await?;
                 assert!(
                     recovered.history[&sessions[0]].through_seq
                         > before.history[&sessions[0]].through_seq
@@ -1400,9 +1409,9 @@ mod tests {
                     == "x".repeat(70_000)
                     && matches!(
                         source.origin,
-                        Some(org_harness::desk::SourceOrigin::HistoricalUserTurn { .. })
+                        Some(remorse::records::SourceOrigin::HistoricalUserTurn { .. })
                     )));
-                drop(history_desk);
+                drop(history_records);
                 sql.close().await?;
                 drop(sql);
 
@@ -1412,7 +1421,7 @@ mod tests {
                     policy.clone(),
                     scope.principal().clone(),
                     Some(sessions[0].clone()),
-                    org_harness::RoleId::new("executive")?,
+                    remorse::RoleId::new("executive")?,
                     "later message after the large prompt".into(),
                     client(later_calls, true, &root)?,
                     ClaudeModel::Haiku55,
@@ -1421,8 +1430,11 @@ mod tests {
                     false,
                 )
                 .await?;
-                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
-                let desk_after = DeskStore::open(
+                let sql = Arc::new(Sqlite::open(
+                    &root.join("remorse.sqlite"),
+                    Synchronous::Full,
+                )?);
+                let records_after = RecordStore::open(
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
@@ -1446,7 +1458,7 @@ mod tests {
                     }
                 }
                 assert!(finished, "history import did not catch up");
-                let state_after = desk_after.load().await?;
+                let state_after = records_after.load().await?;
                 assert!(
                     state_after
                         .sources
@@ -1459,7 +1471,7 @@ mod tests {
                         .values()
                         .any(|source| source.content == "x".repeat(70_000))
                 );
-                drop(desk_after);
+                drop(records_after);
                 sql.close().await?;
                 drop(sql);
                 let denied_calls = Arc::new(AtomicU64::new(0));
@@ -1469,7 +1481,7 @@ mod tests {
                         policy.clone(),
                         scope.principal().clone(),
                         Some(sessions[0].clone()),
-                        org_harness::RoleId::new("business-development")?,
+                        remorse::RoleId::new("business-development")?,
                         "wrong role".into(),
                         client(denied_calls.clone(), true, &root)?,
                         ClaudeModel::Haiku55,
@@ -1490,7 +1502,7 @@ mod tests {
                         policy.clone(),
                         PrincipalId::new("not-a-member")?,
                         Some(sessions[0].clone()),
-                        org_harness::RoleId::new("executive")?,
+                        remorse::RoleId::new("executive")?,
                         "foreign member".into(),
                         client(outsider_calls.clone(), true, &root)?,
                         ClaudeModel::Haiku55,
@@ -1527,7 +1539,7 @@ mod tests {
                     policy.clone(),
                     policy.scope.principal().clone(),
                     None,
-                    org_harness::RoleId::new("executive")?,
+                    remorse::RoleId::new("executive")?,
                     "work".into(),
                     client(calls.clone(), false, &root)?,
                     ClaudeModel::Haiku55,

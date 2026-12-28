@@ -1,9 +1,9 @@
 use super::*;
 use crate::ephemeral::{EphemeralWire, MediaWire};
 use nanocode_agent::input::PromptInput;
-use org_harness::{AccountId, ContextSnapshot, Revision, SessionBinding, SessionId, TaskId};
-use org_harness_crm::day::media;
-use org_harness_crm::semantic;
+use remorse::{AccountId, ContextSnapshot, Revision, SessionBinding, SessionId, TaskId};
+use remorse_crm::day::media;
+use remorse_crm::semantic;
 use std::num::NonZeroU32;
 
 #[derive(Clone, Deserialize)]
@@ -82,7 +82,7 @@ impl Model {
         if attachment.mime == media::Format::Text {
             return Err(semantic::rejected());
         }
-        org_harness::evidence::attachment_input(
+        remorse::evidence::attachment_input(
             &self.settings.policy.backend,
             &policy.foundation(),
             &attachment.payload(policy)?,

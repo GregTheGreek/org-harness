@@ -1,4 +1,4 @@
-use org_harness_crm::{
+use remorse_crm::{
     self as crm,
     attio::{Request, Transport},
 };
@@ -8,7 +8,7 @@ mod source;
 use crate::Result;
 use nanocode_durability_core::Sql;
 use nanocode_tool_host::embedded::HostFuture;
-use org_harness::{Error, Scope};
+use remorse::{Error, Scope};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -236,7 +236,7 @@ pub enum Command {
         request: crm::collection::Request,
     },
     FillSummaryPlan {
-        id: org_harness::RequestId,
+        id: remorse::RequestId,
         plan: Value,
         digest: String,
     },
@@ -247,7 +247,7 @@ pub enum Command {
         request: crm::collection::Request,
     },
     SemanticSource {
-        id: org_harness::RequestId,
+        id: remorse::RequestId,
     },
     SourceTargets,
     Sources {
@@ -257,33 +257,33 @@ pub enum Command {
         request: crm::collection::Request,
     },
     Source {
-        id: org_harness::RequestId,
+        id: remorse::RequestId,
     },
     Context,
     List {
         after: Option<String>,
     },
     Read {
-        id: org_harness::RequestId,
+        id: remorse::RequestId,
     },
     Prepare {
         proposal: Box<crm::Proposal>,
     },
     Execute {
-        id: org_harness::RequestId,
+        id: remorse::RequestId,
         digest: String,
     },
     Reconcile {
-        id: org_harness::RequestId,
+        id: remorse::RequestId,
     },
     Dismiss {
-        id: org_harness::RequestId,
+        id: remorse::RequestId,
         digest: String,
     },
 }
 pub async fn command(
     service: &crm::Service,
-    actor: &org_harness::PrincipalId,
+    actor: &remorse::PrincipalId,
     command: Command,
 ) -> Result<Value> {
     Ok(match command {

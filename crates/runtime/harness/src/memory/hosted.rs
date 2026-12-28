@@ -5,12 +5,12 @@ pub mod publication;
 use crate::{
     Error, Scope, SessionBinding, SessionId,
     conversation::{ConversationLog, TurnState},
-    desk::{
+    history::export::{self, MessageContent, Page, Window},
+    memory::review::{Finish, INSTRUCTIONS, Progress},
+    records::{
         LearningTarget,
         automatic::{ConversationChange, Target},
     },
-    history::export::{self, MessageContent, Page, Window},
-    memory::review::{Finish, INSTRUCTIONS, Progress},
 };
 use nanocode_agent_core::loop_guard::{GuardEvent, GuardInvocation};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};

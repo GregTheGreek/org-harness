@@ -2,13 +2,13 @@
 use nanocode_store_sqlite::{Sqlite, Synchronous};
 use nanocode_sync::Atom;
 use nanocode_tool_host::{Tool, ToolContext, ToolInput, embedded::HostFuture};
-use org_harness::{
-    desk::{Command, DeskStore},
+use remorse::{
     memory::*,
     organization::*,
+    records::{Command, RecordStore},
     *,
 };
-use org_harness_crm::{
+use remorse_crm::{
     self as crm,
     attio::{Request, Transport},
 };
@@ -158,7 +158,7 @@ async fn setup() -> Result<(Arc<Sqlite>, crm::Service, Arc<Provider>)> {
     let bytes = NonZeroUsize::new(1_000_000).unwrap();
     let directory = OrganizationStore::open(sql.clone(), scope(), bytes).await?;
     directory.save(&directory.load().await?).await?;
-    let desk = DeskStore::open(
+    let records = RecordStore::open(
         sql.clone(),
         scope(),
         AccountId::new("local-imports")?,
@@ -175,7 +175,7 @@ async fn setup() -> Result<(Arc<Sqlite>, crm::Service, Arc<Provider>)> {
             "The counterparty confirmed a technical review. Historic snapshot; next steps remain in the task system.",
         ),
     ] {
-        let mut state = desk.load().await?;
+        let mut state = records.load().await?;
         state.apply(
             Command::Import {
                 id: id.into(),
@@ -184,7 +184,7 @@ async fn setup() -> Result<(Arc<Sqlite>, crm::Service, Arc<Provider>)> {
             },
             100,
         )?;
-        desk.save(&state).await?;
+        records.save(&state).await?;
     }
     let memory = MemoryStore::open(sql.clone())
         .await?
@@ -408,14 +408,14 @@ fn crm_changed_source_memory_and_provider_state_invalidate_review() -> Result {
             let run = service.prepare(proposal(&service, "review").await?).await?;
             match mode {
                 "source" => {
-                    let desk = DeskStore::open(
+                    let records = RecordStore::open(
                         sql.clone(),
                         scope(),
                         AccountId::new("local-imports")?,
                         1_000_000.try_into()?,
                     )
                     .await?;
-                    let mut state = desk.load().await?;
+                    let mut state = records.load().await?;
                     state.apply(
                         Command::Import {
                             id: "source".into(),
@@ -424,7 +424,7 @@ fn crm_changed_source_memory_and_provider_state_invalidate_review() -> Result {
                         },
                         200,
                     )?;
-                    desk.save(&state).await?;
+                    records.save(&state).await?;
                 }
                 "memory" => {
                     let store = MemoryStore::open(sql.clone())
@@ -753,7 +753,7 @@ fn crm_proposal_runs_inside_native_rust_loop_with_memory_and_no_send_authority()
         let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../output/crm-native-loop").join(&session);std::fs::create_dir_all(&root)?;
         let gates=nanocode::gates::home_gates(&root).await?;
         let (_sessions,logs)=nanocode::gates::gate_sessions(gates,Arc::new(nanocode::gates::ClaudeExtract::new(Vec::new())));
-        let runtime=org_harness::compose_harness(|instructions|Ok(nanocode::ClaudeHarness::new(client).direct_tools_for(|_|true).configure(move |builder|Ok(builder.max_tokens(1024).environment(nanocode::claude::ClaudeEnvironment::new().project_instructions(instructions.clone()))))),prompt::HarnessPolicy::from_brain(brain)?,nanocode::ClaudeModel::Haiku55.into(),Arc::clone(logs.facts()),None,service.clone().tools(binding)?).await?;
+        let runtime=remorse::compose_harness(|instructions|Ok(nanocode::ClaudeHarness::new(client).direct_tools_for(|_|true).configure(move |builder|Ok(builder.max_tokens(1024).environment(nanocode::claude::ClaudeEnvironment::new().project_instructions(instructions.clone()))))),prompt::HarnessPolicy::from_brain(brain)?,nanocode::ClaudeModel::Haiku55.into(),Arc::clone(logs.facts()),None,service.clone().tools(binding)?).await?;
         let (agent,_events)=runtime.spawn().session_id(&session).build().await?;
         agent.prompt("Use the selected procedure and memory to prepare an evidenced relationship note. Do not apply it.").await?.result().await?;
         agent.flush().await?;runtime.shutdown().await?;
@@ -996,8 +996,8 @@ fn collected_sources_are_private_metadata_then_exact_review_not_write_authority(
         let mut conflicting=request;conflicting.until+=86400;
         assert!(service.collect(conflicting).await.is_err());
         assert_eq!(service.source_list("").await?["entries"].as_array().unwrap().len(),1);
-        let desk=DeskStore::open(sql.clone(),scope(),AccountId::new("local-imports")?,1_000_000.try_into()?).await?;
-        assert!(!serde_json::to_string(&desk.load().await?)?.contains("live:collected"));
+        let records=RecordStore::open(sql.clone(),scope(),AccountId::new("local-imports")?,1_000_000.try_into()?).await?;
+        assert!(!serde_json::to_string(&records.load().await?)?.contains("live:collected"));
         let mut proposed=proposal(&service,"live-proposal").await?;
         proposed.addition="A visible inbound and outbound interaction was observed in the selected historical UTC window; no semantic or complete coverage claim.".into();
         proposed.evidence=vec![crm::Quote {source:"live:collected".into(),revision:1,excerpt:"\"id\": 9".into()}];
@@ -1095,14 +1095,14 @@ fn collection_context_changes_invalidate_evidence_and_new_tools_cannot_approve()
             )
             .await;
         assert!(result.is_err() || !result.unwrap().success);
-        let desk = DeskStore::open(
+        let records = RecordStore::open(
             sql.clone(),
             scope(),
             AccountId::new("local-imports")?,
             1_000_000.try_into()?,
         )
         .await?;
-        let mut state = desk.load().await?;
+        let mut state = records.load().await?;
         state.apply(
             Command::Import {
                 id: "procedure".into(),
@@ -1111,7 +1111,7 @@ fn collection_context_changes_invalidate_evidence_and_new_tools_cannot_approve()
             },
             200,
         )?;
-        desk.save(&state).await?;
+        records.save(&state).await?;
         assert!(service.source_read(&request.id).await.is_err());
         assert!(service.collect(request).await.is_err());
         sql.close().await?;
@@ -1288,14 +1288,14 @@ fn semantic_collection_retains_only_summary_and_requires_exact_review() -> Resul
         assert_eq!(first["entries"][0]["kind"], "metadata");
         let second = service.source_list(first["next"].as_str().unwrap()).await?;
         assert_eq!(second["entries"][0]["kind"], "semantic");
-        let desk = DeskStore::open(
+        let records = RecordStore::open(
             sql.clone(),
             scope(),
             AccountId::new("local-imports")?,
             1_000_000.try_into()?,
         )
         .await?;
-        assert_eq!(desk.load().await?.sources.len(), 2);
+        assert_eq!(records.load().await?.sources.len(), 2);
         use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
         for table in ["org_crm_semantic", "org_crm_runs", "org_crm_sources"] {
             let query = match table {

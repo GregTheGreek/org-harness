@@ -7,9 +7,9 @@ use crate::{
     AccountId, Error, PrincipalId, RequestId, Scope, SessionBinding, SessionId, SessionRegistry,
     actions::ActionStore,
     artifacts::ScopedArtifacts,
-    desk::DeskStore,
     memory::{MemorySpace, MemoryStore},
     organization::{Organization, SpaceState},
+    records::RecordStore,
     tasks::{ScopedTasks, TaskAttempts},
 };
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
@@ -922,7 +922,7 @@ pub async fn purge(
         ));
     }
     let account: &AccountId = &record.account;
-    DeskStore::open(sql.clone(), space.clone(), account.clone(), max_bytes).await?;
+    RecordStore::open(sql.clone(), space.clone(), account.clone(), max_bytes).await?;
     ActionStore::open(sql.clone()).await?;
     ScopedTasks::open(sql.clone(), space.clone(), max_bytes).await?;
     TaskAttempts::open(sql.clone(), space.clone(), max_bytes).await?;

@@ -15,7 +15,7 @@ import workerdModule from 'workerd'
 
 const workerd = typeof workerdModule === 'string' ? workerdModule : (workerdModule as unknown as { default: string }).default
 const root = Path.resolve('../..')
-const hand = Path.join(root, 'target/debug/org-harness-local')
+const hand = Path.join(root, 'target/debug/remorse-local')
 const dir = await Fs.mkdtemp(Path.join(root, 'output/machine-check-'))
 
 // boxd's own message definitions, so the stub speaks the wire format the pinned SDK sends.
@@ -104,7 +104,7 @@ async function run(vm: Vm, argv: string[]): Promise<{ exitCode: number; stdout: 
   vm.files.delete('/run/harness/grant.json')
   // The machine's as-agent wrapper does not exist here: the shell runs under /usr (BOXD_MACHINE.root) as this user.
   Assert.deepEqual(JSON.parse(grant.text).development, { root: '/usr', max_sessions: 4, output_bytes: 65536, max_yield_ms: 30000 })
-  const child = ChildProcess.spawn(hand, ['hand-attach', ...args], { stdio: ['pipe', 'ignore', 'pipe'], env: { ...process.env, ORG_HARNESS_DEV_WRAPPER: '/usr/bin/env' } })
+  const child = ChildProcess.spawn(hand, ['hand-attach', ...args], { stdio: ['pipe', 'ignore', 'pipe'], env: { ...process.env, REMORSE_DEV_WRAPPER: '/usr/bin/env' } })
   child.stderr!.on('data', chunk => stub.logs.push(chunk))
   child.stdin!.on('error', () => {})
   child.stdin!.end(grant.text)
@@ -305,7 +305,7 @@ const owner = token('owner@example.test'), member = token('member@example.test')
 await Fs.mkdir(Path.join(dir, 'storage'))
 await Esbuild.build({ absWorkingDir: process.cwd(), bundle: true, entryPoints: ['checks/machine-worker.ts'],
   external: ['cloudflare:workers', './organization.wasm', './agent.wasm'], format: 'esm', outfile: Path.join(dir, 'worker.js'), platform: 'neutral', plugins: [Ui.plugin] })
-await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
+await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/remorse_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
 await Fs.copyFile(process.env.NANOCODE_AGENT_WASM ?? Path.join(root, 'output/cloudflare-sdk/agent.wasm'), Path.join(dir, 'agent.wasm'))
 const text = (name: string, value: string) => `(name = ${JSON.stringify(name)}, text = ${JSON.stringify(value)})`
 await Fs.writeFile(Path.join(dir, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";

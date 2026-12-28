@@ -12,6 +12,6 @@ exec <"$grant"
 rm -f "$grant"
 cd /
 exec env -i PATH="$PATH" HOME=/var/lib/harness-hand LANG=C.UTF-8 \
-  ORG_HARNESS_DEV_WRAPPER=/opt/harness/hand/as-agent \
+  REMORSE_DEV_WRAPPER=/opt/harness/hand/as-agent \
   setpriv --reuid=harness-hand --regid=harness-hand --init-groups \
-  /opt/harness/hand/org-harness-local hand-attach "$1" "$2" "$3"
+  /opt/harness/hand/remorse-local hand-attach "$1" "$2" "$3"

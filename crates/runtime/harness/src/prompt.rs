@@ -11,11 +11,11 @@ mod requests;
 pub use requests::{AuthorizedRequests, authorize_requests, guard_requests};
 mod workspace;
 use nanocode_tool_host::embedded::HostFuture;
-use org_harness_core::{
+use remorse_core::{
     Error, SessionBinding,
-    desk::DeskStore,
     memory::{Access, MemoryLimits, MemorySpace, ScopedMemory},
     organization::OrganizationStore,
+    records::RecordStore,
 };
 pub use workspace::WorkspaceContextSource;
 
@@ -58,7 +58,7 @@ pub async fn assemble_turn_context(
     binding: &SessionBinding,
     observed_at_ms: i64,
     directory: &OrganizationStore,
-    desk: &DeskStore,
+    records: &RecordStore,
     memory: &ScopedMemory,
     limits: MemoryLimits,
 ) -> Result<TurnContext, Error> {
@@ -66,7 +66,7 @@ pub async fn assemble_turn_context(
     binding.authorize(memory.access().scope())?;
     let organization = directory.load().await?;
     let current = organization.authorize_scope(scope)?;
-    let state = desk.load().await?;
+    let state = records.load().await?;
     binding.authorize(&state.scope)?;
     if state.account != *binding.context().read_account() {
         return Err(Error::AccessDenied);
@@ -83,7 +83,7 @@ pub async fn assemble_turn_context(
         });
     }
     let preferences = if binding.context().preference_profile().is_some() {
-        Some(org_harness_core::preferences::load(memory, limits.result_bytes).await?)
+        Some(remorse_core::preferences::load(memory, limits.result_bytes).await?)
     } else {
         None
     };
@@ -101,11 +101,12 @@ pub async fn assemble_turn_context(
     )?
     .with_pinned_memory_review(binding, pins)?
     .with_attachment_review(binding, &state, limits.result_bytes)?
-    .with_member_clock(desk)
+    .with_member_clock(records)
     .await?;
     let latest = directory.load().await?;
     latest.authorize_scope(scope)?;
-    if latest.revision != organization.revision || desk.load().await?.revision != state.revision {
+    if latest.revision != organization.revision || records.load().await?.revision != state.revision
+    {
         return Err(Error::RevisionConflict);
     }
     match preferences {
@@ -114,4 +115,4 @@ pub async fn assemble_turn_context(
     }
 }
 
-pub use org_harness_core::prompt::*;
+pub use remorse_core::prompt::*;

@@ -1,5 +1,5 @@
 {
-  "name": "org-harness-cloudflare",
+  "name": "remorse-cloudflare",
   "private": true,
   "type": "module",
   "scripts": {

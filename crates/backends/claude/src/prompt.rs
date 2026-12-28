@@ -3,8 +3,8 @@ use nanocode::claude::{
     ClaudeLifecycleEvent, ClaudeLifecycleInvocation, ClaudeLifecycleOutcome, ClaudeToolDecision,
     ClaudeToolHooks, ClaudeToolInvocation,
 };
-use org_harness_core::{Error, SessionBinding, tasks::ScopedTasks};
-use org_harness_runtime::{
+use remorse_core::{Error, SessionBinding, tasks::ScopedTasks};
+use remorse_runtime::{
     brain::Brain,
     prompt::{
         HarnessPolicy, PolicyDecision, PolicyEvent, PolicyInvocation, TurnAuthorization,

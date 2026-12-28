@@ -1,5 +1,4 @@
-//! The local desk application. Native builds serve it on loopback. The `hosted` module is the part that also
-//! compiles for WebAssembly: the desk's operation handler over a `Sql` host, for a host such as a Cloudflare Worker.
+//! Local commands and loopback server. The hosted adapter also builds for WebAssembly.
 #[cfg(not(target_family = "wasm"))]
 mod attachment;
 #[cfg(not(target_family = "wasm"))]
@@ -8,7 +7,6 @@ mod backend;
 mod continuation_demo;
 #[cfg(not(target_family = "wasm"))]
 mod crm;
-mod desk;
 #[cfg(not(target_family = "wasm"))]
 mod ephemeral;
 #[cfg(not(target_family = "wasm"))]
@@ -37,6 +35,7 @@ mod review;
 mod roles;
 #[cfg(not(target_family = "wasm"))]
 mod run;
+mod service;
 #[cfg(not(target_family = "wasm"))]
 mod task;
 #[cfg(not(target_family = "wasm"))]
@@ -49,13 +48,13 @@ use std::{io::Write, path::PathBuf, process::Command};
 type Result<T, E = Box<dyn std::error::Error + Send + Sync>> = std::result::Result<T, E>;
 
 #[cfg(not(target_family = "wasm"))]
-const HELP: &str = "org-harness-local inspect-attachment < REQUEST.json\norg-harness-local crm-import STATE_DIR MEMBER MANIFEST.json\norg-harness-local hand-attach WSS_URL MAX_FRAME_BYTES TIMEOUT_MS < GRANT.json\norg-harness-local task STATE_DIR MEMBER < COMMAND.json\norg-harness-local task-run STATE_DIR MEMBER TASK_ID\norg-harness-local operator STATE_DIR MEMBER new|SESSION_ID ROLE < PROMPT.txt\norg-harness-local desk|desk-chat|desk-auto|desk-tasks|desk-auto-tasks STATE_DIR\norg-harness-local history-sessions STATE_DIR MEMBER\norg-harness-local history-import STATE_DIR MEMBER SESSION_ID\norg-harness-local <demo|memory-demo|operator-demo|live-memory-demo> STATE_DIR TIMEOUT_MS MAX_FRAME_BYTES\norg-harness-local login [chatgpt|claude]\norg-harness-local --default-model BACKEND\norg-harness-local --setup-preflight\norg-harness-local --operator-preflight\norg-harness-local --live-preflight\n\nNormal demos are entirely synthetic. Automatic workers, operator/task execution and live mode require explicit authorization and limits. See docs/BACKENDS.md and docs/LOCAL.md. login prints a ChatGPT (default) or Claude sign-in URL and waits for the localhost redirect. Preflight only validates configuration and makes no model requests. Demo STATE_DIR must not already exist. The local server reopens its dedicated state directory.\n";
+const HELP: &str = "remorse-local inspect-attachment < REQUEST.json\nremorse-local crm-import STATE_DIR MEMBER MANIFEST.json\nremorse-local hand-attach WSS_URL MAX_FRAME_BYTES TIMEOUT_MS < GRANT.json\nremorse-local task STATE_DIR MEMBER < COMMAND.json\nremorse-local task-run STATE_DIR MEMBER TASK_ID\nremorse-local operator STATE_DIR MEMBER new|SESSION_ID ROLE < PROMPT.txt\nremorse-local serve|serve-chat|serve-review|serve-tasks|serve-workers STATE_DIR\nremorse-local history-sessions STATE_DIR MEMBER\nremorse-local history-import STATE_DIR MEMBER SESSION_ID\nremorse-local <demo|memory-demo|operator-demo|live-memory-demo> STATE_DIR TIMEOUT_MS MAX_FRAME_BYTES\nremorse-local login [chatgpt|claude]\nremorse-local --default-model BACKEND\nremorse-local --setup-preflight\nremorse-local --operator-preflight\nremorse-local --live-preflight\n\nNormal demos are entirely synthetic. Automatic workers, operator/task execution and live mode require explicit authorization and limits. See docs/BACKENDS.md and docs/LOCAL.md. login prints a ChatGPT (default) or Claude sign-in URL and waits for the localhost redirect. Preflight only validates configuration and makes no model requests. Demo STATE_DIR must not already exist. The local server reopens its dedicated state directory.\n";
 
-/// Entry point of the `org-harness-local` binary.
+/// Entry point of the `remorse-local` binary.
 #[cfg(not(target_family = "wasm"))]
 pub fn main() {
     if let Err(error) = main_result() {
-        let _ = writeln!(std::io::stderr(), "org-harness: {error}");
+        let _ = writeln!(std::io::stderr(), "remorse: {error}");
         std::process::exit(1);
     }
 }
@@ -99,16 +98,16 @@ fn main_result() -> Result<()> {
     if args == ["--setup-preflight"] {
         let config = operator::Config::load(true)?;
         for member in [
-            "DESK_CHAT_MEMBER",
+            "REMORSE_CHAT_MEMBER",
             "TASK_WORKER_MEMBER",
             "AUTOREVIEW_MEMBER",
         ] {
             if let Ok(value) = std::env::var(member) {
-                org_harness::PrincipalId::new(value)?;
+                remorse::PrincipalId::new(value)?;
             }
         }
         for limit in [
-            "DESK_CHAT_MAX_TURNS_PER_PROCESS",
+            "REMORSE_CHAT_MAX_TURNS_PER_PROCESS",
             "TASK_WORKER_MAX_TURNS_PER_PROCESS",
             "TASK_WORKER_MAX_REQUESTS_PER_PROCESS",
             "AUTOREVIEW_INTERVAL_MS",
@@ -151,35 +150,35 @@ fn main_result() -> Result<()> {
         return Ok(());
     }
     if let [command, path] = args.as_slice()
-        && command == "desk-chat"
+        && command == "serve-chat"
     {
-        let chat = desk::conversation::Launch::from_env_or_sign_in()?;
-        return desk::run_with_chat(std::path::Path::new(path), None, None, chat);
+        let chat = service::conversation::Launch::from_env_or_sign_in()?;
+        return service::run_with_chat(std::path::Path::new(path), None, None, chat);
     }
     if let [command, path] = args.as_slice()
-        && command == "desk"
+        && command == "serve"
     {
-        return desk::run(std::path::Path::new(path), None, None);
+        return service::run(std::path::Path::new(path), None, None);
     }
     if let [command, path] = args.as_slice()
-        && command == "desk-auto"
+        && command == "serve-review"
     {
-        return desk::run(
+        return service::run(
             std::path::Path::new(path),
             Some(review::Config::from_env()?),
             None,
         );
     }
     if let [command, path] = args.as_slice()
-        && (command == "desk-tasks" || command == "desk-auto-tasks")
+        && (command == "serve-tasks" || command == "serve-workers")
     {
         let tasks = task_worker::Config::from_env()?;
-        let review = if command == "desk-auto-tasks" {
+        let review = if command == "serve-workers" {
             Some(review::Config::from_env()?)
         } else {
             None
         };
-        return desk::run(std::path::Path::new(path), review, Some(tasks.into()));
+        return service::run(std::path::Path::new(path), review, Some(tasks.into()));
     }
     if let [command, path, member] = args.as_slice()
         && command == "history-sessions"
@@ -376,7 +375,7 @@ mod context;
 #[cfg(test)]
 mod workbench_checks;
 
-/// The desk's operation handler without native serving, clocks, files, credentials or local hands.
+/// The team API without native serving, clocks, files, credentials or local hands.
 pub mod hosted {
-    pub use crate::desk::{Operation, Policy, Team};
+    pub use crate::service::{Operation, Policy, Team};
 }

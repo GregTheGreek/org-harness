@@ -99,7 +99,7 @@ pub(crate) async fn run(request: Request, limits: Limits) -> Result<Value, Strin
                 let digest = Digest::of(&bytes).hex();
                 let size = bytes.len();
                 let body = if request.binary_output {
-                    org_harness_runtime::artifacts::ArtifactDocument::encode_binary(&bytes)
+                    remorse_runtime::artifacts::ArtifactDocument::encode_binary(&bytes)
                 } else {
                     String::from_utf8(bytes)
                         .map_err(|error| format!("{path}: output is not UTF-8: {error}"))?

@@ -118,7 +118,7 @@ async function exercise(host: Host, provider: string, name: string, prompt: stri
       const recovered = (await api({ op: 'read' })).conversation.turns.at(-1).state
       await api(initial)
       const duplicate = await requests()
-      const resume = (ack: string | null) => fetch(host.base + '/desk/' + id + '/api', {
+      const resume = (ack: string | null) => fetch(host.base + '/private/' + id + '/api', {
         method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer fixture-owner' },
         body: JSON.stringify(send('continued', 'Continue after the interruption.', 'interrupted', ack)),
       }).then(response => response.status)

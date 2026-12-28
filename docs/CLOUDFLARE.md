@@ -26,17 +26,17 @@ task and approval decisions. The host supplies identity and transport.
 
 | Entry point | Installed Worker commands | Verification boundary |
 | --- | --- | --- |
-| [Team](../crates/runtime/desk/src/desk/team.rs) through private `Organization.desk` RPC | `sessions`, `session_new`, `session_review`, `session_create`, `session_files` for retained imports, `roles`, `role_read` and owner `role_save` | [Worker checks](../apps/cloudflare/checks/host.ts) use synthetic Access identities and exercise private file selection, member isolation and stale review. Catalog and role contracts also run natively and in WASM. |
+| [Team](../crates/runtime/team/src/api/team.rs) through private `Organization.team` RPC | `sessions`, `session_new`, `session_review`, `session_create`, `session_files` for retained imports, `roles`, `role_read` and owner `role_save` | [Worker checks](../apps/cloudflare/checks/host.ts) use synthetic Access identities and exercise private file selection, member isolation and stale review. Catalog and role contracts also run natively and in WASM. |
 | [GitHub Issues](#github-issues) | `github_catalog` previews the configured account and tools. `catalog_read` and `catalog_replace` manage the member's catalog. | Private foreground chat and explicitly enabled task reads with synthetic GitHub responses. |
 | [Connection learning](REVIEW.md#connection-learning) | `connection_learning` can start one assignment sample on first eligible read. Explicit controls replace that default. Review, edits, approvals and discard are separate. | Scripted assignments and Codex. A selected guide appears in a fresh reviewed session. Reconnecting grants no sampling authority. |
 | [Scheduled attention](ATTENTION.md#scheduled-attention) | Owner-only `attention` with `read`, `enable` or `pause`. | Local workerd and scripted Codex. Multiple accounts, pending reply, edited copy, dismissal, separate task start, selected chat and stale result refusal. |
 | Team `tasks` | Record, start or explicitly delegate, [wait for a signal](TASKS.md#one-shot-event-waits), [resume on readback](#verified-writer-results), [watch a direct reply](TASKS.md#direct-reply-watches), answer the exact question, inspect outcomes and accept. Hosted callers cannot run `admit` or `tick`. The owner coordinates eligible member and space work. See [scheduler admission](SCHEDULING.md#hosted-execution). | Scripted Codex traverses the authenticated route, Rust loop and workerd alarms. The optional [`TASK_QUOTA` binding](SCHEDULING.md#hosted-task-quota) meters that work across the organization. Source-specific webhook verification and deployed recovery remain open. |
-| [Team operations](../crates/runtime/desk/src/desk/backend.rs) | `snapshot`, `draft`, `copy_preview`, `revise`, `revise_reply`, `endorse`, `dismiss_action`, [private artifact inspection and downloads](DELIVERABLES.md#opaque-binary-delivery), `morning` planning, attributed space messages, [shared proposal review](SPACES.md#space-learning), [space documents](DELIVERABLES.md#space-documents) and [task decisions](TASKS.md#space-task-decisions) | [Team checks](../checks/desk-contract.rs) reject peer and stale endorsements and verify `send_authorized: false`. The [Worker HTTP check](../apps/cloudflare/checks/host.ts) edits, endorses, restarts and dismisses a draft. A member can [suppress and restore](LOCAL.md#quiet-unchanged-work) a proposal through Worker HTTP. Other planning controls have portable checks. [Space agent replies](ADAPTERS.md#hosted-workspace-api) run on the host Worker. |
+| [Team operations](../crates/runtime/team/src/api/backend.rs) | `snapshot`, `draft`, `copy_preview`, `revise`, `revise_reply`, `endorse`, `dismiss_action`, [private artifact inspection and downloads](DELIVERABLES.md#opaque-binary-delivery), `morning` planning, attributed space messages, [shared proposal review](SPACES.md#space-learning), [space documents](DELIVERABLES.md#space-documents) and [task decisions](TASKS.md#space-task-decisions) | [Team checks](../checks/team-contract.rs) reject peer and stale endorsements and verify `send_authorized: false`. The [Worker HTTP check](../apps/cloudflare/checks/host.ts) edits, endorses, restarts and dismisses a draft. A member can [suppress and restore](LOCAL.md#quiet-unchanged-work) a proposal through Worker HTTP. Other planning controls have portable checks. [Space agent replies](ADAPTERS.md#hosted-workspace-api) run on the host Worker. |
 | Private [session object](../apps/cloudflare/host/SessionObject.ts) | `conversation`, `conversation_page`, `conversation_receipt`, `conversation_recovery`, `conversation_send`, `conversation_stop` and `memory_review` for eligible foreground sessions, and `task_conversation` for [a task's thread](TASKS.md#a-tasks-thread) | Each private thread's review starts at its first message with the [default limits](REVIEW.md#private-scheduled-memory-review). The host checks exercise private continuation, pending proposals and alarm recovery. Publishing a saved copy requires separate approval. |
 
 For a custom host, `Workspace.create` offers `new_session`, `review_session`,
 `create_session` and `open_session` with host-configured choices and space
-management. `Desk.create` can route read, send and stop to a private `Chat.create`
+management. `Api.create` can route read, send and stop to a private `Chat.create`
 instance. The host Worker does not mount these as additional HTTP endpoints.
 
 [Private history](#private-history) is installed for foreground chat.
@@ -209,7 +209,7 @@ It also runs with `scripts/check-cloudflare`.
    and delegate two excerpt checks. Require the correction in model input,
    two distinct private completions, the corrected draft and no early run.
 2. Confirm the schedule through owner controls. Pass the reviewed copy to
-   the [native writer fixture](../crates/org-harness/examples/reviewed_delivery.rs).
+   the [native writer fixture](../crates/remorse/examples/reviewed_delivery.rs).
    It tests refusal before approval, verifies the exact ticket and simulates
    one acceptance. A fixture-only bridge checks and imports that receipt into
    the originating draft. No production writer or external account is involved.
@@ -312,7 +312,7 @@ Object class names are stable.
   Worker adds the member's Access email to `snapshot.member`, and the chat
   client's Settings dialog shows it with a sign-out link to Access's logout path.
 - **Controls:** authenticated JSON POST `/api` runs the existing Rust handler
-  through `Organization.desk()`.
+  through `Organization.team()`.
 - **Chat client:** the build bundles the `apps/ui` files (`host/ui.mjs`). After
   Access sign-in, GET `/` and each file name return them with `no-store` and a
   same-origin content policy. The page carries the edge-session marker, so it
@@ -363,7 +363,7 @@ prepare a private deployment file.
 
 ```sh
 SHIPPY_REMOTE_BUILD=0 scripts/build-cloudflare
-SHIPPY_REMOTE_BUILD=0 cargo build --release --locked --offline -p org-harness-cloudflare \
+SHIPPY_REMOTE_BUILD=0 cargo build --release --locked --offline -p remorse-cloudflare \
   --config 'profile.release.build-override.strip=false' --target wasm32-unknown-unknown
 cd apps/cloudflare
 cp host/deploy.example.json host/deploy.local.json
@@ -441,7 +441,7 @@ No real Access, plan, provider-backed task turn or deployed service is establish
 ## Hosted conversation API
 
 `Chat.create` belongs to one **private session Durable Object**, alongside its native
-nanocode gate store. `Desk.create` supplies authenticated JSON
+nanocode gate store. `Api.create` supplies authenticated JSON
 read/send/stop HTTP transport, not static assets or a browser application. Neither adapter belongs in the shared organization object.
 The Rust `bridge/src/chat.rs` contract reuses `ConversationLog`, `SessionRegistry`
 and nanocode's native gate store. The SDK owns native inbox execution. Rust owns

@@ -1,5 +1,5 @@
 'use strict';
-// Workflows: the desk's `workflows` operation. Rust decides what exists and its status; this page only shows them.
+// Workflows: the server's `workflows` operation. Rust decides what exists and its status; this page only shows them.
 // Learning and follow-ups from sources run by default, so the page offers no switch. Loaded after app.js and reuses its api, node, button and setIcon.
 (() => {
   ICONS.flow = '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a3 3 0 0 1 3 3v6.5M15.5 18H10a3 3 0 0 1-3-3V8.5"/>';
@@ -7,7 +7,7 @@
   ICONS.chevron = '<path d="m9 6 6 6-6 6"/>';
   const STATUS = {on: 'On', paused: 'Off', off: 'Off', failing: 'Failing', template: 'Template'};
   const OUTCOME = {succeeded: 'Done', failed: 'Failed', running: 'Running', skipped: 'Skipped'};
-  const HISTORY = {latest_only: 'Only the latest pass is kept.', not_recorded: 'This desk keeps no run history for it.'};
+  const HISTORY = {latest_only: 'Only the latest pass is kept.', not_recorded: 'This server keeps no run history for it.'};
   let list = null, problem = null, timer = null, open = false;
   // Rows start collapsed; the ones a person opened stay open across the periodic reload.
   const expanded = new Set();
@@ -67,7 +67,7 @@
     const live = list.filter(w => w.status !== 'template'), templates = list.filter(w => w.status === 'template');
     const running = live.filter(w => w.status === 'on').length;
     page.querySelector('.wf-count').textContent = `${running} of ${live.length} running`;
-    body.append(section('On this desk'), ...live.map(card));
+    body.append(section('On this server'), ...live.map(card));
     if (templates.length) body.append(section('Templates'), node('p', 'wf-hint wf-intro', 'Ideas with no integration yet. They cannot be switched on and have never run.'), ...templates.map(card));
     if (focused) body.querySelector(`[data-focus="${focused}"]`)?.focus();
   }
@@ -85,7 +85,7 @@
   document.getElementById('view-all').addEventListener('click', () => { if (open) show(false); });
   page.querySelector('.wf-refresh').addEventListener('click', load);
   // Reloading the tab keeps this page open.
-  tab.addEventListener('click', () => sessionStorage.setItem('desk-page', 'workflows'));
-  document.getElementById('view-all').addEventListener('click', () => sessionStorage.removeItem('desk-page'));
-  if (sessionStorage.getItem('desk-page') === 'workflows') show(true);
+  tab.addEventListener('click', () => sessionStorage.setItem('remorse-page', 'workflows'));
+  document.getElementById('view-all').addEventListener('click', () => sessionStorage.removeItem('remorse-page'));
+  if (sessionStorage.getItem('remorse-page') === 'workflows') show(true);
 })();

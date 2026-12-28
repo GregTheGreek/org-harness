@@ -6,10 +6,10 @@ use nanocode::code_mode::remote::{
 use nanocode_sync::{Atom, Signal, SinkExt, StreamExt, mpsc};
 use nanocode_tool_host::embedded::HostFuture;
 use nanocode_websocket::{IntoClientRequest, Message};
-use org_harness::{Error, SessionBinding, prompt::TurnAuthorization};
-pub use org_harness_desk::desk::host::Connection as Phase;
-pub use org_harness_workbench::control::Grant;
-use org_harness_workbench::{Hand, Workbench, development};
+use remorse::{Error, SessionBinding, prompt::TurnAuthorization};
+pub use remorse_team::api::host::Connection as Phase;
+pub use remorse_workbench::control::Grant;
+use remorse_workbench::{Hand, Workbench, development};
 use std::{io::Read, sync::Arc, time::Duration};
 
 pub struct Control {
@@ -185,7 +185,7 @@ pub async fn connect(
 fn host(
     binding: SessionBinding,
     authorization: Arc<dyn TurnAuthorization>,
-    workbench: org_harness_workbench::Limits,
+    workbench: remorse_workbench::Limits,
     limits: Option<development::Limits>,
     wrapper: Option<std::ffi::OsString>,
 ) -> Result<(Hand, Option<Arc<development::Shell>>)> {
@@ -198,7 +198,7 @@ fn host(
         return Ok((hand, None));
     };
     let wrapper = wrapper.filter(|value| !value.is_empty()).ok_or(
-        "the grant names development but ORG_HARNESS_DEV_WRAPPER is unset; refusing to install the shell",
+        "the grant names development but REMORSE_DEV_WRAPPER is unset; refusing to install the shell",
     )?;
     let shell = Arc::new(development::Shell::new(
         binding,
@@ -288,7 +288,7 @@ async fn attach(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{desk::Policy, fixture};
+    use crate::{fixture, service::Policy};
     use nanocode::code_mode::remote::HandHost;
     use nanocode_tool_host::{FunctionHandler, ToolContext};
     use serde_json::{Value, json};

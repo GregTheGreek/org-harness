@@ -1,5 +1,5 @@
 {
-  "name": "org-harness-ui-test",
+  "name": "remorse-ui-test",
   "private": true,
   "type": "module",
   "scripts": {

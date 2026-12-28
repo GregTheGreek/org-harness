@@ -1,16 +1,16 @@
 use crate::{
     Error, SessionBinding,
     actions::ScopedActions,
-    desk::DeskStore,
     memory::{MemoryLimits, ScopedMemory},
     organization::OrganizationStore,
     prompt::{TurnContext, TurnContextSource, assemble_turn_context},
+    records::RecordStore,
 };
 use nanocode_tool_host::embedded::HostFuture;
 
 pub struct WorkspaceContextSource {
     directory: OrganizationStore,
-    desk: DeskStore,
+    records: RecordStore,
     memory: ScopedMemory,
     limits: MemoryLimits,
     actions: Option<(ScopedActions, std::num::NonZeroUsize)>,
@@ -19,13 +19,13 @@ pub struct WorkspaceContextSource {
 impl WorkspaceContextSource {
     pub fn new(
         directory: OrganizationStore,
-        desk: DeskStore,
+        records: RecordStore,
         memory: ScopedMemory,
         limits: MemoryLimits,
     ) -> Self {
         Self {
             directory,
-            desk,
+            records,
             memory,
             limits,
             actions: None,
@@ -65,7 +65,7 @@ impl TurnContextSource for WorkspaceContextSource {
                 binding,
                 now,
                 &self.directory,
-                &self.desk,
+                &self.records,
                 &self.memory,
                 self.limits,
             )

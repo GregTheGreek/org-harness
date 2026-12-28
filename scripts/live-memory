@@ -11,7 +11,7 @@ cd "$root"
 : "${LIVE_TIMEOUT_MS:?choose a positive per-phase wall-clock limit}"
 : "${LIVE_FRAME_BYTES:?choose a positive local tool-frame byte limit}"
 scripts/verify-sdk
-cargo build --locked --offline -p org-harness-local
-target/debug/org-harness-local --live-preflight
+cargo build --locked --offline -p remorse-local
+target/debug/remorse-local --live-preflight
 mkdir -p output
-exec target/debug/org-harness-local live-memory-demo "${1:?provide a new isolated output directory}" "$LIVE_TIMEOUT_MS" "$LIVE_FRAME_BYTES"
+exec target/debug/remorse-local live-memory-demo "${1:?provide a new isolated output directory}" "$LIVE_TIMEOUT_MS" "$LIVE_FRAME_BYTES"

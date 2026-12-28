@@ -1,11 +1,11 @@
-// The request half of the mock's contract, read from the Rust source so it cannot drift from the desk.
-// `Operation` in crates/runtime/desk/src/desk/backend.rs is `#[serde(tag = "op", deny_unknown_fields)]`: the desk
+// The request half of the mock's contract, read from the Rust source so it cannot drift from the server.
+// `Operation` in crates/runtime/team/src/api/backend.rs is `#[serde(tag = "op", deny_unknown_fields)]`: the server
 // refuses an unknown op, an unknown field or a missing required field. The mock applies the same rule to every request.
 import { readFileSync } from 'node:fs'
 
 const root = new URL('../../../', import.meta.url)
 const read = path => readFileSync(new URL(path, root), 'utf8')
-export const BACKEND = 'crates/runtime/desk/src/desk/backend.rs'
+export const BACKEND = 'crates/runtime/team/src/api/backend.rs'
 export const WORKER = 'apps/cloudflare/host/Worker.ts'
 
 const snake = name => name.replace(/(?<=[a-z0-9])([A-Z])/g, '_$1').toLowerCase()
@@ -42,7 +42,7 @@ export function rustOps(source, name) {
   return ops
 }
 
-// Ops the hosted Worker answers itself before the desk (see Worker.ts deskApi), with the fields it accepts there.
+// Ops the hosted Worker answers itself before the server (see Worker.ts teamApi), with the fields it accepts there.
 // The contract test checks each name still appears in Worker.ts.
 const WORKER_OPS = {
   teammate_sign_ins: { required: [], optional: [] },
@@ -58,7 +58,7 @@ const WORKER_OPS = {
   task_conversation: { required: ['session'], optional: [] },
 }
 
-// Fields the hosted Worker takes off a desk op before the desk reads it. The contract test checks each line in Worker.ts.
+// Fields the hosted Worker takes off a team operation before the server reads it. The contract test checks each line in Worker.ts.
 export const WORKER_FIELDS = {
   conversation_send: [['images', "images = operation.op === 'conversation_send' || operation.op === 'conversation_queue' ? await Images.read(operation.images)"]],
   space_send: [['images', "delete (operation as { images?: unknown }).images"]],
@@ -73,7 +73,7 @@ export function operations() {
 }
 export const workerSource = () => read(WORKER)
 
-// The desk's answer to a request it cannot parse, or null when the request matches an op.
+// The server's answer to a request it cannot parse, or null when the request matches an op.
 export function refusal(ops, request) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) return 'Invalid operation or fields'
   const spec = ops[request.op]
@@ -87,4 +87,4 @@ export function refusal(ops, request) {
   return null
 }
 
-const controls = rustOps(read('crates/runtime/desk/src/desk/team/attention.rs'), 'Control')
+const controls = rustOps(read('crates/runtime/team/src/api/team/attention.rs'), 'Control')

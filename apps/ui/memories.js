@@ -4,7 +4,7 @@
 // Chats maintain scoped notes automatically. Explicit reviews, selected space posts, imports and connected work
 // can still have suggestions. Load the reviews before listing notes so any older chat suggestions settle on this visit.
 // Saved notes use `memory_search`, `memory_read`, `memory_write` and `memory_forget`.
-// Follow-ups: open to-do lines the desk found in imported documents (`snapshot` `visible_attention`), marked done or
+// Follow-ups: open to-do lines the server found in imported documents (`snapshot` `visible_attention`), marked done or
 // dismissed with `change` `attention`. Procedure upgrades: the owner's `guidance_preview` offer for each starter procedure,
 // approved with `guidance_approve`. Chat review and learning run by default, so this page has no switch for them.
 // Loaded after app.js and reuses its api, node, button, section, working, ago and setIcon.
@@ -13,7 +13,7 @@
   const KIND = {preference: 'Preference', procedure: 'Procedure', reference: 'Reference', feedback: 'Feedback', observation: 'Observation', unspecified: 'Note'};
   const ORIGIN = {user_statement: 'Written by you', source_observation: 'Saved from a document', inference: 'Saved from a suggestion', member_review: 'Reviewed by'};
   const DISMISSED = 'Dismissed in Memories.';
-  let desk = null, membership = null, me = '', people = {}, saved = null, chats = [], spaces = [], sample = null, followUps = [], upgrades = [], problem = null, busy = null, open = false, writing = null;
+  let records = null, membership = null, me = '', people = {}, saved = null, chats = [], spaces = [], sample = null, followUps = [], upgrades = [], problem = null, busy = null, open = false, writing = null;
   // Starter procedures a release can offer the owner (team.rs `starter`).
   const STARTERS = ['prepare-followup'];
   // Per card, by key: the member's edits and choices, the last refusal, the loaded document, and a pending forget.
@@ -41,15 +41,15 @@
   async function load() {
     try {
       // Hosts without chat review or connection learning refuse those reads; they then add no suggestions.
-      const [snapshot, sessions, learning] = await Promise.all([api({op: 'snapshot'}), api({op: 'sessions'}).catch(() => ({entries: []})),
+      const [snapshot, sessions, learning] = await Promise.all([api({op: 'snapshot', format: 'records'}), api({op: 'sessions'}).catch(() => ({entries: []})),
         api({op: 'connection_learning', control: {op: 'read'}}).catch(() => null)]);
       sample = learning?.status === 'review' && learning.review.proposal.observation && learning.review.memory?.status === 'editing' ? learning : null;
-      desk = snapshot.desk; membership = snapshot.member?.membership || null; me = snapshot.member?.principal || ''; people = snapshot.people || {};
-      followUps = (snapshot.visible_attention || []).map(id => desk.attention?.[id]).filter(item => item?.origin?.kind === 'source');
+      records = snapshot.records; membership = snapshot.member?.membership || null; me = snapshot.member?.principal || ''; people = snapshot.people || {};
+      followUps = (snapshot.visible_attention || []).map(id => records.attention?.[id]).filter(item => item?.origin?.kind === 'source');
       // Only the owner may adopt a starter procedure. An offer the owner declined on this device stays hidden until it changes.
       upgrades = snapshot.member?.owner !== true ? [] : (await Promise.all(STARTERS.map(id => api({op: 'guidance_preview', id}).catch(() => null))))
         .filter(offer => offer?.status === 'offer' && localStorage.getItem(`declined-${offer.approval.digest}`) === null);
-      // Each private chat on the hosted Worker keeps its own review. The local desk has no such review, and task and space
+      // Each private chat on the hosted Worker keeps its own review. The local server has no such review, and task and space
       // sessions are refused, so those chats add nothing.
       const reviews = await Promise.all((sessions.entries || []).filter(e => !e.space && !e.parent).map(e =>
         api({op: 'memory_review', session: e.session, command: {op: 'read'}}).then(r => ({session: e.session, title: e.title, revision: r.revision, pending: r.pending || []}), () => null)));
@@ -90,10 +90,10 @@
     busy = null; await load();
   }
   const refuse = (key, message) => { errors.set(key, message); draw(); };
-  const change = command => api({op: 'change', revision: desk.revision, command});
+  const change = command => api({op: 'change', revision: records.revision, command});
   const review = (chat, command) => api({op: 'memory_review', session: chat.session, command});
 
-  // Shared saves need the member's own evidence and uncertainty; the desk refuses them otherwise.
+  // Shared saves need the member's own evidence and uncertainty; the server refuses them otherwise.
   function field(state, key, label, tag, placeholder) {
     const l = node('label', 'mem-field'), input = node(tag); input.placeholder = placeholder || ''; input.value = state[key] || '';
     if (tag === 'textarea') input.rows = 2;
@@ -124,7 +124,7 @@
   function kindPicker(state, kinds) {
     const wrap = node('label', 'mem-field mem-picker'), select = node('select');
     for (const k of kinds) {
-      if (k === 'preference' && state.audience !== 'personal') continue; // the desk keeps preferences personal
+      if (k === 'preference' && state.audience !== 'personal') continue; // the server keeps preferences personal
       const o = node('option', undefined, KIND[k]); o.value = k; o.selected = k === state.kind; select.append(o);
     }
     select.addEventListener('change', () => { state.kind = select.value; });
@@ -175,8 +175,8 @@
   };
 
   // A suggestion from an imported document. Its excerpt is the evidence; the agent's uncertainty, or a plain default, the uncertainty.
-  function deskSuggestion(candidate) {
-    const key = `d:${candidate.id}`, inference = candidate.inference, source = desk.sources[candidate.source];
+  function recordSuggestion(candidate) {
+    const key = `d:${candidate.id}`, inference = candidate.inference, source = records.sources[candidate.source];
     const from = source?.origin ? 'Your chat' : source?.title || 'A removed document';
     const state = formOf(key, () => ({audience: candidate.target ? spaceAudience(candidate.target.space) : 'personal', kind: 'reference', title: candidate.title,
       summary: inference ? inference.summary : firstLine(candidate.excerpt), document: inference ? inference.document : candidate.excerpt}));
@@ -276,7 +276,7 @@
   // An open to-do line from an imported document. Done and Dismiss only change this list; the document is unchanged.
   function followUpItem(item) {
     const key = `f:${item.id}`, card = node('article', 'wf-card mem-card'); card.dataset.followup = item.id;
-    const source = desk.sources[item.origin.source];
+    const source = records.sources[item.origin.source];
     card.append(cardHead(item.title, item.created_at_ms), node('p', 'mem-quote', `${source?.title || 'A removed document'}, line ${item.origin.line}`), ...errorLine(key));
     const decide = decision => act(key, () => change({op: 'attention', id: item.id, decision}));
     const actions = node('div', 'mem-actions');
@@ -308,7 +308,7 @@
     const origin = learned ? 'Learned from conversation' : entry.provenance?.kind === 'member_review' ? `${ORIGIN.member_review} ${entry.provenance.principal === me ? 'you' : people[entry.provenance.principal] || entry.provenance.principal}` : ORIGIN[entry.provenance?.kind] || 'Origin unknown';
     const shared = entry.audience !== 'personal';
     if (state) {
-      // Editing replaces this exact revision; a newer save by someone else makes the desk refuse it.
+      // Editing replaces this exact revision; a newer save by someone else makes the server refuse it.
       item.append(textFields(state));
       if (shared) item.append(reviewFields(state, true));
       item.append(...errorLine(key));
@@ -386,14 +386,14 @@
     const body = page.querySelector('.wf-body'); body.replaceChildren();
     if (problem) { const p = node('div', 'status error', problem); p.setAttribute('role', 'alert'); body.append(p); }
     if (writing) body.append(composer());
-    if (!desk || !saved) { if (!problem) body.append(working('Loading memories…')); return; }
-    const fromDesk = Object.values(desk.candidates).filter(c => c.current && ['proposed', 'writing', 'blocked'].includes(c.state.status))
-      .sort((a, b) => b.observed_at_ms - a.observed_at_ms).map(deskSuggestion);
+    if (!records || !saved) { if (!problem) body.append(working('Loading memories…')); return; }
+    const fromRecords = Object.values(records.candidates).filter(c => c.current && ['proposed', 'writing', 'blocked'].includes(c.state.status))
+      .sort((a, b) => b.observed_at_ms - a.observed_at_ms).map(recordSuggestion);
     const fromChats = chats.flatMap(chat => chat.pending.filter(p => p.publication?.status !== 'saved').map(p => [chat, p]))
       .sort(([, a], [, b]) => (b.at_ms || 0) - (a.at_ms || 0)).map(([chat, p]) => chatSuggestion(chat, p));
     const fromSpaces = spaces.flatMap(space => space.candidates.filter(c => c.current && ['proposed', 'writing', 'blocked'].includes(c.state.status)).map(c => [space, c]))
       .sort(([, a], [, b]) => b.observed_at_ms - a.observed_at_ms).map(([space, c]) => spaceSuggestion(space, c));
-    const pending = [...upgrades.map(upgradeItem), ...(sample ? [sampleSuggestion(sample)] : []), ...fromChats, ...fromSpaces, ...fromDesk];
+    const pending = [...upgrades.map(upgradeItem), ...(sample ? [sampleSuggestion(sample)] : []), ...fromChats, ...fromSpaces, ...fromRecords];
     page.querySelector('.wf-count').textContent = (pending.length ? `${pending.length} to review, ` : '') + `${saved.length} saved`;
     if (pending.length) body.append(section('Suggested'), ...pending);
     if (followUps.length) body.append(section('Follow-ups from your documents'), ...followUps.sort((a, b) => b.created_at_ms - a.created_at_ms).map(followUpItem));
@@ -410,8 +410,8 @@
     if (on) { draw(); load(); }
   }
   setIcon(tab.querySelector('[data-icon]'), 'memory');
-  tab.addEventListener('click', () => { show(true); sessionStorage.setItem('desk-page', 'memories'); });
-  document.getElementById('view-all').addEventListener('click', () => { if (open) { show(false); sessionStorage.removeItem('desk-page'); } });
+  tab.addEventListener('click', () => { show(true); sessionStorage.setItem('remorse-page', 'memories'); });
+  document.getElementById('view-all').addEventListener('click', () => { if (open) { show(false); sessionStorage.removeItem('remorse-page'); } });
   // Workflows hides the chat itself, so leaving for it must not show the chat again.
   document.getElementById('view-workflows').addEventListener('click', () => { if (open) { open = false; page.hidden = true; tab.classList.remove('on'); tab.setAttribute('aria-pressed', 'false'); } });
   page.querySelector('.mem-write').addEventListener('click', () => {
@@ -421,5 +421,5 @@
   });
   page.querySelector('.wf-refresh').addEventListener('click', load);
   // Reloading the tab keeps this page open.
-  if (sessionStorage.getItem('desk-page') === 'memories') show(true);
+  if (sessionStorage.getItem('remorse-page') === 'memories') show(true);
 })();

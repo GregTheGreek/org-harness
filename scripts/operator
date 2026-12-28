@@ -4,5 +4,5 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 . scripts/load-env
 scripts/verify-sdk
-cargo build --locked --offline -p org-harness-local
-exec target/debug/org-harness-local operator "$@"
+cargo build --locked --offline -p remorse-local
+exec target/debug/remorse-local operator "$@"

@@ -3,8 +3,8 @@ mod hand;
 pub mod history;
 
 use nanocode_tool_host::{FunctionTool, Tool, ToolDefinition, embedded::CodeModeHost};
-use org_harness_core::Error;
-use org_harness_runtime::{context_tool, prompt::HarnessPolicy};
+use remorse_core::Error;
+use remorse_runtime::{context_tool, prompt::HarnessPolicy};
 use std::sync::Arc;
 
 pub async fn compose_harness<B: RuntimeBackend>(
@@ -69,7 +69,7 @@ async fn compose<B: RuntimeBackend>(
         model.as_str(),
         &definitions
             .iter()
-            .map(org_harness_core::catalog::ToolContract::from_definition)
+            .map(remorse_core::catalog::ToolContract::from_definition)
             .collect::<Result<Vec<_>, _>>()?,
     )?;
     let policy = Arc::new(policy.tools(&names));

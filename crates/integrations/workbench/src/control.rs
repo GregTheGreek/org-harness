@@ -1,5 +1,5 @@
 use crate::{Limits, development};
-use org_harness_runtime::{Error, Scope, SessionBinding, SessionId};
+use remorse_runtime::{Error, Scope, SessionBinding, SessionId};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
 

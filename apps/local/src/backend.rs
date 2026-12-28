@@ -224,7 +224,7 @@ impl Credentials {
                 Err(std::env::VarError::NotPresent) | Ok("api-key") => Self::Claude(secret("ANTHROPIC_API_KEY")?),
                 Ok("subscription") => {
                     if !signed_in(Subscription::Claude)? {
-                        return Err("OPERATOR_AUTH=subscription requires a Claude sign-in: run org-harness-local login claude or use the owner settings_sign_in command".into());
+                        return Err("OPERATOR_AUTH=subscription requires a Claude sign-in: run remorse-local login claude or use the owner settings_sign_in command".into());
                     }
                     Self::ClaudeSubscription
                 }
@@ -260,13 +260,13 @@ impl Credentials {
                 if nanocode::pi::ProviderKind::for_model(model.as_str())
                     != nanocode::pi::ProviderKind::OpenAi
                 {
-                    return Err("this Pi desk configuration enables only the OpenAI route; choose an OpenAI model or another configured backend".into());
+                    return Err("this Pi configuration enables only the OpenAI route; choose an OpenAI model or another configured backend".into());
                 }
                 Wire::Responses(endpoint.responses_url())
             }
             Self::Antigravity(endpoint) => {
                 if !matches!(endpoint.route, nanocode::antigravity::Route::GeminiApi) {
-                    return Err("this desk currently requires the Gemini API route for bounded antigravity requests; subscription/gateway setup is not enabled".into());
+                    return Err("this server currently requires the Gemini API route for bounded antigravity requests; subscription/gateway setup is not enabled".into());
                 }
                 Wire::Gemini(format!(
                     "{}{}",
@@ -331,7 +331,7 @@ impl Client {
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn compose(
         self,
-        policy: org_harness::prompt::HarnessPolicy,
+        policy: remorse::prompt::HarnessPolicy,
         model: ModelSelection,
         output: NonZeroU32,
         facts: Arc<nanocode::gates::GateFacts>,
@@ -343,7 +343,7 @@ impl Client {
     }
     pub(crate) async fn ephemeral(
         self,
-        policy: org_harness::prompt::HarnessPolicy,
+        policy: remorse::prompt::HarnessPolicy,
         model: ModelSelection,
         output: NonZeroU32,
     ) -> Result<nanocode::Nanocode> {
@@ -352,7 +352,7 @@ impl Client {
     }
     async fn compose_inner(
         self,
-        policy: org_harness::prompt::HarnessPolicy,
+        policy: remorse::prompt::HarnessPolicy,
         model: ModelSelection,
         output: NonZeroU32,
         facts: Option<Arc<nanocode::gates::GateFacts>>,
@@ -472,7 +472,7 @@ impl Client {
 
 async fn compose<B: RuntimeBackend>(
     configure: impl FnOnce(String) -> Result<B, nanocode::NanocodeError>,
-    policy: org_harness::prompt::HarnessPolicy,
+    policy: remorse::prompt::HarnessPolicy,
     model: ModelSelection,
     facts: Option<Arc<nanocode::gates::GateFacts>>,
     remote: Option<nanocode::RemoteCodeModeHost>,
@@ -480,13 +480,13 @@ async fn compose<B: RuntimeBackend>(
 ) -> Result<nanocode::Nanocode> {
     Ok(match facts {
         Some(facts) => {
-            org_harness::compose_harness(configure, policy, model, facts, remote, tools).await?
+            remorse::compose_harness(configure, policy, model, facts, remote, tools).await?
         }
         None => {
             if remote.is_some() || !tools.is_empty() {
                 return Err("ephemeral inference must have no hand or tools".into());
             }
-            org_harness::compose_ephemeral_harness(configure, policy, model).await?
+            remorse::compose_ephemeral_harness(configure, policy, model).await?
         }
     })
 }
@@ -717,7 +717,7 @@ impl HostTransport for Http {
         &'a self,
         _: HostConnectRequest<'a>,
     ) -> HostFuture<'a, std::result::Result<ConnectedHost, HostError>> {
-        Box::pin(async { Err(HostError::new("desk requires budgeted HTTPS")) })
+        Box::pin(async { Err(HostError::new("records requires budgeted HTTPS")) })
     }
     fn http<'a>(
         &'a self,

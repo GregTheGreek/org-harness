@@ -2,13 +2,13 @@
 members = [
     "crates/core/harness",
     "crates/runtime/harness",
-    "crates/runtime/desk",
+    "crates/runtime/team",
     "crates/backends/claude",
     "crates/integrations/nanocode",
     "crates/integrations/workbench",
     "crates/workflows/crm-core",
     "crates/workflows/crm",
-    "crates/org-harness",
+    "crates/remorse",
     "apps/local",
     "apps/cloudflare/bridge",
 ]
@@ -22,15 +22,15 @@ rust-version = "1.97"
 publish = false
 
 [workspace.dependencies]
-org-harness = { path = "crates/org-harness" }
-org-harness-claude = { path = "crates/backends/claude" }
-org-harness-core = { path = "crates/core/harness" }
-org-harness-crm = { path = "crates/workflows/crm" }
-org-harness-crm-core = { path = "crates/workflows/crm-core" }
-org-harness-desk = { path = "crates/runtime/desk" }
-org-harness-nanocode = { path = "crates/integrations/nanocode" }
-org-harness-runtime = { path = "crates/runtime/harness" }
-org-harness-workbench = { path = "crates/integrations/workbench" }
+remorse = { path = "crates/remorse" }
+remorse-claude = { path = "crates/backends/claude" }
+remorse-core = { path = "crates/core/harness" }
+remorse-crm = { path = "crates/workflows/crm" }
+remorse-crm-core = { path = "crates/workflows/crm-core" }
+remorse-team = { path = "crates/runtime/team" }
+remorse-nanocode = { path = "crates/integrations/nanocode" }
+remorse-runtime = { path = "crates/runtime/harness" }
+remorse-workbench = { path = "crates/integrations/workbench" }
 
 nanocode = { path = "vendor/nanocode/crates/nanocode", default-features = false, features = ["code-mode", "log-query"] }
 nanocode-agent = { path = "vendor/nanocode/crates/runtime/agent", default-features = false }

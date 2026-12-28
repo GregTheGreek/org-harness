@@ -7,7 +7,7 @@ identity, limits and bindings. A library export alone grants no access.
 
 ## Compose a private object
 
-Import the generated `org_harness_cloudflare.wasm` as a Worker WASM module. Pass it
+Import the generated `remorse_cloudflare.wasm` as a Worker WASM module. Pass it
 to `Organization.create` with host-selected positive request, response, state,
 page, tool-output token and SQL binding limits. Export the returned class as a Durable Object class.
 The object requires SQLite storage.
@@ -123,7 +123,7 @@ allows it.
 
 ## Hosted workspace API
 
-`Workspace.create` exposes authenticated JSON commands only. It uses `Desk.create`
+`Workspace.create` exposes authenticated JSON commands only. It uses `Api.create`
 for the HTTPS, same-origin bearer, bounded-body and no-store boundary. No static
 assets or browser credential storage are supplied. Mount it on a host-selected
 `/workspace/api` endpoint; former page, script and style routes are rejected.
@@ -137,7 +137,7 @@ commands cannot supply scope, account, policy, model, catalog or execution grant
 ```ts
 const workspace = Workspace.create({
   authenticate: authenticateHostBearer,
-  requestBytes: env => env.deskRequestBytes,
+  requestBytes: env => env.apiRequestBytes,
   target: async (principal, request, env) => {
     const admitted = await resolveMemberWorkspace(principal, request, env)
     if (!admitted) return null
@@ -161,7 +161,7 @@ installed contracts before opening. Never map a new ID onto another private obje
 reset an existing budget, silently replace configuration or expose fixture setup RPCs.
 Refresh host choices from the actual enabled configuration on each workspace request.
 
-Rust `desk::hosted::Desk` owns the commands:
+Rust `records::hosted::Workspace` owns the commands:
 
 - `read`: current private foreground sessions, preference/catalog drift, host
   choices and only spaces the authenticated member belongs to. Overflow fails
@@ -250,8 +250,8 @@ do not establish real identity, deployment, model effectiveness or space executi
 
 ## Team command handler
 
-The bridge calls the [portable Team handler](../crates/runtime/desk/src/desk/team.rs)
-through `desk_execute`. `Organization.desk()` runs a command against the
+The bridge calls the [portable Team handler](../crates/runtime/team/src/api/team.rs)
+through `team_execute`. `Organization.team()` runs a command against the
 organization object's SQL for a principal authenticated by the host. The
 handler still checks current membership on every operation. CRM egress and local
 hands are refused. Conversation and provider sign-in operations stay with the host:
@@ -282,7 +282,7 @@ account and backend choices and space management.
    must fit the host's signed 32-bit timer range. Also supply normal engine/SQL limits.
    They are caller policy, not library defaults. Persisted turns and dispatch counts
    prevent an object restart or repeated request ID from resetting admission budgets.
-4. Mount `Desk.create` on a host-selected `/desk/<resource>/api` route.
+4. Mount `Api.create` on a host-selected `/private/<resource>/api` route.
    The adapter accepts JSON POSTs only; GET/static asset requests return 405.
    The host authenticator verifies a bearer and the target resolver selects an exact
    organization-qualified private session resource. A URL ID alone is not authority.
@@ -304,9 +304,9 @@ return chat.control(identity, command)
 The HTTP composition mirrors the existing hand-control adapter:
 
 ```ts
-const desk = Desk.create({
+const api = Api.create({
   authenticate: authenticateHostBearer,
-  requestBytes: env => env.deskRequestBytes,
+  requestBytes: env => env.apiRequestBytes,
   target: async (principal, request, env) => {
     const resource = await authorizedPrivateSession(principal, request, env)
     if (!resource) return null
@@ -347,10 +347,10 @@ The embedded JSON endpoint serves no browser assets. The [Worker](CLOUDFLARE.md#
 serves the signed-in client separately. Clients must not
 silently replay writes or treat HTTP success as model or business success.
 
-The embeddable [`Desk.create`](../apps/cloudflare/src/Desk.ts) adapter requires
+The embeddable [`Api.create`](../apps/cloudflare/src/Api.ts) adapter requires
 HTTPS outside loopback development. Its API accepts same-origin JSON bearer
 POSTs with bounded bodies and no cookies. The [host Worker](CLOUDFLARE.md#host-worker)
-instead verifies the Access assertion. A local servertop bearer cannot authenticate
+instead verifies the Access assertion. A local server bearer cannot authenticate
 a Worker request.
 The Team adapter rejects foreign origins, query parameters and client-supplied authority fields.
 Responses are no-store with a restrictive content-security policy. Authentication runs
@@ -473,7 +473,7 @@ bearer itself. Keep the response out of logs and transcripts. Start the native h
 with the response on stdin, not in its arguments or environment:
 
 ```sh
-target/debug/org-harness-local hand-attach \
+target/debug/remorse-local hand-attach \
   wss://your-host.example/your-private-session-hand 2097152 30000 < grant.json
 ```
 

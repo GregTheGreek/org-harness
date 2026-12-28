@@ -39,7 +39,7 @@ export async function open(provider: string, signal?: AbortSignal, comparison?: 
     outfile: Path.join(dir, 'worker.js'),
     platform: 'neutral',
   })
-  await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
+  await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/remorse_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
   await Fs.copyFile(process.env.NANOCODE_AGENT_WASM ?? Path.join(root, 'output/cloudflare-sdk/agent.wasm'), Path.join(dir, 'agent.wasm'))
   await Fs.writeFile(Path.join(dir, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";
   const config :Workerd.Config = (
@@ -95,7 +95,7 @@ export async function open(provider: string, signal?: AbortSignal, comparison?: 
   }
   const fixture = (session:string,op:string,value?:unknown) => admin({session,op,value},'/fixture')
   async function api(command:unknown, session = id, token = 'fixture-owner', status = 200, extra:Record<string,string> = {}) {
-   const response = await fetch(running.base+'/desk/'+session+'/api',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token,...extra},body:JSON.stringify(command)})
+   const response = await fetch(running.base+'/private/'+session+'/api',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+token,...extra},body:JSON.stringify(command)})
    const result=await response.json() as any
    Assert.equal(response.status,status,JSON.stringify(result)); Assert.equal(response.headers.get('cache-control'),'no-store'); return result
   }

@@ -198,7 +198,7 @@ async fn groups(sql: Arc<dyn Sql + Send + Sync>, stale: bool) -> Result<()> {
     let mut second = task(&change(&input, "x"), "Prepare options");
     let work = &pass["work"];
     verify_again(&f, work, mail, queue).await?;
-    let store = org_harness::tasks::ScopedTasks::open(
+    let store = remorse::tasks::ScopedTasks::open(
         sql.clone(),
         policy.scope.clone(),
         policy.workspace_bytes,
@@ -250,7 +250,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     Box::pin(supporting_sources(sql.clone())).await?;
     Box::pin(draft_support(sql.clone())).await?;
     let (f, policy) = ready(sql.clone(), "sweep").await?;
-    let store = org_harness::tasks::ScopedTasks::open(
+    let store = remorse::tasks::ScopedTasks::open(
         sql.clone(),
         policy.scope.clone(),
         policy.workspace_bytes,

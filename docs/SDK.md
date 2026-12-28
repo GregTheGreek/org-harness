@@ -307,7 +307,7 @@ arbitrary crashes during tools or compaction.
    fixture, task set or aggregation require independent review before a new
    comparison. Previous scores describe their original build only.
 
-Format only owned packages, for example `cargo fmt -p org-harness-runtime`.
+Format only owned packages, for example `cargo fmt -p remorse-runtime`.
 `cargo fmt --all` can traverse local SDK dependencies. [`scripts/check`](../scripts/check)
 lists all owned packages and checks formatting, Clippy, the Rust suite,
 WASM libraries, portable traces, local command flows and the three demos.

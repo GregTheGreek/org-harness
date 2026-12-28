@@ -3,7 +3,7 @@
 # isolated copy. Runs on a laptop or orb with the boxd CLI signed in. The host
 # Worker restores every development machine from this template.
 #
-#   scripts/boxd-template --rev SHA [--template org-harness-template] [--from SNAPSHOT]
+#   scripts/boxd-template --rev SHA [--template SNAPSHOT] [--from SNAPSHOT]
 #                         [--copy NAME] (--dry-run | --authorize refresh-boxd-template)
 #
 # --copy continues with a copy an earlier run already set up, from step 3.

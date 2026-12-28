@@ -47,7 +47,7 @@ impl ArtifactTools {
             ),
             (
                 "artifacts_write",
-                "Save a concrete report, plan, Markdown document, CSV or JSON file for the desk's Deliverables page. Supply full content, evidence references and explicit uncertainty. expected:null creates; an exact positive revision replaces the same ID and retains older versions. The receipt verifies persistence, not factual correctness, approval or sending. A conflict requires readback; do not create a duplicate after an uncertain result. Use link for a single HTTPS reference without credentials, query or fragment. Saving a link never fetches or verifies it. No host paths.",
+                "Save a concrete report, plan, Markdown document, CSV or JSON file for the member's deliverables. Supply full content, evidence references and explicit uncertainty. expected:null creates; an exact positive revision replaces the same ID and retains older versions. The receipt verifies persistence, not factual correctness, approval or sending. A conflict requires readback; do not create a duplicate after an uncertain result. Use link for a single HTTPS reference without credentials, query or fragment. Saving a link never fetches or verifies it. No host paths.",
                 json!({"type":"object","properties":{
                     "id":{"type":"string"},"expected":{"type":["integer","null"],"minimum":1},
                     "document":{"type":"object","properties":{

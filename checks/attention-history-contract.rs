@@ -1,6 +1,6 @@
 use super::*;
-use org_harness::tasks::{ScopedTasks, TaskAttempts, TaskChange, TaskDetails};
-use org_harness::work_history::WorkHistory;
+use remorse::tasks::{ScopedTasks, TaskAttempts, TaskChange, TaskDetails};
+use remorse::work_history::WorkHistory;
 use std::num::NonZeroUsize;
 
 pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {

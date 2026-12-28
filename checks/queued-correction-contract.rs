@@ -1,6 +1,6 @@
 use super::{BYTES, Result};
 use nanocode_durability_core::Sql;
-use org_harness::{
+use remorse::{
     Error, RequestId, SessionBinding, SessionRegistry,
     conversation::{ConversationLog, CorrectionInput, CorrectionStatus, QueueCommand, QueueReply},
 };

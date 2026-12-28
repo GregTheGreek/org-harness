@@ -1,4 +1,4 @@
-// Browser checks of the chat UI against the mock desk (mock.mjs). No Rust, no Worker build.
+// Browser checks of the chat UI against the mock server (mock.mjs). No Rust, no Worker build.
 // Screenshots land in output/ui-test/screens. Run: scripts/check-ui.
 import { test as base, expect } from '@playwright/test'
 import { serve, control, COMMIT } from './mock.mjs'
@@ -6,13 +6,13 @@ import { serve, control, COMMIT } from './mock.mjs'
 process.env.REPLY_MS ||= '600'
 const shots = new URL('../../../output/ui-test/screens/', import.meta.url).pathname
 const test = base.extend({
-  // One mock desk per worker; each test starts from fresh fixtures.
-  desk: [async ({}, use) => { const server = await serve(0); await use(`http://127.0.0.1:${server.address().port}`); server.close() }, { scope: 'worker' }],
-  open: async ({ page, desk }, use) => {
+  // One mock server per worker; each test starts from fresh fixtures.
+  serverUrl: [async ({}, use) => { const server = await serve(0); await use(`http://127.0.0.1:${server.address().port}`); server.close() }, { scope: 'worker' }],
+  open: async ({ page, serverUrl }, use) => {
     control.reset()
-    await use(async (path, member = 'owner', before) => { before?.(); await page.goto(`${desk}${path}#token=${member}`); await expect(page.locator('#me')).not.toBeEmpty() })
-    // A request the real desk would refuse fails the test, even if the page coped with the 400.
-    expect(control.refusals(), 'requests the desk would refuse').toEqual([])
+    await use(async (path, member = 'owner', before) => { before?.(); await page.goto(`${serverUrl}${path}#token=${member}`); await expect(page.locator('#me')).not.toBeEmpty() })
+    // A request the real local API would refuse fails the test, even if the page coped with the 400.
+    expect(control.refusals(), 'requests the server would refuse').toEqual([])
   },
 })
 const shot = (page, name) => page.screenshot({ path: `${shots}${name}.png` })
@@ -225,7 +225,7 @@ test('in a space, people talk and @agent answers', async ({ page, open }) => {
 
 test('a sent message shows at once and the app stays usable while it sends', async ({ page, open }) => {
   await open('/?space=launch-7f3a21')
-  // Hold the post open, the way a slow desk would.
+  // Hold the post open, the way a slow server would.
   let release
   const held = new Promise(resolve => { release = resolve })
   await page.route('**/api', async route => {
@@ -255,13 +255,13 @@ test('a sent message shows at once and the app stays usable while it sends', asy
   expect(second).toBeGreaterThan(first)
 })
 
-test('a private message the desk refused stays in the chat with Retry', async ({ page, open, desk }) => {
+test('a private message the server refused stays in the chat with Retry', async ({ page, open, serverUrl }) => {
   await open('/?chat=01900000-0000-7000-8000-000000000001')
-  await fetch(`${desk}/__mock/fail`, { method: 'POST', body: JSON.stringify({ op: 'conversation_send', error: 'The desk is busy.' }) })
+  await fetch(`${serverUrl}/__mock/fail`, { method: 'POST', body: JSON.stringify({ op: 'conversation_send', error: 'The server is busy.' }) })
   await page.locator('#message').fill('Add a thank-you line')
   await page.keyboard.press('Enter')
   await expect(thread(page)).toContainText('Not confirmed')
-  await expect(page.locator('#notice')).toContainText('The desk is busy.')
+  await expect(page.locator('#notice')).toContainText('The server is busy.')
   await page.locator('#notice').getByRole('button', { name: 'Retry' }).click()
   await expect(thread(page)).toContainText('Done. Here is a short answer to “Add a thank-you line”.')
   await expect(thread(page)).not.toContainText('Not confirmed')
@@ -558,9 +558,9 @@ test('workflows list without switches and show a failing run', async ({ page, op
 
 test('workflows show a refused load and recover on refresh', async ({ page, open }) => {
   await open('/')
-  control.fail({ op: 'workflows', status: 409, error: 'The desk refused this operation.' })
+  control.fail({ op: 'workflows', status: 409, error: 'The server refused this operation.' })
   await page.click('#view-workflows')
-  await expect(page.locator('#workflows [role=alert]')).toHaveText('The desk refused this operation.')
+  await expect(page.locator('#workflows [role=alert]')).toHaveText('The server refused this operation.')
   await page.locator('#workflows .wf-refresh').click()
   await expect(page.locator('#workflows [role=alert]')).toHaveCount(0)
   await expect(page.locator('#workflows .wf-card')).toHaveCount(5)
@@ -929,15 +929,15 @@ test('a newcomer sees empty states', async ({ page, open }) => {
   await expect(page.locator('#activity .act-pill')).toHaveCount(0)
 })
 
-test('an expired token and a refused load show their errors', async ({ page, desk, open: _ }) => {
-  control.fail({ op: 'sessions', status: 409, error: 'The desk refused this operation.' })
-  await page.goto(`${desk}/#token=owner`)
-  await expect(page.locator('#notice')).toContainText('The desk refused this operation.')
+test('an expired token and a refused load show their errors', async ({ page, serverUrl, open: _ }) => {
+  control.fail({ op: 'sessions', status: 409, error: 'The server refused this operation.' })
+  await page.goto(`${serverUrl}/#token=owner`)
+  await expect(page.locator('#notice')).toContainText('The server refused this operation.')
   await page.getByRole('button', { name: 'Reload' }).click()
   await expect(page.locator('#notice')).toBeEmpty()
   await page.goto('about:blank')
-  await page.goto(`${desk}/#token=expired`)
-  await expect(page.locator('#notice')).toContainText('Access expired. Open a fresh private desk URL.')
+  await page.goto(`${serverUrl}/#token=expired`)
+  await expect(page.locator('#notice')).toContainText('Access expired. Open a fresh private sign-in link.')
   await shot(page, 'expired')
 })
 

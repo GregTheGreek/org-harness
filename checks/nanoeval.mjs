@@ -80,7 +80,7 @@ if (live) {
 json(resolve(output, 'inputs.json'), {
   adapter: Object.fromEntries(await Promise.all(adapter.map(async path => [path, await digest(path)]))),
   agentWasm: await digest('output/cloudflare-sdk/agent.wasm'),
-  organizationWasm: await digest('target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm'),
+  organizationWasm: await digest('target/wasm32-unknown-unknown/debug/remorse_cloudflare.wasm'),
   revision: git('rev-parse', 'HEAD'), dirty: Boolean(git('status', '--porcelain')),
   sdk: pin('nanocode'), wrapper: pin('nanocode-ts'), nanoeval: pin('nanoeval'), node: process.version,
   agents, tasks: Array.from(cases.values(), ({ task }) => ({ name: task.name, checksum: task.checksum })),

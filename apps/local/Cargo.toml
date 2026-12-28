@@ -1,22 +1,22 @@
 [package]
-name = "org-harness-local"
+name = "remorse-local"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
 [lib]
-name = "org_harness_local"
+name = "remorse_local"
 path = "src/lib.rs"
 
 [[bin]]
-name = "org-harness-local"
+name = "remorse-local"
 path = "src/main.rs"
 
 [dependencies]
-org-harness-desk.workspace = true
-org-harness-workbench.workspace = true
-org-harness.workspace = true
+remorse-team.workspace = true
+remorse-workbench.workspace = true
+remorse.workspace = true
 nanocode-agent.workspace = true
 nanocode.workspace = true
 nanocode-durability-core.workspace = true
@@ -27,7 +27,7 @@ serde_json.workspace = true
 
 # Native serving, model backends, credentials, CRM egress and local hands.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-org-harness-crm.workspace = true
+remorse-crm.workspace = true
 nanocode-tls.workspace = true
 nanocode-websocket.workspace = true
 nanocode = { workspace = true, features = ["local-cells", "codex", "antigravity", "pi"] }

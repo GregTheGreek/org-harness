@@ -1,6 +1,6 @@
 use super::*;
 use nanocode_tool_host::ToolContext;
-use org_harness::conversation::questions::{self, Prompt};
+use remorse::conversation::questions::{self, Prompt};
 use std::num::NonZeroUsize;
 
 const ASK: &str = "request_member_input";

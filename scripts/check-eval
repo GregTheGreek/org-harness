@@ -10,6 +10,6 @@ cd "$root"
 scripts/verify-checkout .deps/nanoeval nanoeval.rev
 NANOCODE_AGENT_WASM="$root/output/cloudflare-sdk/agent.wasm" scripts/verify-cloudflare-sdk
 test apps/cloudflare/node_modules/nanocode-ts -ef vendor/nanocode-ts
-cargo build --locked --offline -p org-harness-cloudflare --target wasm32-unknown-unknown
+cargo build --locked --offline -p remorse-cloudflare --target wasm32-unknown-unknown
 cd apps/cloudflare
 env -i PATH="$PATH" node ../../checks/nanoeval.mjs "$@"

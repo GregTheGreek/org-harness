@@ -1,5 +1,5 @@
 use nanocode_durability_core::{Sql, SqlAccess, SqlRow, SqlStatement, StoreError, StoreFuture};
-use org_harness::{planning::*, tasks::*, *};
+use remorse::{planning::*, tasks::*, *};
 use serde_json::{Value, json};
 use std::{num::NonZeroUsize, sync::Arc};
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -53,14 +53,14 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         .is_err()
     );
     let account = AccountId::new("local")?;
-    let desk = desk::DeskStore::open(sql.clone(), scope.clone(), account.clone(), bytes)
+    let records = records::RecordStore::open(sql.clone(), scope.clone(), account.clone(), bytes)
         .await?
         .load()
         .await?;
     let inputs = Inputs {
         tasks: &[],
         actions: &[],
-        desk: &desk,
+        records: &records,
         now_ms: 1,
     };
     for invalid in [
@@ -363,7 +363,7 @@ async fn attention(
         task: TaskId::new("stable-request")?,
         revision: 1,
         message: actions::MessageDraft {
-            account: inputs.desk.account.clone(),
+            account: inputs.records.account.clone(),
             destination: actions::Destination::NewMessage {
                 recipient: "reviewer".into(),
             },
@@ -449,7 +449,7 @@ async fn attention(
         .await
         .is_err()
     );
-    let mut other = inputs.desk.clone();
+    let mut other = inputs.records.clone();
     other.scope = moved.clone();
     let other_store = PlanningStore::open(sql, moved, bytes).await?;
     let mut unrelated = drafts[0].clone();
@@ -459,7 +459,7 @@ async fn attention(
         &Inputs {
             actions: &[unrelated],
             tasks: &[],
-            desk: &other,
+            records: &other,
             now_ms: 2,
         },
         today(),

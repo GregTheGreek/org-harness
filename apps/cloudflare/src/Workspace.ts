@@ -1,4 +1,4 @@
-import * as Desk from './Desk.ts'
+import * as Api from './Api.ts'
 import type * as Session from './Session.ts'
 
 export type Command =
@@ -15,14 +15,14 @@ export type Choice = { id: string; label: string; execution: { provider: string;
 export type Open = { binding: { session: string; context: { scope: Session.Scope } }; execution: { provider: string; model: string } }
 
 export function create<E, Principal>(options: create.Options<E, Principal>) {
-  return Desk.create<E, Principal, Command>({
+  return Api.create<E, Principal, Command>({
     authenticate: options.authenticate,
     requestBytes: options.requestBytes,
     async target(principal, request, env) {
       const target = await options.target(principal, request, env)
       if (!target) return null
       return { async control(command) {
-        const value = await target.organization.execute({ op: 'desk', scope: target.scope, choices: target.choices, command })
+        const value = await target.organization.execute({ op: 'workspace', scope: target.scope, choices: target.choices, command })
         const result = value as { open?: Open }
         if (!result.open) return value
         const url = new URL(await target.open(result.open), request.url)

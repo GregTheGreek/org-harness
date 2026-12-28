@@ -3,9 +3,9 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 scripts/build-cloudflare
-cargo fmt -p org-harness-desk -p org-harness-cloudflare -- --check
-cargo clippy --locked --offline -p org-harness-desk -p org-harness-cloudflare --lib --target wasm32-unknown-unknown --no-deps -- -D warnings
-cargo build --locked --offline -p org-harness-local
+cargo fmt -p remorse-team -p remorse-cloudflare -- --check
+cargo clippy --locked --offline -p remorse-team -p remorse-cloudflare --lib --target wasm32-unknown-unknown --no-deps -- -D warnings
+cargo build --locked --offline -p remorse-local
 cd apps/cloudflare
 node checks/boundaries.mjs
 npm run check:types

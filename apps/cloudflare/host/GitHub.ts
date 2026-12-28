@@ -31,7 +31,7 @@ export async function fetchPage(env: Host.Env, query: unknown, signal: AbortSign
   try {
     const response = await fetch(new Request('https://api.github.com/graphql', {
       method: 'POST', redirect: 'manual', signal, cache: 'no-store',
-      headers: { authorization: 'Bearer ' + env.GITHUB_ISSUES_TOKEN, 'content-type': 'application/json', 'user-agent': 'org-harness' },
+      headers: { authorization: 'Bearer ' + env.GITHUB_ISSUES_TOKEN, 'content-type': 'application/json', 'user-agent': 'remorse' },
       body: JSON.stringify(query),
     }))
     status = response.status
@@ -47,7 +47,7 @@ export async function fetchPage(env: Host.Env, query: unknown, signal: AbortSign
 
 async function correction(env: Host.Env, principal: string, command: unknown) {
   const host = { source: source(env) ?? null, execution: { provider: env.MODEL_PROVIDER, model: env.MODEL }, timeout_ms: Host.chatPolicy.timeout_ms }
-  const reply = await Host.organization(env).desk({ policy: Host.deskPolicy(env), principal, automatic: Host.taskMember,
+  const reply = await Host.organization(env).team({ policy: Host.teamPolicy(env), principal, automatic: Host.taskMember,
     request: { kind: 'source_correction', host, command } })
   if (!('ok' in reply)) throw new Error('Correction refused. Check current evidence, learning consent and pending review.')
   return reply.ok

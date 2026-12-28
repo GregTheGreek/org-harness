@@ -1,4 +1,4 @@
 #!/bin/sh
-# ORG_HARNESS_DEV_WRAPPER: the hand runs each command as [as-agent, bash, -lc, cmd].
+# REMORSE_DEV_WRAPPER: the hand runs each command as [as-agent, bash, -lc, cmd].
 # Sudoers lets harness-hand run commands as the agent user only.
 exec sudo -n -u agent -H -- "$@"

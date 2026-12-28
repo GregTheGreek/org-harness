@@ -8,7 +8,7 @@ mkdir -p output/cloudflare-sdk
 package=apps/cloudflare/node_modules/nanocode-ts
 [ "$package" -ef vendor/nanocode-ts ] || { echo "Cloudflare must resolve the vendored SDK" >&2; exit 1; }
 (cd vendor/nanocode-ts && npm run build:ts)
-cargo build --locked --offline -p org-harness-cloudflare --target wasm32-unknown-unknown
+cargo build --locked --offline -p remorse-cloudflare --target wasm32-unknown-unknown
 if [ -n "${NANOCODE_AGENT_WASM:-}" ]; then
   test -f "$NANOCODE_AGENT_WASM"
   cp "$NANOCODE_AGENT_WASM" output/cloudflare-sdk/agent.wasm

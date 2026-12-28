@@ -1,20 +1,20 @@
 use crate::{
-    Result,
-    desk::{self, Policy},
-    hand, history_import, operator, run,
+    Result, hand, history_import, operator, run,
+    service::{self, Policy},
 };
 #[cfg(test)]
 use nanocode::{ClaudeClient, ClaudeModel};
 use nanocode::{PromptRequest, gates};
 use nanocode_store_sqlite::Sqlite;
-use org_harness::memory::review::{INSTRUCTIONS, ReviewRequests, ReviewTools};
-use org_harness::{
+use remorse::memory::review::{INSTRUCTIONS, ReviewRequests, ReviewTools};
+use remorse::{
     AccountId, ContextSnapshot, Error, PrincipalId, Revision, SessionBinding, SessionId, TaskId,
-    desk::{
-        Command, DeskState, DeskStore, MemoryReviewStatus, ReviewPermit, learning_tools_for_review,
-    },
     memory::{MemoryLimits, MemorySpace, MemoryStore, MemoryTools},
     organization::OrganizationStore,
+    records::{
+        Command, MemoryReviewStatus, RecordStore, ReviewPermit, ScopeRecords,
+        learning_tools_for_review,
+    },
 };
 #[cfg(test)]
 use serde_json::{Value, json};
@@ -103,7 +103,7 @@ pub async fn launch(
         .access(&config.member)?
         .scope()
         .clone();
-    let store = DeskStore::open(
+    let store = RecordStore::open(
         sql.clone(),
         scope,
         AccountId::new("local-imports")?,
@@ -179,7 +179,7 @@ pub async fn launch(
     Ok(status)
 }
 
-pub(crate) async fn recover(store: &DeskStore, timeout: NonZeroU64) -> Result<()> {
+pub(crate) async fn recover(store: &RecordStore, timeout: NonZeroU64) -> Result<()> {
     let state = store.load().await?;
     for (source, review) in &state.reviews {
         if matches!(review.status, MemoryReviewStatus::Running) {
@@ -192,19 +192,19 @@ pub(crate) async fn recover(store: &DeskStore, timeout: NonZeroU64) -> Result<()
     Ok(())
 }
 
-fn due(state: &DeskState, now: i64, recheck: i64) -> Result<Option<(String, u64)>> {
-    Ok(org_harness::memory::review::due(
+fn due(state: &ScopeRecords, now: i64, recheck: i64) -> Result<Option<(String, u64)>> {
+    Ok(remorse::memory::review::due(
         state,
         now,
         u64::try_from(recheck)?.try_into()?,
     )?)
 }
 
-async fn update(store: &DeskStore, command: Command, timeout: NonZeroU64) -> Result<()> {
+async fn update(store: &RecordStore, command: Command, timeout: NonZeroU64) -> Result<()> {
     nanocode_platform::timeout(Duration::from_millis(timeout.get()), async {
         loop {
             let mut state = store.load().await?;
-            state.apply(command.clone(), desk::now()?)?;
+            state.apply(command.clone(), service::now()?)?;
             match store.save(&state).await {
                 Ok(_) => return Ok(()),
                 Err(Error::RevisionConflict) => nanocode_executor::yield_now().await,
@@ -226,7 +226,7 @@ async fn process_one(
         OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
     let access = directory.load().await?.access(&config.member)?;
     let scope = access.scope().clone();
-    let store = DeskStore::open(
+    let store = RecordStore::open(
         sql.clone(),
         scope.clone(),
         AccountId::new("local-imports")?,
@@ -235,7 +235,7 @@ async fn process_one(
     .await?;
     let Some((source, revision)) = due(
         &store.load().await?,
-        desk::now()?,
+        service::now()?,
         i64::try_from(config.recheck_ms.get())?,
     )?
     else {
@@ -310,8 +310,8 @@ async fn run_review(
     policy: &Policy,
     sql: Arc<Sqlite>,
     directory: OrganizationStore,
-    access: org_harness::memory::MemoryAccess,
-    store: DeskStore,
+    access: remorse::memory::MemoryAccess,
+    store: RecordStore,
     permit: ReviewPermit,
     client: impl Into<crate::backend::Client>,
     model: nanocode::ModelSelection,
@@ -333,7 +333,7 @@ async fn run_review(
         )?,
     );
     let memory = MemoryStore::open(sql.clone()).await?.scoped(access);
-    let prompt_context = org_harness::prompt::HarnessPolicy::new(&binding)?.turn_context(
+    let prompt_context = remorse::prompt::HarnessPolicy::new(&binding)?.turn_context(
         Arc::new(crate::context::ContextSource::new(
             directory.clone(),
             store.clone(),
@@ -431,7 +431,7 @@ mod tests {
         HttpError, HttpFuture, HttpRequest, HttpResponse, HttpTransport,
     };
     use nanocode_http::types::{HeaderMap, HeaderValue, StatusCode};
-    use org_harness::{MemoryId, RequestId, desk::LearningState, memory::*};
+    use remorse::{MemoryId, RequestId, memory::*, records::LearningState};
     use std::{num::NonZeroU32, sync::atomic::Ordering};
 
     #[derive(Clone, Copy)]
@@ -531,7 +531,7 @@ mod tests {
             use nanocode::gates::log::*;
             let (root, policy, sql, store) = fixture().await?;
             let gates = gates::home_gates(&root.join("operator-runtime")).await?;
-            let registry = org_harness::SessionRegistry::open(sql.clone()).await?;
+            let registry = remorse::SessionRegistry::open(sql.clone()).await?;
             for (session, prompt) in [
                 ("context-session", "HUMAN_CONTEXT_WHY"),
                 ("unrelated-session", "UNRELATED_PRIVATE_CONTEXT"),
@@ -590,7 +590,7 @@ mod tests {
                     through_seq: 1,
                     available_through_seq: 1,
                     compacted_before_seq: None,
-                    messages: vec![org_harness::desk::HistoryMessage {
+                    messages: vec![remorse::records::HistoryMessage {
                         request: RequestId::new("context-request")?,
                         seq: 1,
                         at_ms: Some(1),
@@ -642,17 +642,17 @@ mod tests {
             import_history: false,
         }
     }
-    async fn fixture() -> Result<(std::path::PathBuf, Policy, Arc<Sqlite>, DeskStore)> {
+    async fn fixture() -> Result<(std::path::PathBuf, Policy, Arc<Sqlite>, RecordStore)> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../output/review-test")
             .join(nanocode_platform::uuid_v4().to_string());
         std::fs::create_dir_all(&root)?;
         let sql = Arc::new(Sqlite::open(
-            &root.join("desk.sqlite"),
+            &root.join("remorse.sqlite"),
             nanocode_store_sqlite::Synchronous::Full,
         )?);
         let policy = Policy::local()?;
-        let store = DeskStore::open(
+        let store = RecordStore::open(
             sql.clone(),
             policy.scope.clone(),
             AccountId::new("local-imports")?,
@@ -669,12 +669,12 @@ mod tests {
             1,
         )?;
         store.save(&state).await?;
-        let other_scope = org_harness::Scope::new(
+        let other_scope = remorse::Scope::new(
             policy.scope.organization().clone(),
             PrincipalId::new("other")?,
             policy.scope.project().clone(),
         );
-        let other = DeskStore::open(
+        let other = RecordStore::open(
             sql.clone(),
             other_scope,
             AccountId::new("local-imports")?,
@@ -934,7 +934,7 @@ mod tests {
                     through_seq: 3,
                     available_through_seq: 3,
                     compacted_before_seq: None,
-                    messages: vec![org_harness::desk::HistoryMessage {
+                    messages: vec![remorse::records::HistoryMessage {
                         request: RequestId::new("user-turn")?,
                         seq: 1,
                         at_ms: Some(1),
@@ -960,7 +960,7 @@ mod tests {
             let state = store.load().await?;
             assert!(matches!(
                 state.sources["turn-user-turn"].origin,
-                Some(org_harness::desk::SourceOrigin::HistoricalUserTurn { .. })
+                Some(remorse::records::SourceOrigin::HistoricalUserTurn { .. })
             ));
             let candidate = state.candidates.values().next().unwrap();
             assert_eq!(candidate.source, "turn-user-turn");
@@ -982,7 +982,7 @@ mod tests {
     fn revised_and_new_sources_are_prioritized_over_periodic_rechecks_and_pause_stops_dispatch()
     -> Result<()> {
         let policy = Policy::local()?;
-        let mut state = DeskState::new(policy.scope, AccountId::new("local-imports")?);
+        let mut state = ScopeRecords::new(policy.scope, AccountId::new("local-imports")?);
         for id in ["a", "b"] {
             state.apply(
                 Command::Import {

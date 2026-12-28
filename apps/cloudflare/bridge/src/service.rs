@@ -1,7 +1,7 @@
 use nanocode::claude::{ClaudeLifecycleEvent, ClaudeLifecycleInvocation, ClaudeToolHooks};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use nanocode_tool_host::{Tool, ToolContext, ToolInput};
-use org_harness::{
+use remorse::{
     ClaudePrompt, Error, PrincipalId, Scope, SessionBinding, SessionId, SessionRegistry, TaskId,
     brain::{Brain, BrainLimits},
     evidence::github,
@@ -12,7 +12,7 @@ use org_harness::{
     spaces::{Act, SpaceTriage, SpaceTurns},
     tasks::{TaskAttempts, TaskBindingFactory, TaskChange, TaskState, TaskSummary, TaskTools},
 };
-use org_harness_desk::desk::learning::observation;
+use remorse_team::api::learning::observation;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -44,35 +44,36 @@ impl From<Limits> for BrainLimits {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
-    Desk {
+    #[serde(alias = "desk")]
+    Workspace {
         scope: Scope,
-        choices: Vec<org_harness::desk::hosted::Choice>,
-        command: org_harness::desk::hosted::Command,
+        choices: Vec<remorse::records::hosted::Choice>,
+        command: remorse::records::hosted::Command,
     },
     AttentionCatalog {
         scope: Scope,
-        registry: Box<org_harness::evidence::feeds::Registry>,
-        execution: org_harness::catalog::ExecutionProfile,
+        registry: Box<remorse::evidence::feeds::Registry>,
+        execution: remorse::catalog::ExecutionProfile,
     },
     GithubCatalog {
         scope: Scope,
         source: Box<github::Source>,
-        execution: org_harness::catalog::ExecutionProfile,
+        execution: remorse::catalog::ExecutionProfile,
     },
     CatalogRead {
         scope: Scope,
-        account: org_harness::AccountId,
+        account: remorse::AccountId,
     },
     CatalogReplace {
         scope: Scope,
-        account: org_harness::AccountId,
+        account: remorse::AccountId,
         expected: Option<u64>,
-        #[serde(deserialize_with = "org_harness::catalog::admit_catalog")]
-        catalog: Box<org_harness::catalog::Catalog>,
+        #[serde(deserialize_with = "remorse::catalog::admit_catalog")]
+        catalog: Box<remorse::catalog::Catalog>,
     },
     ContextReview {
         scope: Scope,
-        context: Box<org_harness::ContextSnapshot>,
+        context: Box<remorse::ContextSnapshot>,
     },
     MemoryCorrection {
         scope: Scope,
@@ -102,10 +103,10 @@ pub enum Command {
         #[serde(default)]
         history: bool,
         github: Option<Box<github::Source>>,
-        readback: Option<Box<org_harness::tasks::ReadbackRoute>>,
-        source_event: Option<Box<org_harness::tasks::TaskEvent>>,
+        readback: Option<Box<remorse::tasks::ReadbackRoute>>,
+        source_event: Option<Box<remorse::tasks::TaskEvent>>,
         /// The member's message that started this foreground turn.
-        turn: Option<Box<org_harness::desk::CurrentTurn>>,
+        turn: Option<Box<remorse::records::CurrentTurn>>,
     },
 }
 
@@ -115,17 +116,17 @@ pub enum SessionCommand {
     Installation {
         provider: String,
         model: String,
-        tools: Vec<org_harness::catalog::ToolContract>,
+        tools: Vec<remorse::catalog::ToolContract>,
     },
     Learn {
         binding: Box<SessionBinding>,
-        request: org_harness::RequestId,
+        request: remorse::RequestId,
         at_ms: Option<i64>,
-        change: Box<org_harness::desk::automatic::ConversationChange>,
+        change: Box<remorse::records::automatic::ConversationChange>,
     },
     ReviewPublication {
         binding: Box<SessionBinding>,
-        operation: org_harness::memory::hosted::publication::Operation,
+        operation: remorse::memory::hosted::publication::Operation,
     },
     ReviewIndex {
         binding: Box<SessionBinding>,
@@ -139,26 +140,26 @@ pub enum SessionCommand {
     ConversationWake {},
     ConversationAuthorize {
         binding: Box<SessionBinding>,
-        request: Option<org_harness::RequestId>,
+        request: Option<remorse::RequestId>,
     },
     ResolutionInput {
-        page: Box<org_harness::actions::Resolutions>,
+        page: Box<remorse::actions::Resolutions>,
     },
     TaskInput {
         revision: u64,
-        request: org_harness::RequestId,
+        request: remorse::RequestId,
     },
     /// A task turn admitted for one task event. The rule is the native `TaskPermit::check`.
     TaskTurnAuthorize {
         binding: Box<SessionBinding>,
-        event: Box<org_harness::tasks::TaskEvent>,
+        event: Box<remorse::tasks::TaskEvent>,
     },
     HandManage {
         binding: Box<SessionBinding>,
     },
     HandArtifact {
         binding: Box<SessionBinding>,
-        workbench: Box<org_harness_workbench::Limits>,
+        workbench: Box<remorse_workbench::Limits>,
         expires_at_ms: u64,
         transfer: Box<crate::hand::transfer::Transfer>,
     },
@@ -238,7 +239,7 @@ pub async fn execute(
         Command::AttentionCatalog { scope, .. }
         | Command::GithubCatalog { scope, .. }
         | Command::CatalogRead { scope, .. }
-        | Command::Desk { scope, .. }
+        | Command::Workspace { scope, .. }
         | Command::CatalogReplace { scope, .. }
         | Command::ContextReview { scope, .. }
         | Command::MemoryCorrection { scope, .. }
@@ -300,7 +301,7 @@ pub async fn execute(
     let owner = load_owner(&*sql).await?;
     let directory = OrganizationStore::open(sql.clone(), owner.clone(), limits.state_bytes).await?;
     match command {
-        Command::Desk {
+        Command::Workspace {
             scope,
             choices,
             command,
@@ -310,7 +311,7 @@ pub async fn execute(
                     &choice.execution,
                 )?)?;
             }
-            org_harness::desk::hosted::Desk::new(
+            remorse::records::hosted::Workspace::new(
                 sql,
                 directory,
                 scope,
@@ -343,7 +344,7 @@ pub async fn execute(
         Command::CatalogRead { scope, account } => {
             directory.load().await?.authorize_scope(&scope)?;
             Ok(serde_json::to_value(
-                org_harness::catalog::CatalogStore::open(sql, scope, account, limits.state_bytes)
+                remorse::catalog::CatalogStore::open(sql, scope, account, limits.state_bytes)
                     .await?
                     .read()
                     .await?,
@@ -357,7 +358,7 @@ pub async fn execute(
         } => {
             directory.load().await?.authorize_scope(&scope)?;
             Ok(serde_json::to_value(
-                org_harness::catalog::CatalogStore::open(sql, scope, account, limits.state_bytes)
+                remorse::catalog::CatalogStore::open(sql, scope, account, limits.state_bytes)
                     .await?
                     .replace(expected, *catalog)
                     .await?,
@@ -365,7 +366,7 @@ pub async fn execute(
         }
         Command::ContextReview { scope, context } => {
             directory.load().await?.authorize_scope(&scope)?;
-            let store = org_harness::catalog::CatalogStore::open(
+            let store = remorse::catalog::CatalogStore::open(
                 sql,
                 scope,
                 context.read_account().clone(),
@@ -412,8 +413,7 @@ pub async fn execute(
         Command::AttachTask { scope, task } => {
             directory.load().await?.authorize_scope(&scope)?;
             let tasks =
-                org_harness::tasks::ScopedTasks::open(sql.clone(), scope, limits.state_bytes)
-                    .await?;
+                remorse::tasks::ScopedTasks::open(sql.clone(), scope, limits.state_bytes).await?;
             let task = tasks.read(&task).await?;
             SessionRegistry::open(sql)
                 .await?
@@ -583,8 +583,8 @@ pub async fn execute(
                         return Err(Error::AccessDenied);
                     }
                     brain.authorize().await?;
-                    let state = brain.desk().load().await?;
-                    let personal = org_harness::memory::MemorySpace::personal(&scope);
+                    let state = brain.records().load().await?;
+                    let personal = remorse::memory::MemorySpace::personal(&scope);
                     if !state.learning_enabled
                         || change.target.as_ref().is_some_and(|t| t.space != personal)
                     {
@@ -593,7 +593,7 @@ pub async fn execute(
                     let memory = MemoryStore::open(sql)
                         .await?
                         .scoped(current.authorize_session(&binding)?);
-                    let evidence = org_harness::desk::automatic::Evidence {
+                    let evidence = remorse::records::automatic::Evidence {
                         session: &session,
                         request: &request,
                         account: &state.account,
@@ -630,7 +630,7 @@ pub async fn execute(
                             allowed: limits.state_bytes.get(),
                         });
                     }
-                    org_harness::memory::hosted::publication::execute(
+                    remorse::memory::hosted::publication::execute(
                         &memory,
                         MemoryLimits {
                             page_items: limits.page_items,
@@ -648,7 +648,7 @@ pub async fn execute(
                         .await?
                         .scoped(current.authorize_scope(&scope)?);
                     let limits = BrainLimits::from(limits).memory;
-                    let indices = org_harness::prompt::memory_indices(&memory, limits).await?;
+                    let indices = remorse::prompt::memory_indices(&memory, limits).await?;
                     let latest = directory.load().await?;
                     latest.authorize_scope(&scope)?;
                     if latest.revision != current.revision {
@@ -689,7 +689,7 @@ pub async fn execute(
                 }
                 SessionCommand::ConversationWake {} => {
                     let page = brain
-                        .resolutions(org_harness::RequestId::new("pending-readback")?)
+                        .resolutions(remorse::RequestId::new("pending-readback")?)
                         .await?;
                     let status = if registry.archived(&scope, &session).await? {
                         crate::chat::Wake::Archived
@@ -815,8 +815,7 @@ pub async fn execute(
                             let mut found = false;
                             for event in page.as_ref().ok_or(Error::RevisionConflict)?.wake_events()
                             {
-                                if org_harness::continuation::action_request(&scope, event)?
-                                    == request
+                                if remorse::continuation::action_request(&scope, event)? == request
                                 {
                                     found = true;
                                     break;
@@ -904,7 +903,7 @@ pub async fn execute(
                     }
                     let correction = !attached
                         && issues.is_some()
-                        && brain.desk().load().await?.learning_enabled;
+                        && brain.records().load().await?.learning_enabled;
                     if correction {
                         names.push(observation::TOOL.to_owned());
                     }
@@ -980,7 +979,7 @@ pub async fn execute(
                     if name == observation::TOOL {
                         if attached
                             || issues.is_none()
-                            || !brain.desk().load().await?.learning_enabled
+                            || !brain.records().load().await?.learning_enabled
                         {
                             return Err(Error::AccessDenied);
                         }
@@ -997,7 +996,7 @@ pub async fn execute(
                             limits.page_items,
                         )?;
                         let grant = if !attached && name == github::READ {
-                            let state = brain.desk().load().await?;
+                            let state = brain.records().load().await?;
                             state.learning_enabled.then_some(json!({"epoch":state.learning_epoch,"membership":current.revision,"pin":record.pin()?}))
                         } else {
                             None
@@ -1056,7 +1055,7 @@ pub async fn execute(
                         let record: Value = serde_json::from_str(
                             reply["output"].as_str().ok_or(Error::InvalidRecord)?,
                         )?;
-                        let state = brain.desk().load().await?;
+                        let state = brain.records().load().await?;
                         if state.learning_enabled {
                             reply["note_read"] = json!({"space":record["space"],"id":record["id"],"revision":record["revision"],"session":session,"membership":current.revision,"epoch":state.learning_epoch});
                         }
@@ -1122,7 +1121,7 @@ async fn before(
 async fn task_permit(
     brain: &Brain,
     binding: &SessionBinding,
-    event: &org_harness::tasks::TaskEvent,
+    event: &remorse::tasks::TaskEvent,
     sql: Arc<dyn nanocode_durability_core::Sql + Send + Sync>,
     bytes: std::num::NonZeroUsize,
 ) -> Result<i64, Error> {

@@ -3,6 +3,6 @@ set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 scripts/verify-sdk
-cargo build --locked --offline -p org-harness-local
+cargo build --locked --offline -p remorse-local
 mkdir -p output
-exec target/debug/org-harness-local operator-demo "${1:-output/operator-demo}" "${DEMO_TIMEOUT_MS:-30000}" "${DEMO_FRAME_BYTES:-1048576}"
+exec target/debug/remorse-local operator-demo "${1:-output/operator-demo}" "${DEMO_TIMEOUT_MS:-30000}" "${DEMO_FRAME_BYTES:-1048576}"

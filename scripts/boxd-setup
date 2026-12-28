@@ -143,8 +143,8 @@ run git -C "$hand/src" checkout --force --detach "$rev"
 [ -n "$dry" ] || sudo -n test -f "$hand/src/scripts/boxd-hand/start" || {
   echo "$rev predates scripts/boxd-hand; pass a newer master commit" >&2; exit 1; }
 run env $toolchain CARGO_HOME="$build/cargo" CARGO_TARGET_DIR="$build/target" sh -c \
-  "cd '$hand/src' && scripts/bootstrap && cargo build --locked --offline --release -p org-harness-local"
-run install -m 0755 -o root -g root "$build/target/release/org-harness-local" "$hand/org-harness-local"
+  "cd '$hand/src' && scripts/bootstrap && cargo build --locked --offline --release -p remorse-local"
+run install -m 0755 -o root -g root "$build/target/release/remorse-local" "$hand/remorse-local"
 for file in start attach status stop as-agent; do
   run install -m 0755 -o root -g root "$hand/src/scripts/boxd-hand/$file" "$hand/$file"
 done
@@ -180,7 +180,7 @@ step 'Verify'
 if [ -n "$dry" ]; then echo 'Dry run: nothing changed.'; exit 0; fi
 fail() { echo "verify: $*" >&2; exit 1; }
 [ "$(stat -c '%a %U %G' /run/harness)" = '700 boxd boxd' ] || fail '/run/harness must be 0700 boxd:boxd'
-[ "$(stat -c '%U' "$hand" "$hand/org-harness-local" "$hand/start" | sort -u)" = root ] || fail "$hand must be root-owned"
+[ "$(stat -c '%U' "$hand" "$hand/remorse-local" "$hand/start" | sort -u)" = root ] || fail "$hand must be root-owned"
 ! sudo -n -u agent test -w "$hand" || fail "agent can write $hand"
 ! sudo -n -u harness-hand test -w "$hand" || fail "harness-hand can write $hand"
 ! sudo -n -u agent sudo -n true 2>/dev/null || fail 'agent has sudo'

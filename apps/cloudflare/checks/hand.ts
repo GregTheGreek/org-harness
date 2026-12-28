@@ -26,7 +26,7 @@ await Esbuild.build({
   outfile: Path.join(dir, 'worker.js'),
   platform: 'neutral',
 })
-await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
+await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/remorse_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
 await Fs.copyFile(process.env.NANOCODE_AGENT_WASM ?? Path.join(root, 'output/cloudflare-sdk/agent.wasm'), Path.join(dir, 'agent.wasm'))
 await Fs.writeFile(Path.join(dir, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
@@ -118,7 +118,7 @@ const children: ChildProcess.ChildProcess[] = []
 const tokens: string[] = []
 let childNumber = 0
 function client(grant: unknown, id: string, endpoint = running.base.replace('http:', 'ws:') + '/hand/' + id) {
-  const proc = ChildProcess.spawn(Path.join(root, 'target/debug/org-harness-local'), ['hand-attach', endpoint, '2097152', '30000'], { stdio: ['pipe', 'pipe', 'pipe'] })
+  const proc = ChildProcess.spawn(Path.join(root, 'target/debug/remorse-local'), ['hand-attach', endpoint, '2097152', '30000'], { stdio: ['pipe', 'pipe', 'pipe'] })
   children.push(proc)
   const logs: Buffer[] = []
   proc.stderr!.on('data', chunk => logs.push(chunk))
@@ -151,35 +151,35 @@ async function revoke(scope: typeof owner, id: string) {
   await send({ binding: binding(scope, id), revoke: true }, '/hand-control')
 }
 
-async function deskAttachmentCheck(id: string) {
-  const stateDir = Path.join(dir, 'desk')
+async function localAttachmentCheck(id: string) {
+  const stateDir = Path.join(dir, 'server')
   const logs: Buffer[] = []
-  let desk: ChildProcess.ChildProcess | undefined
+  let server: ChildProcess.ChildProcess | undefined
   let base = '', ownerToken = ''
   async function start() {
     await Fs.mkdir(stateDir, { recursive: true })
-    await Fs.rm(Path.join(stateDir, 'desk-url.txt'), { force: true })
-    desk = ChildProcess.spawn(Path.join(root, 'target/debug/org-harness-local'), ['desk', stateDir], { stdio: ['ignore', 'pipe', 'pipe'] })
-    children.push(desk)
-    desk.stdout!.on('data', () => {})
-    desk.stderr!.on('data', chunk => logs.push(chunk))
+    await Fs.rm(Path.join(stateDir, 'local-url.txt'), { force: true })
+    server = ChildProcess.spawn(Path.join(root, 'target/debug/remorse-local'), ['serve', stateDir], { stdio: ['ignore', 'pipe', 'pipe'] })
+    children.push(server)
+    server.stdout!.on('data', () => {})
+    server.stderr!.on('data', chunk => logs.push(chunk))
     const deadline = Date.now() + 30000
     for (;;) {
       try {
-        const url = new URL((await Fs.readFile(Path.join(stateDir, 'desk-url.txt'), 'utf8')).trim())
+        const url = new URL((await Fs.readFile(Path.join(stateDir, 'local-url.txt'), 'utf8')).trim())
         base = url.origin
         ownerToken = new URLSearchParams(url.hash.slice(1)).get('token')!
         break
       } catch {
-        Assert.ok(Date.now() < deadline && desk.exitCode === null, 'desk startup failed')
+        Assert.ok(Date.now() < deadline && server.exitCode === null, 'server startup failed')
         await new Promise(resolve => setTimeout(resolve, 25))
       }
     }
   }
   async function stop() {
-    if (desk?.exitCode === null && desk.signalCode === null) {
-      const exit = once(desk, 'exit')
-      desk.kill('SIGTERM')
+    if (server?.exitCode === null && server.signalCode === null) {
+      const exit = once(server, 'exit')
+      server.kill('SIGTERM')
       await exit
     }
   }
@@ -187,13 +187,13 @@ async function deskAttachmentCheck(id: string) {
     const response = await fetch(base + '/api', { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(op) })
     const value = await response.json() as any
     Assert.equal(response.status, status, JSON.stringify(value))
-    for (const token of tokens) Assert.ok(!JSON.stringify(value).includes(token), 'desk leaked bearer')
+    for (const token of tokens) Assert.ok(!JSON.stringify(value).includes(token), 'server leaked bearer')
     return value
   }
   async function phase(expected: string, token = ownerToken) {
     const deadline = Date.now() + 30000
     for (;;) {
-      const value = await api({ op: 'snapshot' }, token)
+      const value = await api({ op: 'snapshot', format: 'records' }, token)
       if (value.hand?.connection.status === expected) return value.hand
       Assert.ok(Date.now() < deadline, `hand did not become ${expected}: ${JSON.stringify(value.hand)}`)
       await new Promise(resolve => setTimeout(resolve, 25))
@@ -203,7 +203,7 @@ async function deskAttachmentCheck(id: string) {
   const attach = (grant: any, token = ownerToken) => api({ op: 'hand_attach', endpoint, grant }, token)
   await start()
   try {
-    const original = await api({ op: 'snapshot' })
+    const original = await api({ op: 'snapshot', format: 'records' })
     Assert.equal(original.hand, null)
     const health = () => api({ op: 'host_health' })
     Assert.equal((await health()).hand.status, 'detached')
@@ -246,11 +246,11 @@ async function deskAttachmentCheck(id: string) {
     await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'engineer', membership })
     const invite = await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })
     let memberToken = invite.token
-    Assert.equal((await api({ op: 'snapshot' }, memberToken)).hand, null)
+    Assert.equal((await api({ op: 'snapshot', format: 'records' }, memberToken)).hand, null)
     Assert.equal((await api({ op: 'host_health' }, memberToken)).hand.status, 'detached')
     await api({ op: 'hand_disconnect', id: connected.id }, memberToken, 409)
     if (provider !== 'pi') {
-      const computed = await inference(owner, id, 'desk-connected-computation', [{ name: 'exec', input: { code: sum } }, null], { hand: true })
+      const computed = await inference(owner, id, 'local-connected-computation', [{ name: 'exec', input: { code: sum } }, null], { hand: true })
       Assert.equal(computed.turn.report.status, 'completed')
       const result = toolResult(computed.requests.at(-1))
       Assert.match(result, /sum.txt/)
@@ -281,7 +281,7 @@ async function deskAttachmentCheck(id: string) {
     await attach({ ...grant, workbench: { ...limits, request_bytes: limits.request_bytes + 1 } })
     const deadline = Date.now() + 30000
     for (;;) {
-      const hand = (await api({ op: 'snapshot' })).hand
+      const hand = (await api({ op: 'snapshot', format: 'records' })).hand
       Assert.notEqual(hand.connection.status, 'connected', 'catalog rejection was shown as connected')
       if (hand.connection.status === 'stopped') break
       Assert.ok(Date.now() < deadline)
@@ -300,9 +300,9 @@ async function deskAttachmentCheck(id: string) {
     await revoke(owner, id)
     await attach(await issue(owner, id), memberToken)
     await phase('connected', memberToken)
-    Assert.equal((await api({ op: 'snapshot' })).hand.connection.status, 'stopped')
+    Assert.equal((await api({ op: 'snapshot', format: 'records' })).hand.connection.status, 'stopped')
     await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'engineer', membership: { status: 'revoked' } })
-    await api({ op: 'snapshot' }, memberToken, 401)
+    await api({ op: 'snapshot', format: 'records' }, memberToken, 401)
     Assert.equal((await fetch(running.base + '/hand-ready?session=' + id)).status, 400)
     await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'engineer', membership })
     memberToken = (await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })).token
@@ -311,18 +311,18 @@ async function deskAttachmentCheck(id: string) {
     await phase('connected', memberToken)
     const oldToken = memberToken
     memberToken = (await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })).token
-    await api({ op: 'snapshot' }, oldToken, 401)
-    Assert.equal((await api({ op: 'snapshot' }, memberToken)).hand, null)
+    await api({ op: 'snapshot', format: 'records' }, oldToken, 401)
+    Assert.equal((await api({ op: 'snapshot', format: 'records' }, memberToken)).hand, null)
     Assert.equal((await fetch(running.base + '/hand-ready?session=' + id)).status, 400)
     await revoke(owner, id)
     await attach(await issue(owner, id))
     await phase('connected')
     await stop()
     await start()
-    const reopened = await api({ op: 'snapshot' })
+    const reopened = await api({ op: 'snapshot', format: 'records' })
     Assert.equal(reopened.hand, null)
-    Assert.deepEqual(reopened.desk.sources, original.desk.sources)
-    Assert.deepEqual(reopened.desk.candidates, original.desk.candidates)
+    Assert.deepEqual(reopened.records.sources, original.records.sources)
+    Assert.deepEqual(reopened.records.candidates, original.records.candidates)
     Assert.deepEqual(reopened.actions, original.actions)
     Assert.deepEqual(reopened.tasks, original.tasks)
     Assert.equal((await fetch(running.base + '/hand-ready?session=' + id)).status, 400)
@@ -352,9 +352,9 @@ async function deskAttachmentCheck(id: string) {
     const hostConnected = await api({ op: 'hand_host_connect', endpoint: controlEndpoint, credential })
     Assert.equal(hostConnected.state.status, 'ready')
     Assert.ok(!JSON.stringify(hostConnected).includes(credential))
-    Assert.equal((await api({ op: 'snapshot' }, memberToken, 401)).hand_host, undefined)
+    Assert.equal((await api({ op: 'snapshot', format: 'records' }, memberToken, 401)).hand_host, undefined)
     memberToken = (await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })).token
-    Assert.equal((await api({ op: 'snapshot' }, memberToken)).hand_host, null)
+    Assert.equal((await api({ op: 'snapshot', format: 'records' }, memberToken)).hand_host, null)
     await api({ op: 'hand_host_command', id: hostConnected.id, command: { op: 'revoke', review: initial.view.review } }, memberToken, 409)
     async function hostCommand(host: any, command: unknown, status = 200) {
       return api({ op: 'hand_host_command', id: host.id, command }, ownerToken, status)
@@ -381,7 +381,7 @@ async function deskAttachmentCheck(id: string) {
       const stalePolicy = (await hostCommand(hostConnected, { op: 'inspect' })).state.view.review
       await send({ binding: binding(owner, id), policy: { ...hostPolicy, max_lease_ms: 120000 } }, '/configure-hand-control')
       await hostCommand(hostConnected, { op: 'issue', review: stalePolicy, expires_at_ms: Date.now() + 60000 }, 409)
-      Assert.equal((await api({ op: 'snapshot' })).hand_host.state.status, 'uncertain')
+      Assert.equal((await api({ op: 'snapshot', format: 'records' })).hand_host.state.status, 'uncertain')
       const fresh = await hostCommand(hostConnected, { op: 'inspect' })
       Assert.notEqual(fresh.state.view.review, stalePolicy)
       const unused = await control({ op: 'issue', review: fresh.state.view.review, expires_at_ms: Date.now() + 60000 })
@@ -393,48 +393,48 @@ async function deskAttachmentCheck(id: string) {
       await api({ op: 'hand_host_connect', endpoint: running.base + '/control-redirect/' + id, credential }, ownerToken, 409)
       const loss = await api({ op: 'hand_host_connect', endpoint: running.base + '/control-loss/' + id, credential })
       await hostCommand(loss, { op: 'issue', review: loss.state.view.review, expires_at_ms: Date.now() + 60000 }, 409)
-      Assert.equal((await api({ op: 'snapshot' })).hand_host.state.status, 'uncertain')
+      Assert.equal((await api({ op: 'snapshot', format: 'records' })).hand_host.state.status, 'uncertain')
       await hostCommand(loss, { op: 'issue', review: loss.state.view.review, expires_at_ms: Date.now() + 60000 }, 409)
       const reconciled = await hostCommand(loss, { op: 'inspect' })
       Assert.equal(reconciled.state.view.lease.phase, 'issued')
       Assert.equal(reconciled.state.view.revision, loss.state.view.revision + 1)
       await hostCommand(loss, { op: 'revoke', review: reconciled.state.view.review })
     }
-    const lastHost = (await api({ op: 'snapshot' })).hand_host
+    const lastHost = (await api({ op: 'snapshot', format: 'records' })).hand_host
     await api({ op: 'hand_host_forget', id: 'stale' }, ownerToken, 409)
     await api({ op: 'hand_host_forget', id: lastHost.id })
-    Assert.equal((await api({ op: 'snapshot' })).hand_host, null)
+    Assert.equal((await api({ op: 'snapshot', format: 'records' })).hand_host, null)
     await api({ op: 'hand_host_connect', endpoint: controlEndpoint, credential })
     await stop()
     await start()
-    Assert.equal((await api({ op: 'snapshot' })).hand_host, null)
+    Assert.equal((await api({ op: 'snapshot', format: 'records' })).hand_host, null)
     await stop()
-    const deskDb = new DatabaseSync(Path.join(stateDir, 'desk.sqlite'), { readOnly: true })
+    const localDb = new DatabaseSync(Path.join(stateDir, 'remorse.sqlite'), { readOnly: true })
     try {
-      for (const row of deskDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]) {
-        const data = JSON.stringify(deskDb.prepare(`SELECT * FROM "${row.name.replaceAll('"','""')}"`).all())
-        Assert.ok(!data.includes(credential), 'host credential stored in desk')
+      for (const row of localDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]) {
+        const data = JSON.stringify(localDb.prepare(`SELECT * FROM "${row.name.replaceAll('"','""')}"`).all())
+        Assert.ok(!data.includes(credential), 'host credential stored in server')
       }
-    } finally { deskDb.close() }
+    } finally { localDb.close() }
     Assert.ok(!Buffer.concat(logs).toString().includes(credential), 'host credential logged')
     console.log('PASS authenticated cloud grant controls: exact scope, review CAS, policy drift, issue/attach/revoke, unused bearer revocation, uncertain response reconciliation, no redirect, no persisted credential')
 
-    console.log(`PASS desk hand (${provider === 'pi' ? 'transport only; Pi inference refused' : 'native computation'}): member isolation, origin checks, limits, cancel while connecting, stale disconnect, rejection, expiry, revoke/reissue, restart without reconnect`)
+    console.log(`PASS server hand (${provider === 'pi' ? 'transport only; Pi inference refused' : 'native computation'}): member isolation, origin checks, limits, cancel while connecting, stale disconnect, rejection, expiry, revoke/reissue, restart without reconnect`)
   } finally {
     await stop()
     await revoke(owner, id)
-    const db = new DatabaseSync(Path.join(stateDir, 'desk.sqlite'), { readOnly: true })
+    const db = new DatabaseSync(Path.join(stateDir, 'remorse.sqlite'), { readOnly: true })
     try {
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'org_%'").all() as { name: string }[]
       for (const { name } of tables) {
         const rows = JSON.stringify(db.prepare(`SELECT * FROM "${name.replaceAll('"', '""')}"`).all())
-        for (const token of tokens) Assert.ok(!rows.includes(token), 'desk persisted bearer')
+        for (const token of tokens) Assert.ok(!rows.includes(token), 'server persisted bearer')
         Assert.doesNotMatch(rows, /sum.txt|scratch_discarded/)
       }
     } finally { db.close() }
     const log = Buffer.concat(logs).toString()
-    for (const token of tokens) Assert.ok(!log.includes(token), 'desk logged bearer')
-    await Fs.writeFile(Path.join(dir, 'desk-hand.log'), log)
+    for (const token of tokens) Assert.ok(!log.includes(token), 'server logged bearer')
+    await Fs.writeFile(Path.join(dir, 'local-hand.log'), log)
   }
 }
 
@@ -606,7 +606,7 @@ try {
     const privateFiles = await call(engineer, member, 'artifacts_list', {})
     Assert.deepEqual(privateFiles.entries, [])
   }
-  await deskAttachmentCheck(other)
+  await localAttachmentCheck(other)
   console.log('PASS bearer, one-use token, session isolation, expiry, catalog binding and restart without reconnection')
 } finally {
   for (const child of children) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')

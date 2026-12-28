@@ -2,8 +2,8 @@ use nanocode::{
     gates::{AntigravityExtract, CodexExtract, Messages, log::Block},
     pi::PiModelResponse,
 };
-use org_harness_core::Error;
-use org_harness_runtime::history::export::TextProjection;
+use remorse_core::Error;
+use remorse_runtime::history::export::TextProjection;
 
 pub fn projection(provider: &str) -> Result<Box<dyn TextProjection>, Error> {
     match provider {

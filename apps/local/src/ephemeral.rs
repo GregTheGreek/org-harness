@@ -1,6 +1,6 @@
 use crate::Result;
 use nanocode_agent::input::{Prompt, PromptInput};
-use org_harness::{SessionBinding, evidence::media};
+use remorse::{SessionBinding, evidence::media};
 use serde_json::Value;
 use std::{
     num::{NonZeroU32, NonZeroUsize},
@@ -19,7 +19,7 @@ pub(crate) async fn infer(
     let session = binding.session();
     let runtime = client
         .ephemeral(
-            org_harness::prompt::HarnessPolicy::new(&binding)?,
+            remorse::prompt::HarnessPolicy::new(&binding)?,
             selection,
             output_tokens,
         )

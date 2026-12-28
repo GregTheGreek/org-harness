@@ -1,6 +1,6 @@
 use super::*;
-use org_harness::{
-    desk::{Command, DeskStore, LearningState},
+use remorse::{
+    records::{Command, RecordStore, LearningState},
     memory::MemoryStore,
 };
 
@@ -32,14 +32,14 @@ pub async fn verify(
     )?;
     let org = directory.save(&org).await?;
     let scope = Scope::space(org.organization.clone(), &space);
-    let desk = DeskStore::open(
+    let records = RecordStore::open(
         sql.clone(),
         scope.clone(),
         AccountId::new("shared-source")?,
         Policy::local()?.workspace_bytes,
     )
     .await?;
-    let mut state = desk.load().await?;
+    let mut state = records.load().await?;
     let id = state
         .candidates
         .values()
@@ -59,12 +59,12 @@ pub async fn verify(
         title: "Decision".into(),
         summary: "Pending".into(),
         document: "The release remains on hold.".into(),
-        audience: desk::SharedAudience::Project,
+        audience: records::SharedAudience::Project,
         evidence: "Shared decision".into(),
         uncertainty: "No release date yet".into(),
     };
     state.apply_as(accept, owner, 10)?;
-    let state = desk.save(&state).await?;
+    let state = records.save(&state).await?;
     let LearningState::Writing { mutation } = &state.candidates[&id].state else {
         panic!()
     };

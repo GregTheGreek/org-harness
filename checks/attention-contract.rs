@@ -11,7 +11,7 @@ pub mod recent;
 #[path = "time-contract.rs"]
 mod time_contract;
 use super::*;
-use org_harness::evidence::github::Source;
+use remorse::evidence::github::Source;
 
 fn issue(id: &str, number: u32) -> Value {
     json!({"id":id,"state":"OPEN","number":number,"title":"Verify release","body":"NEVER_INCLUDE",
@@ -273,7 +273,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             .is_err()
     );
     let read = f.start(13000, 1).await?;
-    let desk = desk::DeskStore::open(
+    let records = records::RecordStore::open(
         sql.clone(),
         policy.scope.clone(),
         AccountId::new("local-imports")?,
@@ -281,15 +281,15 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     )
     .await?;
     for enabled in [false, true] {
-        let mut state = desk.load().await?;
+        let mut state = records.load().await?;
         state.apply(
-            desk::Command::Settings {
+            records::Command::Settings {
                 learning_enabled: false,
                 attention_enabled: enabled,
             },
             13001,
         )?;
-        desk.save(&state).await?;
+        records.save(&state).await?;
     }
     assert!(
         f.run(13002, page(&read, vec![a.clone()], 1, None))
@@ -390,7 +390,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     f.run(20005, json!({"op":"fail","attempt":pending["attempt"]}))
         .await?;
     let read = f.start(21000, 1).await?;
-    let now = org_harness_desk::desk::now()?;
+    let now = remorse_team::api::now()?;
     let timeout = std::num::NonZeroU32::new(60000).unwrap();
     let pass = f.team.task_pass(&f.owner, now, timeout).await?;
     let task = &pass["task"];

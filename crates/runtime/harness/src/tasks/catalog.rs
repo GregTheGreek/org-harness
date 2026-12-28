@@ -3,7 +3,7 @@ use crate::{
     organization::OrganizationStore,
 };
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
-use org_harness_core::tasks::{
+use remorse_core::tasks::{
     ScopedTasks, TaskChange, TaskDetails, TaskSearch, TaskState, TaskSummary,
 };
 use serde::Deserialize;
@@ -22,7 +22,7 @@ pub struct TaskCatalog {
     tasks: ScopedTasks,
     factory: Arc<dyn TaskBindingFactory>,
     directory: Option<OrganizationStore>,
-    sources: Option<crate::desk::DeskStore>,
+    sources: Option<crate::records::RecordStore>,
     turns: Option<crate::spaces::SpaceTurns>,
     page_items: NonZeroU32,
     max_bytes: NonZeroUsize,
@@ -70,7 +70,7 @@ impl TaskCatalog {
             .await?
             .map(|turn| turn.sender))
     }
-    pub fn with_sources(mut self, sources: crate::desk::DeskStore) -> Self {
+    pub fn with_sources(mut self, sources: crate::records::RecordStore) -> Self {
         if !self
             .tasks
             .scope()
@@ -340,20 +340,20 @@ impl TaskCatalog {
         }
     }
     async fn propose(&self, args: Proposal) -> Result<Value, Error> {
-        let desk = self
+        let records = self
             .sources
             .as_ref()
             .ok_or(Error::AccessDenied)?
             .load()
             .await?;
         let context = self.binding.context();
-        if &desk.scope != context.scope()
-            || &desk.account != context.read_account()
-            || !desk.attention_enabled
+        if &records.scope != context.scope()
+            || &records.account != context.read_account()
+            || !records.attention_enabled
         {
             return Err(Error::AccessDenied);
         }
-        let source = desk.sources.get(&args.source).ok_or(Error::NotFound)?;
+        let source = records.sources.get(&args.source).ok_or(Error::NotFound)?;
         if source.origin.is_some() || source.id != args.source {
             return Err(Error::AccessDenied);
         }
@@ -372,8 +372,8 @@ impl TaskCatalog {
             return Err(Error::RevisionConflict);
         }
         let digest = nanocode_digest::blake3(&serde_json::to_vec(&(
-            &desk.scope,
-            &desk.account,
+            &records.scope,
+            &records.account,
             &source.id,
             excerpt,
         ))?)
@@ -406,7 +406,7 @@ impl TaskCatalog {
         binding.authorize(self.tasks.scope())?;
         if binding.context().task() != &id
             || binding.session() != &session
-            || binding.context().read_account() != &desk.account
+            || binding.context().read_account() != &records.account
         {
             return Err(Error::BindingConflict);
         }
@@ -417,14 +417,14 @@ impl TaskCatalog {
         let summary = TaskSummary {
             id: id.clone(),
             session,
-            account: desk.account,
+            account: records.account,
             details: details.clone(),
             revision: 1,
             state: TaskState::Recorded {},
         };
         let receipt = self.value(&json!({"status":"proposed","task":summary}))?;
         self.tasks
-            .propose_from(binding, details, &self.binding, desk.revision)
+            .propose_from(binding, details, &self.binding, records.revision)
             .await?;
         Ok(receipt)
     }

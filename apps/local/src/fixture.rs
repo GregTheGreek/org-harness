@@ -1,5 +1,5 @@
 use crate::Result;
-use org_harness::{
+use remorse::{
     AccountId, ContextSnapshot, OrganizationId, PrincipalId, ProjectId, Revision, Scope,
     SessionBinding, SessionId, TaskId,
 };

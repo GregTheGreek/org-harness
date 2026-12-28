@@ -77,7 +77,7 @@ This adds separate tables without changing existing memory, action or session fo
 
 ## Host integration
 
-`ScopedArtifacts` lives in `org_harness::artifacts`.
+`ScopedArtifacts` lives in `remorse::artifacts`.
 `Brain::tools` installs `ArtifactTools` through nanocode's existing tool host.
 `HarnessPolicy` selects deliverable guidance only when all three tools are available.
 No separate inference loop or TypeScript policy implementation exists.

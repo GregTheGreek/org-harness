@@ -3,9 +3,9 @@ use nanocode::{
     Claude, ClaudeClient, ClaudeHarness, ClaudeModel, Nanocode, Thinking, Tools, gates::GateFacts,
 };
 use nanocode_tool_host::Tool;
-use org_harness_core::{Error, SessionBinding};
-use org_harness_runtime::context_tool;
 pub use prompt::ClaudePrompt;
+use remorse_core::{Error, SessionBinding};
+use remorse_runtime::context_tool;
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]

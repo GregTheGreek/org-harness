@@ -1,6 +1,6 @@
 use crate::{
     Error,
-    desk::{DeskState, MemoryReviewStatus},
+    records::{MemoryReviewStatus, ScopeRecords},
 };
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
@@ -63,7 +63,7 @@ impl Progress {
 }
 
 pub fn due(
-    state: &DeskState,
+    state: &ScopeRecords,
     now: i64,
     recheck_ms: NonZeroU64,
 ) -> Result<Option<(String, u64)>, Error> {

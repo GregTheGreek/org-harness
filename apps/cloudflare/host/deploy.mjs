@@ -75,7 +75,7 @@ async function bundle(dir, { profile = 'release' } = {}) {
     platform: 'neutral',
     logLevel: 'warning',
   })
-  await Fs.copyFile(Path.join(harness, `target/wasm32-unknown-unknown/${profile}/org_harness_cloudflare.wasm`), Path.join(dir, 'organization.wasm'))
+  await Fs.copyFile(Path.join(harness, `target/wasm32-unknown-unknown/${profile}/remorse_cloudflare.wasm`), Path.join(dir, 'organization.wasm'))
   await Fs.copyFile(Path.join(harness, 'output/cloudflare-sdk/agent.wasm'), Path.join(dir, 'agent.wasm'))
 }
 

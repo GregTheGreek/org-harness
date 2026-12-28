@@ -1,5 +1,5 @@
 use nanocode_tool_host::ToolDefinition;
-use org_harness_runtime::Error;
+use remorse_runtime::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -9,7 +9,7 @@ pub const TOOLS: [&str; 4] = [
     "dev_list_sessions",
     "dev_terminate_session",
 ];
-pub const WRAPPER: &str = "ORG_HARNESS_DEV_WRAPPER";
+pub const WRAPPER: &str = "REMORSE_DEV_WRAPPER";
 const MAX_SESSIONS: u8 = 8;
 const MAX_OUTPUT_BYTES: u32 = 1_048_576;
 const MAX_YIELD_MS: u32 = 300_000;
@@ -123,7 +123,7 @@ mod native {
     use nanocode_process::{ExecCommand, ExecCommandResult, ShellSessions, WriteStdin};
     use nanocode_sync::AtomMap;
     use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
-    use org_harness_runtime::{Error, SessionBinding, prompt::TurnAuthorization};
+    use remorse_runtime::{Error, SessionBinding, prompt::TurnAuthorization};
     use serde::Deserialize;
     use serde_json::{Value, json};
     use std::{

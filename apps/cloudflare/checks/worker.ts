@@ -11,11 +11,11 @@ export default {
     const url = new URL(request.url)
     smallResponseBytes = Number(url.searchParams.get('response') ?? 200)
     const namespace = url.searchParams.has('small') ? env.SMALL : env.ORGANIZATIONS
-    const stub = namespace.get(namespace.idFromName(url.pathname)) as unknown as { execute(command: unknown): Promise<unknown>; desk(command: unknown): Promise<unknown>; fetch(request: Request): Promise<Response> }
+    const stub = namespace.get(namespace.idFromName(url.pathname)) as unknown as { execute(command: unknown): Promise<unknown>; team(command: unknown): Promise<unknown>; fetch(request: Request): Promise<Response> }
     if (request.method === 'GET') return stub.fetch(request)
     try {
       const command = await request.json()
-      return Response.json({ value: url.searchParams.has('desk') ? await stub.desk(command) : await stub.execute(command) })
+      return Response.json({ value: url.searchParams.has('team') ? await stub.team(command) : await stub.execute(command) })
     } catch (error) {
       return Response.json({ error: String(error) }, { status: 400 })
     }

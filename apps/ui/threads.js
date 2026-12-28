@@ -36,7 +36,7 @@
   };
   const needsYou = task => !task.archived && ['needs', 'review'].includes(act.statusOf(task)[0]);
   const placeOf = space => act.data()?.places.find(p => (space ? p.space === space : p.kind === 'private'));
-  // As the desk: contributors of an open space and the owner of a private task act on it; viewers only read.
+  // As the server: contributors of an open space and the owner of a private task act on it; viewers only read.
   const canAct = place => act.canArchive(place);
   // A follow-up steers a task that has started and not been cancelled; a task that asked takes the answer instead.
   const FOLLOWS = ['running', 'reviewable', 'completed', 'waiting_for_action', 'waiting_for_input'];

@@ -4,8 +4,8 @@ mod action_page_contract;
 mod action_resolution_contract;
 #[path = "foreground-contract.rs"]
 mod foreground_contract;
-#[path = "hosted-desk-contract.rs"]
-mod hosted_desk_contract;
+#[path = "hosted-workspace-contract.rs"]
+mod hosted_team_contract;
 #[path = "observations-contract.rs"]
 mod observations;
 #[path = "planning-contract.rs"]
@@ -19,7 +19,7 @@ mod spaces_contract;
 
 use nanocode_durability_core::Sql;
 use nanocode_tool_host::{FunctionTool, Tool, ToolContext, ToolInput, embedded::HostFuture};
-use org_harness::{
+use remorse::{
     brain::{Brain, BrainLimits},
     catalog::*,
     memory::*,
@@ -106,14 +106,14 @@ async fn followups(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Resu
     };
     let brain = Brain::open(sql.clone(), scope.clone(), bind("first")?, limits).await?;
     let tools = brain.tools(Arc::new(Factory(bind("first")?)))?;
-    let mut desk = brain.desk().load().await?;
-    let import = |content: &str| desk::Command::Import {
+    let mut records = brain.records().load().await?;
+    let import = |content: &str| records::Command::Import {
         id: "brief".into(),
         title: "Review".into(),
         content: content.into(),
     };
-    desk.apply(import("Confirm the new date. Check budget."), 1)?;
-    let mut desk = brain.desk().save(&desk).await?;
+    records.apply(import("Confirm the new date. Check budget."), 1)?;
+    let mut records = brain.records().save(&records).await?;
     let proposal = json!({"source":"brief","revision":1,"excerpt":"Confirm the new date.","details":{"title":"Verify timeline","rationale":"Deadline needs review","description":"Compare current evidence and draft a schedule. Identify missing dates."}});
     let name = "propose_followup";
     for (key, bad) in [
@@ -155,9 +155,9 @@ async fn followups(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Resu
         call(&other, name, alternate, "second", "second").await?["status"],
         "possible_duplicate"
     );
-    let old = desk.revision;
-    desk.apply(import("Confirm the revised date."), 2)?;
-    desk = brain.desk().save(&desk).await?;
+    let old = records.revision;
+    records.apply(import("Confirm the revised date."), 2)?;
+    records = brain.records().save(&records).await?;
     assert!(
         call(&other, name, proposal.clone(), "second", "second")
             .await
@@ -170,14 +170,14 @@ async fn followups(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Resu
             .await
             .is_err()
     );
-    desk.apply(
-        desk::Command::Settings {
+    records.apply(
+        records::Command::Settings {
             learning_enabled: true,
             attention_enabled: false,
         },
         3,
     )?;
-    brain.desk().save(&desk).await?;
+    brain.records().save(&records).await?;
     let mut paused = proposal;
     paused["revision"] = json!(2);
     paused["excerpt"] = json!("Confirm the revised date.");
@@ -339,7 +339,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     ] {
         let foreground = Brain::open(sql.clone(), scope.clone(), binding.clone(), limits)
             .await?
-            .with_turn(desk::CurrentTurn {
+            .with_turn(records::CurrentTurn {
                 request: RequestId::new("private-turn")?,
                 prompt: prompt.into(),
             })?;
@@ -699,8 +699,8 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             .entries
             .is_empty()
     );
-    let hosted_desk = hosted_desk_contract::verify(sql.clone()).await?;
+    let hosted_records = hosted_team_contract::verify(sql.clone()).await?;
     Ok(
-        json!({"unconfigured_is_unavailable":true,"host_cas_readback":true,"legacy_requires_review":true,"bounded_context":true,"installation_exact_schema_model":true,"paged_metadata_then_body":true,"exact_revision":true,"root_scope_and_unknown_fields":true,"actual_turn_context":true,"no_model_configuration_or_approval":true,"source_detail_and_coverage":true,"writing_only_personal_pins":true,"drift_blocks_composed_authority":true,"replacement_not_rewrite":true,"restart_current_catalog":true,"member_account_isolation":true,"unavailable_not_empty":true,"no_shared_memory_publication":true,"roles":roles_contract::verify(sql.clone()).await?,"spaces":spaces_contract::verify(sql.clone()).await?,"planning":planning_contract::verify(sql.clone()).await?,"hosted_desk":hosted_desk,"routing":routing_contract::verify()}),
+        json!({"unconfigured_is_unavailable":true,"host_cas_readback":true,"legacy_requires_review":true,"bounded_context":true,"installation_exact_schema_model":true,"paged_metadata_then_body":true,"exact_revision":true,"root_scope_and_unknown_fields":true,"actual_turn_context":true,"no_model_configuration_or_approval":true,"source_detail_and_coverage":true,"writing_only_personal_pins":true,"drift_blocks_composed_authority":true,"replacement_not_rewrite":true,"restart_current_catalog":true,"member_account_isolation":true,"unavailable_not_empty":true,"no_shared_memory_publication":true,"roles":roles_contract::verify(sql.clone()).await?,"spaces":spaces_contract::verify(sql.clone()).await?,"planning":planning_contract::verify(sql.clone()).await?,"hosted_records":hosted_records,"routing":routing_contract::verify()}),
     )
 }

@@ -3,7 +3,7 @@
 The [Worker](CLOUDFLARE.md#host-worker) serves [apps/ui](../apps/ui).
 For a UI change start with [the browser tests](#test-the-ui-without-rust).
 For a host change trace the command through [Worker.ts](../apps/cloudflare/host/Worker.ts)
-and [the Rust operation enum](../crates/runtime/desk/src/desk/backend.rs).
+and [the Rust operation enum](../crates/runtime/team/src/api/backend.rs).
 See [client coverage limits](UI-GAPS.md) before adding a control.
 
 ## Preview the chat UI
@@ -85,7 +85,7 @@ recording and fails when the server's replies change shape.
 Use the fast check for changes inside `apps/ui`. Run the full checks as well when
 a change touches Rust, the Worker or the bridge, or makes the UI send a new op or
 read a new field. After a reply changes shape, rerun
-`node apps/ui/test/record.mjs` with a fresh `cargo build -p org-harness-local`
+`node apps/ui/test/record.mjs` with a fresh `cargo build -p remorse-local`
 and update `apps/ui/test/fixtures.mjs`. The recording runs without model
 credentials, so agent reply text, `memory_review` and `connection_learning`
 are not recorded. The mock refuses those two ops as a host without them does.
@@ -95,7 +95,7 @@ are not recorded. The mock refuses those two ops as a host without them does.
 The Workflows page (`apps/ui/workflows.js`) lists every trigger the server runs for
 the signed-in member: what starts it, what it does, its status and recent runs.
 Learning and follow-ups from imported sources run by default, so the page has
-no switch. `workflow_set` stays in the API. The list comes from `crates/runtime/desk/src/workflows.rs`,
+no switch. `workflow_set` stays in the API. The list comes from `crates/runtime/team/src/workflows.rs`,
 which reads each trigger's own store and schedules nothing itself.
 
 | Operation | Who | Result |
@@ -137,8 +137,8 @@ page works unchanged behind Cloudflare Access.
 
 | Action | Operation |
 | --- | --- |
-| Suggestions from imported documents | `snapshot`: current `desk.candidates` that are proposed, saving or blocked |
-| Save one privately, shared or as an update | `change` with `accept_learning`, `accept_shared_learning` or `accept_correction` at `desk.revision` |
+| Suggestions from imported documents | `snapshot`: current `records.candidates` that are proposed, saving or blocked |
+| Save one privately, shared or as an update | `change` with `accept_learning`, `accept_shared_learning` or `accept_correction` at `records.revision` |
 | Dismiss one | `change` with `dismiss_learning` |
 | Explicit reviews of hosted threads | `memory_review` `read` for each private session from `sessions` |
 | Save one | `memory_review` `edit` with the reviewed copy, then a separate `approve` |

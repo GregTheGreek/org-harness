@@ -1,6 +1,6 @@
 use crate::{Result, backend, ephemeral, operator};
 use nanocode_agent::input::PromptInput;
-use org_harness::{
+use remorse::{
     AccountId, ContextSnapshot, OrganizationId, PrincipalId, ProjectId, Revision, Scope,
     SessionBinding, SessionId, TaskId,
     evidence::{self, media},

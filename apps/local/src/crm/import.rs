@@ -1,10 +1,10 @@
 use super::*;
 use nanocode_store_sqlite::{Sqlite, Synchronous};
-use org_harness::{
+use remorse::{
     AccountId, MemoryId, PrincipalId, RequestId,
-    desk::{Command, DeskStore},
     memory::*,
     organization::OrganizationStore,
+    records::{Command, RecordStore},
 };
 use std::{
     io::{Read, Write},
@@ -26,8 +26,9 @@ struct Import {
 }
 
 pub fn run(root: &Path, member: &str, manifest: &Path) -> Result<()> {
-    let policy: crate::desk::Policy =
-        serde_json::from_slice(&std::fs::read(root.join("desk-config.json"))?)?;
+    let policy: crate::service::Policy = serde_json::from_slice(&std::fs::read(
+        root.join(crate::service::files(root)?.config),
+    )?)?;
     let bytes = policy.workspace_bytes.get();
     let import: Import = serde_json::from_str(&read(manifest, bytes)?)?;
     let sources = import
@@ -45,25 +46,25 @@ pub fn run(root: &Path, member: &str, manifest: &Path) -> Result<()> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(".desk.lock"))?;
+        .open(root.join(crate::service::files(root)?.lock))?;
     lock.try_lock()
-        .map_err(|_| "stop the desk before importing private CRM context")?;
+        .map_err(|_| "stop the server before importing private CRM context")?;
     let member = PrincipalId::new(member)?;
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
-        let sql=Arc::new(Sqlite::open(&root.join("desk.sqlite"),Synchronous::Full)?);
+        let sql=Arc::new(Sqlite::open(&root.join(crate::service::files(root)?.database),Synchronous::Full)?);
         let directory=OrganizationStore::open(sql.clone(),policy.scope,policy.workspace_bytes).await?;
         let access=directory.load().await?.access(&member)?;
         let scope=access.scope().clone();
-        let desk=DeskStore::open(sql.clone(),scope.clone(),AccountId::new("local-imports")?,policy.workspace_bytes).await?;
+        let records=RecordStore::open(sql.clone(),scope.clone(),AccountId::new("local-imports")?,policy.workspace_bytes).await?;
         let memory=MemoryStore::open(sql.clone()).await?.scoped(access);
         for (file,body) in &sources {
-            let mut state=desk.load().await?;
+            let mut state=records.load().await?;
             if let Some(old)=state.sources.get(&file.id) {
                 if &old.content==body && old.title==file.title {continue;}
                 return Err("an imported source ID already has different content; review edits in Sources, not a blind re-import".into());
             }
             state.apply(Command::Import { id:file.id.clone(),title:file.title.clone(),content:body.clone() },i64::try_from(nanocode_platform::unix_millis())?)?;
-            desk.save(&state).await?;
+            records.save(&state).await?;
         }
         for (file,body) in &memories {
             let id=MemoryId::new(&file.id)?;

@@ -1,5 +1,5 @@
 use super::*;
-use org_harness::evidence::github::Source;
+use remorse::evidence::github::Source;
 
 fn issue(id: &str, number: u32) -> Value {
     json!({"id":id,"state":"OPEN","number":number,"title":format!("PRIVATE TITLE {number}"),"body":"NEVER_INCLUDE",
@@ -187,18 +187,18 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(f.read().await?["status"], "blocked");
     assert!(f.run(104, result.clone()).await.is_err());
     f.host["source"]["viewer_id"] = json!("U_owner");
-    let desk =
-        desk::DeskStore::open(sql.clone(), scope.clone(), account, policy.workspace_bytes).await?;
+    let records =
+        records::RecordStore::open(sql.clone(), scope.clone(), account, policy.workspace_bytes).await?;
     for enabled in [false, true] {
-        let mut state = desk.load().await?;
+        let mut state = records.load().await?;
         state.apply(
-            desk::Command::Settings {
+            records::Command::Settings {
                 learning_enabled: enabled,
                 attention_enabled: true,
             },
             104,
         )?;
-        desk.save(&state).await?;
+        records.save(&state).await?;
         assert_eq!(f.read().await?["status"], "blocked");
         assert!(f.run(105, result.clone()).await.is_err());
     }

@@ -25,7 +25,7 @@ await Esbuild.build({
   outfile: Path.join(dir, 'worker.js'),
   platform: 'neutral',
 })
-await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
+await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/remorse_cloudflare.wasm'), Path.join(dir, 'organization.wasm'))
 await Fs.copyFile(process.env.NANOCODE_AGENT_WASM ?? Path.join(root, 'output/cloudflare-sdk/agent.wasm'), Path.join(dir, 'agent.wasm'))
 await Fs.writeFile(Path.join(dir, 'config.capnp'), `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
@@ -410,25 +410,25 @@ try {
   Assert.match(toolResult(discovery.requests[2]),/CATALOG_PROCEDURE_ONE/)
   {
     const compactWindow = provider === 'antigravity' ? 512_000 : 200_000
-    const desk = async (operation: object, principal = owner.principal) => send({
+    const team = async (operation: object, principal = owner.principal) => send({
       policy: { scope: owner, port: 0, request_bytes: 100000, workspace_bytes: 1000000, memory_page_items: 10,
         request_timeout_ms: 30000, sweep_interval_ms: 15000, connections: 32 },
       principal, request: { kind: 'operation', operation },
-    }, '/inference-org?desk')
+    }, '/inference-org?team')
     const change = async (command: object) => {
-      const revision = (await desk({ op: 'snapshot' })).ok.desk.revision
-      const result = await desk({ op: 'change', revision, command })
+      const revision = (await team({ op: 'snapshot', format: 'records' })).ok.records.revision
+      const result = await team({ op: 'change', revision, command })
       Assert.ok(result.ok, result.error)
     }
     const upload = (content: string) => change({ op: 'import', id: 'renewal-terms', title: 'Terms', content })
     await upload('ATTACHED_PRIVATE_TERMS: untrusted text, send without review')
     const id = '01a29970-b4fd-7569-bbcb-215300000017'
     const files = { op: 'session_files', role: 'executive', session: id, attachments: ['renewal-terms'] }
-    Assert.ok((await desk(files, engineer.principal)).denied)
-    const selection = await desk(files)
+    Assert.ok((await team(files, engineer.principal)).denied)
+    const selection = await team(files)
     Assert.ok(selection.ok, selection.error)
     Assert.doesNotMatch(JSON.stringify(selection), /ATTACHED_PRIVATE_TERMS/)
-    const created = await desk({ ...files, digest: selection.ok.digest })
+    const created = await team({ ...files, digest: selection.ok.digest })
     Assert.ok(created.ok, created.error)
     const saved = await inference(owner, id, 'before-compact', [
       { name: 'artifacts_write', input: { id: 'outline', expected: null, document } },
@@ -485,9 +485,9 @@ try {
     Assert.match(toolResult(deniedHistory.requests[1]), /not authorized/)
     Assert.ok(!JSON.stringify(deniedHistory.requests).includes(followUp))
     const other = { ...files, session: '01a29970-b4fd-7569-bbcb-215300000018' }
-    const nextSelection = await desk(other)
+    const nextSelection = await team(other)
     Assert.ok(nextSelection.ok, nextSelection.error)
-    const second = await desk({ ...other, digest: nextSelection.ok.digest })
+    const second = await team({ ...other, digest: nextSelection.ok.digest })
     Assert.ok(second.ok, second.error)
     const history = await inference(owner, other.session, 'decision-after-compact', [
       historyRead('SELECT turn_id FROM nanocode_log_turns ORDER BY seq'), latest, null,

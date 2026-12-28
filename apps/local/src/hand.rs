@@ -6,7 +6,7 @@ use nanocode_tool_host::{
     embedded::{CodeModeHostError, HostFuture},
 };
 use nanocode_tool_runtime::attachment::AttachmentTarget;
-use org_harness::{
+use remorse::{
     Revision, SessionBinding,
     evidence::{SourcePage, SourceReader},
 };

@@ -1,7 +1,7 @@
 # remorse
 
 Start with one [decision](docs/ARCHITECTURE.md#decision-map). Read its Rust
-implementation and the caller that installs it. Use the [module index](crates/README.md#module-index)
+implementation and the caller that installs it. Follow the [code names](crates/README.md#naming). Use the [module index](crates/README.md#module-index)
 or [guide index](README.md#how-it-works) to locate the relevant section.
 For a missing result, [trace the request](docs/ARCHITECTURE.md#trace-a-wake-or-a-restart)
 and check [read side effects](docs/CLOUDFLARE.md#reads-that-can-start-work) before polling.

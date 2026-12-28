@@ -21,15 +21,15 @@ token = None
 
 def start():
     global process, log, url, token
-    marker = state / 'desk-url.txt'
+    marker = state / 'local-url.txt'
     if marker.exists():
         marker.unlink()
     log = (output / (state.name + '-server.log')).open('a')
-    process = subprocess.Popen([str(root/'target/debug/org-harness-local'), 'desk', str(state)], stdout=log, stderr=log, env={**{k:v for k,v in os.environ.items() if not k.startswith(('DESK_CHAT_', 'OPERATOR_', 'TASK_WORKER_', 'AUTOREVIEW_', 'LIVE_')) and k not in ['ANTHROPIC_API_KEY','OPENAI_API_KEY','GEMINI_API_KEY']}, 'OPERATOR_AUTH_FILE': str(state/'unused-auth.json')})
+    process = subprocess.Popen([str(root/'target/debug/remorse-local'), 'serve', str(state)], stdout=log, stderr=log, env={**{k:v for k,v in os.environ.items() if not k.startswith(('REMORSE_CHAT_', 'OPERATOR_', 'TASK_WORKER_', 'AUTOREVIEW_', 'LIVE_')) and k not in ['ANTHROPIC_API_KEY','OPENAI_API_KEY','GEMINI_API_KEY']}, 'OPERATOR_AUTH_FILE': str(state/'unused-auth.json')})
     deadline = time.monotonic() + 30
     while not marker.exists():
         if process.poll() is not None or time.monotonic() >= deadline:
-            raise AssertionError(f'desk failed to start: {state}')
+            raise AssertionError(f'server failed to start: {state}')
         time.sleep(.05)
     url = urllib.parse.urlsplit(marker.read_text().strip())
     token = urllib.parse.parse_qs(url.fragment)['token'][0]
@@ -60,7 +60,7 @@ def request(op=None, headers=None, status=200, method='POST', path='/api', raw=N
 
 
 def snapshot():
-    return request({'op':'snapshot'})
+    return request({'op':'snapshot', 'format': 'records'})
 
 
 def as_member(member_token, op, status=200):

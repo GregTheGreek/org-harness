@@ -1,13 +1,13 @@
 use crate::{
-    Result,
-    desk::{self, Policy},
-    operator, run, task,
+    Result, operator, run,
+    service::{self, Policy},
+    task,
 };
 #[cfg(test)]
 use nanocode::ClaudeClient;
 use nanocode_http::layer::{BoxFuture, Error as HttpError, Layer, Next, Request, Response};
 use nanocode_store_sqlite::Sqlite;
-use org_harness::{
+use remorse::{
     Error, PrincipalId, SessionId,
     organization::{Membership, OrganizationStore},
     prompt::AuthorizedRequests,
@@ -148,7 +148,7 @@ impl Worker {
         if org.members.get(&self.config.member) != Some(&self.membership) {
             return Err(Error::AccessDenied.into());
         }
-        task::advance_due(&self.tasks, desk::now()?).await?;
+        task::advance_due(&self.tasks, service::now()?).await?;
         if self.status.remaining.load(Ordering::SeqCst) == 0
             || self.status.requests.load(Ordering::SeqCst) >= self.config.requests.get()
         {
@@ -159,7 +159,11 @@ impl Worker {
         let Some(task) = task::next_runnable(&listed, &previous) else {
             return Ok(false);
         };
-        let reserved = match self.attempts.reserve(&self.tasks, task, desk::now()?).await {
+        let reserved = match self
+            .attempts
+            .reserve(&self.tasks, task, service::now()?)
+            .await
+        {
             Ok(Some(reserved)) => reserved,
             Ok(None) | Err(Error::RevisionConflict) => return Ok(false),
             Err(error) => return Err(error.into()),
@@ -175,7 +179,7 @@ impl Worker {
         });
         let finished = self
             .attempts
-            .finish(task.binding(), &reserved, result, desk::now()?)
+            .finish(task.binding(), &reserved, result, service::now()?)
             .await;
         self.status.active.set(None);
         finished?;

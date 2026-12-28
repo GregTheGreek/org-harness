@@ -4,8 +4,8 @@ use nanocode::claude::transport::{
     HttpError, HttpFuture, HttpRequest, HttpResponse, HttpTransport,
 };
 use nanocode_http::types::{HeaderMap, HeaderValue, StatusCode};
-use org_harness::tasks::{ScopedTasks, TaskAttempts, TaskState};
-use org_harness::{
+use remorse::tasks::{ScopedTasks, TaskAttempts, TaskState};
+use remorse::{
     MemoryId, RequestId,
     memory::{
         Access, MemoryAccess, MemoryKind, MemoryMutation, Note, NoteState, Provenance,
@@ -127,19 +127,18 @@ fn client(calls: Arc<AtomicU64>, inspect: bool) -> Result<ClaudeClient> {
     .with_transport(Model { calls, inspect }))
 }
 #[test]
-fn native_catalog_records_revises_and_reopens_without_starting_or_changing_department() -> Result<()>
-{
+fn native_catalog_api_revises_and_reopens_without_starting_or_changing_department() -> Result<()> {
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
         for name in ["executive", "business-development"] {
-            let role = org_harness::RoleId::new(name)?;
+            let role = remorse::RoleId::new(name)?;
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../output/catalog-native").join(nanocode_platform::uuid_v4().to_string());
             nanocode_executor::fs::create_dir_all(&root).await?;
             let policy = Policy::local()?;
-            let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+            let sql = Arc::new(Sqlite::open(&root.join("remorse.sqlite"), Synchronous::Full)?);
             let memory = MemoryStore::open(sql.clone()).await?.scoped(MemoryAccess::personal(policy.scope.clone()).with_organization(Access::Write));
             memory.commit(&MemoryMutation {
                 space: MemorySpace::organization(&policy.scope), id: MemoryId::new("operating-assumption")?, expected: None,
-                request: RequestId::new("seed-assumption")?, at_ms: crate::desk::now()?,
+                request: RequestId::new("seed-assumption")?, at_ms: crate::service::now()?,
                 replacement: NoteState::Active { note: Note {
                     title: "Operating assumption".into(), summary: "Prior uncertain diagnosis".into(), kind: MemoryKind::Observation,
                     document: "Check current sources before relying on this diagnosis".into(),
@@ -153,7 +152,7 @@ fn native_catalog_records_revises_and_reopens_without_starting_or_changing_depar
                 let calls = Arc::new(AtomicU64::new(0));
                 turn(&root, policy.clone(), policy.scope.principal().clone(), session.clone(), role.clone(), if inspect { "Inspect the same preserved task" } else { "Record this follow-up, revise the title, and abandon only the first item; do not start work" }.into(), client(calls.clone(), inspect)?, ClaudeModel::Haiku55, NonZeroU32::new(128).unwrap(), run::policy(15_000, policy.request_bytes.get())?, false).await?;
                 assert_eq!(calls.load(Ordering::SeqCst), 2);
-                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                let sql = Arc::new(Sqlite::open(&root.join("remorse.sqlite"), Synchronous::Full)?);
                 let registry = SessionRegistry::open(sql.clone()).await?;
                 let sessions = registry.sessions(&policy.scope, policy.workspace_bytes).await?;
                 assert_eq!(sessions.len(), 1);

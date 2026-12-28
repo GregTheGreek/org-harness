@@ -591,7 +591,7 @@ export class SessionObject extends DurableObject<Env> {
   }
   async #finishTask(task: TaskRun & { state: 'settling' }): Promise<void> {
     const organization = Host.organization(this.env)
-    const reply = await organization.desk({ policy: Host.deskPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
+    const reply = await organization.team({ policy: Host.teamPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
       request: { kind: 'task_finish', binding: task.binding, attempt: task.attempt, error: task.error } })
     if (!('ok' in reply) || (reply.ok as { finished?: boolean } | null)?.finished !== true) throw new Error('Task settlement was not confirmed')
     await this.ctx.storage.transaction(async transaction => {
@@ -639,8 +639,8 @@ export class SessionObject extends DurableObject<Env> {
         const taskDispatch: Chat.create.Options['dispatch'] = (request, signal, timing, beforePhysicalDispatch) =>
           dispatch(request, AbortSignal.any([signal, abort.signal]), timing, async () => {
             await checkTaskDispatch()
-            const reply = await Host.organization(this.env).desk({
-              policy: Host.deskPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
+            const reply = await Host.organization(this.env).team({
+              policy: Host.teamPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
               request: { kind: 'task_dispatch', binding: task.binding, request: task.request, attempt: task.attempt, timeout_ms: Host.chatPolicy.timeout_ms, quota: this.env.TASK_QUOTA },
             })
             if (!('ok' in reply) || (reply.ok as { charged?: boolean })?.charged !== true) throw new Error('Task dispatch refused')
@@ -688,12 +688,12 @@ export class SessionObject extends DurableObject<Env> {
     })
     if (settling) await this.#finishTask(settling)
   }
-  async conversationWatch(step: { op: 'member'; command: unknown } | { op: 'observe'; observation: unknown } | { op: 'poll' }): Promise<Host.DeskReply> {
+  async conversationWatch(step: { op: 'member'; command: unknown } | { op: 'observe'; observation: unknown } | { op: 'poll' }): Promise<Host.TeamReply> {
     const { binding } = await this.#setup()
     if (binding.context.scope.principal !== Host.taskMember) throw new Error('Private owner watch required')
     const organization = Host.organization(this.env)
     const route = this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : null
-    const run = (step: unknown) => Host.deskReply(organization.desk({ policy: Host.deskPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
+    const run = (step: unknown) => Host.teamReply(organization.team({ policy: Host.teamPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
       request: { kind: 'conversation_watch', session: binding.session, route, step } }))
       .catch(() => null)
     const unavailable = { error: 'Watch unavailable. Read its current revision before retrying.', denied: false }

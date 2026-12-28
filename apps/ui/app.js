@@ -1,5 +1,5 @@
 'use strict';
-// Basic chat over the desk's conversation API. Rust owns sessions, history, authorization and execution.
+// Basic chat over the server's conversation API. Rust owns sessions, history, authorization and execution.
 const $ = selector => document.querySelector(selector);
 const node = (tag, className, text) => { const e = document.createElement(tag); if (className) e.className = className; if (text !== undefined) e.textContent = text; return e; };
 const ICONS = {
@@ -35,11 +35,11 @@ const ICONS = {
 const setIcon = (e, name) => { e.replaceChildren(); e.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`); return e; };
 const button = (text, action) => { const b = node('button', undefined, text); b.type = 'button'; b.addEventListener('click', action); return b; };
 
-// Access: the desk's private URL carries #token=…; keep it for this tab only.
+// Access: the server's private URL carries #token=…; keep it for this tab only.
 let token = new URLSearchParams(location.hash.slice(1)).get('token');
-if (token) { sessionStorage.setItem('desk-token', token); history.replaceState(null, '', location.pathname + location.search); }
-token = token || sessionStorage.getItem('desk-token');
-// Edge session: a host that signs the browser in at its edge (for example Cloudflare Access) marks the page. No desk token exists then.
+if (token) { sessionStorage.setItem('remorse-token', token); history.replaceState(null, '', location.pathname + location.search); }
+token = token || sessionStorage.getItem('remorse-token');
+// Edge session: a host that signs the browser in at its edge (for example Cloudflare Access) marks the page. No local token exists then.
 if (document.documentElement?.dataset.session === 'edge') token = 'edge';
 
 let chats = [];           // {session, space, parent, origin, kind, title, archived, turns}, most recent first. A space's chat has kind 'space' and holds people's messages; a chat with a parent is a thread its agent started.
@@ -49,14 +49,14 @@ let host = {enabled: false};
 let outbox = [];          // messages in flight or unconfirmed, oldest first; a retry reuses each one's IDs
 let member = '', query = '', spacesEnabled = false, owner = false;
 let names = {}, email = ''; // display names of active members by principal; the hosted Worker adds the member's sign-in email
-let plan = null;          // the owner's last `settings` reply: the model plan the desk host configured and its sign-in state
+let plan = null;          // the owner's last `settings` reply: the model plan the server host configured and its sign-in state
 let models = null;        // the hosted Worker's {available, roles}: the models its plan serves and the one each role uses
 let blank = 0, ready = false, reviewed = null, problem = null, authGeneration = 0;
 
 // Links: the address names the open chat (?chat=ID) or space (?space=ID), so it can be shared, reloaded, opened in
 // another tab and walked with back and forward. Access sign-in keeps the path and query, not a #fragment.
 // An ID grants nothing: a link opens only a chat or space already in this member's own lists, and anything else
-// shows as unavailable without asking the desk about it, so a link never reveals or opens someone else's chat.
+// shows as unavailable without asking the server about it, so a link never reveals or opens someone else's chat.
 // The breadcrumb's parents have addresses too: ?view=spaces lists the spaces, ?view=chats the private chats.
 // A thread a chat or space started (a task, threads.js) has its own address: ?thread=<task ID>.
 const linkOf = session => location.pathname + (!session ? '' : session.startsWith('space:') ? `?space=${encodeURIComponent(session.slice(6))}`
@@ -84,16 +84,16 @@ let archivedOpen = stored('archived-open', false) === true; // a list page's Arc
 let sides = stored('chat-own-side', {});
 
 function lock() {
-  authGeneration++; token = null; sessionStorage.removeItem('desk-token');
+  authGeneration++; token = null; sessionStorage.removeItem('remorse-token');
   release(attached); attached = []; attachError = null; chats = []; spaces = []; names = {}; email = ''; current = null; missing = null; listing = null; outbox.forEach(j => release(j.images)); outbox = []; $('#dialog').close?.(); $('#dialog').replaceChildren(); ready = false; spacesEnabled = false; reviewed = null; host = {enabled: false}; member = ''; query = '';
   owner = false; plan = null; planLink = null; planProblem = null; planBusy = false; planConfirm = null; planCode = ''; clearTimeout(planTimer);
   window.heartbeatView?.reset();
-  $('#message').value = ''; $('#search').value = ''; problem = 'Access expired. Open a fresh private desk URL.';
+  $('#message').value = ''; $('#search').value = ''; problem = 'Access expired. Open a fresh private sign-in link.';
   render();
 }
-const UNREACHABLE = 'The desk is unreachable.';
+const UNREACHABLE = 'The server is unreachable.';
 async function api(op) {
-  if (!token) throw new Error('Open a private desk URL to sign in.');
+  if (!token) throw new Error('Open a private sign-in link to sign in.');
   const generation = authGeneration;
   let response;
   try { response = await fetch('/api', {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${token}`}, body: JSON.stringify(op)}); }
@@ -102,7 +102,7 @@ async function api(op) {
   if (response.status === 401 || response.status === 403) { lock(); throw new Error(problem); }
   const result = await response.json().catch(() => ({}));
   if (generation !== authGeneration) throw new Error('Signed out.');
-  if (!response.ok) throw new Error(result.error || `The desk returned ${response.status}.`);
+  if (!response.ok) throw new Error(result.error || `The server returned ${response.status}.`);
   return result;
 }
 
@@ -150,7 +150,7 @@ const sortChats = () => chats.sort((a, b) => (b.turns.at(-1)?.at_ms || 0) - (a.t
 
 async function loadChats(quiet = false) {
   try {
-    const [snapshot, page] = await Promise.all([api({op: 'snapshot'}), api({op: 'sessions'})]);
+    const [snapshot, page] = await Promise.all([api({op: 'snapshot', format: 'records'}), api({op: 'sessions'})]);
     host = snapshot.foreground || {enabled: false}; member = snapshot.member?.principal || ''; owner = snapshot.member?.owner === true;
     names = snapshot.people || {}; email = snapshot.member?.email || ''; models = snapshot.models || null;
     window.heartbeatView?.identify(snapshot);
@@ -181,7 +181,7 @@ async function loadChat(session, space) {
   sortChats();
 }
 // A running reply can stop to ask one question. A private chat reads it beside the reply (the hosted Worker's
-// `conversation_question`); a desk without these questions refuses the read, and the reply just shows as working.
+// `conversation_question`); a server without these questions refuses the read, and the reply just shows as working.
 // A space's running reply carries its question, for the member whose message started the reply.
 async function pendingQuestion(session, request) {
   try { return (await api({op: 'conversation_question', session, command: {op: 'pending', after: null}})).pending.find(q => q.ticket.request === request) || null; }
@@ -366,7 +366,7 @@ const UNAVAILABLE = {
   failed: () => 'The reply failed to start. Mention @agent again; if it repeats, ask the organization owner to check the host logs.',
 };
 const unavailable = reason => (UNAVAILABLE[reason] || UNAVAILABLE.failed)();
-const REASON = {cancelled: 'You stopped this reply.', failed: 'This reply failed before it finished.', host_restarted: 'The desk restarted before this reply finished.', budget_exhausted: 'This reply used up its model request budget.', request_too_large: 'This request was too large for the model.', recovery_required: 'The agent could not recover from an earlier failed reply. Ask the organization owner to check the host logs.'};
+const REASON = {cancelled: 'You stopped this reply.', failed: 'This reply failed before it finished.', host_restarted: 'The server restarted before this reply finished.', budget_exhausted: 'This reply used up its model request budget.', request_too_large: 'This request was too large for the model.', recovery_required: 'The agent could not recover from an earlier failed reply. Ask the organization owner to check the host logs.'};
 
 // GitHub-flavoured Markdown for chat messages. It builds DOM nodes, so no message can inject markup or raw HTML;
 // links open only http(s) and mailto addresses, and remote images show as links instead of loading.
@@ -899,7 +899,7 @@ function showSpace(space) {
     if (candidates.length) { const more = node('div', 'people'); for (const principal of candidates) more.append(person(principal, 'not in this space', act('Add', principal, 'contributor'))); content.push(more); }
     else content.push(node('p', 'hint', 'Everyone on the team is already in this space.'));
     content.push(problem, dialogForm([['principal', token === 'edge' ? 'Or add by member name or sign-in email' : 'Or add by member name', token === 'edge' ? 'odyslam or name@example.com' : 'odyslam']], 'Add to space', ({principal}) => {
-      // The hosted Worker maps a sign-in email to its teammate; a local desk knows only member names.
+      // The hosted Worker maps a sign-in email to its teammate; a local server knows only member names.
       if (token !== 'edge' && !/^[A-Za-z0-9._-]+$/.test(principal)) throw new Error(`"${principal}" is not a member name. Pick a teammate above, or enter a name such as odyslam.`);
       return change(principal, 'contributor');
     }));
@@ -962,13 +962,13 @@ function confirmDelete(chat) {
 }
 
 // Model plan: the owner-only `settings`, `settings_sign_in`, `settings_complete` and `settings_sign_out` commands.
-// The desk host fixes the provider, model and any relay; the UI shows what the host reports and never picks a plan.
+// The host fixes the provider, model and any relay; the UI shows what the host reports and never picks a plan.
 let planLink = null, planProblem = null, planBusy = false, planConfirm = null, planCode = '', planTimer = null;
 const PLAN = {chatgpt: 'ChatGPT', codex: 'ChatGPT', claude: 'Claude'};
 // How sign-in finishes depends on the host, and the reply shows which:
 // device: the hosted Worker's ChatGPT plan gives a code to enter at OpenAI, then finishes when `settings` is polled.
 // code: the hosted Worker's Claude plan wants the code Anthropic shows pasted back. Only the hosted vault reports account.state for Claude.
-// redirect: the local desk listens on its own computer for the provider's redirect and finishes by itself.
+// redirect: the local server listens on its own computer for the provider's redirect and finishes by itself.
 const flowOf = p => p.provider === 'codex' ? 'device' : p.provider === 'claude' && typeof p.account?.state === 'string' ? 'code' : 'redirect';
 const planPending = p => p?.sign_in?.state === 'pending' || (flowOf(p) === 'code' && p?.account?.state === 'pending');
 function planState(p) {
@@ -984,8 +984,8 @@ async function loadPlan() {
 }
 function setPlan(next) {
   const was = plan?.account?.signed_in === true && !planPending(plan);
-  // The local desk reports a finished sign-in as `done` until its chat loads the credential; one more request does that.
-  // A desk without plan chat keeps `done`, so poll for it only once.
+  // The local server reports a finished sign-in as `done` until its chat loads the credential; one more request does that.
+  // A server without plan chat keeps `done`, so poll for it only once.
   const done = next.sign_in?.state === 'done' && plan?.sign_in?.state !== 'done';
   plan = next;
   if (next.sign_in?.authorization_url) planLink = next.sign_in.authorization_url;
@@ -1039,7 +1039,7 @@ function renderPlan() {
     const flow = flowOf(p), local = flow === 'redirect', signedIn = p.account?.signed_in;
     if (flow === 'device') say('ChatGPT replies go through a relay that whoever deployed this host runs separately. This page cannot check it. If replies fail after you connect, ask them to check the relay.', 'hint note');
     if (p.warning && flow !== 'device') say(p.warning, 'hint note');
-    if (!p.subscription_selected) say(`This desk's chat uses ${p.backend || 'another backend'} with a key from setup, not a plan sign-in. Change that with scripts/setup on the desk's computer, then restart the desk.`);
+    if (!p.subscription_selected) say(`Chat on this server uses ${p.backend || 'another backend'} with a key from setup, not a plan sign-in. Change that with scripts/setup on the server's computer, then restart the server.`);
     else if (planPending(p)) {
       if (flow === 'device') {
         const where = node('p'); inline(where, `Open ${p.sign_in.verification_url} and enter this code:`); body.append(where);
@@ -1058,24 +1058,24 @@ function renderPlan() {
         act('Start again', () => planCommand('settings_sign_in')); act('Cancel sign-in', () => planCommand('settings_sign_out'));
       } else {
         const where = node('p'); const a = node('a', undefined, 'Open the sign-in page'); a.href = planLink || '#'; a.target = '_blank'; a.rel = 'noopener noreferrer';
-        where.append(a, document.createTextNode(` in a browser on the computer running the desk. ${p.provider === 'claude' ? 'Anthropic' : 'OpenAI'} sends you back to the desk there, and this updates by itself.`)); body.append(where, working('Waiting for sign-in…'));
-        say(`Using another computer? Run org-harness-local login${p.provider === 'claude' ? ' claude' : ''} on the desk's computer instead and paste the address the browser ends on. A started sign-in cannot be cancelled here; it expires on its own.`);
+        where.append(a, document.createTextNode(` in a browser on the computer running the server. ${p.provider === 'claude' ? 'Anthropic' : 'OpenAI'} sends you back to the server there, and this updates by itself.`)); body.append(where, working('Waiting for sign-in…'));
+        say(`Using another computer? Run remorse-local login${p.provider === 'claude' ? ' claude' : ''} on the server's computer instead and paste the address the browser ends on. A started sign-in cannot be cancelled here; it expires on its own.`);
       }
     } else if (signedIn === null) {
-      say(p.chat_error || p.account?.error?.message || 'The desk cannot confirm the sign-in.', 'status error');
+      say(p.chat_error || p.account?.error?.message || 'The server cannot confirm the sign-in.', 'status error');
       act('Check again', () => planCommand('settings'), true); act('Sign in again', () => planCommand('settings_sign_in'));
     } else if (planConfirm) {
       say(planConfirm === 'settings_sign_out'
-        ? `Chat stops for everyone on this desk until someone connects again.${local ? ' This removes the credential file below for every program that uses it.' : ''}`
+        ? `Chat stops for everyone on this server until someone connects again.${local ? ' This removes the credential file below for every program that uses it.' : ''}`
         : 'This replaces the current sign-in. Chat stops until you finish the new one.');
       act(planConfirm === 'settings_sign_out' ? 'Disconnect' : 'Reconnect', () => planCommand(planConfirm), true); act('Keep connected', () => { planConfirm = null; renderPlan(); });
     } else if (signedIn) {
       if (p.chat_error) say(p.chat_error, 'status error');
-      else if (!host.enabled && !p.chat_waiting) say('Signed in, but this desk was started without chat. Restart it with scripts/desk-chat to use it here.');
+      else if (!host.enabled && !p.chat_waiting) say('Signed in, but this server was started without chat. Restart it with scripts/serve-chat to use it here.');
       if (p.account?.email) say(`Signed in as ${p.account.email}${p.account.plan ? ` (${p.account.plan})` : ''}.`);
       act('Reconnect', () => { planConfirm = 'settings_sign_in'; renderPlan(); }); act('Disconnect', () => { planConfirm = 'settings_sign_out'; renderPlan(); });
     } else {
-      say(flow === 'device' ? 'Connect a ChatGPT plan. You will get a code to enter on OpenAI\'s site.' : flow === 'code' ? 'Connect a Claude plan. You will sign in on Anthropic\'s site and paste back a code.' : `Connect a ${PLAN[p.provider]} plan. Sign-in opens ${PLAN[p.provider] === 'Claude' ? 'Anthropic' : 'OpenAI'}'s site and must finish in a browser on the computer running the desk.`);
+      say(flow === 'device' ? 'Connect a ChatGPT plan. You will get a code to enter on OpenAI\'s site.' : flow === 'code' ? 'Connect a Claude plan. You will sign in on Anthropic\'s site and paste back a code.' : `Connect a ${PLAN[p.provider]} plan. Sign-in opens ${PLAN[p.provider] === 'Claude' ? 'Anthropic' : 'OpenAI'}'s site and must finish in a browser on the computer running the server.`);
       act('Connect', () => planCommand('settings_sign_in'), true);
     }
     if (local && p.subscription_selected) say(`Credential file: ${p.credential_file}`, 'hint small');
@@ -1182,7 +1182,7 @@ function render(jump = false) {
     if (started.length) { const cards = node('div', 'thread-cards'); cards.append(...started.map(threadCard)); reply.push(cards); }
     if (reply.length) row('agent', null, reply, shown ? answer : null);
   }
-  // Messages still sending show like sent ones, dimmed; one the desk did not confirm says so.
+  // Messages still sending show like sent ones, dimmed; one the server did not confirm says so.
   for (const job of outgoing().filter(j => !chat?.turns.some(t => t.request === j.request))) {
     row(me, job.at, [...(job.choice ? [pickedLine(job.prompt, job.prompt.replace(/^@agent\s+/i, ''))] : said(job.prompt)), ...pictures(job.images?.map(i => i.preview)), ...(job.sending ? [] : [node('div', 'status', 'Not confirmed')])]);
     if (job.sending) thread.lastChild.classList.add('sending');
@@ -1196,7 +1196,7 @@ function render(jump = false) {
     if (!spaced || spacesEnabled) top.append(add);
     const active = items.filter(c => !isArchived(c)), archived = items.filter(isArchived);
     const cards = node('div', 'thread-cards'); cards.append(...active.map(threadCard));
-    if (ready) thread.append(top, active.length ? cards : node('div', 'none', spaced ? (spacesEnabled ? 'No spaces yet' : 'This desk has no spaces.') : 'No private chats yet'));
+    if (ready) thread.append(top, active.length ? cards : node('div', 'none', spaced ? (spacesEnabled ? 'No spaces yet' : 'This server has no spaces.') : 'No private chats yet'));
     if (ready && archived.length) { const old = node('div', 'thread-cards'); old.id = 'archived-list'; old.hidden = !archivedOpen; old.append(...archived.map(threadCard)); thread.append(archivedHead(archived.length, old), old); }
   } else if (missing && ready) {
     // One message whether the chat was deleted or is someone else's, so a link reveals nothing about it.
@@ -1231,7 +1231,7 @@ function render(jump = false) {
   else if (!host.enabled || (owner && plan?.chat_waiting)) tell('No model is connected, so messages cannot be sent yet.', ...(owner ? [['Connect model', showPlan]] : []));
   else if (host.active && !space) tell('Another chat is still replying.');
   // The hosted Worker sets no per-process message limit, so only a reported 0 blocks sending.
-  else if (host.turns_remaining === 0) tell('The message limit is used up. Restart the desk to continue.');
+  else if (host.turns_remaining === 0) tell('The message limit is used up. Restart the server to continue.');
   else if (needsReview) tell('The last reply stopped early, but some work may have been done. Check it before you continue.', ['Continue', () => { reviewed = last.request; render(); }]);
   else blocked = false;
   if (attachError) notice.append(node('div', 'notice-text error', attachError));
@@ -1601,7 +1601,7 @@ $('#me').addEventListener('click', showSettings);
 window.chatApp = {api, markdown, titleOf, isRunning, chats: () => chats, signedIn: () => !!token, open: openChat, spaces: () => spaces, showSpace, renderSidebar, showSidebar,
   navigate, linkOf, render, sentImages, member: () => member, current: () => current, missing: () => missing, ready: () => ready, addChat: chat => { if (!chatOf(chat.session)) chats.push(chat); return chatOf(chat.session); },
   where: () => ({session: rootOf(chatOf(current))?.session || current, space: rootOf(chatOf(current))?.space || null})};
-if (!token) problem = 'Open a private desk URL to sign in.';
+if (!token) problem = 'Open a private sign-in link to sign in.';
 if (phone.matches && (linked() || listed())) showSidebar(false);
 placeRail(); document.addEventListener('DOMContentLoaded', () => { if (token) loadChats(); }, {once: true});
 

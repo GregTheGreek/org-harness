@@ -1,4 +1,4 @@
-pub(crate) use org_harness::prompt::WorkspaceContextSource as ContextSource;
+pub(crate) use remorse::prompt::WorkspaceContextSource as ContextSource;
 
 #[cfg(test)]
 mod checks {
@@ -11,15 +11,15 @@ mod checks {
     use nanocode_http::types::{HeaderMap, HeaderValue, StatusCode};
     use nanocode_store_sqlite::{Sqlite, Synchronous};
     use nanocode_tool_host::embedded::HostFuture;
-    use org_harness::{
+    use remorse::{
         AccountId, ContextSnapshot, MemoryId, RequestId, Revision, SessionId, TaskId,
-        desk::{Command, DeskStore},
         memory::{
             MemoryKind, MemoryLimits, MemoryMutation, MemorySpace, MemoryStore, Note, NoteState,
             Provenance,
         },
+        records::{Command, RecordStore},
     };
-    use org_harness::{
+    use remorse::{
         Error, SessionBinding, TurnContextSource, organization::OrganizationStore,
         prompt::TurnContext,
     };
@@ -153,7 +153,7 @@ mod checks {
                     .join("../../output/context-native-reuse")
                     .join(nanocode_platform::uuid_v4().to_string());
                 nanocode_executor::fs::create_dir_all(&root).await?;
-                let policy = crate::desk::Policy::local()?;
+                let policy = crate::service::Policy::local()?;
                 let scope = policy.scope.clone();
                 let sql = Arc::new(Sqlite::open(&root.join("state.sqlite"), Synchronous::Full)?);
                 let directory =
@@ -179,7 +179,7 @@ mod checks {
                     },
                 };
                 let receipt = memory.commit(&mutation).await?;
-                let desk = DeskStore::open(
+                let records = RecordStore::open(
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
@@ -204,7 +204,7 @@ mod checks {
                 let pin_receipt = memory.commit(&pin_mutation).await?;
                 let binding = SessionBinding::new(
                     SessionId::new("session")?,
-                    org_harness::assemble_context(
+                    remorse::assemble_context(
                         ContextSnapshot::new(
                             scope,
                             TaskId::new("task")?,
@@ -214,7 +214,7 @@ mod checks {
                             "Use authorized context and tools".into(),
                         )?,
                         &memory,
-                        &[org_harness::MemorySelection {
+                        &[remorse::MemorySelection {
                             space: pin_mutation.space.clone(),
                             id: pin_mutation.id.clone(),
                             revision: pin_receipt.revision,
@@ -228,7 +228,7 @@ mod checks {
                 let source = Arc::new(Counted {
                     source: ContextSource::new(
                         directory,
-                        desk.clone(),
+                        records.clone(),
                         memory.clone(),
                         MemoryLimits {
                             page_items: policy.memory_page_items,
@@ -249,11 +249,11 @@ mod checks {
                     gates::home_gates(&root.join("runtime")).await?,
                     Arc::new(gates::ClaudeExtract::new(Vec::new())),
                 );
-                let runtime = org_harness::compose_claude_with_prompt(
-                    org_harness::ClaudePrompt::new(&binding)?
+                let runtime = remorse::compose_claude_with_prompt(
+                    remorse::ClaudePrompt::new(&binding)?
                         .turn_context(source.clone(), policy.request_bytes),
                     client,
-                    org_harness::ClaudeOptions {
+                    remorse::ClaudeOptions {
                         model: ClaudeModel::Haiku55,
                         thinking: Thinking::Low,
                         max_output_tokens: NonZeroU32::new(128),
@@ -301,7 +301,7 @@ mod checks {
                             ..pin_mutation.clone()
                         })
                         .await?;
-                    let mut state = desk.load().await?;
+                    let mut state = records.load().await?;
                     state.apply(
                         Command::Settings {
                             learning_enabled: false,
@@ -309,7 +309,7 @@ mod checks {
                         },
                         2,
                     )?;
-                    desk.save(&state).await?;
+                    records.save(&state).await?;
                     let second = agent
                         .prompt(PromptRequest::new("second request").request_id("second"))
                         .await?
@@ -376,7 +376,7 @@ mod checks {
                 }
                 .await;
                 let shutdown = runtime.shutdown().await;
-                drop((runtime, sessions, logs, source, desk, memory));
+                drop((runtime, sessions, logs, source, records, memory));
                 sql.close().await?;
                 result?;
                 shutdown?;

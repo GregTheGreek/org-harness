@@ -7,10 +7,10 @@
 type Result<T> = std::result::Result<T, crate::Error>;
 use crate::{
     actions::{Action, ActionState, Destination},
-    desk::{AttentionState, DeskState},
+    records::{AttentionState, ScopeRecords},
     tasks::{Task, TaskState},
 };
-pub use org_harness_core::planning::*;
+pub use remorse_core::planning::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -81,10 +81,10 @@ pub struct Verdict {
     pub checker: &'static str,
 }
 
-/// What the desk knows about one person when the morning card opens.
+/// What the team API knows about one person when the morning card opens.
 pub struct Inputs<'a> {
     pub tasks: &'a [Task],
-    pub desk: &'a DeskState,
+    pub records: &'a ScopeRecords,
     pub actions: &'a [Action],
     pub now_ms: i64,
 }
@@ -98,7 +98,7 @@ pub enum Case {
 }
 
 pub async fn apply(store: &PlanningStore, inputs: &Inputs<'_>, command: Command) -> Result<Value> {
-    if &inputs.desk.scope != store.scope()
+    if &inputs.records.scope != store.scope()
         || inputs
             .tasks
             .iter()
@@ -328,8 +328,8 @@ fn backlog(inputs: &Inputs<'_>) -> Vec<Suggestion> {
             ));
         }
     }
-    if inputs.desk.attention_enabled {
-        for item in inputs.desk.attention.values() {
+    if inputs.records.attention_enabled {
+        for item in inputs.records.attention.values() {
             if !item.visible(inputs.now_ms)
                 || !matches!(
                     item.state,
@@ -356,7 +356,7 @@ fn backlog(inputs: &Inputs<'_>) -> Vec<Suggestion> {
                 },
                 item.due_at_ms.unwrap_or(item.created_at_ms),
                 Suggestion {
-                    id: format!("note:{}:{}", item.id, inputs.desk.revision),
+                    id: format!("note:{}:{}", item.id, inputs.records.revision),
                     text: item.title.clone(),
                     why,
                 },
@@ -378,7 +378,7 @@ fn rank<'a>(
     let items = backlog(inputs);
     let mut suppressed = std::collections::BTreeMap::new();
     if !items.is_empty() {
-        let decisions = planning.suppressed.get(inputs.desk.scope.project());
+        let decisions = planning.suppressed.get(inputs.records.scope.project());
         let mut ranked = Vec::new();
         for item in items {
             if let Some(decision) = decisions
@@ -429,7 +429,7 @@ fn rank<'a>(
         (
             "start:people",
             "Add the people working on it",
-            "Owner only: invite teammates from the classic desk",
+            "Owner only: invite teammates from the classic records",
         ),
     ];
     (
@@ -557,7 +557,7 @@ fn first_line(text: &str) -> String {
 
 /// Checks structure only; advice is not a language or semantic quality gate.
 pub fn check(kind: Kind, value: &str) -> Verdict {
-    let valid = org_harness_core::planning::text(value.trim());
+    let valid = remorse_core::planning::text(value.trim());
     Verdict {
         ok: valid.is_ok(),
         reason: match valid {

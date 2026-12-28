@@ -1,7 +1,7 @@
 mod history;
 use super::*;
 use nanocode::{HarnessFamily, ModelSelection, ModelTransport, Thinking};
-use org_harness::routing::{self, Action, Decision, Entry, Plan, Reason, Turn, Usage};
+use remorse::routing::{self, Action, Decision, Entry, Plan, Reason, Turn, Usage};
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -231,7 +231,7 @@ impl Router {
 
     fn plan(
         &mut self,
-        history: &org_harness::conversation::Conversation,
+        history: &remorse::conversation::Conversation,
         run: &Execution,
         hand: bool,
         inline_attachments: usize,

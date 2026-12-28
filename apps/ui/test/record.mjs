@@ -1,5 +1,5 @@
 // Records the shape of each API reply the UI reads, from the local server, into recorded-shapes.json.
-// Usage: node apps/ui/test/record.mjs [--check]. Needs target/debug/org-harness-local (scripts/desk or scripts/check builds it).
+// Usage: node apps/ui/test/record.mjs [--check]. Needs target/debug/remorse-local (scripts/serve or scripts/check builds it).
 // --check fails when the server's replies no longer match the committed file, so `scripts/check` catches drift.
 // The server runs without model credentials, so it records no agent reply text; see docs/CLIENT.md#test-the-ui-without-rust.
 import { spawn } from 'node:child_process'
@@ -11,11 +11,11 @@ const root = new URL('../../../', import.meta.url).pathname, out = new URL('reco
 const check = process.argv.includes('--check')
 mkdirSync(join(root, 'output'), { recursive: true })
 const state = mkdtempSync(join(root, 'output', 'ui-record-'))
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('DESK_CHAT_') && !['ANTHROPIC_API_KEY', 'LIVE_AUTHORIZE'].includes(k)))
-const desk = spawn(join(root, 'target/debug/org-harness-local'), ['desk', state], { env, stdio: 'ignore' })
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('REMORSE_CHAT_') && !['ANTHROPIC_API_KEY', 'LIVE_AUTHORIZE'].includes(k)))
+const server = spawn(join(root, 'target/debug/remorse-local'), ['serve', state], { env, stdio: 'ignore' })
 const sleep = ms => new Promise(r => setTimeout(r, ms))
-for (let i = 0; !existsSync(join(state, 'desk-url.txt')); i++) { if (i > 600 || desk.exitCode !== null) throw new Error('local server did not start'); await sleep(50) }
-const url = new URL(readFileSync(join(state, 'desk-url.txt'), 'utf8').trim()), owner = new URLSearchParams(url.hash.slice(1)).get('token')
+for (let i = 0; !existsSync(join(state, 'local-url.txt')); i++) { if (i > 600 || server.exitCode !== null) throw new Error('local server did not start'); await sleep(50) }
+const url = new URL(readFileSync(join(state, 'local-url.txt'), 'utf8').trim()), owner = new URLSearchParams(url.hash.slice(1)).get('token')
 
 const collected = {}
 async function api(token, op, { record = true, status = 200 } = {}) {
@@ -42,8 +42,8 @@ try {
   await api(as.maya, { op: 'profile_set', name: ' ' })
 
   // A document whose import suggests a memory, then saved memories in two audiences.
-  const snap = await api(owner, { op: 'snapshot' })
-  await api(owner, { op: 'change', revision: snap.desk.revision, command: { op: 'import', id: 'handbook', title: 'Handbook', content: '# Review procedure\nCheck current records before changing them.\n- [ ] Review the latest record' } })
+  const snap = await api(owner, { op: 'snapshot', format: 'records' })
+  await api(owner, { op: 'change', revision: snap.records.revision, command: { op: 'import', id: 'handbook', title: 'Handbook', content: '# Review procedure\nCheck current records before changing them.\n- [ ] Review the latest record' } })
   const note = (audience, id, kind) => ({ op: 'memory_write', audience, id, expected: null, request: `${id}-write`, at_ms: 1700000000000, title: id, summary: 'Reusable operating knowledge', document: 'Details', kind,
     review: audience === 'personal' ? null : { evidence: 'Reviewed operating procedure', uncertainty: 'Point in time' } })
   await api(owner, note('personal', 'tone', 'preference'))
@@ -109,13 +109,13 @@ try {
   if (toggle) await api(owner, { op: 'workflow_set', id: toggle.id, enabled: !toggle.control.enabled, revision: toggle.control.revision })
   await api(owner, { op: 'workflows' })
   await api(owner, { op: 'organization_work', before: null })
-  for (const token of [owner, as.maya]) { await api(token, { op: 'activity' }); await api(token, { op: 'snapshot' }) }
+  for (const token of [owner, as.maya]) { await api(token, { op: 'activity' }); await api(token, { op: 'snapshot', format: 'records' }) }
   await api(owner, { op: 'settings' }, { status: 200 }).catch(() => null)
 
   // Refusals: the UI shows `error`.
   await api(owner, { op: 'conversation_send', session: 'not-a-chat', request: 'x', prompt: 'hi', after: null, acknowledge: null }, { status: 409 })
   await api(owner, { op: 'nonexistent' }, { status: 400 })
-} finally { desk.kill() }
+} finally { server.kill() }
 rmSync(state, { recursive: true, force: true })
 
 const shapes = finish(collected), text = `${JSON.stringify(shapes, null, 1)}\n`

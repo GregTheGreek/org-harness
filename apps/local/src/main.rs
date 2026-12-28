@@ -1,3 +1,3 @@
 fn main() {
-    org_harness_local::main()
+    remorse_local::main()
 }

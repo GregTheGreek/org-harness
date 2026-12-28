@@ -103,7 +103,7 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .msg:first-child { margin-top: 0; } .msg.more { margin-top: 0; padding-top: 1px; }
 .msg.seen-by-agent .msg-body { padding-right: 18px; } .msg.own.seen-by-agent .msg-body { padding: 0 0 0 18px; }
 .msg .seen { position: absolute; right: 8px; bottom: 5px; color: var(--muted); } .msg.own .seen { right: auto; left: 8px; } .msg .seen svg { width: 13px; height: 13px; stroke-width: 1.5; }
-.msg.sending .msg-body { opacity: .55; } /* sent, not yet confirmed by the desk */
+.msg.sending .msg-body { opacity: .55; } /* sent, not yet confirmed by the server */
 .msg:hover { background: #0B0D0B05; }
 .msg > .avatar { width: 22px; height: 22px; margin-top: 1px; font-size: 11px; }
 .msg-gutter { flex: none; width: 22px; visibility: hidden; color: var(--muted); font-size: 11px; line-height: 20px; text-align: right; white-space: nowrap; }

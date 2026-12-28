@@ -1,7 +1,7 @@
-use crate::{Result, desk::Policy, fixture};
+use crate::{Result, fixture, service::Policy};
 use nanocode_tool_host::{FunctionHandler, ToolContext, embedded::HostFuture};
-use org_harness::{Error, SessionBinding, prompt::TurnAuthorization};
-use org_harness_workbench::{Limits, Workbench};
+use remorse::{Error, SessionBinding, prompt::TurnAuthorization};
+use remorse_workbench::{Limits, Workbench};
 use serde_json::{Value, json};
 use std::sync::{
     Arc,
@@ -194,8 +194,8 @@ fn workbench_checks_identity_membership_and_task_permit_before_and_after_executi
 #[test]
 fn private_staging_denies_wrong_scope_uncertain_output_and_stale_replacement() -> Result<()> {
     use nanocode_store_sqlite::{Sqlite, Synchronous};
-    use org_harness::{AccountId, ArtifactId, artifacts::ScopedArtifacts};
-    use org_harness_workbench::artifacts;
+    use remorse::{AccountId, ArtifactId, artifacts::ScopedArtifacts};
+    use remorse_workbench::artifacts;
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
         let limits=Policy::local()?.workbench_limits()?;
         let binding=fixture::binding()?;

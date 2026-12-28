@@ -66,7 +66,7 @@ pub struct ContextSnapshot {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     procedures: Vec<Procedure>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    attachments: Vec<crate::desk::Attachment>,
+    attachments: Vec<crate::records::Attachment>,
 }
 
 #[derive(Deserialize)]
@@ -87,7 +87,7 @@ struct UnvalidatedContext {
     #[serde(default)]
     procedures: Vec<Procedure>,
     #[serde(default)]
-    attachments: Vec<crate::desk::Attachment>,
+    attachments: Vec<crate::records::Attachment>,
 }
 
 impl TryFrom<UnvalidatedContext> for ContextSnapshot {
@@ -142,13 +142,13 @@ impl ContextSnapshot {
         })
     }
 
-    pub fn attachments(&self) -> &[crate::desk::Attachment] {
+    pub fn attachments(&self) -> &[crate::records::Attachment] {
         &self.attachments
     }
 
     pub(crate) fn with_attachments(
         mut self,
-        pins: Vec<crate::desk::Attachment>,
+        pins: Vec<crate::records::Attachment>,
         max_bytes: std::num::NonZeroUsize,
     ) -> Result<Self, Error> {
         if !self.attachments.is_empty() {

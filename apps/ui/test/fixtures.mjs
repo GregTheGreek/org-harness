@@ -1,4 +1,4 @@
-// Fixture data for the mock desk. Field names and nesting follow the real desk's replies, recorded in
+// Fixture data for the mock server. Field names and nesting follow the real local API's replies, recorded in
 // recorded-shapes.json; contract.test.mjs fails when a reply built from this data leaves that shape.
 // Values are synthetic. Times are relative to `now` so the UI shows "2h ago" rather than a fixed date.
 
@@ -23,7 +23,7 @@ export function scenario(now) {
     owner: [
       { session: '01900000-0000-7000-8000-000000000001', turns: [
         turn('o1-1', 'Draft a reply to the vendor about the March invoice', now - 3 * HOUR, done('Here is a draft:\n\n**Subject:** March invoice\n\nThanks for sending the invoice. We will pay it by **March 30** once the PO is attached.\n\n- Confirms the date\n- Asks for the PO'),
-          // The member corrected the reply while it ran; the hosted desk lists such corrections on the turn.
+          // The member corrected the reply while it ran; the hosted server lists such corrections on the turn.
           [{ request: 'o1-1-c1', prompt: 'Use our usual sign-off', status: 'accepted', token: '01900000-0000-7000-8000-0000000000c1' }]),
         turn('o1-2', 'Make it shorter', now - 2 * HOUR, done('Thanks for the March invoice. We will pay by March 30 once the PO is attached.')),
       ] },
@@ -81,7 +81,7 @@ export function scenario(now) {
       messages: [{ request: 's3-1', sender: 'owner', text: 'Plan approved; archiving.', at_ms: now - 200 * HOUR }] },
   ]
 
-  // The real desk's built-in workflows and templates, as the local desk lists them.
+  // The real local API's built-in workflows and templates, as the local server lists them.
   const workflows = [
     { id: 'source-learning', name: 'Learn from imported sources', status: 'on', source: 'A source you import or update', action: 'Proposes memory from each section; nothing is saved until you accept it',
       detail: '1 source read.', history: 'latest_only', next_at_ms: null, control: { kind: 'toggle', enabled: true, revision: 5 },
@@ -91,12 +91,12 @@ export function scenario(now) {
       runs: [{ at_ms: now - 2 * HOUR, outcome: 'failed', summary: 'The source was too large to read' }] },
     { id: 'task-runs', name: 'Run due tasks', status: 'off', source: 'A task that becomes due, including a scheduled follow-up', action: "The task's role agent works on it and stops for your answer or review",
       detail: 'No follow-ups scheduled. Due tasks wait until a task worker runs.', history: 'retained', next_at_ms: null,
-      control: { kind: 'launch', hint: 'Chosen when the desk starts (scripts/desk-tasks, which needs TASK_WORKER_AUTHORIZE).' }, runs: [] },
-    { id: 'model-review', name: 'Periodic memory review', status: 'off', source: 'A timer on the desk while it runs', action: 'A model reviews your recent private history and proposes memory for you to accept',
-      detail: 'Off. This desk was started without it.', history: 'not_recorded', next_at_ms: null,
-      control: { kind: 'launch', hint: 'Chosen when the desk starts (scripts/desk-auto, which needs AUTOREVIEW_AUTHORIZE).' }, runs: [] },
+      control: { kind: 'launch', hint: 'Chosen when the server starts (scripts/serve-tasks, which needs TASK_WORKER_AUTHORIZE).' }, runs: [] },
+    { id: 'model-review', name: 'Periodic memory review', status: 'off', source: 'A timer on the server while it runs', action: 'A model reviews your recent private history and proposes memory for you to accept',
+      detail: 'Off. This server was started without it.', history: 'not_recorded', next_at_ms: null,
+      control: { kind: 'launch', hint: 'Chosen when the server starts (scripts/serve-review, which needs AUTOREVIEW_AUTHORIZE).' }, runs: [] },
     { id: 'template-ticket-fixes', name: 'Ticket fixes', status: 'template', source: 'A new ticket in the issue tracker', action: 'Drafts a fix and opens a pull request for review',
-      detail: 'Template only. It has never run.', history: 'not_recorded', next_at_ms: null, control: { kind: 'none', reason: 'No ticket tracker or repository is connected to this desk.' }, runs: [] },
+      detail: 'Template only. It has never run.', history: 'not_recorded', next_at_ms: null, control: { kind: 'none', reason: 'No ticket tracker or repository is connected to this server.' }, runs: [] },
   ]
 
   const note = (id, title, summary, document, kind, at, provenance) => ({ id, title, summary, document, kind, modified_at_ms: at, revision: 1, provenance })
@@ -115,7 +115,7 @@ export function scenario(now) {
     ],
   }
 
-  // A suggestion from an imported document, as the desk's learning proposes it.
+  // A suggestion from an imported document, as the server's learning proposes it.
   const candidates = {
     'c-handbook-1': { id: 'c-handbook-1', current: true, source: 'handbook', source_revision: 1, observed_at_ms: now - 2 * HOUR, title: 'Review procedure',
       excerpt: 'Check current records before changing them.', state: { status: 'proposed' } },
@@ -158,7 +158,7 @@ export function scenario(now) {
   }
   const taskSteps = { 't-b1-1': ['read_file', 'read_file', 'bash', 'bash', 'bash', 'write_file', 'github_push'], 't-b1-2': ['read_file', 'write_file'] }
 
-  // An open to-do line the desk found in an imported document (desk `attention`), shown under Follow-ups.
+  // An open to-do line the server found in an imported document (records `attention`), shown under Follow-ups.
   const attention = {
     'att-budget': { id: 'att-budget', title: 'Send the board the revised budget', origin: { kind: 'source', source: 'handbook', revision: 1, line: 4 },
       created_at_ms: now - 90 * MIN, due_at_ms: null, state: { status: 'open' } },

@@ -7,7 +7,7 @@ use nanocode_http::{
     Client,
     types::{HeaderMap, HeaderValue, StatusCode},
 };
-use org_harness::{RequestId, TaskId, TurnAuthorization, organization::Membership};
+use remorse::{RequestId, TaskId, TurnAuthorization, organization::Membership};
 use std::num::NonZeroU32;
 
 fn config(policy: &Policy) -> Config {
@@ -42,7 +42,7 @@ async fn fixture() -> Result<(PathBuf, Policy, Arc<Sqlite>, Worker)> {
     let root = root()?;
     let policy = Policy::local()?;
     let sql = Arc::new(Sqlite::exclusive(
-        &root.join("desk.sqlite"),
+        &root.join("remorse.sqlite"),
         nanocode_store_sqlite::Synchronous::Full,
     )?);
     let directory =
@@ -58,7 +58,7 @@ async fn create(policy: &Policy, sql: Arc<Sqlite>, id: &str) -> Result<()> {
         policy.scope.principal(),
         task::Command::Create {
             id: TaskId::new(id)?,
-            role: org_harness::RoleId::new("executive")?,
+            role: remorse::RoleId::new("executive")?,
             details: TaskDetails {
                 title: "Review release".into(),
                 rationale: "Resolve evidence".into(),
@@ -66,7 +66,7 @@ async fn create(policy: &Policy, sql: Arc<Sqlite>, id: &str) -> Result<()> {
                     .into(),
             },
         },
-        desk::now()?,
+        service::now()?,
     )
     .await?;
     let tasks = ScopedTasks::open(sql, policy.scope.clone(), policy.workspace_bytes).await?;
@@ -76,7 +76,7 @@ async fn create(policy: &Policy, sql: Arc<Sqlite>, id: &str) -> Result<()> {
             task.binding(),
             task.revision(),
             TaskChange::Start {},
-            desk::now()?,
+            service::now()?,
         )
         .await?;
     Ok(())
@@ -110,7 +110,7 @@ impl HttpTransport for Scripted {
                 0 => Some("const t=await tools.current_task_read({}); text(await tools.request_current_task_input_from_user({revision:t.revision,message:'Evidence reviewed. Which release should I check?'}));".into()),
                 2 => {
                     if !wire.contains("Release A") || !wire.contains("input_answered") { return Err(model::invalid("answer not restored")); }
-                    Some(format!("const t=await tools.current_task_read({{}}); text(await tools.schedule_current_task_follow_up({{revision:t.revision,run_at_ms:{},instruction:'Check Release A; report evidence if present, otherwise report what is missing. No sends.'}}));", desk::now().map_err(|_| model::invalid("clock"))? + 2_000))
+                    Some(format!("const t=await tools.current_task_read({{}}); text(await tools.schedule_current_task_follow_up({{revision:t.revision,run_at_ms:{},instruction:'Check Release A; report evidence if present, otherwise report what is missing. No sends.'}}));", service::now().map_err(|_| model::invalid("clock"))? + 2_000))
                 }
                 4 => {
                     if !wire.contains("followup_due") || !wire.contains("Which release should I check?") { return Err(model::invalid("follow-up or session history not restored")); }
@@ -168,7 +168,13 @@ async fn api(url: &str, token: &str, op: Value, expected: StatusCode) -> Result<
 async fn wait_state(url: &str, token: &str, status: &str) -> Result<Value> {
     nanocode_platform::timeout(Duration::from_secs(15), async {
         loop {
-            let snapshot = api(url, token, json!({"op":"snapshot"}), StatusCode::OK).await?;
+            let snapshot = api(
+                url,
+                token,
+                json!({"op":"snapshot","format":"records"}),
+                StatusCode::OK,
+            )
+            .await?;
             if let Some(task) = snapshot["tasks"].as_array().and_then(|tasks| tasks.first())
                 && task["state"]["status"] == status
                 && !snapshot["task_worker"]["active"].as_bool().unwrap_or(true)
@@ -182,8 +188,8 @@ async fn wait_state(url: &str, token: &str, status: &str) -> Result<Value> {
 }
 
 #[test]
-fn desk_serves_http_during_inference_and_automatically_resumes_answer_and_due_checkin() -> Result<()>
-{
+fn server_serves_http_during_inference_and_automatically_resumes_answer_and_due_checkin()
+-> Result<()> {
     runtime()?.block_on(Box::pin(async {
         let root = root()?;
         let mut policy = Policy::local()?;
@@ -192,8 +198,8 @@ fn desk_serves_http_during_inference_and_automatically_resumes_answer_and_due_ch
         let (c, r) = (calls.clone(), release.clone());
         let launch = Launch { config: config(&policy), client: Arc::new(move || client(c.clone(), r.clone())) };
         let dir = root.clone();
-        let server = run::AbortOnDrop(nanocode_executor::spawn(async move { crate::desk::serve_for_check(&dir, policy, None, Some(launch)).await }));
-        let marker = root.join("desk-url.txt");
+        let server = run::AbortOnDrop(nanocode_executor::spawn(async move { crate::service::serve_for_check(&dir, policy, None, Some(launch)).await }));
+        let marker = root.join("local-url.txt");
         let access = nanocode_platform::timeout(Duration::from_secs(15), async {
             loop { if let Ok(url) = nanocode_executor::fs::read_to_string(&marker).await { break url; } nanocode_executor::yield_now().await; }
         }).await?;
@@ -201,7 +207,7 @@ fn desk_serves_http_during_inference_and_automatically_resumes_answer_and_due_ch
         let created = api(url, token, json!({"op":"tasks","command":{"command":"create","id":"release","role":"executive","details":{"title":"Review release","rationale":"Resolve evidence","description":"No sends."}}}), StatusCode::OK).await?;
         api(url, token, json!({"op":"tasks","command":{"command":"change","id":"release","revision":created["revision"],"change":{"command":"start"}}}), StatusCode::OK).await?;
         nanocode_platform::timeout(Duration::from_secs(15), async { while calls.load(Ordering::SeqCst) == 0 { nanocode_executor::yield_now().await; } }).await?;
-        let during = api(url, token, json!({"op":"snapshot"}), StatusCode::OK).await?;
+        let during = api(url, token, json!({"op":"snapshot","format":"records"}), StatusCode::OK).await?;
         assert_eq!(during["task_worker"]["active"], true);
         assert_eq!(during["task_attempts"][0]["state"]["status"], "reserved");
         let receipt = json!({"op":"tasks","command":{"command":"event_receipt","id":"release","revision":during["task_attempts"][0]["revision"]}});
@@ -217,13 +223,13 @@ fn desk_serves_http_during_inference_and_automatically_resumes_answer_and_due_ch
         let outcome = wait_state(url, token, "reviewable").await?;
         assert_eq!(outcome["binding"]["session"], created["binding"]["session"]);
         assert_eq!(calls.load(Ordering::SeqCst), 6);
-        let end = api(url, token, json!({"op":"snapshot"}), StatusCode::OK).await?;
+        let end = api(url, token, json!({"op":"snapshot","format":"records"}), StatusCode::OK).await?;
         assert_eq!(end["task_worker"]["turns_remaining"], 0);
         assert_eq!(end["task_worker"]["requests_attempted"], 6);
         assert_eq!(end["task_attempts"][0]["state"]["status"], "finished");
         assert!(end["actions"].as_array().unwrap().is_empty());
         api(url, token, json!({"op":"tasks","command":{"command":"change","id":"release","revision":outcome["revision"],"change":{"command":"accept"}}}), StatusCode::OK).await?;
-        assert_eq!(api(url, token, json!({"op":"snapshot"}), StatusCode::OK).await?["tasks"][0]["state"]["status"], "completed");
+        assert_eq!(api(url, token, json!({"op":"snapshot","format":"records"}), StatusCode::OK).await?["tasks"][0]["state"]["status"], "completed");
         drop(server);
         Ok(())
     }))
@@ -231,11 +237,11 @@ fn desk_serves_http_during_inference_and_automatically_resumes_answer_and_due_ch
 
 #[test]
 fn verified_action_resumes_the_same_local_worker_task_once() -> Result<()> {
-    use org_harness::{ActionId, Revision, actions::*};
+    use remorse::{ActionId, Revision, actions::*};
     runtime()?.block_on(Box::pin(async {
         let (root,policy,sql,mut worker)=fixture().await?;
         create(&policy,sql.clone(),"check-receipt").await?;
-        worker.config.readback=Some(ReadbackRoute{scope:policy.scope.clone(),account:org_harness::AccountId::new("local-imports")?,connection_revision:Revision::new("fixture")?});
+        worker.config.readback=Some(ReadbackRoute{scope:policy.scope.clone(),account:remorse::AccountId::new("local-imports")?,connection_revision:Revision::new("fixture")?});
         let calls=Arc::new(AtomicU64::new(0));
         let scripted=||client(calls.clone(),Arc::new(AtomicBool::new(true)));
         assert!(worker.step(scripted).await?);
@@ -298,12 +304,12 @@ fn failed_event_and_reserved_crash_are_not_replayed_after_reopening_worker() -> 
                 TaskChange::Followup {
                     message: "Inspected; retry with new instruction".into(),
                 },
-                desk::now()?,
+                service::now()?,
             )
             .await?;
         reopened
             .attempts
-            .reserve(&reopened.tasks, &next, desk::now()?)
+            .reserve(&reopened.tasks, &next, service::now()?)
             .await?
             .unwrap();
         drop(reopened);
@@ -311,7 +317,7 @@ fn failed_event_and_reserved_crash_are_not_replayed_after_reopening_worker() -> 
         sql.close().await?;
         drop(sql);
         let sql = Arc::new(Sqlite::exclusive(
-            &root.join("desk.sqlite"),
+            &root.join("remorse.sqlite"),
             nanocode_store_sqlite::Synchronous::Full,
         )?);
         let mut restarted = Worker::open(&root, policy.clone(), sql, config(&policy)).await?;
@@ -319,7 +325,7 @@ fn failed_event_and_reserved_crash_are_not_replayed_after_reopening_worker() -> 
         assert!(
             restarted
                 .attempts
-                .reserve(&restarted.tasks, &next, desk::now()?)
+                .reserve(&restarted.tasks, &next, service::now()?)
                 .await?
                 .is_none()
         );
@@ -330,7 +336,7 @@ fn failed_event_and_reserved_crash_are_not_replayed_after_reopening_worker() -> 
                     next.binding(),
                     &restarted.attempts.list().await?[0],
                     Ok(()),
-                    desk::now()?
+                    service::now()?
                 )
                 .await
                 .is_ok()
@@ -342,7 +348,7 @@ fn failed_event_and_reserved_crash_are_not_replayed_after_reopening_worker() -> 
                     next.binding(),
                     &restarted.attempts.list().await?[0],
                     Ok(()),
-                    desk::now()?
+                    service::now()?
                 )
                 .await
                 .is_err()
@@ -365,7 +371,7 @@ fn membership_change_cancellation_and_new_event_invalidate_permit_and_foreign_sc
         )
         .await?;
         assert!(
-            tiny.reserve(&worker.tasks, &task, desk::now()?)
+            tiny.reserve(&worker.tasks, &task, service::now()?)
                 .await
                 .is_err()
         );
@@ -408,7 +414,7 @@ fn membership_change_cancellation_and_new_event_invalidate_permit_and_foreign_sc
                     request: RequestId::new("q")?,
                     message: "Which scope?".into(),
                 },
-                desk::now()?,
+                service::now()?,
             )
             .await?;
         permit.check(task.binding()).await?;
@@ -421,7 +427,7 @@ fn membership_change_cancellation_and_new_event_invalidate_permit_and_foreign_sc
                     request: RequestId::new("q")?,
                     answer: "new event".into(),
                 },
-                desk::now()?,
+                service::now()?,
             )
             .await?;
         assert!(permit.check(task.binding()).await.is_err());
@@ -443,13 +449,13 @@ fn membership_change_cancellation_and_new_event_invalidate_permit_and_foreign_sc
                 TaskChange::Cancel {
                     reason: "User stopped".into(),
                 },
-                desk::now()?,
+                service::now()?,
             )
             .await?;
         assert!(current_permit.check(next.binding()).await.is_err());
         let foreign = TaskAttempts::open(
             sql.clone(),
-            org_harness::Scope::new(
+            remorse::Scope::new(
                 policy.scope.organization().clone(),
                 PrincipalId::new("foreign")?,
                 policy.scope.project().clone(),
@@ -460,7 +466,7 @@ fn membership_change_cancellation_and_new_event_invalidate_permit_and_foreign_sc
         assert!(foreign.list().await?.is_empty());
         assert!(
             foreign
-                .reserve(&worker.tasks, &next, desk::now()?)
+                .reserve(&worker.tasks, &next, service::now()?)
                 .await
                 .is_err()
         );
@@ -470,8 +476,8 @@ fn membership_change_cancellation_and_new_event_invalidate_permit_and_foreign_sc
             PrincipalId::new("peer")?,
             Membership::Active {
                 project: policy.scope.project().clone(),
-                project_access: org_harness::memory::Access::Write,
-                organization_access: org_harness::memory::Access::Write,
+                project_access: remorse::memory::Access::Write,
+                organization_access: remorse::memory::Access::Write,
             },
         )
         .unwrap();
@@ -537,7 +543,7 @@ fn process_and_turn_request_budgets_block_dispatch_without_dropping_durable_ques
                             request: request.clone(),
                             answer: "Release A".into(),
                         },
-                        desk::now()?,
+                        service::now()?,
                     )
                     .await?;
                 assert!(
@@ -578,7 +584,7 @@ fn cancellation_during_model_response_blocks_tools_and_further_model_dispatch() 
                 TaskChange::Cancel {
                     reason: "User stopped".into(),
                 },
-                desk::now()?,
+                service::now()?,
             )
             .await?;
         release.store(true, Ordering::SeqCst);
@@ -782,7 +788,7 @@ fn all_enabled_backends_preserve_automatic_question_answer_and_review_boundaries
                         request,
                         answer: "Release A".into(),
                     },
-                    desk::now()?,
+                    service::now()?,
                 )
                 .await?;
             assert!(

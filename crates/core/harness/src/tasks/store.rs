@@ -41,7 +41,7 @@ const ACK: &str = "UPDATE org_task_outbox SET delivered = 'yes' WHERE scope = $1
 
 enum Guard {
     Task(u64),
-    Desk(u64),
+    Records(u64),
 }
 
 #[derive(Clone)]
@@ -297,7 +297,7 @@ impl ScopedTasks {
         let revision = task.revision.to_string();
         let (sql, base) = match guard {
             Guard::Task(expected) => (SAVE, expected.to_string()),
-            Guard::Desk(expected) => (PROPOSE, expected.to_string()),
+            Guard::Records(expected) => (PROPOSE, expected.to_string()),
         };
         let encoded = serde_json::to_string(&task)?;
         let encoded_event = event

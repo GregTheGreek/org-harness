@@ -1,4 +1,4 @@
-use org_harness_runtime::{
+use remorse_runtime::{
     Error,
     evidence::{self, media},
 };
@@ -11,7 +11,7 @@ use std::{
 
 fn evaluate(input: Value) -> Result<Value, Error> {
     if input["op"] == "review" {
-        use org_harness_runtime::memory::review::{Finish, Progress};
+        use remorse_runtime::memory::review::{Finish, Progress};
         let mut state = Progress::default();
         let mut results = Vec::new();
         for step in input["steps"].as_array().ok_or(Error::InvalidRecord)? {

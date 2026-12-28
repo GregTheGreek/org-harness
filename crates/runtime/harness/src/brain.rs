@@ -2,10 +2,10 @@ use crate::{
     ActionTools, ArtifactTools, Error, Scope, SessionBinding, SessionRegistry,
     actions::ActionStore,
     artifacts::ScopedArtifacts,
-    desk::{CurrentTurn, DeskStore, learning_tools_with_memory, sources},
     memory::{MemoryLimits, MemorySpace, MemoryStore, MemoryTools, ScopedMemory},
     organization::OrganizationStore,
     prompt::{TurnAuthorization, TurnContext, TurnContextSource, WorkspaceContextSource},
+    records::{CurrentTurn, RecordStore, learning_tools_with_memory, sources},
     spaces::{SpaceTurn, SpaceTurns},
     tasks::{ScopedTasks, TaskBindingFactory, TaskCatalog},
 };
@@ -25,7 +25,7 @@ pub struct Brain {
     installed_catalog: Option<crate::catalog::CatalogRecord>,
     binding: SessionBinding,
     directory: OrganizationStore,
-    desk: DeskStore,
+    records: RecordStore,
     memory: ScopedMemory,
     actions: ActionStore,
     artifacts: ScopedArtifacts,
@@ -47,7 +47,7 @@ impl Brain {
         let access = directory.load().await?.authorize_session(&binding)?;
         let scope = access.scope().clone();
         let memory = MemoryStore::open(sql.clone()).await?.scoped(access);
-        let desk = DeskStore::open(
+        let records = RecordStore::open(
             sql.clone(),
             scope.clone(),
             binding.context().read_account().clone(),
@@ -82,7 +82,7 @@ impl Brain {
             sql,
             binding,
             directory,
-            desk,
+            records,
             memory,
             actions,
             artifacts,
@@ -106,8 +106,8 @@ impl Brain {
         &self.artifacts
     }
 
-    pub fn desk(&self) -> &DeskStore {
-        &self.desk
+    pub fn records(&self) -> &RecordStore {
+        &self.records
     }
 
     pub(crate) fn actions(&self) -> crate::actions::ScopedActions {
@@ -199,14 +199,14 @@ impl Brain {
             .into_tools();
         tools.extend(sources(
             binding.clone(),
-            self.desk.clone(),
+            self.records.clone(),
             limits.page_items,
             limits.result_bytes,
             Some(self.directory.clone()),
         ));
         tools.extend(learning_tools_with_memory(
             binding.clone(),
-            self.desk.clone(),
+            self.records.clone(),
             limits.result_bytes,
             self.memory.clone(),
             self.directory.clone(),
@@ -236,7 +236,7 @@ impl Brain {
                 limits.result_bytes,
             )?
             .with_membership(self.directory.clone())
-            .with_sources(self.desk.clone())
+            .with_sources(self.records.clone())
             .with_start(self.turns.clone())
             .into_tools(),
         );
@@ -269,7 +269,7 @@ impl TurnContextSource for Brain {
                 .map(|(_, space)| (space.name.clone(), space.goal.clone()));
             let context = WorkspaceContextSource::new(
                 self.directory.clone(),
-                self.desk.clone(),
+                self.records.clone(),
                 self.memory.clone(),
                 self.limits.memory,
             )

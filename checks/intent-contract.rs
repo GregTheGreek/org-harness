@@ -1,7 +1,7 @@
 use super::{Result, command};
 use nanocode::gates::{self, log::*};
 use nanocode_durability_core::Sql;
-use org_harness::{RequestId, conversation::ConversationLog};
+use remorse::{RequestId, conversation::ConversationLog};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -328,13 +328,13 @@ pub async fn verify(
     let gate_store = SqlGates::sole(sql.clone()).await?;
     let after_later = json!({"cursor":later["through"]});
     let chat = log.load().await?;
-    let inputs = org_harness::history::OperatorInputs::open(
+    let inputs = remorse::history::OperatorInputs::open(
         sql.clone(),
         chat.binding.clone(),
         std::num::NonZeroUsize::new(super::BYTES).unwrap(),
     )
     .await?;
-    let mut raw = org_harness::history::export::read_inputs(
+    let mut raw = remorse::history::export::read_inputs(
         &gate_store,
         chat.binding.session().clone(),
         after_later["cursor"].as_u64().unwrap(),
@@ -367,7 +367,7 @@ pub async fn verify(
             .collect::<Vec<_>>(),
         [("missing", "PRIVATE_UNVERIFIED")]
     );
-    raw.session = org_harness::SessionId::new("foreign")?;
+    raw.session = remorse::SessionId::new("foreign")?;
     assert!(inputs.verify(&mut raw).await.is_err());
     let gap = command(sql, export(&after_later)).await?;
     assert!(!gap.to_string().contains("PRIVATE_"));
@@ -457,7 +457,7 @@ pub async fn verify(
     let compacted = command(sql, export(state)).await?;
     assert!(compacted["compacted_before"].as_u64() > window["through"].as_u64());
     assert!(!compacted.to_string().contains("Keep links"));
-    use org_harness::conversation::CorrectionStatus;
+    use remorse::conversation::CorrectionStatus;
     let target = RequestId::new("running")?;
     let change = RequestId::new("during")?;
     let prompt = "Use a short report";
@@ -524,14 +524,14 @@ pub async fn patterns(
     mut binding: Value,
     policy: &Value,
 ) -> Result {
-    use org_harness::conversation::{CorrectionStatus, StopReason};
+    use remorse::conversation::{CorrectionStatus, StopReason};
     use std::num::{NonZeroU32, NonZeroUsize};
     let session = "pattern-source";
     binding["session"] = json!(session);
     binding["context"]["task"] = json!(session);
     let identity = json!({"scope":binding["context"]["scope"],"session":session});
     let source = serde_json::from_value(binding.clone())?;
-    org_harness::SessionRegistry::open(sql.clone())
+    remorse::SessionRegistry::open(sql.clone())
         .await?
         .prepare(&source)
         .await?;

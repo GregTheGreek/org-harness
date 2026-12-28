@@ -1,6 +1,6 @@
 use super::*;
-use org_harness::conversation::{ConversationLog, StopReason};
-use org_harness_desk::desk::attention::recent::{Target, compose};
+use remorse::conversation::{ConversationLog, StopReason};
+use remorse_team::api::attention::recent::{Target, compose};
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let (mut f, policy, _, _) = fixture(sql.clone(), "recent").await?;
@@ -101,7 +101,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         .record_correction(
             &wait,
             &correction,
-            org_harness::conversation::CorrectionStatus::ModelInput,
+            remorse::conversation::CorrectionStatus::ModelInput,
         )
         .await?;
     first

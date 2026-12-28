@@ -13,7 +13,7 @@ pub(super) async fn observe(
     state: &State,
     request: &RequestId,
     log: &ConversationLog,
-    input: Option<org_harness::prompt::TurnInputs>,
+    input: Option<remorse::prompt::TurnInputs>,
     limit: std::num::NonZeroUsize,
 ) -> Result<Value, Error> {
     let conversation = log.load().await?;

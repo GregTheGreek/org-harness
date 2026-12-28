@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let (mut f, policy, _, _) = fixture(sql.clone(), "captures").await?;
-    let store = desk::DeskStore::open(
+    let store = records::RecordStore::open(
         sql.clone(),
         policy.scope.clone(),
         AccountId::new("local-imports")?,
@@ -90,7 +90,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(state.pending_captures(), 0);
     assert_eq!(state.attention.len(), 1);
     assert!(
-        matches!(&state.attention.values().next().unwrap().origin,desk::AttentionOrigin::Capture{id} if id.as_str()=="two")
+        matches!(&state.attention.values().next().unwrap().origin,records::AttentionOrigin::Capture{id} if id.as_str()=="two")
     );
     assert!(
         state.sources.is_empty() && state.candidates.is_empty() && state.endorsements.is_empty()
@@ -114,7 +114,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let latest = result["entries"][0]["created_at_ms"].as_i64().unwrap();
     let read = |now| {
         state.recent_captures(
-            desk::captures::Recent {
+            records::captures::Recent {
                 within_hours: None,
                 limit: None,
             },
@@ -146,7 +146,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         1
     );
     let saved = store.load().await?;
-    let tiny = desk::DeskStore::open(
+    let tiny = records::RecordStore::open(
         sql,
         policy.scope,
         AccountId::new("local-imports")?,

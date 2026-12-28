@@ -1,6 +1,6 @@
 use super::*;
-use org_harness::conversation::ConversationLog;
-use org_harness_desk::desk::attention::recent::{Target, compose};
+use remorse::conversation::ConversationLog;
+use remorse_team::api::attention::recent::{Target, compose};
 
 async fn control(f: &Fixture, op: &str, id: &str) -> Result<Value> {
     let cmd =
@@ -48,7 +48,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     log.record_correction(
         &id,
         &correction,
-        org_harness::conversation::CorrectionStatus::ModelInput,
+        remorse::conversation::CorrectionStatus::ModelInput,
     )
     .await?;
     let pending = RequestId::new("pending")?;
@@ -64,7 +64,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     log.record_correction(
         &id,
         &pending,
-        org_harness::conversation::CorrectionStatus::Accepted,
+        remorse::conversation::CorrectionStatus::Accepted,
     )
     .await?;
     log.finish(&id, Ok("Understood.".into())).await?;

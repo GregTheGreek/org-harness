@@ -4,7 +4,7 @@ use nanocode::{
     gates::{self, log::*},
 };
 use nanocode_durability_core::{Sql, SqlStatement};
-use org_harness::{
+use remorse::{
     Error, RequestId, SessionBinding, SessionRegistry,
     brain::BrainLimits,
     conversation::{BranchCommand, ConversationLog},
@@ -35,7 +35,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let request_evidence = |status: u16,
                             body: Value|
      -> std::result::Result<Option<Value>, Error> {
-        let inputs: org_harness::prompt::TurnInputs = serde_json::from_value(
+        let inputs: remorse::prompt::TurnInputs = serde_json::from_value(
             json!({"status":status,"body":body,"tools":["lookup","inactive"],"context":[],"images":["data:image/png;base64,AQID"]}),
         )?;
         inputs.project(&caller, "codex", "")
@@ -134,7 +134,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             result_bytes: bytes,
         },
     };
-    let projection = org_harness::history_projection("claude")?;
+    let projection = remorse::history_projection("claude")?;
     let read = remote.prepare(json!({"session":"earlier","query":{"sql":"SELECT prompt FROM nanocode_log_turns LIMIT 1"}})).await?;
     let refusal = read
         .project(sql.clone(), limits, bytes, None)

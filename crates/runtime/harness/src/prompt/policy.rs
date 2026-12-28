@@ -1,6 +1,6 @@
 use super::{TurnAuthorization, TurnContextSource};
 use nanocode_tool_host::embedded::HostFuture;
-use org_harness_core::{
+use remorse_core::{
     Error, SessionBinding,
     conversation::{ForegroundHistory, InterruptedGoal},
     prompt::ForegroundTools,
@@ -221,7 +221,7 @@ impl HarnessPolicy {
     }
 
     pub fn project_instructions(&self) -> String {
-        use org_harness_core::conversation::{HANDOFF_GUIDANCE, REPLIES_GUIDANCE};
+        use remorse_core::conversation::{HANDOFF_GUIDANCE, REPLIES_GUIDANCE};
         // People read private and space replies in the app, which offers suggested replies.
         let space = self
             .binding
@@ -234,7 +234,7 @@ impl HarnessPolicy {
             Mode::Standard if space => ("", "", REPLIES_GUIDANCE),
             Mode::Standard => ("", "", ""),
             Mode::Foreground(_) => ("", HANDOFF_GUIDANCE, REPLIES_GUIDANCE),
-            Mode::Task(..) => (org_harness_core::prompt::TASK_PROMPT, "", ""),
+            Mode::Task(..) => (remorse_core::prompt::TASK_PROMPT, "", ""),
         };
         format!(
             "{}{}{task}{}{handoff}{replies}",

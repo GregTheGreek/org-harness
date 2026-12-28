@@ -3,7 +3,7 @@ use crate::{
     procedures::ProcedureRegistry,
 };
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
-pub use org_harness_core::catalog::*;
+pub use remorse_core::catalog::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;

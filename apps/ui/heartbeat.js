@@ -36,7 +36,7 @@
 
   function identify(snapshot) {
     const hosted = !!snapshot.models, privateView = hosted && snapshot.member.owner === true;
-    const key = JSON.stringify([snapshot.desk.scope, hosted, privateView]);
+    const key = JSON.stringify([snapshot.records.scope, hosted, privateView]);
     if (identity?.key === key) return;
     reset();
     identity = {key, hosted, privateView};

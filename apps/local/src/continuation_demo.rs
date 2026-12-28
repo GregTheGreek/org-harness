@@ -9,7 +9,7 @@ use nanocode::{ClaudeClient, ClaudeModel, Thinking, code_mode::remote::SocketPol
 use nanocode_http::types::{HeaderMap, HeaderValue, StatusCode};
 use nanocode_store_sqlite::{Sqlite, Synchronous};
 use nanocode_tool_host::embedded::HostFuture;
-use org_harness::{actions::*, continuation::*, *};
+use remorse::{actions::*, continuation::*, *};
 use serde_json::{Value, json};
 use std::{
     num::NonZeroUsize,

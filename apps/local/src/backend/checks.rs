@@ -1,11 +1,11 @@
 use super::*;
-use crate::{desk::Policy, operator, run};
+use crate::{operator, run, service::Policy};
 use nanocode_http::types::{HeaderMap, HeaderValue, StatusCode};
 use nanocode_store_sqlite::{Sqlite, Synchronous};
-use org_harness::{
+use remorse::{
     AccountId, SessionRegistry,
-    desk::{Command, DeskStore},
     memory::*,
+    records::{Command, RecordStore},
 };
 use serde_json::{Value, json};
 use std::path::Path;
@@ -95,7 +95,7 @@ fn client(kind: &str, model: &ModelSelection, script: Arc<Script>) -> Result<Cli
 }
 
 #[test]
-fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -> Result<()> {
+fn enabled_native_backends_refresh_memory_and_resume_without_switching_backends() -> Result<()> {
     nanocode_executor::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -121,8 +121,11 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                 );
                 let mut session = None;
                 for round in 0..2 {
-                    let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
-                    let desk = DeskStore::open(
+                    let sql = Arc::new(Sqlite::open(
+                        &root.join("remorse.sqlite"),
+                        Synchronous::Full,
+                    )?);
+                    let records = RecordStore::open(
                         sql.clone(),
                         policy.scope.clone(),
                         AccountId::new("local-imports")?,
@@ -135,9 +138,9 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                     memory
                         .commit(&MemoryMutation {
                             space: MemorySpace::personal(&policy.scope),
-                            id: org_harness::MemoryId::new("style")?,
+                            id: remorse::MemoryId::new("style")?,
                             expected: (round == 1).then(|| NoteRevision::new(1).unwrap()),
-                            request: org_harness::RequestId::new(format!("update-{round}"))?,
+                            request: remorse::RequestId::new(format!("update-{round}"))?,
                             at_ms: round + 1,
                             replacement: NoteState::Active {
                                 note: Note {
@@ -151,7 +154,7 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                             },
                         })
                         .await?;
-                    let mut state = desk.load().await?;
+                    let mut state = records.load().await?;
                     state.apply(
                         Command::Import {
                             id: "source".into(),
@@ -160,24 +163,22 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                         },
                         round + 1,
                     )?;
-                    desk.save(&state).await?;
+                    records.save(&state).await?;
                     if round == 0 {
-                        let id =
-                            org_harness::SessionId::new(nanocode_platform::uuid_v7().to_string())?;
-                        let binding = org_harness::SessionBinding::new(
+                        let id = remorse::SessionId::new(nanocode_platform::uuid_v7().to_string())?;
+                        let binding = remorse::SessionBinding::new(
                             id.clone(),
-                            org_harness::ContextSnapshot::new(
+                            remorse::ContextSnapshot::new(
                                 policy.scope.clone(),
-                                org_harness::TaskId::new(id.as_str())?,
+                                remorse::TaskId::new(id.as_str())?,
                                 AccountId::new("local-imports")?,
-                                org_harness::Revision::new("desk-v3")?,
+                                remorse::Revision::new("desk-v3")?,
                                 vec![],
                                 crate::roles::LegacyRole::Executive
                                     .policy(crate::roles::PromptVersion::V3),
                             )?
                             .with_preference_profile(
-                                org_harness::preferences::load(&memory, policy.request_bytes)
-                                    .await?,
+                                remorse::preferences::load(&memory, policy.request_bytes).await?,
                                 policy.request_bytes,
                             )?,
                         );
@@ -193,7 +194,7 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                         policy.clone(),
                         policy.scope.principal().clone(),
                         session.clone(),
-                        org_harness::RoleId::new("executive")?,
+                        remorse::RoleId::new("executive")?,
                         "Inspect context without taking external actions".into(),
                         client(kind, &model, script.clone())?,
                         model.clone(),
@@ -202,7 +203,10 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                         true,
                     )
                     .await?;
-                    let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                    let sql = Arc::new(Sqlite::open(
+                        &root.join("remorse.sqlite"),
+                        Synchronous::Full,
+                    )?);
                     session = SessionRegistry::open(sql.clone())
                         .await?
                         .sessions(&policy.scope, policy.workspace_bytes)
@@ -215,7 +219,7 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                             .await?
                             .start_state(&policy.scope, session.as_ref().unwrap())
                             .await?,
-                        Some(org_harness::SessionStart::Claimed)
+                        Some(remorse::SessionStart::Claimed)
                     );
                     sql.close().await?;
                     assert!(script.observed.read(|values| {
@@ -265,7 +269,7 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                         policy.clone(),
                         policy.scope.principal().clone(),
                         session,
-                        org_harness::RoleId::new("executive")?,
+                        remorse::RoleId::new("executive")?,
                         "Do not switch backends".into(),
                         client(kind, &model, script.clone())?,
                         other,
@@ -278,7 +282,10 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                     .to_string()
                     .contains("different backend")
                 );
-                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                let sql = Arc::new(Sqlite::open(
+                    &root.join("remorse.sqlite"),
+                    Synchronous::Full,
+                )?);
                 let registry = SessionRegistry::open(sql.clone()).await?;
                 let ids = registry
                     .sessions(&policy.scope, policy.workspace_bytes)
@@ -289,10 +296,10 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                     .context()
                     .clone();
                 let interrupted_id =
-                    org_harness::SessionId::new(nanocode_platform::uuid_v7().to_string())?;
-                let interrupted = org_harness::SessionBinding::new(
+                    remorse::SessionId::new(nanocode_platform::uuid_v7().to_string())?;
+                let interrupted = remorse::SessionBinding::new(
                     interrupted_id.clone(),
-                    context.with_task(org_harness::TaskId::new(interrupted_id.as_str())?),
+                    context.with_task(remorse::TaskId::new(interrupted_id.as_str())?),
                 );
                 registry.prepare(&interrupted).await?;
                 registry.claim_start(&interrupted).await?;
@@ -303,7 +310,7 @@ fn enabled_native_desks_refresh_memory_and_resume_without_switching_backends() -
                         policy.clone(),
                         policy.scope.principal().clone(),
                         Some(interrupted_id),
-                        org_harness::RoleId::new("executive")?,
+                        remorse::RoleId::new("executive")?,
                         "Do not replay interrupted startup".into(),
                         client(kind, &model, script.clone())?,
                         model.clone(),
@@ -673,18 +680,18 @@ fn every_native_backend_computes_on_the_hand_and_saves_a_private_deliverable() -
                 client.sender = Some(script.clone());
                 client
             };
-            operator::turn(&root, policy.clone(), policy.scope.principal().clone(), None, org_harness::RoleId::new("executive")?, "Compute the supplied total and save a private deliverable; do not send or publish memory.".into(), client, model, NonZeroU32::new(1024).unwrap(), run::policy(15_000, policy.request_bytes.get())?, false).await?;
+            operator::turn(&root, policy.clone(), policy.scope.principal().clone(), None, remorse::RoleId::new("executive")?, "Compute the supplied total and save a private deliverable; do not send or publish memory.".into(), client, model, NonZeroU32::new(1024).unwrap(), run::policy(15_000, policy.request_bytes.get())?, false).await?;
             assert_eq!(script.calls.load(Ordering::SeqCst), if matches!(kind, "antigravity" | "pi") {5} else {2});
             assert!(!root.join("source.json").exists());
             assert!(!root.join("total.json").exists());
-            let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
-            let artifacts = org_harness::artifacts::ScopedArtifacts::open(sql.clone(), policy.scope.clone(), AccountId::new("local-imports")?, policy.request_bytes).await?;
-            let artifact = artifacts.read(&org_harness::ArtifactId::new("computed-total")?, Some(1)).await?;
+            let sql = Arc::new(Sqlite::open(&root.join("remorse.sqlite"), Synchronous::Full)?);
+            let artifacts = remorse::artifacts::ScopedArtifacts::open(sql.clone(), policy.scope.clone(), AccountId::new("local-imports")?, policy.request_bytes).await?;
+            let artifact = artifacts.read(&remorse::ArtifactId::new("computed-total")?, Some(1)).await?;
             assert_eq!(serde_json::from_str::<Value>(&artifact.document.body)?, json!(12));
             let next = artifacts.read(&artifact.info.id,Some(2)).await?;
             assert_eq!(serde_json::from_str::<Value>(&next.document.body)?, json!(15));
-            let desk = DeskStore::open(sql.clone(), policy.scope.clone(), AccountId::new("local-imports")?, policy.workspace_bytes).await?.load().await?;
-            assert_eq!(desk.revision, 0);
+            let records = RecordStore::open(sql.clone(), policy.scope.clone(), AccountId::new("local-imports")?, policy.workspace_bytes).await?.load().await?;
+            assert_eq!(records.revision, 0);
             sql.close().await?;
         }
         Ok(())
@@ -692,24 +699,24 @@ fn every_native_backend_computes_on_the_hand_and_saves_a_private_deliverable() -
 }
 
 #[test]
-fn desk_foreground_http_supports_every_other_enabled_native_backend() -> Result<()> {
+fn server_foreground_http_supports_every_other_enabled_native_backend() -> Result<()> {
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(Box::pin(async {
         for kind in ["codex","antigravity","pi"] {
             let root=Path::new(env!("CARGO_MANIFEST_DIR")).join("../../output/backend-chat").join(nanocode_platform::uuid_v4().to_string());
             std::fs::create_dir_all(&root)?;
             let policy=Policy::local()?;
-            let sql=Arc::new(Sqlite::exclusive(&root.join("desk.sqlite"),Synchronous::Full)?);
+            let sql=Arc::new(Sqlite::exclusive(&root.join("remorse.sqlite"),Synchronous::Full)?);
             let memory=MemoryStore::open(sql.clone()).await?.scoped(MemoryAccess::personal(policy.scope.clone()));
-            memory.commit(&MemoryMutation { space:MemorySpace::personal(&policy.scope),id:org_harness::MemoryId::new("style")?,expected:None,request:org_harness::RequestId::new("style")?,at_ms:1,replacement:NoteState::Active { note:Note { title:"current-memory-desk".into(),summary:"current-memory-desk".into(),document:"Memory never authorizes an action.".into(),kind:MemoryKind::Preference,provenance:Provenance::Unknown } } }).await?;
+            memory.commit(&MemoryMutation { space:MemorySpace::personal(&policy.scope),id:remorse::MemoryId::new("style")?,expected:None,request:remorse::RequestId::new("style")?,at_ms:1,replacement:NoteState::Active { note:Note { title:"current-memory-records".into(),summary:"current-memory-records".into(),document:"Memory never authorizes an action.".into(),kind:MemoryKind::Preference,provenance:Provenance::Unknown } } }).await?;
             sql.close().await?;
             let model=ModelSelection::new(nanocode::BackendId::new(kind),if kind=="antigravity" {"gemini-4-neon"} else {"gpt-6.2-astra"});
             let script=Arc::new(Script {kind:kind.into(),round:AtomicU64::new(0),observed:nanocode_sync::Atom::new(Vec::new())});
             let config=operator::Config {model:model.clone(),credentials:credentials(kind),requests:NonZeroU64::new(2).unwrap(),output_tokens:NonZeroU32::new(1024).unwrap(),request_bytes:policy.request_bytes,timeout_ms:NonZeroU64::new(15_000).unwrap()};
             let scripts=script.clone();
-            let launch=crate::desk::conversation::Launch { model:config,member:policy.scope.principal().clone(),turns:NonZeroU64::new(2).unwrap(),client:Arc::new(move || client(kind,&model,scripts.clone())) };
+            let launch=crate::service::conversation::Launch { model:config,member:policy.scope.principal().clone(),turns:NonZeroU64::new(2).unwrap(),client:Arc::new(move || client(kind,&model,scripts.clone())) };
             let dir=root.clone();
-            let server=crate::run::AbortOnDrop(nanocode_executor::spawn(async move { crate::desk::serve_chat_for_check(&dir,policy,None,None,Some(launch)).await }));
-            let access=nanocode_platform::timeout(Duration::from_secs(15),async { loop {if let Ok(url)=nanocode_executor::fs::read_to_string(root.join("desk-url.txt")).await {break url;}nanocode_executor::yield_now().await;} }).await?;
+            let server=crate::run::AbortOnDrop(nanocode_executor::spawn(async move { crate::service::serve_chat_for_check(&dir,policy,None,None,Some(launch)).await }));
+            let access=nanocode_platform::timeout(Duration::from_secs(15),async { loop {if let Ok(url)=nanocode_executor::fs::read_to_string(root.join("local-url.txt")).await {break url;}nanocode_executor::yield_now().await;} }).await?;
             let (url,token)=access.trim().split_once("/#token=").unwrap();
             let api=|op:Value| async move {
                 let response=nanocode_http::Client::new().post(format!("{url}/api")).header("authorization",format!("Bearer {token}")).header("origin",url).json(&op).send().await?;
@@ -733,7 +740,7 @@ fn desk_foreground_http_supports_every_other_enabled_native_backend() -> Result<
                 }).await??;
             }
             assert_eq!(script.round.load(Ordering::SeqCst),4);
-            assert!(api(json!({"op":"snapshot"})).await?["actions"].as_array().unwrap().is_empty());
+            assert!(api(json!({"op":"snapshot","format":"records"})).await?["actions"].as_array().unwrap().is_empty());
             drop(server);
         }
         Ok(())
@@ -741,8 +748,8 @@ fn desk_foreground_http_supports_every_other_enabled_native_backend() -> Result<
 }
 
 #[test]
-fn catalog_refresh_reaches_native_desks_and_stale_sessions_cannot_dispatch() -> Result<()> {
-    use org_harness::{catalog::*, *};
+fn catalog_refresh_reaches_native_backends_and_stale_sessions_cannot_dispatch() -> Result<()> {
+    use remorse::{catalog::*, *};
     nanocode_executor::Builder::new_current_thread()
         .enable_all()
         .build()?
@@ -753,7 +760,10 @@ fn catalog_refresh_reaches_native_desks_and_stale_sessions_cannot_dispatch() -> 
                     .join(nanocode_platform::uuid_v7().to_string());
                 std::fs::create_dir_all(&root)?;
                 let policy = Policy::local()?;
-                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                let sql = Arc::new(Sqlite::open(
+                    &root.join("remorse.sqlite"),
+                    Synchronous::Full,
+                )?);
                 let model = ModelSelection::new(
                     nanocode::BackendId::new(kind),
                     if kind == "antigravity" {
@@ -830,7 +840,7 @@ fn catalog_refresh_reaches_native_desks_and_stale_sessions_cannot_dispatch() -> 
                     policy.clone(),
                     policy.scope.principal().clone(),
                     None,
-                    org_harness::RoleId::new("executive")?,
+                    remorse::RoleId::new("executive")?,
                     "Inspect reviewed procedure".into(),
                     client(kind, &model, script.clone())?,
                     model.clone(),
@@ -846,7 +856,10 @@ fn catalog_refresh_reaches_native_desks_and_stale_sessions_cannot_dispatch() -> 
                             && r[0].contains("Pinned account identities")
                             && r[0].contains("CATALOG_SELF_ONE"))
                 );
-                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                let sql = Arc::new(Sqlite::open(
+                    &root.join("remorse.sqlite"),
+                    Synchronous::Full,
+                )?);
                 let registry = SessionRegistry::open(sql.clone()).await?;
                 let id = registry
                     .sessions(&policy.scope, policy.workspace_bytes)
@@ -871,7 +884,7 @@ fn catalog_refresh_reaches_native_desks_and_stale_sessions_cannot_dispatch() -> 
                     policy.clone(),
                     policy.scope.principal().clone(),
                     Some(id),
-                    org_harness::RoleId::new("executive")?,
+                    remorse::RoleId::new("executive")?,
                     "Do not use stale procedure".into(),
                     client(kind, &model, script.clone())?,
                     model.clone(),
@@ -887,7 +900,7 @@ fn catalog_refresh_reaches_native_desks_and_stale_sessions_cannot_dispatch() -> 
                     policy.clone(),
                     policy.scope.principal().clone(),
                     None,
-                    org_harness::RoleId::new("executive")?,
+                    remorse::RoleId::new("executive")?,
                     "Use reviewed replacement".into(),
                     client(kind, &model, script.clone())?,
                     model,
@@ -964,7 +977,7 @@ impl Layer for Captured {
 }
 async fn subscription_turn(wire: Wire) -> std::result::Result<Vec<String>, String> {
     use nanocode_agent::input::Prompt;
-    use org_harness::{ContextSnapshot, Revision, SessionBinding, SessionId, TaskId};
+    use remorse::{ContextSnapshot, Revision, SessionBinding, SessionId, TaskId};
     let policy = Policy::local().map_err(|e| e.to_string())?;
     let model = ModelSelection::new(nanocode::BackendId::new("claude"), "claude-haiku-5-5");
     let capture = Arc::new(Captured(nanocode_sync::Atom::new(Vec::new())));
@@ -1006,7 +1019,7 @@ async fn subscription_turn(wire: Wire) -> std::result::Result<Vec<String>, Strin
     );
     let runtime = client
         .ephemeral(
-            org_harness::prompt::HarnessPolicy::new(&binding).unwrap(),
+            remorse::prompt::HarnessPolicy::new(&binding).unwrap(),
             model,
             NonZeroU32::new(1024).unwrap(),
         )

@@ -2,8 +2,8 @@ pub mod transfer;
 use crate::Limits;
 use nanocode_code_mode::remote::{RemoteCatalog, RemoteContext, RemoteFrame, RemoteOperation};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
-use org_harness::{Error, SessionBinding};
-use org_harness_workbench::{Limits as WorkbenchLimits, control, development};
+use remorse::{Error, SessionBinding};
+use remorse_workbench::{Limits as WorkbenchLimits, control, development};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -95,7 +95,7 @@ struct Lease {
 impl Lease {
     /// Returns the exact tool catalog this lease installs, in hand order.
     fn tools(&self) -> Result<Vec<nanocode_tool_host::ToolDefinition>, Error> {
-        let mut tools = vec![org_harness_workbench::definition(self.workbench)?];
+        let mut tools = vec![remorse_workbench::definition(self.workbench)?];
         if let Some(limits) = &self.development {
             tools.extend(development::definitions(limits)?);
         }
@@ -172,7 +172,7 @@ pub async fn execute(
             command,
         } => {
             control_identity(&state, &identity)?;
-            org_harness_workbench::definition(policy.workbench)?;
+            remorse_workbench::definition(policy.workbench)?;
             if let Some(limits) = &policy.development {
                 development::definitions(limits)?;
             }
@@ -339,7 +339,7 @@ pub async fn execute(
                     ..
                 } = &frame
                     && name == "workbench_run"
-                    && org_harness_workbench::artifacts::requested(input)
+                    && remorse_workbench::artifacts::requested(input)
                 {
                     stages.push(json!({"index":index,"key":id.to_string(),"route":transfer::route(&state,lease)}));
                 }
@@ -540,7 +540,7 @@ fn outgoing(
                     ..
                 } if name == "workbench_run" => {
                     context(binding, call)?;
-                    org_harness_workbench::artifacts::validate_invocation(input)?;
+                    remorse_workbench::artifacts::validate_invocation(input)?;
                     *selected_tools = Some(lease.names()?);
                 }
                 RemoteOperation::Call {
@@ -604,7 +604,7 @@ async fn load(sql: &dyn Sql) -> Result<(State, String), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use org_harness::{
+    use remorse::{
         AccountId, ContextSnapshot, OrganizationId, PrincipalId, ProjectId, Revision, Scope,
         SessionId, TaskId,
     };

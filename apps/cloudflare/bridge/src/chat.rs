@@ -6,14 +6,14 @@ mod steering;
 use crate::Limits;
 use nanocode::gates::log::{GateStore, Session, SqlGates};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
-use org_harness::tasks::{ResumeCause, TaskEvent, task_event_turn};
-use org_harness::{
+use remorse::tasks::{ResumeCause, TaskEvent, task_event_turn};
+use remorse::{
     Error, RequestId, Scope, SessionBinding, SessionId, SessionRegistry, SessionStart,
     conversation::{
         ConversationLog, QueueCommand, QueueReply, ReceiptWindow, Stage, StopReason, TurnState,
     },
 };
-use org_harness_desk::desk::attention::recent;
+use remorse_team::api::attention::recent;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{num::NonZeroU32, sync::Arc};
@@ -54,7 +54,7 @@ pub struct Policy {
 #[serde(rename_all = "snake_case")]
 pub enum Wake {
     Archived,
-    Ready(Option<org_harness::actions::ActionEvent>),
+    Ready(Option<remorse::actions::ActionEvent>),
 }
 
 #[derive(Deserialize)]
@@ -126,7 +126,7 @@ pub enum Command {
     },
     QuestionControl {
         identity: Identity,
-        command: org_harness::conversation::questions::Command,
+        command: remorse::conversation::questions::Command,
     },
     Steer {
         identity: Identity,
@@ -148,7 +148,7 @@ pub enum Command {
     TurnInputs {
         process: String,
         request: RequestId,
-        input: Option<Box<org_harness::prompt::TurnInputs>>,
+        input: Option<Box<remorse::prompt::TurnInputs>>,
     },
     ProcedureInput {
         process: String,
@@ -160,18 +160,18 @@ pub enum Command {
     ProcedureLearning {
         binding: Box<SessionBinding>,
         selection: Selection,
-        record: Option<Box<org_harness::catalog::CatalogRecord>>,
-        step: Box<org_harness::conversation::procedure::Step>,
+        record: Option<Box<remorse::catalog::CatalogRecord>>,
+        step: Box<remorse::conversation::procedure::Step>,
     },
     InstallBranch {
         binding: Box<SessionBinding>,
-        evidence: Box<org_harness::conversation::BranchCut>,
+        evidence: Box<remorse::conversation::BranchCut>,
     },
     BranchEvidence {
         images: Vec<RequestId>,
         binding: Box<SessionBinding>,
         selection: Selection,
-        command: Box<org_harness::conversation::BranchCommand>,
+        command: Box<remorse::conversation::BranchCommand>,
     },
     RecoveryEvidence {
         binding: Box<SessionBinding>,
@@ -239,7 +239,7 @@ pub enum Command {
     ResolutionInput {
         process: String,
         request: RequestId,
-        page: Box<org_harness::actions::Resolutions>,
+        page: Box<remorse::actions::Resolutions>,
         status: u16,
         body: Value,
     },
@@ -328,7 +328,7 @@ impl Refusal {
 pub struct TurnBudget {
     remaining: u32,
     recovering: bool,
-    history: Option<org_harness::conversation::ForegroundHistory>,
+    history: Option<remorse::conversation::ForegroundHistory>,
 }
 
 impl TurnBudget {
@@ -338,7 +338,7 @@ impl TurnBudget {
         mut decision: nanocode::loop_guard::GuardDecision,
     ) -> nanocode::loop_guard::GuardDecision {
         use nanocode::loop_guard::{GuardDecision, GuardEvent};
-        decision = org_harness::prompt::guard_requests(u64::from(self.remaining), event, decision);
+        decision = remorse::prompt::guard_requests(u64::from(self.remaining), event, decision);
         if let GuardDecision::Continue { context } = &mut decision
             && matches!(event, GuardEvent::TurnStart)
         {
@@ -482,7 +482,7 @@ pub async fn execute(
                 .filter(|t| t.request == request && request.as_str().starts_with(research::PREFIX))
                 .ok_or(Error::AccessDenied)?;
             Ok(
-                json!({"recorded":org_harness::tasks::confirms_task_input(state.selection.provider.name(),status,&body,&item.prompt)}),
+                json!({"recorded":remorse::tasks::confirms_task_input(state.selection.provider.name(),status,&body,&item.prompt)}),
             )
         }
         Command::QuestionControl { identity, command } => {
@@ -490,7 +490,7 @@ pub async fn execute(
             let mut bytes = questions::bytes(limits)?;
             if matches!(
                 command,
-                org_harness::conversation::questions::Command::Answer { .. }
+                remorse::conversation::questions::Command::Answer { .. }
             ) {
                 bytes = bytes.min(limits.tool_output_tokens);
             }
@@ -546,7 +546,7 @@ pub async fn execute(
             if run.event.is_some() || run.requests == 0 || run.refusal.is_some() {
                 return Err(Error::AccessDenied);
             }
-            let recorded = org_harness::prompt::observe_procedure_input(
+            let recorded = remorse::prompt::observe_procedure_input(
                 &log,
                 &request,
                 &context,
@@ -758,8 +758,7 @@ pub async fn execute(
                     {
                         return Err(Error::AccessDenied);
                     }
-                    let request =
-                        org_harness::continuation::action_request(&identity.scope, &event)?;
+                    let request = remorse::continuation::action_request(&identity.scope, &event)?;
                     if conversation
                         .turns
                         .iter()
@@ -1156,7 +1155,7 @@ pub async fn execute(
             {
                 return Err(Error::AccessDenied);
             }
-            if !org_harness::prompt::confirms_resolutions(
+            if !remorse::prompt::confirms_resolutions(
                 state.selection.provider.name(),
                 status,
                 &body,
@@ -1184,7 +1183,7 @@ pub async fn execute(
             if expected != request {
                 return Err(Error::RequestConflict);
             }
-            if !org_harness::tasks::confirms_task_input(
+            if !remorse::tasks::confirms_task_input(
                 state.selection.provider.name(),
                 status,
                 &body,
@@ -1342,7 +1341,7 @@ pub async fn execute(
                     .starts_with("space:");
             let completed = answer
                 .as_ref()
-                .is_ok_and(|text| org_harness::conversation::has_foreground_answer(text));
+                .is_ok_and(|text| remorse::conversation::has_foreground_answer(text));
             if shared {
                 log.finish(&request, answer).await?;
             } else {

@@ -136,9 +136,9 @@ pub struct TurnContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     session_work: Option<work::SessionWork>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    attachments: std::collections::BTreeMap<String, crate::desk::AttachmentStatus>,
+    attachments: std::collections::BTreeMap<String, crate::records::AttachmentStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    observed_at_local: Option<crate::desk::clock::Observation>,
+    observed_at_local: Option<crate::records::clock::Observation>,
     observed_at_gmt: String,
     observed_at_ms: i64,
 }
@@ -248,15 +248,20 @@ impl TurnContext {
         })
     }
 
-    pub async fn with_member_clock(mut self, desk: &crate::desk::DeskStore) -> Result<Self, Error> {
-        self.observed_at_local = desk.observe_clock(&self.scope, self.observed_at_ms).await?;
+    pub async fn with_member_clock(
+        mut self,
+        records: &crate::records::RecordStore,
+    ) -> Result<Self, Error> {
+        self.observed_at_local = records
+            .observe_clock(&self.scope, self.observed_at_ms)
+            .await?;
         Ok(self)
     }
 
     pub fn with_attachment_review(
         mut self,
         binding: &SessionBinding,
-        state: &crate::desk::DeskState,
+        state: &crate::records::ScopeRecords,
         max_bytes: NonZeroUsize,
     ) -> Result<Self, Error> {
         self.authorize(binding)?;
@@ -460,8 +465,8 @@ impl TurnContext {
             "Labels grant nothing. Missing fields give no coverage.",
         ];
         match &self.observed_at_local {
-            Some(crate::desk::clock::Observation::Confirmed { .. }) => notes.push("observed_at_local is the same instant in the member's confirmed zone. Its offset is for now only. Verify the offset on the target date and clarify skipped or repeated local times before scheduling."),
-            Some(crate::desk::clock::Observation::Cleared { .. }) => notes.push("The member cleared their zone. Disregard earlier local clocks. Ask for a zone if a local deadline depends on it."),
+            Some(crate::records::clock::Observation::Confirmed { .. }) => notes.push("observed_at_local is the same instant in the member's confirmed zone. Its offset is for now only. Verify the offset on the target date and clarify skipped or repeated local times before scheduling."),
+            Some(crate::records::clock::Observation::Cleared { .. }) => notes.push("The member cleared their zone. Disregard earlier local clocks. Ask for a zone if a local deadline depends on it."),
             None => {}
         }
         if !self.memory.is_empty() {

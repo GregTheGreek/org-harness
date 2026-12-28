@@ -22,7 +22,7 @@ for name in ['setup','load-env']:
 for path in [state/'scripts/verify-sdk',state/'shim/cargo']:
     path.write_text('#!/bin/sh\nexit 0\n')
     path.chmod(0o755)
-(state/'target/debug/org-harness-local').symlink_to(root/'target/debug/org-harness-local')
+(state/'target/debug/remorse-local').symlink_to(root/'target/debug/remorse-local')
 base = {'HOME':str(state/'home'),'NANOCODE_HOME':str(state/'home/.nanocode'),
         'OPERATOR_AUTH_FILE':str(state/'unused-auth.json'),
         'PATH':str(state/'shim')+':'+os.environ['PATH']}
@@ -109,7 +109,7 @@ assert code!=0 and config.read_bytes()==before
 for backend in ['1','2']:
     config.unlink()
     code,text=run(steps(backend,method='1',chat='y'))
-    assert code==0 and 'scripts/desk-chat' in text and 'Not signed in' in text,text
+    assert code==0 and 'scripts/serve-chat' in text and 'Not signed in' in text,text
     assert 'OPERATOR_AUTHORIZE=' not in config.read_text()
     assert not (state/'unused-auth.json').exists()
     assert not (state/'home/.nanocode/claude.json').exists()

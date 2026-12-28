@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 
-// Each worker starts its own mock desk (ui.spec.mjs), so tests run in parallel without sharing state.
+// Each worker starts its own mock server (ui.spec.mjs), so tests run in parallel without sharing state.
 export default defineConfig({
   testDir: '.',
   testMatch: /\.spec\.mjs$/,

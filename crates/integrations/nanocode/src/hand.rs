@@ -2,7 +2,7 @@ use nanocode_tool_host::{
     Tool, ToolContext, ToolDefinition, ToolInput, ToolOutput, ToolResult,
     embedded::{CodeModeHost, HostFuture},
 };
-use org_harness_runtime::prompt::{HarnessPolicy, PolicyDecision};
+use remorse_runtime::prompt::{HarnessPolicy, PolicyDecision};
 use std::sync::Arc;
 
 pub(crate) struct HandTool {
@@ -95,8 +95,8 @@ impl HandTool {
 mod checks {
     use super::*;
     use nanocode_tool_host::embedded::{CodeModeExecution, CodeModeHostError};
-    use org_harness_core::*;
-    use org_harness_runtime::prompt::TurnAuthorization;
+    use remorse_core::*;
+    use remorse_runtime::prompt::TurnAuthorization;
     use serde_json::{Value, json};
     use std::{
         future::Future,

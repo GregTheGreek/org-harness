@@ -19,13 +19,13 @@ restore() {
 trap restore EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if ! cargo build --locked --offline -q -p org-harness-local >"$work/build.log" 2>&1; then
+if ! cargo build --locked --offline -q -p remorse-local >"$work/build.log" 2>&1; then
     cat "$work/build.log" >&2
     rm -f "$work/build.log"
     exit 1
 fi
 rm -f "$work/build.log"
-bin=target/debug/org-harness-local
+bin=target/debug/remorse-local
 
 b=$(printf '\033[1m') d=$(printf '\033[2m') g=$(printf '\033[32m') c=$(printf '\033[36m') r=$(printf '\033[0m')
 
@@ -66,7 +66,7 @@ secret() { # secret VAR "Name" current
 preflight() { # preflight PROVIDER -> 0 when the configuration and credential load
     (
         unset $managed
-        ORG_HARNESS_ENV_FILE=$2
+        REMORSE_ENV_FILE=$2
         . scripts/load-env
         OPERATOR_AUTHORIZE="workspace-data-to-$1" "$bin" --setup-preflight
     ) >"$work/preflight.log" 2>&1
@@ -123,10 +123,10 @@ echo
 
 printf '%s4. Optional features%s\n' "$b" "$r"
 chat= tasks= review=
-if confirm 'Foreground chat?' "$([ -n "${DESK_CHAT_MEMBER:-}" ] && echo y || echo n)"; then
+if confirm 'Foreground chat?' "$([ -n "${REMORSE_CHAT_MEMBER:-}" ] && echo y || echo n)"; then
     chat=1
-    ask chat_member '  Member' "${DESK_CHAT_MEMBER:-owner}"
-    number chat_turns '  Chat turns per process' "${DESK_CHAT_MAX_TURNS_PER_PROCESS:-20}"
+    ask chat_member '  Member' "${REMORSE_CHAT_MEMBER:-owner}"
+    number chat_turns '  Chat turns per process' "${REMORSE_CHAT_MAX_TURNS_PER_PROCESS:-20}"
 fi
 if confirm 'Task worker?' "$([ -n "${TASK_WORKER_MEMBER:-}" ] && echo y || echo n)"; then
     tasks=1
@@ -144,7 +144,8 @@ echo
 printf '%s5. Writing .env%s\n' "$b" "$r"
 managed='OPERATOR_BACKEND OPERATOR_MODEL OPERATOR_AUTH ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY
 OPERATOR_MAX_REQUESTS OPERATOR_MAX_OUTPUT_TOKENS OPERATOR_MAX_REQUEST_BYTES OPERATOR_TIMEOUT_MS
-DESK_CHAT_MEMBER DESK_CHAT_MAX_TURNS_PER_PROCESS TASK_WORKER_MEMBER
+DESK_CHAT_MEMBER DESK_CHAT_MAX_TURNS_PER_PROCESS
+REMORSE_CHAT_MEMBER REMORSE_CHAT_MAX_TURNS_PER_PROCESS TASK_WORKER_MEMBER
 TASK_WORKER_MAX_TURNS_PER_PROCESS TASK_WORKER_MAX_REQUESTS_PER_PROCESS AUTOREVIEW_MEMBER
 AUTOREVIEW_INTERVAL_MS AUTOREVIEW_RECHECK_MS AUTOREVIEW_MAX_REVIEWS_PER_PROCESS'
 umask 077
@@ -158,7 +159,7 @@ umask 077
     echo "OPERATOR_MAX_OUTPUT_TOKENS=$max_tokens"
     echo "OPERATOR_MAX_REQUEST_BYTES=$max_bytes"
     echo "OPERATOR_TIMEOUT_MS=$timeout"
-    [ -z "$chat" ] || printf 'DESK_CHAT_MEMBER=%s\nDESK_CHAT_MAX_TURNS_PER_PROCESS=%s\n' \
+    [ -z "$chat" ] || printf 'REMORSE_CHAT_MEMBER=%s\nREMORSE_CHAT_MAX_TURNS_PER_PROCESS=%s\n' \
         "$chat_member" "$chat_turns"
     [ -z "$tasks" ] || printf 'TASK_WORKER_MEMBER=%s\nTASK_WORKER_MAX_TURNS_PER_PROCESS=%s\nTASK_WORKER_MAX_REQUESTS_PER_PROCESS=%s\n' \
         "$task_member" "$task_turns" "$task_requests"
@@ -228,27 +229,27 @@ rm -f "$work/preflight.log"
 printf 'The examples use ~/remorse-local. If you have existing state, use its directory.\n\n'
 start_command() { # start_command SCRIPT CHAT TASKS REVIEW
     printf '%s  OPERATOR_AUTHORIZE=workspace-data-to-%s \\\n' "$c" "$provider"
-    [ -z "$2" ] || printf '  DESK_CHAT_AUTHORIZE=workspace-data-to-%s \\\n' "$provider"
+    [ -z "$2" ] || printf '  REMORSE_CHAT_AUTHORIZE=workspace-data-to-%s \\\n' "$provider"
     [ -z "$3" ] || printf '  TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-%s \\\n' "$provider"
     [ -z "$4" ] || printf '  AUTOREVIEW_AUTHORIZE=periodic-workspace-data-to-%s \\\n' "$provider"
     printf '    scripts/%s ~/remorse-local%s\n\n' "$1" "$r"
 }
-if [ -n "$tasks" ] && [ -n "$review" ]; then script=desk-auto-tasks
-elif [ -n "$tasks" ]; then script=desk-tasks
-elif [ -n "$review" ]; then script=desk-auto
-elif [ -n "$chat" ]; then script=desk-chat
-else script=desk; fi
+if [ -n "$tasks" ] && [ -n "$review" ]; then script=serve-workers
+elif [ -n "$tasks" ]; then script=serve-tasks
+elif [ -n "$review" ]; then script=serve-review
+elif [ -n "$chat" ]; then script=serve-chat
+else script=serve; fi
 
 if [ -z "$signed" ] && { [ -n "$tasks" ] || [ -n "$review" ]; }; then
     printf '%sThe task worker and reviewer start only after sign-in.%s\n' "$b" "$r"
     if [ -n "$chat" ]; then
         printf 'Until then, start chat only and use settings_sign_in as the owner.\n\n'
-        start_command desk-chat 1 '' ''
+        start_command serve-chat 1 '' ''
     fi
     printf '%sAfter sign-in, start the selected services.%s\n\n' "$b" "$r"
     start_command "$script" "$chat" "$tasks" "$review"
-elif [ "$script" = desk ]; then
-    printf '%sDone. Start the local server with chat disabled.%s\n\n%s  env -u DESK_CHAT_AUTHORIZE scripts/desk ~/remorse-local%s\n\n' "$b" "$r" "$c" "$r"
+elif [ "$script" = serve ]; then
+    printf '%sDone. Start the local server with chat disabled.%s\n\n%s  env -u REMORSE_CHAT_AUTHORIZE scripts/serve ~/remorse-local%s\n\n' "$b" "$r" "$c" "$r"
 else
     printf '%sDone. Start the local server with consent for this run.%s\n\n' "$b" "$r"
     start_command "$script" "$chat" "$tasks" "$review"

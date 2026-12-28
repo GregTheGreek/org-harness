@@ -1,5 +1,5 @@
 use super::*;
-use org_harness::evidence::github;
+use remorse::evidence::github;
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let mut policy = Policy::local()?;
@@ -103,23 +103,23 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             .to_string()
             .contains("Private source")
     );
-    let desk =
-        desk::DeskStore::open(sql.clone(), scope.clone(), account, policy.workspace_bytes).await?;
+    let records =
+        records::RecordStore::open(sql.clone(), scope.clone(), account, policy.workspace_bytes).await?;
     for enabled in [false, true] {
-        let mut state = desk.load().await?;
+        let mut state = records.load().await?;
         state.apply(
-            desk::Command::Settings {
+            records::Command::Settings {
                 learning_enabled: enabled,
                 attention_enabled: true,
             },
             19,
         )?;
-        desk.save(&state).await?;
+        records.save(&state).await?;
         assert_eq!(run(get.clone()).await?["status"], "blocked");
     }
     run(json!({"op":"control","control":{"op":"discard","revision":1}})).await?;
     assert!(run(propose.clone()).await.is_err());
-    propose["proof"]["epoch"] = json!(desk.load().await?.learning_epoch);
+    propose["proof"]["epoch"] = json!(records.load().await?.learning_epoch);
     assert!(run(propose.clone()).await.is_err());
     propose["proof"]["note"]["epoch"] = propose["proof"]["epoch"].clone();
     let staged = run(propose.clone()).await?;
@@ -183,20 +183,20 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(recovered["proof"], original_proof);
     assert_eq!(recovered["proof"]["note"]["revision"], 1);
     for enabled in [false, true] {
-        let mut state = desk.load().await?;
+        let mut state = records.load().await?;
         state.apply(
-            desk::Command::Settings {
+            records::Command::Settings {
                 learning_enabled: enabled,
                 attention_enabled: true,
             },
             20,
         )?;
-        desk.save(&state).await?;
+        records.save(&state).await?;
         let filtered = run(get.clone()).await?;
         assert_eq!(filtered["receipt"], recovered["receipt"]);
         assert!(filtered.get("proof").is_none());
     }
-    propose["proof"]["epoch"] = json!(desk.load().await?.learning_epoch);
+    propose["proof"]["epoch"] = json!(records.load().await?.learning_epoch);
     propose["proof"]["note"]["epoch"] = propose["proof"]["epoch"].clone();
     for control in [
         json!({"op":"discard","revision":recovered["revision"]}),
@@ -214,7 +214,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     copy["copy"]["target"]["revision"] = json!(2);
     copy["copy"]["document"] = json!("Verify the record first.");
     for pause in [true, false] {
-        propose["proof"]["epoch"] = json!(desk.load().await?.learning_epoch);
+        propose["proof"]["epoch"] = json!(records.load().await?.learning_epoch);
         propose["proof"]["note"]["epoch"] = propose["proof"]["epoch"].clone();
         copy["revision"] = run(propose.clone()).await?["revision"].clone();
         let ready = run(verify(&copy, 200, &body)).await?;
@@ -225,15 +225,15 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         }
         if pause {
             for enabled in [false, true] {
-                let mut state = desk.load().await?;
+                let mut state = records.load().await?;
                 state.apply(
-                    desk::Command::Settings {
+                    records::Command::Settings {
                         learning_enabled: enabled,
                         attention_enabled: true,
                     },
                     21,
                 )?;
-                desk.save(&state).await?;
+                records.save(&state).await?;
                 assert!(run(verify(&approval, 200, &body)).await.is_err());
                 let blocked = run(verify(&recheck, 200, &body)).await?;
                 assert_eq!(blocked["status"], "blocked");

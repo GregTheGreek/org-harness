@@ -1,5 +1,5 @@
 use super::*;
-use org_harness::{
+use remorse::{
     organization::Membership,
     prompt::{PolicyEvent, PolicyInvocation},
     tasks::{ScopedTasks, TaskCatalog, TaskChange, TaskDetails, TaskTools, task_event_turn},

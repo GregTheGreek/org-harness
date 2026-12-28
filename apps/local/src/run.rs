@@ -7,7 +7,7 @@ use nanocode::code_mode::remote::SocketPolicy;
 use nanocode::{ClaudeClient, ClaudeModel, NanocodeError, PromptRequest, Thinking, gates};
 use nanocode_store_sqlite::{Sqlite, Synchronous};
 use nanocode_sync::Atom;
-use org_harness::{Error, RequestId, SessionId, SessionRegistry};
+use remorse::{Error, RequestId, SessionId, SessionRegistry};
 use serde::Serialize;
 use std::{
     io::Write,
@@ -79,7 +79,7 @@ pub async fn phase(root: &Path, phase: Phase, policy: SocketPolicy) -> Result<()
     )?
     .with_transport(Model::new(phase, Arc::clone(&audit)));
     let hand = hand::connect(&root.join("hand"), &binding, policy).await?;
-    let runtime = org_harness::compose_claude(
+    let runtime = remorse::compose_claude(
         &binding,
         client,
         ClaudeModel::Haiku55,

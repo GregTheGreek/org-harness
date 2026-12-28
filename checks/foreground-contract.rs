@@ -1,6 +1,6 @@
 use super::*;
 use nanocode::loop_guard::{self, GuardEvent, GuardInvocation};
-use org_harness::{
+use remorse::{
     actions::{ActionStore, Destination, MessageDraft},
     conversation::{ConversationLog, QueueCommand, QueueReply, Stage, StopReason},
     prompt::{TurnContext, WorkspaceContext},
@@ -69,8 +69,8 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
         .tools(&names);
     let stable = policy.project_instructions();
     let log = ConversationLog::open(sql.clone(), binding.clone(), limits.state_bytes).await?;
-    let old = org_harness::RequestId::new("old")?;
-    let turn = org_harness::RequestId::new("turn")?;
+    let old = remorse::RequestId::new("old")?;
+    let turn = remorse::RequestId::new("turn")?;
     log.admit(
         old.clone(),
         "Private interrupted goal".into(),
@@ -106,12 +106,12 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     );
     assert!(queue(enqueue(0, turn.clone())).await.is_err());
     log.observe_prompt(&old, "Private interrupted goal").await?;
-    use org_harness::conversation::CorrectionStatus;
+    use remorse::conversation::CorrectionStatus;
     for (id, text, status) in [
         ("fix", "Apply new dates", CorrectionStatus::ModelInput),
         ("draft", "UNSEEN_DATES", CorrectionStatus::Retained),
     ] {
-        let request = org_harness::RequestId::new(id)?;
+        let request = remorse::RequestId::new(id)?;
         log.offer_correction(
             &old,
             request.clone(),
@@ -126,7 +126,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     queue(enqueue(0, turn.clone())).await?;
     assert!(log.next_input(&old).await?.is_none());
     assert!(
-        queue(enqueue(1, org_harness::RequestId::new("overflow")?))
+        queue(enqueue(1, remorse::RequestId::new("overflow")?))
             .await
             .is_err()
     );
@@ -206,12 +206,12 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     assert!(!context[1].contains("UNSEEN_DATES"));
     assert!(!context[1].contains("PARTIAL_NOT_AUTHORITY"));
     let mut generated = admitted.clone();
-    let wake = org_harness::RequestId::new("org-action-resolved")?;
+    let wake = remorse::RequestId::new("org-action-resolved")?;
     generated.turns.last_mut().unwrap().request = wake.clone();
     assert!(generated.foreground_history(&wake).is_none());
     assert_eq!(resumed.project_instructions(), stable);
     log.observe_prompt(&turn, "Continue").await?;
-    let later = org_harness::RequestId::new("send-next")?;
+    let later = remorse::RequestId::new("send-next")?;
     queue(QueueCommand::SendNext {
         revision: 4,
         request: later.clone(),
@@ -230,7 +230,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
         request: later,
     })
     .await?;
-    let next = org_harness::RequestId::new("next")?;
+    let next = remorse::RequestId::new("next")?;
     let (admitted, _) = log
         .admit(
             next.clone(),
@@ -245,7 +245,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     log.observe_prompt(&next, "New subject").await?;
     log.progress(&next, Stage::Thinking, "Unfinished draft")
         .await?;
-    use org_harness::conversation::has_foreground_answer;
+    use remorse::conversation::has_foreground_answer;
     assert!(!has_foreground_answer("  "));
     assert!(!has_foreground_answer("[waiting:human]"));
     assert!(!has_foreground_answer("[waiting:browser]\r\n   \n"));
@@ -256,13 +256,13 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     let saved = log.load().await?;
     let last = saved.turns.last().unwrap();
     assert!(
-        matches!(&last.state, org_harness::conversation::TurnState::Interrupted { reason: StopReason::Failed, partial } if partial == "Unfinished draft")
+        matches!(&last.state, remorse::conversation::TurnState::Interrupted { reason: StopReason::Failed, partial } if partial == "Unfinished draft")
     );
     assert_eq!(
         log.turn_evidence(last).await?.unwrap()["phase"],
         "missing_final"
     );
-    let slow = org_harness::RequestId::new("slow")?;
+    let slow = remorse::RequestId::new("slow")?;
     log.admit(
         slow.clone(),
         "Inspect".into(),
@@ -283,8 +283,8 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
         .unwrap();
     assert_eq!(diagnostic["deadline_elapsed"], true);
     assert_eq!(diagnostic["phase"], "admitted");
-    let ask = org_harness::RequestId::new("ask")?;
-    let reply = org_harness::RequestId::new("reply")?;
+    let ask = remorse::RequestId::new("ask")?;
+    let reply = remorse::RequestId::new("reply")?;
     log.admit(
         ask.clone(),
         "PRIVATE_GOAL".into(),
@@ -335,7 +335,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     let ended = log.load().await?;
     assert!(!ended.receipt(&reply, budget)?["poll"].as_bool().unwrap());
     assert!(ended.foreground_history(&reply).is_none());
-    let shared = org_harness::RequestId::new("shared")?;
+    let shared = remorse::RequestId::new("shared")?;
     log.admit(
         shared.clone(),
         "Answer the group".into(),
@@ -347,7 +347,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     .await?;
     log.observe_input(&shared, "", true).await?;
     assert_eq!(log.grounding(&shared).await?.unwrap()["trigger"], "image");
-    let combined = org_harness::RequestId::new("combined")?;
+    let combined = remorse::RequestId::new("combined")?;
     log.observe_input(&combined, "Read this form", true).await?;
     assert_eq!(
         log.grounding(&combined).await?.unwrap()["trigger"],
@@ -359,7 +359,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
         .await?;
     log.finish(&shared, Ok("[replies]\nYes\nNo".into())).await?;
     assert!(matches!(&log.load().await?.turns.last().unwrap().state,
-        org_harness::conversation::TurnState::Interrupted { reason: StopReason::Failed, partial } if partial=="Partial only"));
+        remorse::conversation::TurnState::Interrupted { reason: StopReason::Failed, partial } if partial=="Partial only"));
     let scope_actions = ActionStore::open(sql).await?.scoped(scope);
     for (id, session, task, account) in [
         ("a", "here", "job", "work"),
@@ -384,15 +384,15 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
             )
             .await?;
     }
-    let mut state = brain.desk().load().await?;
+    let mut state = brain.records().load().await?;
     state.apply(
-        desk::Command::Settings {
+        records::Command::Settings {
             learning_enabled: true,
             attention_enabled: false,
         },
         1,
     )?;
-    let mut state = brain.desk().save(&state).await?;
+    let mut state = brain.records().save(&state).await?;
     let first = start(&policy, "here").await?;
     assert_eq!(first.len(), 1);
     let first = &first[0];
@@ -411,13 +411,13 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
         .dismiss(&ActionId::new("m")?, 1, "private reason".into())
         .await?;
     state.apply(
-        desk::Command::Settings {
+        records::Command::Settings {
             learning_enabled: false,
             attention_enabled: false,
         },
         2,
     )?;
-    brain.desk().save(&state).await?;
+    brain.records().save(&state).await?;
     let second = &start(&policy, "here").await?[0];
     assert!(!second.contains("private reason"));
     assert!(!second.contains("org_learning_propose"));

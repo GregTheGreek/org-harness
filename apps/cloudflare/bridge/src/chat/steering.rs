@@ -1,5 +1,5 @@
 use super::*;
-use org_harness::conversation::{Correction, CorrectionInput, CorrectionStatus};
+use remorse::conversation::{Correction, CorrectionInput, CorrectionStatus};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -104,7 +104,7 @@ pub(super) async fn observe(
     let conversation = log.load().await?;
     let turn = conversation.turns.last().ok_or(Error::NotFound)?;
     if let Some(correction) = turn.pending_correction()
-        && org_harness::tasks::confirms_task_input(
+        && remorse::tasks::confirms_task_input(
             state.selection.provider.name(),
             status,
             body,

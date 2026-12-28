@@ -1,7 +1,7 @@
 use super::{Service, collection, now};
 use nanocode_tool_host::embedded::HostFuture;
-pub use org_harness_crm_core::semantic::*;
-use org_harness_runtime::{Error, RequestId};
+pub use remorse_crm_core::semantic::*;
+use remorse_runtime::{Error, RequestId};
 use serde_json::{Value, json};
 use std::sync::Arc;
 

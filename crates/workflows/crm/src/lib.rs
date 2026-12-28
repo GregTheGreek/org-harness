@@ -6,12 +6,12 @@ pub mod source;
 mod tools;
 use nanocode_durability_core::Sql;
 use nanocode_tool_host::embedded::HostFuture;
-pub use org_harness_crm_core::*;
-use org_harness_runtime::{
+pub use remorse_crm_core::*;
+use remorse_runtime::{
     AccountId, Error, PrincipalId, RequestId, Revision, Scope, SessionBinding,
-    desk::DeskStore,
     memory::{MemoryStore, NoteState},
     organization::OrganizationStore,
+    records::RecordStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -23,7 +23,7 @@ pub struct Service {
     semantic: Option<semantic::Collector>,
     pub store: Store,
     directory: OrganizationStore,
-    desk: DeskStore,
+    records: RecordStore,
     memory: MemoryStore,
     scope: Scope,
     policy: Policy,
@@ -52,7 +52,7 @@ impl Service {
             semantic: None,
             store: Store::open(sql.clone(), scope.clone(), bytes).await?,
             directory,
-            desk: DeskStore::open(
+            records: RecordStore::open(
                 sql.clone(),
                 scope.clone(),
                 AccountId::new("local-imports")?,
@@ -75,8 +75,8 @@ impl Service {
     }
     pub async fn context(&self) -> Result<Value, Error> {
         self.authorize(false).await?;
-        let desk = self.desk.load().await?;
-        let procedure = desk
+        let records = self.records.load().await?;
+        let procedure = records
             .sources
             .get(&self.policy.procedure)
             .ok_or(Error::NotFound)?;
@@ -98,7 +98,7 @@ impl Service {
         Ok(json!({"digest":digest(&context)?,"context":context}))
     }
     async fn evidence(&self, proposal: &Proposal) -> Result<Value, Error> {
-        let desk = self.desk.load().await?;
+        let records = self.records.load().await?;
         let mut sources = Vec::new();
         for quote in &proposal.evidence {
             if let Some(id) = quote.source.strip_prefix("semantic:") {
@@ -138,7 +138,7 @@ impl Service {
                 sources.push(source);
                 continue;
             }
-            let source = desk.sources.get(&quote.source).ok_or(Error::NotFound)?;
+            let source = records.sources.get(&quote.source).ok_or(Error::NotFound)?;
             if quote.excerpt.trim().is_empty()
                 || quote.revision != source.revision
                 || !source.content.contains(&quote.excerpt)

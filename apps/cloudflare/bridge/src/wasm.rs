@@ -1,7 +1,7 @@
 use crate::Limits;
 use nanocode_durability_core::{Sql, SqlRow, SqlStatement, StoreError, StoreFuture};
 use nanocode_platform::{Host, LocalFuture};
-use org_harness::Error;
+use remorse::Error;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::json;
 use std::{
@@ -123,11 +123,11 @@ pub extern "C" fn execute() {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Github {
     Request {
-        read: Box<org_harness::evidence::github::Read>,
+        read: Box<remorse::evidence::github::Read>,
         previous: Option<serde_json::Value>,
     },
     Project {
-        read: Box<org_harness::evidence::github::Read>,
+        read: Box<remorse::evidence::github::Read>,
         status: u16,
         body: String,
     },
@@ -164,16 +164,15 @@ pub extern "C" fn chat_execute() {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn desk_execute() {
-    dispatch(|sql, _, command| crate::desk::execute(sql, command));
+pub extern "C" fn team_execute() {
+    dispatch(|sql, _, command| crate::team::execute(sql, command));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn alarm_execute() {
     dispatch(|sql, _, command| async move {
         let alarm =
-            org_harness_desk::alarm::execute(sql, nanocode_platform::unix_millis(), command)
-                .await?;
+            remorse_team::alarm::execute(sql, nanocode_platform::unix_millis(), command).await?;
         Ok(serde_json::to_value(alarm)?)
     });
 }
@@ -217,14 +216,14 @@ pub extern "C" fn output_length() -> usize {
 struct ReviewRequest {
     limits: Limits,
     provider: String,
-    command: org_harness::memory::hosted::Command,
+    command: remorse::memory::hosted::Command,
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn review_execute() {
     let request = INPUT.with_borrow(|bytes| serde_json::from_slice::<ReviewRequest>(bytes));
     let result = request.map_err(Error::from).and_then(|request| {
-        use org_harness::memory::hosted::{Command, Control};
+        use remorse::memory::hosted::{Command, Control};
         if let Command::Control {
             command: Control::Consolidate { sources, .. },
             ..
@@ -235,8 +234,8 @@ pub extern "C" fn review_execute() {
                 "review sources exceed host page policy".into(),
             ));
         }
-        let projection = org_harness::history_projection(&request.provider)?;
-        poll(org_harness::memory::hosted::execute(
+        let projection = remorse::history_projection(&request.provider)?;
+        poll(remorse::memory::hosted::execute(
             Arc::new(HostSql),
             request.limits.state_bytes,
             request.limits.result_bytes,

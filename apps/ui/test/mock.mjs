@@ -1,6 +1,6 @@
-// A mock desk for UI work: serves apps/ui as the host Worker does and answers POST /api from fixtures, with no Rust.
+// A mock server for UI work: serves apps/ui as the host Worker does and answers POST /api from fixtures, with no Rust.
 // Usage: node apps/ui/test/mock.mjs [PORT]. Open the printed URL; `#token=maya` signs in as a member instead of the owner.
-// Requests must match the desk's Rust `Operation` enum (contract.mjs): anything else gets the desk's own 400 and is logged.
+// Requests must match the server's Rust `Operation` enum (contract.mjs): anything else gets the server's own 400 and is logged.
 // Test hooks: POST /__mock/reset, POST /__mock/fail {op, status, error, times}, GET /__mock/refusals.
 // control.deploy() changes the served app.js, as a new release would.
 import http from 'node:http'
@@ -45,7 +45,7 @@ const later = fn => setTimeout(fn, REPLY_MS)
 // A reply in GitHub-flavoured Markdown, shaped like a real one: a quoted table, emphasis, links, lists and code.
 const RICH = `## Rollout status
 
-The **hosted desk** is ready; one check is still *pending*.
+The **hosted server** is ready; one check is still *pending*.
 
 > **Summary:** two of three regions pass.
 >
@@ -71,22 +71,22 @@ const answerFor = (prompt, ids = []) => ids.length ? `I can see ${ids.length ===
 function snapshot(principal) {
   const member = MEMBERS[principal]
   const spaces = state.spaces.filter(s => s.members.some(m => m.principal === principal)).map(({ messages, learning, ...s }) => {
-    // A manager of an open space sees the active members not in it yet (desk/spaces.rs).
+    // A manager of an open space sees the active members not in it yet (api/spaces.rs).
     const can_manage = s.owner === principal || member.owner
     const candidates = can_manage && s.state === 'open' ? Object.keys(MEMBERS).filter(p => !s.members.some(m => m.principal === p)).sort() : []
     return { ...s, role: roleIn(s, principal), can_manage, candidates }
   })
-  const desk = {
+  const records = {
     account: 'local-imports', format: 1, revision: 5, learning_enabled: true, learning_epoch: 1, attention_enabled: true, attention_epoch: 0, attention: member.owner ? state.attention : {}, endorsements: {},
     candidates: member.owner ? state.candidates : {}, sources: member.owner ? state.sources : {},
     last_sweep: { attention_ran: true, learning_ran: true, completed_at_ms: Date.now() - 7200000, coverage: {}, imported_sources: 1, new_attention: 0, new_candidates: 1, source_revisions: {} },
     scope: { organization: 'personal', principal, project: member.membership.project },
   }
-  return { actions: [], background_error: null, delivery: 'disconnected', desk, hand: null, hand_host: null, max_bytes: 16777216, mode: 'local_rules', now_ms: Date.now(),
-    // The hosted Worker adds `email`; see Worker.ts deskApi.
+  return { actions: [], background_error: null, delivery: 'disconnected', records, hand: null, hand_host: null, max_bytes: 16777216, mode: 'local_rules', now_ms: Date.now(),
+    // The hosted Worker adds `email`; see Worker.ts teamApi.
     member: { directory_revision: 6, membership: member.membership, owner: member.owner, principal, name: state.names[principal] ?? null, email: member.email },
     people: { ...state.names },
-    // The hosted Worker sets `foreground`; see Worker.ts deskApi.
+    // The hosted Worker sets `foreground`; see Worker.ts teamApi.
     foreground: { enabled: true, backend: 'claude', model: state.roles.chat },
     // The hosted Worker adds the models its plan serves and the one each role uses.
     models: { available: MODELS, roles: { ...state.roles } },
@@ -188,7 +188,7 @@ const handlers = {
       const ids = store(`space/${space}`, images)
       m = { request, sender: p, text, ...withImages(ids), at_ms: Date.now(), ...(mention ? { mention, reply: { status: 'starting' } } : {}) }
       s.messages.push(m)
-      // Like the hosted desk, a mention shows as starting until its host opens the reply.
+      // Like the hosted server, a mention shows as starting until its host opens the reply.
       if (mention) later(() => {
         m.reply = { status: 'running', stage: 'thinking', partial: '' }
         // "@agent ask me …" waits on a question for the sender, which the Worker shows on the running reply (SpaceAgent.settle).
@@ -272,7 +272,7 @@ const handlers = {
     return { ...data, work: null }
   },
   workflows: () => ({ now_ms: Date.now(), workflows: state.workflows }),
-  // As the desk's archive_task: one of the caller's private tasks, or a task of an open space they contribute to.
+  // As the server's archive_task: one of the caller's private tasks, or a task of an open space they contribute to.
   archive_task: (p, { space, id, archived }) => {
     if (space) { const s = spaceOf(space, p); if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('access denied') }
     const task = (space ? state.spaceTasks[space] : state.tasks[p])?.find(t => t.id === id)
@@ -280,14 +280,14 @@ const handlers = {
     task.archived = archived
     return { id, archived }
   },
-  // As the desk's task change: one of the caller's private tasks, at its current revision.
+  // As the server's task change: one of the caller's private tasks, at its current revision.
   tasks: (p, { command, images }) => {
     const task = (state.tasks[p] || []).find(t => t.id === command.id) || refuse('not found')
     if (command.command !== 'change') refuse('Only change is mocked.', 400)
     changeTask(p, task, command.revision, command.change, images)
     return { ...task }
   },
-  // As the desk's space_task_change: a contributor of an open space, on a task at its revision.
+  // As the server's space_task_change: a contributor of an open space, on a task at its revision.
   space_task_change: (p, { space, id, revision, change, images }) => {
     const s = spaceOf(space, p)
     if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('access denied')
@@ -343,7 +343,7 @@ const handlers = {
     return { revision: ++queue.revision }
   },
   change: (p, { command }) => {
-    if (!MEMBERS[p].owner) refuse('Only the desk owner decides imported suggestions.')
+    if (!MEMBERS[p].owner) refuse('Only the server owner decides imported suggestions.')
     if (command.op === 'attention') {
       const item = state.attention[command.id] || refuse('record not found in the authorized scope'), d = command.decision
       item.state = d.kind === 'resolve' ? { status: 'resolved' } : d.kind === 'dismiss' ? { status: 'dismissed', reason: d.reason } : refuse('Unsupported attention decision in the mock.')
@@ -365,7 +365,7 @@ const handlers = {
   // Worker only (GitHubPush.ts): the member's own GitHub connection for pushes.
   github: (p) => ({ available: true, login: state.github[p] ?? null }),
   github_disconnect: (p) => { delete state.github[p]; return { available: true, login: null } },
-  // Worker only (Worker.ts deskApi): the owner's view of who signed in.
+  // Worker only (Worker.ts teamApi): the owner's view of who signed in.
   teammate_sign_ins: (p) => {
     if (!MEMBERS[p].owner) refuse('Only the owner sees teammate sign-ins.', 403)
     const day = d => new Date(Date.now() - d * 86400000).toISOString().slice(0, 10)
@@ -385,7 +385,7 @@ const handlers = {
     state.guidance[approval.id] = { status: 'unchanged' }
     return saved
   },
-  // Worker only (Worker.ts deskChat): each private chat's default review. Only the owner's first chat has a proposal here.
+  // Worker only (Worker.ts teamChat): each private chat's default review. Only the owner's first chat has a proposal here.
   memory_review: (p, { session, command }) => {
     chatOf(p, session)
     const review = state.reviews[session] ||= { revision: 0, cursor: 0, attempts: 0, requests: 0, phase: { status: 'scheduled', due_ms: Date.now() + 900000, waiting: null }, pending: [], last_review: null, alarm_ms: null, group: null }
@@ -403,7 +403,7 @@ const handlers = {
     review.revision++
     return review
   },
-  // Worker only (Worker.ts deskApi): the owner's connection sample; other members have none.
+  // Worker only (Worker.ts teamApi): the owner's connection sample; other members have none.
   connection_learning: (p, { control }) => {
     const learning = MEMBERS[p].owner ? state.learning : { status: 'idle', revision: 0 }
     if (control.op === 'read') return learning
@@ -424,14 +424,14 @@ export async function answer(principal, request) {
   const problem = refusal(ops, request)
   if (problem) { refusals.push({ request, problem }); console.error(`contract: ${problem}`); return [400, { error: 'Invalid operation or fields' }] }
   const fault = faults.find(f => f.op === request.op && f.times !== 0)
-  if (fault) { if (fault.times) fault.times--; return [fault.status || 409, { error: fault.error || 'The desk refused this operation.' }] }
+  if (fault) { if (fault.times) fault.times--; return [fault.status || 409, { error: fault.error || 'The server refused this operation.' }] }
   const handler = handlers[request.op]
   if (!handler) return [409, { error: `The mock does not implement ${request.op}.` }]
   try { return [200, handler(principal, request)] } catch (error) { if (error instanceof Refused) return [error.status, { error: error.message }]; throw error }
 }
 export const control = { reset, refusals: () => refusals, edit: f => f(state), fail: f => faults.push({ times: 1, ...f }), deploy: () => { deploys++ } }
 
-// The task changes the UI sends, as the desk applies them: start, follow-up, answer, accept and cancel.
+// The task changes the UI sends, as the server applies them: start, follow-up, answer, accept and cancel.
 // Like the Worker, images ride only on a follow-up or an answer, and stand in for empty text.
 function changeTask(p, task, revision, change, urls) {
   if (task.revision !== revision) refuse('revision conflict')
@@ -490,5 +490,5 @@ export function serve(port = 0) {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const server = await serve(Number(process.argv[2] || 8791)), origin = `http://127.0.0.1:${server.address().port}`
-  console.log(`Mock desk: ${origin}/#token=owner\nAs a member: ${origin}/#token=maya (sam is a viewer, newcomer has nothing yet)`)
+  console.log(`Mock server: ${origin}/#token=owner\nAs a member: ${origin}/#token=maya (sam is a viewer, newcomer has nothing yet)`)
 }

@@ -38,7 +38,12 @@ assert not (state/'EXECUTED').exists()
 result = run('OPERATOR_MODEL=file\nOPERATOR_MAX_REQUESTS=12\n', {'OPERATOR_MODEL':'', 'OPERATOR_MAX_REQUESTS':'1'})
 assert 'OPERATOR_MODEL=\n' in result.stdout
 assert 'OPERATOR_MAX_REQUESTS=1\n' in result.stdout
-for key in ['OPERATOR_AUTHORIZE','DESK_CHAT_AUTHORIZE','TASK_WORKER_AUTHORIZE',
+result = run('DESK_CHAT_MEMBER=member\nDESK_CHAT_MAX_TURNS_PER_PROCESS=4\n',
+             {'REMORSE_CHAT_MEMBER':'chosen'})
+assert 'REMORSE_CHAT_MEMBER=chosen\n' in result.stdout
+assert 'REMORSE_CHAT_MAX_TURNS_PER_PROCESS=4\n' in result.stdout
+assert 'REMORSE_CHAT_AUTHORIZE=' not in result.stdout
+for key in ['OPERATOR_AUTHORIZE','REMORSE_CHAT_AUTHORIZE','TASK_WORKER_AUTHORIZE',
             'AUTOREVIEW_AUTHORIZE','LIVE_AUTHORIZE','HISTORY_IMPORT_AUTHORIZE',
             'ATTACHMENT_AUTHORIZE','FUTURE_AUTHORIZE','OPERATOR_RECORD_USER_TURNS','AUTOREVIEW_IMPORT_HISTORY']:
     result = run(f'# fixture\n{key}=yes\n', {key:'inherited'})
@@ -51,7 +56,7 @@ settings = ('OPERATOR_BACKEND=claude\nANTHROPIC_API_KEY=synthetic-not-a-key\n'
             'OPERATOR_MODEL=claude-haiku-5-5\nOPERATOR_MAX_REQUESTS=1\n'
             'OPERATOR_MAX_OUTPUT_TOKENS=1\nOPERATOR_MAX_REQUEST_BYTES=1048576\n'
             'OPERATOR_TIMEOUT_MS=1000\nOPERATOR_AUTH_FILE=' + str(state/'unused.json') + '\n')
-command = [str(root/'target/debug/org-harness-local'), '--operator-preflight']
+command = [str(root/'target/debug/remorse-local'), '--operator-preflight']
 result = run(settings, command=command)
 assert result.returncode != 0 and 'OPERATOR_AUTHORIZE' in result.stderr
 result = run(settings, {'OPERATOR_AUTHORIZE':'workspace-data-to-anthropic'}, command)

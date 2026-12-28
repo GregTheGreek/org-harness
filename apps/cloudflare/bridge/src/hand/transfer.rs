@@ -1,8 +1,8 @@
 use super::*;
 use nanocode_code_mode::remote::{encode_output, output_from_wire};
 use nanocode_tool_host::ToolOutput;
-use org_harness::brain::Brain;
-use org_harness_workbench::artifacts::{self, Save};
+use remorse::brain::Brain;
+use remorse_workbench::artifacts::{self, Save};
 
 #[derive(Deserialize)]
 #[serde(tag = "phase", rename_all = "snake_case", deny_unknown_fields)]

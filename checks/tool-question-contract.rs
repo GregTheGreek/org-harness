@@ -1,7 +1,7 @@
 use super::{BYTES, Result};
 use nanocode::backend::ToolContext;
 use nanocode_durability_core::Sql;
-use org_harness::{
+use remorse::{
     Error, RequestId, SessionBinding, SessionRegistry,
     conversation::{
         ConversationLog, StopReason,

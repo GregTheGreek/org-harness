@@ -3,7 +3,7 @@ import * as Engine from './Engine.ts'
 
 export function create<E>(options: create.Options<E>) {
   return class Organization extends DurableObject<E> {
-    #cached: { policy: string; organization: Engine.create.ReturnType; desk: Engine.create.ReturnType } | undefined
+    #cached: { policy: string; organization: Engine.create.ReturnType; team: Engine.create.ReturnType } | undefined
 
     #engines() {
       const limits = options.limits(this.env)
@@ -14,7 +14,7 @@ export function create<E>(options: create.Options<E>) {
         this.#cached = {
           policy,
           organization: Engine.bind(config, 'organization'),
-          desk: Engine.bind(config, 'desk'),
+          team: Engine.bind(config, 'team'),
         }
       }
       return this.#cached
@@ -24,8 +24,8 @@ export function create<E>(options: create.Options<E>) {
       return this.#engines().organization.execute(command)
     }
 
-    desk(command: { policy: unknown; principal: string; automatic?: string; request: { kind: string; [field: string]: unknown } }): unknown {
-      return this.#engines().desk.execute(command)
+    team(command: { policy: unknown; principal: string; automatic?: string; request: { kind: string; [field: string]: unknown } }): unknown {
+      return this.#engines().team.execute(command)
     }
 
     override fetch(): Promise<Response> {

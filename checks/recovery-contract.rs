@@ -1,6 +1,6 @@
 use super::*;
-use org_harness::conversation::{ConversationLog, Stage, StopReason};
-use org_harness::{artifacts::*, desk::Command};
+use remorse::conversation::{ConversationLog, Stage, StopReason};
+use remorse::{artifacts::*, records::Command};
 
 async fn call(team: &mut Team, owner: &PrincipalId, op: Value) -> Result<Value> {
     Box::pin(team.handle(owner, serde_json::from_value(op)?)).await
@@ -16,7 +16,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let mut policy = Policy::local()?;
     policy.scope = scope.clone();
     let account = AccountId::new("local-imports")?;
-    let docs = desk::DeskStore::open(
+    let docs = records::RecordStore::open(
         sql.clone(),
         scope.clone(),
         account.clone(),
@@ -76,7 +76,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         assert!(log.recovery_evidence().await.is_err());
         if n == 3 {
             log.progress(&id, Stage::Thinking, "OMIT_PARTIAL").await?;
-            use org_harness::conversation::CorrectionStatus;
+            use remorse::conversation::CorrectionStatus;
             for (key, text, status) in [
                 ("a", "Include dates", CorrectionStatus::ModelInput),
                 ("b", "Exclude dates", CorrectionStatus::ModelInput),

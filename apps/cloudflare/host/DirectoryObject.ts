@@ -78,7 +78,7 @@ export class DirectoryObject extends DurableObject<Env> {
   async taskActive(): Promise<string | null> {
     const legacy = await this.ctx.storage.get<DirectoryTask>('taskRun')
     if (legacy) return legacy.session
-    return await this.#desk({ kind: 'task_active' }) as string | null
+    return await this.#team({ kind: 'task_active' }) as string | null
   }
   async taskDone(session: string, request: string): Promise<void> {
     await this.ctx.storage.transaction(async transaction => {
@@ -87,8 +87,8 @@ export class DirectoryObject extends DurableObject<Env> {
       await transaction.setAlarm(Date.now())
     })
   }
-  async #desk(request: unknown) {
-    const reply = await Host.organization(this.env).desk({ policy: Host.deskPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember, request })
+  async #team(request: unknown) {
+    const reply = await Host.organization(this.env).team({ policy: Host.teamPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember, request })
     if (!('ok' in reply)) throw new Error('Task schedule unavailable')
     return reply.ok
   }
@@ -98,7 +98,7 @@ export class DirectoryObject extends DurableObject<Env> {
       await Host.session(this.env, legacy.task.binding.session).settleTask(legacy.task, legacy.error)
       return retry
     }
-    const pass = await this.#desk({ kind: 'task_pass', stale_ms: Host.taskStaleMs, quota: this.env.TASK_QUOTA, parallel: Host.taskParallel(this.env) }) as TaskPass
+    const pass = await this.#team({ kind: 'task_pass', stale_ms: Host.taskStaleMs, quota: this.env.TASK_QUOTA, parallel: Host.taskParallel(this.env) }) as TaskPass
     if (pass.state === 'idle' || pass.state === 'waiting') return pass.next_due_ms
     const task = pass.task, stub = Host.session(this.env, task.binding.session)
     if (pass.state === 'settle') {
@@ -346,7 +346,7 @@ export class DirectoryObject extends DurableObject<Env> {
     }
   }
   async #openTasks(sessions: string[]): Promise<string[]> {
-    const reply = await Host.organization(this.env).desk({ policy: Host.deskPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
+    const reply = await Host.organization(this.env).team({ policy: Host.teamPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
       request: { kind: 'task_open', sessions } })
     if (!('ok' in reply)) throw new Error('Open tasks unavailable')
     return reply.ok as string[]

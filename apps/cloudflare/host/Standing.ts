@@ -9,7 +9,7 @@ export async function plan(env: Host.Env, binding: { session: string; context: {
   const { principal, project } = binding.context.scope
   const host = { project, reader: Feeds.reader(env), execution: { provider: env.MODEL_PROVIDER, model: env.MODEL },
     timeout_ms: Host.chatPolicy.timeout_ms, request_bytes: Host.chatPolicy.request_bytes, max_tokens: Model.configuration(env).max_tokens }
-  const response = await Host.deskReply(Host.organization(env).desk({ policy: Host.deskPolicy(env), principal, automatic: Host.taskMember,
+  const response = await Host.teamReply(Host.organization(env).team({ policy: Host.teamPolicy(env), principal, automatic: Host.taskMember,
     request: { kind: 'standing_plan', session: binding.session, host, plan } }))
   if (!('ok' in response)) throw new Error('Preview refused. Check the confirmed time zone, approved procedure, current revision and account access.')
   return response.ok
@@ -23,8 +23,8 @@ function bind(env: Host.Env, identity: Identity): ReturnType<typeof SourceTurn.b
     const host = { project, reader: needsReader ? Feeds.reader(env) : undefined,
       execution: { provider: env.MODEL_PROVIDER, model: env.MODEL }, timeout_ms: Host.chatPolicy.timeout_ms,
       request_bytes: Host.chatPolicy.request_bytes, max_tokens: Model.configuration(env).max_tokens }
-    const response = await Host.organization(env).desk({
-      policy: Host.deskPolicy(env), principal, automatic: Host.taskMember,
+    const response = await Host.organization(env).team({
+      policy: Host.teamPolicy(env), principal, automatic: Host.taskMember,
       request: { kind: 'standing', assignment, host, command },
     })
     if (!('ok' in response)) {

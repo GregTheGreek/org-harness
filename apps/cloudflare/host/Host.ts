@@ -57,10 +57,10 @@ export type Setup = { binding: Chat.create.Options['binding']; provider: string;
 /** One admitted task turn, as the organization returned it. */
 /** `sender` is the member the turn runs as: who started the task, or the member of a private task. */
 export type Admitted = { binding: Setup['binding'] & { context: { task: string } }; event: unknown; attempt: unknown; request: string; prompt: string; sender?: string }
-export type DeskReply = { ok: unknown } | { error: string; denied: boolean }
-export type DeskHost = Session.Organization & { desk(command: unknown): Promise<DeskReply> }
+export type TeamReply = { ok: unknown } | { error: string; denied: boolean }
+export type TeamHost = Session.Organization & { team(command: unknown): Promise<TeamReply> }
 
-// The member whose desk tasks run here with no client. Task turns run at once up to `taskParallel`, each in its own session.
+// The member whose member tasks run here with no client. Task turns run at once up to `taskParallel`, each in its own session.
 export const taskMember = 'owner'
 export const taskStaleMs = 20 * 60_000
 /** Allow a pair of independent tasks to overlap without a machine pool. With a pool, respect its configured capacity. */
@@ -68,12 +68,12 @@ export const taskParallel = (env: Env) => devMachine(env)?.maxMachines ?? 2
 export const taskUnconfirmed = 'Task turn did not confirm cleanly. Inspect the task, its drafts and native history before a new follow-up; dispatched effects may already exist.'
 export const taskRetryMs = 60_000
 export const sqlValueBytes = Sql.valueLimitBytes
-export const deskBytes = sqlValueBytes
-export const limits = { page_items: 50, request_bytes: deskBytes, result_bytes: deskBytes, state_bytes: sqlValueBytes, tool_output_tokens: 4096 }
+export const apiBytes = sqlValueBytes
+export const limits = { page_items: 50, request_bytes: apiBytes, result_bytes: apiBytes, state_bytes: sqlValueBytes, tool_output_tokens: 4096 }
 // One alarm run can last 15 minutes, so a turn stops at 10. Raised from 30 requests for testing: multi-step code work
 // ran out long before the deadline. The deadline and the turn limit still bound a runaway reply.
 export const chatPolicy: Chat.Policy = { max_turns: 500, requests_per_turn: 200, timeout_ms: 600_000, request_bytes: 2_000_000 }
-// Images on one message. Base64 makes four full ones about 1.4 MB: they fit one desk request (deskBytes) and leave
+// Images on one message. Base64 makes four full ones about 1.4 MB: they fit one API request (apiBytes) and leave
 // room in one model request (chatPolicy.request_bytes) for the conversation. Each also fits one SQLite value.
 export const imagePolicy = { images: 4, bytes: 256 * 1024 }
 // The default review of each private chat: a pass at most every 15 minutes, only after new human messages and once the
@@ -114,11 +114,11 @@ export function devMachine(env: Env): DevMachine | null {
 }
 
 export const owner = (env: Env): Session.Scope => ({ organization: env.ORGANIZATION, principal: 'owner', project: env.OWNER_PROJECT })
-export const deskPolicy = (env: Env) => ({ scope: owner(env), port: 0, request_bytes: deskBytes, workspace_bytes: deskBytes,
+export const teamPolicy = (env: Env) => ({ scope: owner(env), port: 0, request_bytes: apiBytes, workspace_bytes: apiBytes,
   memory_page_items: 100, request_timeout_ms: 30_000, sweep_interval_ms: 15_000, connections: 32 })
 
 export function organization(env: Env) {
-  return env.ORGANIZATIONS.get(env.ORGANIZATIONS.idFromName(env.ORGANIZATION)) as unknown as DeskHost
+  return env.ORGANIZATIONS.get(env.ORGANIZATIONS.idFromName(env.ORGANIZATION)) as unknown as TeamHost
 }
 
 export function directory(env: Env) {
@@ -140,7 +140,7 @@ export async function actionReadback(env: Env, result: {
     if (target) {
       const bound = session(env, target)
       if (watch && (receipt.ok as { watch?: {status: string} }).watch?.status === 'waiting') {
-        const poll = await deskReply(bound.conversationWatch({ op: 'poll' }))
+        const poll = await teamReply(bound.conversationWatch({ op: 'poll' }))
         if (!('ok' in poll)) throw new Error('Reply alarm unconfirmed. Retry the readback receipt only.')
       }
       await bound.resumeConversation()
@@ -149,7 +149,7 @@ export async function actionReadback(env: Env, result: {
   return receipt
 }
 
-export async function deskReply(pending: Promise<DeskReply>) {
+export async function teamReply(pending: Promise<TeamReply>) {
   const result = await pending
   try { return structuredClone(result) }
   finally { (result as Partial<Disposable>)[Symbol.dispose]?.() }
@@ -157,7 +157,7 @@ export async function deskReply(pending: Promise<DeskReply>) {
 
 export function conversationReply(env: Env, observation: Omit<Parameters<typeof replyObserved>[1], 'task'>) {
   if (!env.TASK_WRITER_READBACK) throw new Error('Missing private writer route')
-  return deskReply(session(env, observation.session).conversationWatch({ op: 'observe', observation: { ...observation, task: observation.session } }))
+  return teamReply(session(env, observation.session).conversationWatch({ op: 'observe', observation: { ...observation, task: observation.session } }))
 }
 
 export async function replyObserved(env: Env, observation: {
@@ -180,7 +180,7 @@ async function taskSignal(env: Env, request: unknown) {
   const scheduler = directory(env)
   await scheduler.wake()
   try {
-    return await organization(env).desk({ policy: deskPolicy(env), principal: taskMember, automatic: taskMember, request })
+    return await organization(env).team({ policy: teamPolicy(env), principal: taskMember, automatic: taskMember, request })
   } finally { await scheduler.wake() }
 }
 

@@ -1,5 +1,5 @@
 [package]
-name = "org-harness-nanocode"
+name = "remorse-nanocode"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,8 +9,8 @@ publish.workspace = true
 serde_json.workspace = true
 nanocode = { workspace = true, features = ["codex", "antigravity", "pi"] }
 nanocode-tool-host.workspace = true
-org-harness-core.workspace = true
-org-harness-runtime.workspace = true
+remorse-core.workspace = true
+remorse-runtime.workspace = true
 
 [lints]
 workspace = true

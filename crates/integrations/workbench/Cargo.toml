@@ -1,5 +1,5 @@
 [package]
-name = "org-harness-workbench"
+name = "remorse-workbench"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 nanocode-code-mode.workspace = true
 nanocode-platform.workspace = true
-org-harness-runtime.workspace = true
+remorse-runtime.workspace = true
 nanocode-workspace.workspace = true
 nanocode-workspace-fs.workspace = true
 nanocode-shell.workspace = true

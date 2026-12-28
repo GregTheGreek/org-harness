@@ -1,7 +1,7 @@
 import agent from './agent.wasm'
 import module from './organization.wasm'
 import * as Review from '../src/Review.ts'
-import * as Desk from '../src/Desk.ts'
+import * as Api from '../src/Api.ts'
 import type * as Chat from '../src/Chat.ts'
 import type * as Session from '../src/Session.ts'
 import * as Provider from './Provider.ts'
@@ -89,7 +89,7 @@ export class ReviewObject extends ChatObject {
   override async alarm() { await (await this.reviewer()).alarm(await this.ctx.storage.get('automatic') === true) }
   async fixtureAlarm() { this.ctx.waitUntil(this.alarm()); return true }
 }
-const http = Desk.create<Env, string, Review.Command | { op: 'export'; after: number; gates: number }>({ requestBytes: () => 100000,
+const http = Api.create<Env, string, Review.Command | { op: 'export'; after: number; gates: number }>({ requestBytes: () => 100000,
   authenticate(request) { const token = request.headers.get('authorization'); return token === 'Bearer fixture-owner' ? 'owner' : token === 'Bearer fixture-engineer' ? 'engineer' : null },
   target(principal, request, env) {
     const session = new URL(request.url).pathname.split('/')[2]!

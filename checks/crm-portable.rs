@@ -1,5 +1,5 @@
-use org_harness_crm::{self as crm, attio};
-use org_harness_runtime::Error;
+use remorse_crm::{self as crm, attio};
+use remorse_runtime::Error;
 use serde_json::{Value, json};
 fn evaluate(input: Value) -> Result<Value, Error> {
     match input["op"].as_str() {

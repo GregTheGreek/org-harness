@@ -27,7 +27,7 @@ export async function handoff({ api, owner, editor, restart, readback, conversat
     await api({ op: 'session_create', session, digest, role }, who)
     return session
   }
-  await api({ op: 'snapshot' }, editor)
+  await api({ op: 'snapshot', format: 'records' }, editor)
   const catalog = { execution: { provider: 'codex', model: 'gpt-6.2-astra' }, capabilities: [], accounts: [], procedures: [], selected: [] }
   const procedure = { id: 'weekly', revision: 'v1', title: 'Weekly report', required: [], description: 'Review current figures', instructions: 'Use the supplied period and figures. Mark absent inputs as unknown.' }
   await api({ op: 'catalog_replace', expected: null, catalog: { ...catalog, procedures: [procedure] } })
@@ -75,7 +75,7 @@ export async function handoff({ api, owner, editor, restart, readback, conversat
   Assert.match(preview.message.body, /\b49\b/)
   Assert.doesNotMatch(preview.message.body, /Q3|\b82\b|PINE-7781/i)
   Assert.deepEqual(preview.message.destination, { kind: 'new_message', recipient: 'review@example.test' })
-  const accepted = JSON.parse(execFileSync('cargo', ['run', '--offline', '--locked', '--quiet', '-p', 'org-harness', '--example', 'reviewed_delivery'],
+  const accepted = JSON.parse(execFileSync('cargo', ['run', '--offline', '--locked', '--quiet', '-p', 'remorse', '--example', 'reviewed_delivery'],
     { input: JSON.stringify([session, preview]), encoding: 'utf8' }))
   Assert.equal(accepted.revision, 4)
   Assert.deepEqual(await readback({ fixture: 'accepted', accepted }), { installed: true })

@@ -18,7 +18,7 @@ export async function evidence(env: Host.Env, setup: Host.Setup, execute: Engine
   const { binding, provider, model } = setup
   const { scope } = binding.context
   const organization = Host.organization(env)
-  const current = await organization.desk({ policy: Host.deskPolicy(env), principal: scope.principal, automatic: Host.taskMember,
+  const current = await organization.team({ policy: Host.teamPolicy(env), principal: scope.principal, automatic: Host.taskMember,
     request: { kind: 'operation', operation: { op: 'catalog_read' } } })
   if (!('ok' in current)) throw new Error('Catalog unavailable')
   await Chat.authorizeTurn(organization, execute, { scope, session: binding.session })
@@ -30,14 +30,14 @@ export async function run(storage: DurableObjectStorage, env: Host.Env, setup: H
   const { scope } = binding.context
   const organization = Host.organization(env)
   const identity = { scope, session: binding.session }
-  const desk = async (operation: unknown) => {
-    const result = await organization.desk({ policy: Host.deskPolicy(env), principal: scope.principal, automatic: Host.taskMember,
+  const team = async (operation: unknown) => {
+    const result = await organization.team({ policy: Host.teamPolicy(env), principal: scope.principal, automatic: Host.taskMember,
       request: { kind: 'operation', operation } })
     if (!('ok' in result)) throw new Error('Catalog unavailable')
     return result.ok
   }
   const step = async (step: unknown, reviewOnly = false) => {
-    const record = await desk({ op: 'catalog_read' })
+    const record = await team({ op: 'catalog_read' })
     if (!reviewOnly) await Chat.authorizeTurn(organization, execute, identity)
     const input = { op: 'procedure_learning', binding, selection: { provider, model } }
     const result = execute({ ...input, record, step }) as { reads?: { source: { session: string } }[] }
@@ -45,12 +45,12 @@ export async function run(storage: DurableObjectStorage, env: Host.Env, setup: H
     const cases = []
     for (const read of result.reads) {
       const { session } = read.source
-      const source = await organization.desk({ policy: Host.deskPolicy(env), principal: scope.principal, automatic: Host.taskMember,
+      const source = await organization.team({ policy: Host.teamPolicy(env), principal: scope.principal, automatic: Host.taskMember,
         request: { kind: 'binding', session } })
       if (!('ok' in source)) throw new Error('Example unavailable')
       cases.push(await Host.session(env, session).procedureEvidence(source.ok as Host.Setup['binding'], read))
     }
-    const latest = await desk({ op: 'catalog_read' })
+    const latest = await team({ op: 'catalog_read' })
     await Chat.authorizeTurn(organization, execute, identity)
     return execute({ ...input, record: latest, step: { op: 'collected', step, cases } })
   }
@@ -76,7 +76,7 @@ export async function run(storage: DurableObjectStorage, env: Host.Env, setup: H
     reply = await step({ op: 'finish', revision, answer }) as Reply
   }
   if (reply.install) {
-    await desk(reply.install)
+    await team(reply.install)
     reply = await step({ op: 'member', command: { op: 'read' } }, true) as Reply
   }
   return { ...reply.review, ...(reply.failed ? { rehearsal_failed: true, checks: reply.checks } : {}) }

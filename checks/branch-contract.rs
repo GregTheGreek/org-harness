@@ -1,5 +1,5 @@
 use super::*;
-use org_harness::conversation::{ConversationLog, CorrectionStatus};
+use remorse::conversation::{ConversationLog, CorrectionStatus};
 use std::num::NonZeroU32;
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {

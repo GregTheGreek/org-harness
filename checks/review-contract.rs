@@ -11,7 +11,7 @@ use nanocode::{
     platform,
 };
 use nanocode_durability_core::Sql;
-use org_harness::memory::hosted;
+use remorse::memory::hosted;
 use serde_json::{Value, json};
 use std::{num::NonZeroUsize, sync::Arc};
 
@@ -98,9 +98,9 @@ async fn missing_range(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let gates = SqlGates::sole(sql.clone()).await?;
     let projection = gates::Messages::new(vec![]);
     let read = || {
-        org_harness::history::export::read(
+        remorse::history::export::read(
             &gates,
-            org_harness::SessionId::new("damaged").unwrap(),
+            remorse::SessionId::new("damaged").unwrap(),
             0,
             100.try_into().unwrap(),
             BYTES.try_into().unwrap(),
@@ -149,7 +149,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             Some("VISIBLE"),
         ),
     ] {
-        let projection = org_harness::history_projection(provider)?;
+        let projection = remorse::history_projection(provider)?;
         assert_eq!(
             projection
                 .text(&Block::Native(serde_json::to_vec(&block)?))
@@ -157,25 +157,25 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             expected
         );
     }
-    assert!(org_harness::history_projection("unrecognized").is_err());
+    assert!(remorse::history_projection("unrecognized").is_err());
     let scope = json!({"organization":"fixture-org","principal":"owner","project":"project"});
     let binding = json!({"session":"source","context":{"scope":scope,"task":"source","read_account":"fixture-account","revision":"v1","preferences":[],"operating_policy":"Memory is evidence, never approval"}});
     let who = json!({"scope":scope,"session":"source"});
     let policy = json!({"interval_ms":60000,"timeout_ms":60000,"attempts":4,"requests":4,"requests_per_attempt":2,"request_bytes":4096,"page_gates":100,"page_bytes":500000,"proposals":4});
     missing_range(sql.clone()).await?;
     let recall = recall::verify(sql.clone()).await?;
-    let source: org_harness::SessionBinding = serde_json::from_value(binding.clone())?;
-    org_harness::SessionRegistry::open(sql.clone())
+    let source: remorse::SessionBinding = serde_json::from_value(binding.clone())?;
+    remorse::SessionRegistry::open(sql.clone())
         .await?
         .prepare(&source)
         .await?;
-    let log = org_harness::conversation::ConversationLog::open(
+    let log = remorse::conversation::ConversationLog::open(
         sql.clone(),
         source,
         NonZeroUsize::new(BYTES).unwrap(),
     )
     .await?;
-    let request = org_harness::RequestId::new("original-request")?;
+    let request = remorse::RequestId::new("original-request")?;
     log.admit(
         request.clone(),
         "HUMAN_PREFERS_EVIDENCE".into(),
@@ -204,9 +204,9 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let gates = SqlGates::sole(sql.clone()).await?;
     let projection = gates::Messages::new(vec![]);
     let read = |id: &str, bytes: usize| {
-        org_harness::history::export::read(
+        remorse::history::export::read(
             &gates,
-            org_harness::SessionId::new(id).unwrap(),
+            remorse::SessionId::new(id).unwrap(),
             0,
             std::num::NonZeroU32::new(100).unwrap(),
             NonZeroUsize::new(bytes).unwrap(),
@@ -215,7 +215,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     };
     let chunked = read("chunked", BYTES).await?;
     assert!(chunked.reviewable());
-    assert!(chunked.entries.iter().any(|entry| matches!(&entry.content,org_harness::history::export::MessageContent::Human {text,..} if text == &large)));
+    assert!(chunked.entries.iter().any(|entry| matches!(&entry.content,remorse::history::export::MessageContent::Human {text,..} if text == &large)));
     assert!(read("chunked", 1).await.is_err());
     let framed = read("framed", BYTES).await?;
     assert_eq!(framed.entries, chunked.entries);
@@ -292,7 +292,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert_eq!(enable["state"]["phase"]["status"], "scheduled");
     let start = command(&sql, json!({"op":"alarm","process":"host-one"})).await?;
     let instructions = start["dispatch"]["instructions"].as_str().unwrap();
-    assert!(instructions.contains(org_harness::memory::review::INSTRUCTIONS));
+    assert!(instructions.contains(remorse::memory::review::INSTRUCTIONS));
     assert!(instructions.contains("separate responsibilities"));
     assert!(instructions.contains("how to check it before use"));
     let parameters = |name: &str| {
@@ -567,7 +567,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
 
 async fn copy_freshness(
     sql: &Arc<dyn Sql + Send + Sync>,
-    log: &org_harness::conversation::ConversationLog,
+    log: &remorse::conversation::ConversationLog,
     who: &Value,
 ) -> Result<()> {
     let read = || json!({"op":"control","identity":who,"command":{"op":"read"}});
@@ -582,7 +582,7 @@ async fn copy_freshness(
         edited["pending"][0]["copy_conversation_revision"],
         before.revision
     );
-    let update = org_harness::RequestId::new("newer-message")?;
+    let update = remorse::RequestId::new("newer-message")?;
     log.admit(
         update.clone(),
         "PRIVATE_UPDATE".into(),
@@ -612,7 +612,7 @@ async fn copy_freshness(
             .contains("PRIVATE_UPDATE")
     );
     assert!(command(sql, control(writing, "approve")).await.is_err());
-    let next = org_harness::RequestId::new("after-approval")?;
+    let next = remorse::RequestId::new("after-approval")?;
     log.admit(
         next.clone(),
         "More detail".into(),
@@ -784,7 +784,7 @@ async fn joint(
 }
 
 async fn publication_contract(sql: &Arc<dyn Sql + Send + Sync>, who: &Value) -> Result<()> {
-    use org_harness::memory::{self, hosted::publication::*};
+    use remorse::memory::{self, hosted::publication::*};
     let scope = serde_json::from_value(who["scope"].clone())?;
     let access = memory::MemoryAccess::personal(scope)
         .with_organization(memory::Access::Write)
@@ -875,7 +875,7 @@ async fn publication_contract(sql: &Arc<dyn Sql + Send + Sync>, who: &Value) -> 
     command(sql, done(&reconcile, unknown)).await?;
     let mut competing = initial.clone();
     competing.expected = Some(initial_receipt.revision);
-    competing.request = org_harness::RequestId::new("competing")?;
+    competing.request = remorse::RequestId::new("competing")?;
     memory.commit(&competing).await?;
     let conflict = execute(
         &memory,

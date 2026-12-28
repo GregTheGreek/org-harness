@@ -138,7 +138,7 @@ repeats discovery at the start of its post-inference evidence check.
 Each request uses the original deadline. A catalog lookup consumes no
 evidence pages. A run without account reads skips discovery.
 
-The [Rust check](../crates/runtime/desk/src/desk/team/discovery.rs)
+The [Rust check](../crates/runtime/team/src/api/team/discovery.rs)
 validates the returned scope and registry and matches each selected account
 to its reviewed record, including identity, configuration and health. New
 unselected accounts grant nothing. Each page still needs exact source proof.

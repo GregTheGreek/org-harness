@@ -28,9 +28,9 @@ impl ScopedTasks {
         binding: SessionBinding,
         details: TaskDetails,
         origin: &SessionBinding,
-        desk_revision: u64,
+        records_revision: u64,
     ) -> Result<Task, Error> {
-        self.record(binding, details, origin, Guard::Desk(desk_revision))
+        self.record(binding, details, origin, Guard::Records(records_revision))
             .await
     }
 

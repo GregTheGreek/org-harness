@@ -296,8 +296,8 @@ Recurring external actions still require separate scheduling and approval.
 
 ## Verify
 
-Use [action contracts](../crates/org-harness/tests/actions.rs) for the writer,
-[Team checks](../checks/desk-contract.rs) for copy endorsement and
+Use [action contracts](../crates/remorse/tests/actions.rs) for the writer,
+[Team checks](../checks/team-contract.rs) for copy endorsement and
 [wait checks](../checks/action-wait-contract.rs) for verified task resumption.
 [Private watch checks](../checks/action-resolution-contract.rs) exercise
 native and WASM SQLite. The [hosted fixture](../apps/cloudflare/checks/resumption.ts)

@@ -1,5 +1,5 @@
 import * as Host from './Host.ts'
-import type { DeskReply, Env, Member, Setup } from './Host.ts'
+import type { TeamReply, Env, Member, Setup } from './Host.ts'
 import * as Images from './Images.ts'
 import * as Model from './Model.ts'
 
@@ -125,11 +125,11 @@ export async function stop(env: Env, who: Member, space: string, request: string
 }
 
 function command(env: Env, who: Member, space: string) {
-  return (command: unknown) => Host.organization(env).desk({ policy: Host.deskPolicy(env), principal: who.principal,
+  return (command: unknown) => Host.organization(env).team({ policy: Host.teamPolicy(env), principal: who.principal,
     request: { kind: 'space_agent', space, command } })
 }
 
-function ok(reply: DeskReply): unknown {
+function ok(reply: TeamReply): unknown {
   if (!('ok' in reply)) throw new Error(reply.error)
   return reply.ok
 }

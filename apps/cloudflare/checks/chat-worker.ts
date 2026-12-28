@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers'
 import agent from './agent.wasm'
 import module from './organization.wasm'
 import * as Chat from '../src/Chat.ts'
-import * as Desk from '../src/Desk.ts'
+import * as Api from '../src/Api.ts'
 import * as Workspace from '../src/Workspace.ts'
 import * as Provider from './Provider.ts'
 import type * as Session from '../src/Session.ts'
@@ -133,7 +133,7 @@ export class ChatObject extends DurableObject<Env> {
   async requests() { return await this.ctx.storage.get('fixtureRequests') ?? [] }
   releaseStream() { this.release?.(); return true }
 }
-const desk = Desk.create<Env, string>({ requestBytes: () => 100000,
+const team = Api.create<Env, string>({ requestBytes: () => 100000,
   authenticate(request) { const token = request.headers.get('authorization'); return token === 'Bearer fixture-owner' ? 'owner' : token === 'Bearer fixture-engineer' ? 'engineer' : null },
   target(principal, request, env) {
     const session = new URL(request.url).pathname.split('/')[2]!
@@ -154,7 +154,7 @@ const workspace = Workspace.create<Env, string>({ requestBytes:()=>100000,
       if (provider !== 'claude' && provider !== 'codex' && provider !== 'antigravity' && provider !== 'pi') throw new Error('Unsupported backend')
       const stub = env.CHATS.get(env.CHATS.idFromName(session.binding.session)) as unknown as ChatObject
       await stub.setup({binding:session.binding,provider,model:session.execution.model})
-      return '/desk/'+session.binding.session+'/'
+      return '/private/'+session.binding.session+'/'
     }}
   },
 })
@@ -166,7 +166,7 @@ export default { async fetch(request: Request, env: Env) {
     url.pathname = url.pathname.slice(key.length)
     request = new Request(url.toString(), request)
   }
-  if (url.pathname.startsWith('/desk/')) return desk.fetch(request, env)
+  if (url.pathname.startsWith('/private/')) return team.fetch(request, env)
   if (url.pathname.startsWith('/workspace/')) return workspace.fetch(request, env)
   if (url.pathname === '/fixture') {
     try {

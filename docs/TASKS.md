@@ -10,10 +10,10 @@ changing role inheritance.
 
 | Creation path | What the new task pins |
 | --- | --- |
-| [Independent command](../crates/runtime/desk/src/task.rs) | The selected [stored role revision](LOCAL.md#roles) at creation. |
+| [Independent command](../crates/runtime/team/src/task.rs) | The selected [stored role revision](LOCAL.md#roles) at creation. |
 | [Hosted model tool](../apps/cloudflare/bridge/src/service.rs) | The factory copies the parent context with a new task ID. The child gets a separate session. |
 | [Local operator](../apps/local/src/operator.rs) with a catalog or space | The same context-copy rule, including selected procedures and preference pins. |
-| Local operator without a catalog or space | [`for_tasks`](../crates/runtime/desk/src/roles.rs) preserves a stored role pin. A legacy compiled binding resolves the latest saved revision of that role for a new child. |
+| Local operator without a catalog or space | [`for_tasks`](../crates/runtime/team/src/roles.rs) preserves a stored role pin. A legacy compiled binding resolves the latest saved revision of that role for a new child. |
 
 Existing tasks retain their original bindings. Editing a role cannot rewrite
 an active task. See [legacy bindings](LOCAL.md#roles).
@@ -104,7 +104,7 @@ each account and a review interval that reaches the preparation window.
    excerpts and unselected conversations stay out. The owner supplies
    the association and schedule. The reader must authenticate its IDs
    and change the work revision when the schedule changes.
-4. The [Rust review](../crates/runtime/desk/src/desk/team/attention/preparation.rs)
+4. The [Rust review](../crates/runtime/team/src/api/team/attention/preparation.rs)
    can stay quiet, flag personal attention or offer a private finding.
    Read `last.review[].preparation` for the source identities, revisions
    and window. The [portable check](../checks/attention-preparation-contract.rs)
@@ -186,7 +186,7 @@ OPERATOR_AUTHORIZE=workspace-data-to-openai \
 TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-openai \
 TASK_WORKER_MEMBER=owner TASK_WORKER_MAX_TURNS_PER_PROCESS=10 \
 TASK_WORKER_MAX_REQUESTS_PER_PROCESS=60 \
-  scripts/desk-tasks "$HOME/remorse-local"
+  scripts/serve-tasks "$HOME/remorse-local"
 ```
 
 Operator request, output, byte and timeout limits apply to each turn.
@@ -202,9 +202,9 @@ can resume the task without a manual command. The API stays responsive and
 reports the selected member's worker budgets, active session and attempts.
 Other members cannot read those private records.
 
-`scripts/desk-auto-tasks` also requires the [reviewer's consent and limits](LOCAL.md#optional-periodic-reviewer).
+`scripts/serve-workers` also requires the [reviewer's consent and limits](LOCAL.md#optional-periodic-reviewer).
 The two workers have independent budgets. All [local modes](LOCAL.md#choose-a-mode)
-can separately enable foreground chat. Ordinary `scripts/desk` runs neither
+can separately enable foreground chat. Ordinary `scripts/serve` runs neither
 automatic worker.
 
 The separate foreground `scripts/task-run STATE_DIR MEMBER TASK_ID` remains
@@ -287,7 +287,7 @@ semantic intent verifier. A catalog dismissal cannot undo an external operation.
 For unstarted tasks, the API and CLI also support `change` with command
 `edit` and a complete `details` object (`title`, `rationale`, `description`).
 
-The portable catalog lives in `org_harness::tasks::TaskCatalog`; its host-supplied
+The portable catalog lives in `remorse::tasks::TaskCatalog`; its host-supplied
 `TaskBindingFactory` must return the requested task/session IDs in the caller's
 exact scope. The local host attaches current directory authorization, rechecked
 on each call. This is not an atomic revocation boundary for already-admitted work.
@@ -874,7 +874,7 @@ Other changes are `start` for an unstarted task, `followup` with a `message`,
 match the current revision, space account and task state. The task records who
 started, followed up, answered or accepted. The response contains the task summary and
 `worker_admitted: false`. The [scheduler](SCHEDULING.md#hosted-execution) handles an eligible
-event later. The [portable contract](../checks/desk-contract.rs) checks
+event later. The [portable contract](../checks/team-contract.rs) checks
 follow-up attribution and refuses viewers. These controls cannot submit a worker outcome, grant an account or
 authorize a send.
 
@@ -883,7 +883,7 @@ authorize a send.
 [Organization work](#organization-work) exposes summaries. The underlying
 task, answers and controls remain in the bound member/project or space scope.
 A contributor can start, follow up, answer, edit, accept or cancel a space task
-with [`space_task_change`](#space-task-decisions). The [scheduler](../crates/runtime/desk/src/desk/team.rs)
+with [`space_task_change`](#space-task-decisions). The [scheduler](../crates/runtime/team/src/api/team.rs)
 walks events back to the latest attributed start, answer or follow-up. It
 admits a space turn for that contributor and rechecks their authority at
 dispatch. A member who left cannot continue the task. Task

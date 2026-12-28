@@ -223,7 +223,7 @@ runs the same turn in the space session's own object, and opens it after
 `starting` until the reply opens. An
 interrupted reply stays visible and the next mention continues without replaying it.
 
-The local server needs foreground chat enabled (`DESK_CHAT_AUTHORIZE` and a model)
+The local server needs foreground chat enabled (`REMORSE_CHAT_AUTHORIZE` and a model)
 and shares that process's turn budget. A picked suggestion sends `after` with the `seq` of the
 message it answers; the post is refused only when a newer message has asked the
 agent since, not when colleagues have kept talking.

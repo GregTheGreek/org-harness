@@ -87,8 +87,9 @@ task quotas across private Threads and Spaces.
   and `github_push` remakes each commit as the App's bot with the asker as
   co-author.
 - **Pool:** each task that needs a machine gets a fresh copy of the
-  `template` snapshot (default `org-harness-template`) and keeps it until the
-  task ends. No other task or chat uses it. A dropped or failed attachment is
+  configured `template` snapshot and keeps it until the task ends.
+  Set `machine.template` to the snapshot you provisioned. If omitted, the
+  [host](../apps/cloudflare/host/Host.ts) keeps the original pool name. No other task or chat uses it. A dropped or failed attachment is
   settled and started again on the same machine, and so is an attachment
   whose grant would expire within the next turn (10 minutes, or half the lease
   when that is shorter), since an expired lease refuses every hand call. At most `max_machines`
@@ -135,7 +136,7 @@ The boxd API key acts as the `boxd` user, which has passwordless sudo on the
 machine, so it is effectively root there. Isolation keeps the in-machine
 boxd CLI and metadata endpoint out, so the agent user cannot act on the boxd
 account. [`scripts/boxd-template`](../scripts/boxd-template) refreshes the
-template: it restores an isolated copy that deletes itself within an hour,
+snapshot named by `--template`. Use the same name as `machine.template`.\nIt restores an isolated copy that deletes itself within an hour,
 runs `boxd-setup --rev SHA --no-warm` there, checks that no grant, hand or
 credential remains and that the agent user reaches neither boxd nor the
 metadata endpoint, and saves the copy as the template's next version.

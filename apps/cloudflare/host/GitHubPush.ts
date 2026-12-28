@@ -56,7 +56,7 @@ async function unseal(env: Env, sealed: Sealed): Promise<Account> {
 
 async function exchange(settings: App, fields: Record<string, string>): Promise<Tokens> {
   const response = await fetch('https://github.com/login/oauth/access_token', { method: 'POST', redirect: 'manual',
-    headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'org-harness' },
+    headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'remorse' },
     body: new URLSearchParams({ client_id: settings.clientId, client_secret: settings.clientSecret, ...fields }) })
   const body = await response.json().catch(() => null) as { access_token?: unknown; expires_in?: unknown; refresh_token?: unknown; refresh_token_expires_in?: unknown; error?: unknown } | null
   if (!response.ok || typeof body?.access_token !== 'string') throw new Error(`GitHub refused the token request${typeof body?.error === 'string' ? ` (${body.error.slice(0, 80)})` : ''}.`)
@@ -109,7 +109,7 @@ export function store(storage: DurableObjectStorage, env: Env) {
       if (!started || started.principal !== principal || started.expires_ms < Date.now()) throw new Error('This GitHub sign-in expired or belongs to another member.')
       const tokens = await exchange(settings(), { code, redirect_uri: started.callback, code_verifier: started.verifier })
       const response = await fetch('https://api.github.com/user', { redirect: 'manual',
-        headers: { authorization: `Bearer ${tokens.access}`, accept: 'application/vnd.github+json', 'user-agent': 'org-harness', 'x-github-api-version': '2022-11-28' } })
+        headers: { authorization: `Bearer ${tokens.access}`, accept: 'application/vnd.github+json', 'user-agent': 'remorse', 'x-github-api-version': '2022-11-28' } })
       const user = await response.json().catch(() => null) as { login?: unknown; id?: unknown; name?: unknown } | null
       if (!response.ok || typeof user?.login !== 'string' || typeof user.id !== 'number') throw new Error('GitHub did not return the account.')
       await storage.put(accountKey(principal), await seal(env, { ...tokens, login: user.login, id: user.id, name: typeof user.name === 'string' && user.name.trim() ? user.name.trim() : user.login }))
@@ -126,7 +126,7 @@ export function store(storage: DurableObjectStorage, env: Env) {
       if (account) {
         const found = settings()
         await fetch(`https://api.github.com/applications/${found.clientId}/grant`, { method: 'DELETE', redirect: 'manual',
-          headers: { authorization: `Basic ${btoa(`${found.clientId}:${found.clientSecret}`)}`, accept: 'application/vnd.github+json', 'user-agent': 'org-harness', 'content-type': 'application/json' },
+          headers: { authorization: `Basic ${btoa(`${found.clientId}:${found.clientSecret}`)}`, accept: 'application/vnd.github+json', 'user-agent': 'remorse', 'content-type': 'application/json' },
           body: JSON.stringify({ access_token: account.access }) }).catch(() => {})
       }
       return { available: true, login: null }
@@ -228,7 +228,7 @@ export async function route(request: Request, env: Env, path: string, redeem: (g
     return expired()
   }
   const upstream = await fetch(`https://github.com/${repository}.git/${service}${url.search}`, { method: request.method, redirect: 'manual', body,
-    headers: { authorization: `Basic ${btoa(`x-access-token:${token}`)}`, 'user-agent': 'git/org-harness',
+    headers: { authorization: `Basic ${btoa(`x-access-token:${token}`)}`, 'user-agent': 'git/remorse',
       ...(pack ? { 'content-type': 'application/x-git-receive-pack-request', accept: 'application/x-git-receive-pack-result' } : {}) } })
   return new Response(upstream.body, { status: upstream.status, headers: { 'content-type': upstream.headers.get('content-type') ?? 'application/octet-stream', 'cache-control': 'no-store' } })
 }
@@ -268,7 +268,7 @@ async function commands(stream: ReadableStream<Uint8Array>) {
 /** GitHub's REST API with one token. A failure throws with GitHub's message, never the token. */
 async function rest(token: string, method: string, path: string, body?: unknown) {
   const response = await fetch(`https://api.github.com${path}`, { method, redirect: 'manual',
-    headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'org-harness', 'x-github-api-version': '2022-11-28',
+    headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'remorse', 'x-github-api-version': '2022-11-28',
       ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   if (response.status === 204) return null

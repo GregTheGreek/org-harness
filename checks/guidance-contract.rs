@@ -1,5 +1,5 @@
 use super::*;
-use org_harness::memory::*;
+use remorse::memory::*;
 
 fn review() -> SharedReview {
     SharedReview {

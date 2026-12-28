@@ -4,7 +4,7 @@ import type * as Review from '../src/Review.ts'
 import type * as Chat from '../src/Chat.ts'
 import * as Organization from '../src/Organization.ts'
 import * as Host from './Host.ts'
-import type { DeskReply, Env, Member, Setup } from './Host.ts'
+import type { TeamReply, Env, Member, Setup } from './Host.ts'
 import * as Access from './Access.ts'
 import * as Feeds from './Feeds.ts'
 import * as GitHub from './GitHub.ts'
@@ -101,26 +101,26 @@ function teammate(env: Env, name: string): string | { error: string } {
 
 const json = (status: number, value: unknown) => Response.json(value, { status, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } })
 
-/** One desk operation. The desk's own Rust handler runs it inside the organization object, over that object's SQLite. */
-async function deskApi(request: Request, options: deskApi.Options): Promise<Response> {
+/** One Team operation. The team's own Rust handler runs it inside the organization object, over that object's SQLite. */
+async function teamApi(request: Request, options: teamApi.Options): Promise<Response> {
   const { env, who, url, background } = options
   if (!sameOrigin(request, url)) return json(403, { error: 'Same-origin request required' })
   if (url.search || url.hash) return json(400, { error: 'Query parameters are not accepted' })
   if (request.headers.get('content-type') !== 'application/json') return json(415, { error: 'JSON required' })
-  const body = await Body.read(request, { limit: Host.deskBytes, tooLarge: 'Request exceeds the desk byte policy', invalid: 'Invalid operation encoding' })
+  const body = await Body.read(request, { limit: Host.apiBytes, tooLarge: 'Request exceeds the team byte policy', invalid: 'Invalid operation encoding' })
   if ('error' in body) return json(body.status, { error: body.error })
   let operation: { op?: unknown; command?: { command?: unknown } }
   try { operation = JSON.parse(body.text) } catch { return json(400, { error: 'Invalid operation or fields' }) }
   if (typeof operation?.op !== 'string') return json(400, { error: 'Operation name required' })
   const op = operation.op
-  const policy = Host.deskPolicy(env)
+  const policy = Host.teamPolicy(env)
   const organization = Host.organization(env)
-  const desk = (request: unknown) => organization.desk({ policy, principal: who.principal, automatic: Host.taskMember, request })
+  const team = (request: unknown) => organization.team({ policy, principal: who.principal, automatic: Host.taskMember, request })
   try {
     if (op === 'procedure_learning') {
       if (!('session' in operation) || typeof operation.session !== 'string' || !operation.command || Object.keys(operation).length !== 3)
         return json(400, { error: 'Session and procedure command required' })
-      const source = await desk({ kind: 'binding', session: operation.session })
+      const source = await team({ kind: 'binding', session: operation.session })
       if (!('ok' in source)) return json(source.denied ? 401 : 409, { error: source.error })
       return json(200, await Host.session(env, operation.session).learnProcedure(source.ok as Setup['binding'], operation.command))
     }
@@ -128,26 +128,26 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       if (who.principal !== Host.taskMember) return json(403, { error: 'Owner required' })
       if (!('session' in operation) || typeof operation.session !== 'string' || !operation.command || Object.keys(operation).length !== 3)
         return json(400, { error: 'Session and watch control required' })
-      const source = await Host.deskReply(desk({ kind: 'binding', session: operation.session }))
+      const source = await Host.teamReply(team({ kind: 'binding', session: operation.session }))
       if (!('ok' in source)) return json(source.denied ? 401 : 409, { error: source.error })
-      const result = await Host.deskReply(Host.session(env, operation.session).conversationWatch({ op: 'member', command: operation.command }))
+      const result = await Host.teamReply(Host.session(env, operation.session).conversationWatch({ op: 'member', command: operation.command }))
       return 'ok' in result ? json(200, result.ok) : json(result.denied ? 401 : 409, { error: result.error })
     }
     if (op === 'conversation_recovery' || op === 'conversation_branch') {
       if (!('session' in operation) || typeof operation.session !== 'string' || !operation.command || Object.keys(operation).length !== 3)
         return json(400, { error: 'Session and continuation selection required' })
       const session = operation.session
-      const source = await desk({ kind: 'binding', session })
+      const source = await team({ kind: 'binding', session })
       if (!('ok' in source)) return json(source.denied ? 401 : 409, { error: source.error })
       const stub = Host.session(env, session)
       const branch = op === 'conversation_branch'
       const evidence = branch ? await stub.branchEvidence(source.ok as Setup['binding'], operation.command)
         : await stub.recoveryEvidence(source.ok as Setup['binding'])
-      const result = await desk({ kind: branch ? 'branch' : 'recovery', session, command: operation.command, evidence })
+      const result = await team({ kind: branch ? 'branch' : 'recovery', session, command: operation.command, evidence })
       if (branch && 'ok' in result) {
         const { created, session: child } = result.ok as { created?: boolean; session: string }
         if (created) {
-          const found = await desk({ kind: 'binding', session: child })
+          const found = await team({ kind: 'binding', session: child })
           if (!('ok' in found)) return json(found.denied ? 401 : 409, { error: found.error })
           await Host.session(env, child).installBranch(found.ok as Setup['binding'], evidence)
         }
@@ -164,7 +164,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     }
     if (op === 'standing_list') {
       if (!('page' in operation) || Object.keys(operation).length !== 2) return json(400, { error: 'Assignment page required' })
-      const result = await desk({ kind: 'standing_list', project: who.project, page: operation.page })
+      const result = await team({ kind: 'standing_list', project: who.project, page: operation.page })
       return 'ok' in result ? json(200, result.ok) : json(result.denied ? 401 : 409, { error: result.error })
     }
     if (op === 'standing') {
@@ -216,13 +216,13 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages model sign-in.' })
       return json(200, await Settings.control(Model.account(env), { input: operation, provider: Model.configuration(env).provider }))
     }
-    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_question' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_steer' || op === 'conversation_promote_now' || op === 'conversation_send' || op === 'conversation_stop') return await deskChat(operation as ChatOperation, { env, desk, url })
+    if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_question' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_steer' || op === 'conversation_promote_now' || op === 'conversation_send' || op === 'conversation_stop') return await teamChat(operation as ChatOperation, { env, team, url })
     if (op === 'development_hand') return await developmentHand(operation as { op: string }, options)
     // A task's turns, for a member whose activity lists the task. The read takes no process, so a running turn keeps running.
     if (op === 'task_conversation') {
       const { session } = operation as { session?: unknown }
       if (typeof session !== 'string' || Object.keys(operation).length !== 2) return json(400, { error: 'Task session required' })
-      const listed = await desk({ kind: 'operation', operation: { op: 'activity' } })
+      const listed = await team({ kind: 'operation', operation: { op: 'activity' } })
       const places = 'ok' in listed ? (listed.ok as { places: { tasks: { session: string }[] }[] }).places : []
       if (!places.some(place => place.tasks.some(task => task.session === session))) return json(404, { error: 'Task not found' })
       const stub = Host.session(env, session)
@@ -271,15 +271,15 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     if (op === 'memory_review') return json(409, { error: 'Memory review unavailable or refused. Read the current state before retrying.' })
     if (op === 'space_stop') return json(409, { error: error instanceof Error ? error.message.slice(0, 300) : 'This reply is no longer running.' })
     if (op === 'development_hand') return json(409, { error: error instanceof Error ? error.message.slice(0, 300) : 'The development hand refused this request.' })
-    console.error('desk host operation failed:', op, error instanceof Error ? error.message.slice(0, 300) : 'error')
-    return json(409, { error: error instanceof Error ? error.message.slice(0, 300) : 'The desk refused this operation.' })
+    console.error('Team host operation failed:', op, error instanceof Error ? error.message.slice(0, 300) : 'error')
+    return json(409, { error: error instanceof Error ? error.message.slice(0, 300) : 'The server refused this operation.' })
   }
   if (op === 'space_member' && typeof (operation as { principal?: unknown }).principal === 'string') {
     const target = teammate(env, (operation as { principal: string }).principal)
     if (typeof target !== 'string') return json(409, { error: target.error })
     ;(operation as { principal: string }).principal = target
   }
-  // The desk records a space message's text; its images stay with the space (Images.store).
+  // The team records a space message's text; its images stay with the space (Images.store).
   let images: Images.Image[] = []
   if (op === 'space_send') {
     const read = await Images.read((operation as { images?: unknown }).images)
@@ -307,7 +307,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       const field = kind === 'followup' ? 'message' : 'answer'
       if (typeof change.change![field] !== 'string' || !(change.change![field] as string).trim())
         change.change![field] = `Sent ${read.length === 1 ? 'an image' : `${read.length} images`}.`
-      const listed = await desk({ kind: 'operation', operation: { op: 'activity' } })
+      const listed = await team({ kind: 'operation', operation: { op: 'activity' } })
       const places = 'ok' in listed ? (listed.ok as { places: { kind: string; space?: string; tasks: { id: string; session: string }[] }[] }).places : []
       const place = places.find(place => op === 'space_task_change' ? place.kind === 'space' && place.space === (operation as { space?: unknown }).space : place.kind === 'private')
       const found = place?.tasks.find(task => task.id === change.id)
@@ -326,30 +326,30 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     try { live = await SpaceAgent.settle(env, who, space) }
     catch (error) { console.error('space reply not settled:', error instanceof Error ? error.message.slice(0, 300) : 'error') }
   }
-  let reply: DeskReply
+  let reply: TeamReply
   try {
     // Any change may make a task runnable; the scheduler then runs it. The origin lets task turns reach the machine.
     if ((op === 'tasks' && operation.command?.command !== 'event_receipt') || op === 'space_task_change') {
       const directory = Host.directory(env)
       await directory.wake(url.origin)
-      try { reply = await desk(control) }
+      try { reply = await team(control) }
       finally { await directory.wake() }
-    } else reply = await desk(control)
+    } else reply = await team(control)
     // A task that ended, or was archived with its chat or space, gives up its development machine.
     if (machineOps.has(op) && 'ok' in reply) await Host.machine(env).machineSweep()
       .catch(error => console.error('machine sweep failed:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
   }
   catch (error) {
     await dropThreadImages()
-    console.error('desk operation failed:', op, error instanceof Error ? error.message.slice(0, 300) : 'error')
-    return json(409, { error: 'The desk refused this operation.' })
+    console.error('Team operation failed:', op, error instanceof Error ? error.message.slice(0, 300) : 'error')
+    return json(409, { error: 'The server refused this operation.' })
   }
-  if (!('ok' in reply) && reply.denied && who.principal !== 'owner' && await admit(who, { organization, policy })) reply = await desk(control)
+  if (!('ok' in reply) && reply.denied && who.principal !== 'owner' && await admit(who, { organization, policy })) reply = await team(control)
   // A configured teammate joins the team at their first sign-in. A space manager who adds them before that
   // admits them the same way, so the add does not wait on them. Revoked members stay revoked.
   if (op === 'space_member' && !('ok' in reply) && !reply.denied && reply.error.includes('is not an active member')) {
     const target = teammates(env).find(([, member]) => member.principal === (operation as { principal: string }).principal)?.[1]
-    if (target && await admit(target, { organization, policy })) reply = await desk(control)
+    if (target && await admit(target, { organization, policy })) reply = await team(control)
   }
   if (!('ok' in reply)) {
     await dropThreadImages()
@@ -374,7 +374,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   if (op === 'space_messages' && typeof space === 'string')
     Images.label((reply.ok as { messages: { request: string }[] }).messages, await Images.store(env, { space }).attachedImages())
   // This host passes over messages without a mention, so readers follow one still waiting for its pass. The organization takes a
-  // message for a minute, or for 30 minutes while it is the space's newest (desk/spaces.rs `consider`).
+  // message for a minute, or for 30 minutes while it is the space's newest (api/spaces.rs `consider`).
   if (op === 'space_messages' && typeof space === 'string') {
     const page = reply.ok as { messages: { at_ms: number; mention?: boolean; reply?: unknown }[]; next?: unknown }
     const newest = page.next == null ? page.messages.at(-1) : undefined
@@ -409,13 +409,13 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
   return json(200, reply.ok)
 }
 
-declare namespace deskApi {
+declare namespace teamApi {
   type Options = { env: Env; who: SignedIn; url: URL; background(work: Promise<unknown>): void }
 }
 
 async function admit(who: Member, options: admit.Options): Promise<boolean> {
   const { organization, policy } = options
-  const asOwner = (operation: unknown) => organization.desk({ policy, principal: 'owner', request: { kind: 'operation', operation } })
+  const asOwner = (operation: unknown) => organization.team({ policy, principal: 'owner', request: { kind: 'operation', operation } })
   const team = await asOwner({ op: 'team' })
   if (!('ok' in team)) return false
   const page = team.ok as { revision: number; members: Record<string, unknown> }
@@ -425,7 +425,7 @@ async function admit(who: Member, options: admit.Options): Promise<boolean> {
 }
 
 declare namespace admit {
-  type Options = { organization: Host.DeskHost; policy: unknown }
+  type Options = { organization: Host.TeamHost; policy: unknown }
 }
 
 type SpaceView = { can_manage?: boolean; state?: string; members: { principal: string }[]; candidates?: string[] }
@@ -434,7 +434,7 @@ async function waitingTeammates(snapshot: { spaces?: SpaceView[] }, options: adm
   const managed = snapshot.spaces?.filter(space => space.can_manage && space.state === 'open') ?? []
   const configured = teammates(options.env).map(([, member]) => member.principal)
   if (!managed.length || !configured.length) return
-  const team = await options.organization.desk({ policy: options.policy, principal: 'owner', request: { kind: 'operation', operation: { op: 'team' } } })
+  const team = await options.organization.team({ policy: options.policy, principal: 'owner', request: { kind: 'operation', operation: { op: 'team' } } })
   if (!('ok' in team)) return
   const known = (team.ok as { members: Record<string, unknown> }).members
   const waiting = configured.filter(principal => !Object.hasOwn(known, principal))
@@ -451,7 +451,7 @@ const machineOps = new Set(['tasks', 'space_task_change', 'archive_task', 'archi
  * The owner attaches an open task's own development machine to that task's session, reads the pool, or puts every machine to
  * sleep. A chat or space session holds no machine. The grant goes from the session object to the machine; no reply carries it.
  */
-async function developmentHand(operation: { op: string; action?: unknown; session?: unknown }, options: deskApi.Options): Promise<Response> {
+async function developmentHand(operation: { op: string; action?: unknown; session?: unknown }, options: teamApi.Options): Promise<Response> {
   const { env, who, url } = options
   if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages the development hand.' })
   if (!Host.devMachine(env)) return json(409, { error: 'The development hand is not configured on this host.' })
@@ -467,7 +467,7 @@ async function developmentHand(operation: { op: string; action?: unknown; sessio
   if (action === 'revoke') return json(200, { machine: await machine.machineRelease() })
   if (typeof session !== 'string' || !identifier.test(session)) return json(400, { error: 'Session required' })
   await Host.organization(env).execute({ op: 'initialize', owner: Host.owner(env) })
-  const open = await Host.organization(env).desk({ policy: Host.deskPolicy(env), principal: Host.taskMember, automatic: Host.taskMember, request: { kind: 'task_open', sessions: [session] } })
+  const open = await Host.organization(env).team({ policy: Host.teamPolicy(env), principal: Host.taskMember, automatic: Host.taskMember, request: { kind: 'task_open', sessions: [session] } })
   if (!('ok' in open)) return json(409, { error: open.error })
   if (!(open.ok as string[]).includes(session) || !await Host.session(env, session).provisioned())
     return json(403, { error: 'The development hand attaches only to an open task that has run.' })
@@ -498,9 +498,9 @@ async function githubConnect(url: URL, env: Env, who: SignedIn): Promise<Respons
 }
 
 type ChatOperation = { op: string; revision?: unknown; window?: unknown; command?: Review.Command; session?: unknown; request?: unknown; prompt?: unknown; after?: unknown; acknowledge?: unknown; images?: unknown }
-/** A desk conversation. The organization returns the session's registered binding; the session object runs the turn. */
-async function deskChat(operation: ChatOperation, options: deskChat.Options): Promise<Response> {
-  const { env, desk } = options
+/** A private conversation. The organization returns the session's registered binding; the session object runs the turn. */
+async function teamChat(operation: ChatOperation, options: teamChat.Options): Promise<Response> {
+  const { env, team } = options
   if (operation.op === 'conversation_promote_now' && (typeof operation.session !== 'string' || typeof operation.request !== 'string' ||
       typeof operation.after !== 'string' || typeof operation.revision !== 'number' || !Number.isSafeInteger(operation.revision) || operation.revision < 1 ||
       Object.keys(operation).some(key => !['op', 'session', 'request', 'after', 'revision'].includes(key)))) return json(400, { error: 'Session, active request, queued ID and queue revision required' })
@@ -522,7 +522,7 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
   if ('error' in images) return json(400, { error: images.error })
   // Session objects authorize each turn against the organization's cloud owner record. This call is idempotent.
   await Host.organization(env).execute({ op: 'initialize', owner: Host.owner(env) })
-  const found = await desk({ kind: 'binding', session })
+  const found = await team({ kind: 'binding', session })
   if (!('ok' in found)) return json(found.denied ? 401 : 409, { error: found.error })
   const stub = Host.session(env, session)
   const binding = found.ok as Setup['binding']
@@ -550,8 +550,8 @@ async function deskChat(operation: ChatOperation, options: deskChat.Options): Pr
     turns_remaining: Math.max(0, Host.chatPolicy.max_turns - (result.conversation.turns?.length ?? 0)) } })
 }
 
-declare namespace deskChat {
-  type Options = { env: Env; url: URL; desk(request: unknown): Promise<DeskReply> }
+declare namespace teamChat {
+  type Options = { env: Env; url: URL; team(request: unknown): Promise<TeamReply> }
 }
 
 /**
@@ -562,12 +562,12 @@ async function image(env: Env, who: SignedIn, url: URL): Promise<Response> {
   const [, , kind, chat, id, ...rest] = url.pathname.split('/')
   if (url.search || rest.length || (kind !== 'chat' && kind !== 'space' && kind !== 'thread') || !identifier.test(chat ?? '') || !/^[0-9a-f]{64}$/.test(id ?? ''))
     return plain(404, 'Not found')
-  const desk = (request: unknown) => Host.organization(env).desk({ policy: Host.deskPolicy(env), principal: who.principal, automatic: Host.taskMember, request })
+  const team = (request: unknown) => Host.organization(env).team({ policy: Host.teamPolicy(env), principal: who.principal, automatic: Host.taskMember, request })
   // A thread's images go to a member whose activity lists the thread, as its transcript does.
-  const readable = kind === 'chat' ? await desk({ kind: 'binding', session: chat })
-    : kind === 'thread' ? await desk({ kind: 'operation', operation: { op: 'activity' } }).then(listed => 'ok' in listed &&
+  const readable = kind === 'chat' ? await team({ kind: 'binding', session: chat })
+    : kind === 'thread' ? await team({ kind: 'operation', operation: { op: 'activity' } }).then(listed => 'ok' in listed &&
         (listed.ok as { places: { tasks: { session: string }[] }[] }).places.some(place => place.tasks.some(task => task.session === chat)) ? listed : { error: 'not listed', denied: false })
-    : await desk({ kind: 'operation', operation: { op: 'space_messages', space: chat, after: Number.MAX_SAFE_INTEGER } })
+    : await team({ kind: 'operation', operation: { op: 'space_messages', space: chat, after: Number.MAX_SAFE_INTEGER } })
   const found = 'ok' in readable ? await Images.store(env, kind === 'space' ? { space: chat! } : { session: chat! }).image(id!) : null
   if (!found) return plain(404, 'Not found')
   // An image never changes under its ID, so the reader's browser may keep it for a day.
@@ -595,7 +595,7 @@ export default {
     const pending: Promise<unknown>[] = []
     const background = (work: Promise<unknown>) => ctx ? ctx.waitUntil(work) : void pending.push(work)
     if (url.pathname === '/api' && request.method === 'POST') {
-      const response = await deskApi(request, { env, who, url, background })
+      const response = await teamApi(request, { env, who, url, background })
       await Promise.all(pending)
       return response
     }

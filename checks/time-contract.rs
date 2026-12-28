@@ -1,11 +1,11 @@
 use super::*;
-use org_harness::memory::{MemoryLimits, MemoryStore};
+use remorse::memory::{MemoryLimits, MemoryStore};
 
 pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let (mut f, policy, _, _) = fixture(sql.clone(), "local-clock").await?;
     let owner = f.owner.clone();
     let scope = policy.scope;
-    let desk = desk::DeskStore::open(
+    let records = records::RecordStore::open(
         sql.clone(),
         scope.clone(),
         AccountId::new("local-imports")?,
@@ -33,7 +33,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             &binding,
             at_ms,
             &directory,
-            &desk,
+            &records,
             &reader,
             MemoryLimits {
                 page_items: policy.memory_page_items,

@@ -21,7 +21,7 @@ type PlanFixture = { status: unknown; unavailable?: boolean; delay_ms?: number }
 
 export class OrganizationObject extends HostedOrganization {
   #missWatch = false
-  override desk(command: Parameters<InstanceType<typeof HostedOrganization>['desk']>[0]) {
+  override team(command: Parameters<InstanceType<typeof HostedOrganization>['team']>[0]) {
     if (decisionCheck && command.request.kind === 'conversation_watch') {
       const step = command.request.step as { op: string; observation?: { provider_id?: string } }
       if (step.op === 'poll' && this.#missWatch) {
@@ -29,7 +29,7 @@ export class OrganizationObject extends HostedOrganization {
         throw new Error('Simulated lost watch poll')
       }
       if (step.op === 'observe' && step.observation?.provider_id === 'private-reply-test-wake-d') {
-        const result = super.desk(command) as Host.DeskReply
+        const result = super.team(command) as Host.TeamReply
         if ('ok' in result && !(result.ok as { duplicate: boolean }).duplicate) {
           this.#missWatch = true
           throw new Error('Simulated lost reply notification after commit')
@@ -37,7 +37,7 @@ export class OrganizationObject extends HostedOrganization {
         return result
       }
     }
-    return super.desk(command)
+    return super.team(command)
   }
   privateWatches() {
     return this.ctx.storage.sql.exec("SELECT id,request FROM org_private_reply WHERE id LIKE 'wake-%' ORDER BY id").toArray()
@@ -275,7 +275,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     return Response.json({ scope, account, after, snapshot: 'v1', next: null, total: 1, items: account.id === 'one' ? [{
       id: messageId, reference: 'inbox:' + messageId, revision: 'r1', at_ms: 1000,
       summary: limit === 3 ? request + '\nOn March 2, 2026, Peer wrote:\nPRIVATE_QUOTED_HISTORY' : request,
-      ...(limit === 3 ? { participants: { to: ['me-one', 'Reviewer'], cc: ['REVIEWER', 'PRIVATE_AUDIENCE'], reply_to: ['Desk'], aliases: ['alias'], fold_ascii: true } } : {}),
+      ...(limit === 3 ? { participants: { to: ['me-one', 'Reviewer'], cc: ['REVIEWER', 'PRIVATE_AUDIENCE'], reply_to: ['Records'], aliases: ['alias'], fold_ascii: true } } : {}),
       event: { kind: 'message', thread: 'alpha', author: 'peer' },
     }] : [{ id: messageId, reference: 'job:' + messageId, revision: changed ? 'r2' : 'r1', at_ms: 1500, summary: 'CLOSED_OTHER_REQUEST', event: { kind: 'work', status: 'resolved' } }] })
   }

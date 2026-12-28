@@ -1,5 +1,5 @@
 use super::*;
-use org_harness::tasks::*;
+use remorse::tasks::*;
 
 fn providers(scope: &Scope, event: &TaskEvent) -> Result<()> {
     let mut long = event.clone();

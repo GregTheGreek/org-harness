@@ -1288,186 +1288,6 @@ name = "nanocode-zstd"
 version = "1.0.0"
 
 [[package]]
-name = "org-harness"
-version = "0.1.0"
-dependencies = [
- "nanocode",
- "nanocode-agent",
- "nanocode-digest",
- "nanocode-durability-core",
- "nanocode-executor",
- "nanocode-http",
- "nanocode-store-sqlite",
- "nanocode-tool-host",
- "org-harness-claude",
- "org-harness-core",
- "org-harness-nanocode",
- "org-harness-runtime",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "org-harness-claude"
-version = "0.1.0"
-dependencies = [
- "nanocode",
- "nanocode-tool-host",
- "org-harness-core",
- "org-harness-runtime",
- "serde_json",
-]
-
-[[package]]
-name = "org-harness-cloudflare"
-version = "0.1.0"
-dependencies = [
- "nanocode",
- "nanocode-code-mode",
- "nanocode-digest",
- "nanocode-durability-core",
- "nanocode-platform",
- "nanocode-tool-host",
- "org-harness",
- "org-harness-desk",
- "org-harness-workbench",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "org-harness-core"
-version = "0.1.0"
-dependencies = [
- "jiff",
- "nanocode-agent-core",
- "nanocode-digest",
- "nanocode-durability-core",
- "nanocode-platform",
- "nanocode-sys",
- "nanocode-tool-host",
- "nanocode-url",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "org-harness-crm"
-version = "0.1.0"
-dependencies = [
- "nanocode-digest",
- "nanocode-durability-core",
- "nanocode-platform",
- "nanocode-tool-host",
- "org-harness-core",
- "org-harness-crm-core",
- "org-harness-runtime",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "org-harness-crm-core"
-version = "0.1.0"
-dependencies = [
- "nanocode-digest",
- "nanocode-durability-core",
- "nanocode-platform",
- "org-harness-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "org-harness-desk"
-version = "0.1.0"
-dependencies = [
- "nanocode-agent",
- "nanocode-digest",
- "nanocode-durability-core",
- "nanocode-platform",
- "nanocode-turnlog",
- "org-harness-runtime",
- "org-harness-workbench",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "org-harness-local"
-version = "0.1.0"
-dependencies = [
- "nanocode",
- "nanocode-agent",
- "nanocode-durability-core",
- "nanocode-executor",
- "nanocode-http",
- "nanocode-platform",
- "nanocode-store-sqlite",
- "nanocode-sync",
- "nanocode-tls",
- "nanocode-tool-host",
- "nanocode-tool-runtime",
- "nanocode-websocket",
- "org-harness",
- "org-harness-crm",
- "org-harness-desk",
- "org-harness-workbench",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "org-harness-nanocode"
-version = "0.1.0"
-dependencies = [
- "nanocode",
- "nanocode-tool-host",
- "org-harness-core",
- "org-harness-runtime",
- "serde_json",
-]
-
-[[package]]
-name = "org-harness-runtime"
-version = "0.1.0"
-dependencies = [
- "nanocode-agent",
- "nanocode-agent-core",
- "nanocode-digest",
- "nanocode-durability-core",
- "nanocode-gatelog",
- "nanocode-gates",
- "nanocode-http",
- "nanocode-log-query-runtime",
- "nanocode-platform",
- "nanocode-sync",
- "nanocode-tool-host",
- "org-harness-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "org-harness-workbench"
-version = "0.1.0"
-dependencies = [
- "nanocode-code-mode",
- "nanocode-home",
- "nanocode-platform",
- "nanocode-process",
- "nanocode-shell",
- "nanocode-sync",
- "nanocode-sys",
- "nanocode-tool-host",
- "nanocode-workspace",
- "nanocode-workspace-fs",
- "org-harness-runtime",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1504,6 +1324,186 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
+]
+
+[[package]]
+name = "remorse"
+version = "0.1.0"
+dependencies = [
+ "nanocode",
+ "nanocode-agent",
+ "nanocode-digest",
+ "nanocode-durability-core",
+ "nanocode-executor",
+ "nanocode-http",
+ "nanocode-store-sqlite",
+ "nanocode-tool-host",
+ "remorse-claude",
+ "remorse-core",
+ "remorse-nanocode",
+ "remorse-runtime",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "remorse-claude"
+version = "0.1.0"
+dependencies = [
+ "nanocode",
+ "nanocode-tool-host",
+ "remorse-core",
+ "remorse-runtime",
+ "serde_json",
+]
+
+[[package]]
+name = "remorse-cloudflare"
+version = "0.1.0"
+dependencies = [
+ "nanocode",
+ "nanocode-code-mode",
+ "nanocode-digest",
+ "nanocode-durability-core",
+ "nanocode-platform",
+ "nanocode-tool-host",
+ "remorse",
+ "remorse-team",
+ "remorse-workbench",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "remorse-core"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "nanocode-agent-core",
+ "nanocode-digest",
+ "nanocode-durability-core",
+ "nanocode-platform",
+ "nanocode-sys",
+ "nanocode-tool-host",
+ "nanocode-url",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "remorse-crm"
+version = "0.1.0"
+dependencies = [
+ "nanocode-digest",
+ "nanocode-durability-core",
+ "nanocode-platform",
+ "nanocode-tool-host",
+ "remorse-core",
+ "remorse-crm-core",
+ "remorse-runtime",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "remorse-crm-core"
+version = "0.1.0"
+dependencies = [
+ "nanocode-digest",
+ "nanocode-durability-core",
+ "nanocode-platform",
+ "remorse-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "remorse-local"
+version = "0.1.0"
+dependencies = [
+ "nanocode",
+ "nanocode-agent",
+ "nanocode-durability-core",
+ "nanocode-executor",
+ "nanocode-http",
+ "nanocode-platform",
+ "nanocode-store-sqlite",
+ "nanocode-sync",
+ "nanocode-tls",
+ "nanocode-tool-host",
+ "nanocode-tool-runtime",
+ "nanocode-websocket",
+ "remorse",
+ "remorse-crm",
+ "remorse-team",
+ "remorse-workbench",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "remorse-nanocode"
+version = "0.1.0"
+dependencies = [
+ "nanocode",
+ "nanocode-tool-host",
+ "remorse-core",
+ "remorse-runtime",
+ "serde_json",
+]
+
+[[package]]
+name = "remorse-runtime"
+version = "0.1.0"
+dependencies = [
+ "nanocode-agent",
+ "nanocode-agent-core",
+ "nanocode-digest",
+ "nanocode-durability-core",
+ "nanocode-gatelog",
+ "nanocode-gates",
+ "nanocode-http",
+ "nanocode-log-query-runtime",
+ "nanocode-platform",
+ "nanocode-sync",
+ "nanocode-tool-host",
+ "remorse-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "remorse-team"
+version = "0.1.0"
+dependencies = [
+ "nanocode-agent",
+ "nanocode-digest",
+ "nanocode-durability-core",
+ "nanocode-platform",
+ "nanocode-turnlog",
+ "remorse-runtime",
+ "remorse-workbench",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "remorse-workbench"
+version = "0.1.0"
+dependencies = [
+ "nanocode-code-mode",
+ "nanocode-home",
+ "nanocode-platform",
+ "nanocode-process",
+ "nanocode-shell",
+ "nanocode-sync",
+ "nanocode-sys",
+ "nanocode-tool-host",
+ "nanocode-workspace",
+ "nanocode-workspace-fs",
+ "remorse-runtime",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

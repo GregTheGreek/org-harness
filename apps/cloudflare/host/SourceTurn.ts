@@ -42,8 +42,8 @@ export function bind(env: Host.Env, kind: 'attention' | 'connection_learning', p
     const source = command.op !== 'fail' && needsSource ? GitHub.source(env) : undefined
     const reader = command.op !== 'fail' && needsSource ? Feeds.reader(env) : undefined
     const host = { source: source ?? null, reader, execution: { provider: env.MODEL_PROVIDER, model: env.MODEL }, timeout_ms: Host.chatPolicy.timeout_ms }
-    const reply = await Host.organization(env).desk({
-      policy: Host.deskPolicy(env), principal, automatic: Host.taskMember,
+    const reply = await Host.organization(env).team({
+      policy: Host.teamPolicy(env), principal, automatic: Host.taskMember,
       request: { kind, host, command },
     })
     if (!('ok' in reply)) throw new Error('Source turn refused')

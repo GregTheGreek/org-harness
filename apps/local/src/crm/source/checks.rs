@@ -1,6 +1,6 @@
 #![cfg(unix)]
 use super::*;
-use org_harness_crm::source::Transport;
+use remorse_crm::source::Transport;
 use std::{
     os::unix::{
         fs::PermissionsExt,
@@ -241,7 +241,7 @@ fn reader_refuses_non_private_socket_and_changed_binding_before_call() -> Result
     runtime()?.block_on(async {
         assert!(fixture.reader.request(args()).await.is_err());
         let mut policy = fixture.reader.settings.policy.clone();
-        policy.connection_revision = org_harness::Revision::new("changed").unwrap();
+        policy.connection_revision = remorse::Revision::new("changed").unwrap();
         assert!(fixture.reader.authorize(&policy).await.is_err());
     });
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);

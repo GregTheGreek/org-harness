@@ -6,8 +6,8 @@ use nanocode::code_mode::remote::SocketPolicy;
 use nanocode::{ClaudeClient, ClaudeModel, PromptRequest, Thinking, gates};
 use nanocode_http::types::{HeaderMap, HeaderValue, StatusCode};
 use nanocode_store_sqlite::{Sqlite, Synchronous};
-use org_harness::actions::{ActionState, ActionStore};
-use org_harness::{memory::*, procedures::*, *};
+use remorse::actions::{ActionState, ActionStore};
+use remorse::{memory::*, procedures::*, *};
 use serde_json::{Value, json};
 use std::{
     num::{NonZeroU32, NonZeroUsize},
@@ -218,7 +218,7 @@ async fn configured_phase(
                 let mut drafts = actions.scoped(scope.clone()).list(limits.result_bytes).await?;
                 if drafts.len() != 1 { return Err("live scenario requires one canonical proposal, not zero or duplicates".into()); }
                 let proposal = drafts.remove(0);
-                if proposal.message.account.as_str() != fixture::ACCOUNT || !matches!(&proposal.message.destination,org_harness::actions::Destination::NewMessage{recipient} if recipient == "lead-001") { return Err("live draft destination was not the synthetic source record".into()); }
+                if proposal.message.account.as_str() != fixture::ACCOUNT || !matches!(&proposal.message.destination,remorse::actions::Destination::NewMessage{recipient} if recipient == "lead-001") { return Err("live draft destination was not the synthetic source record".into()); }
                 proposal
             } else { actions.scoped(scope.clone()).read(&ActionId::new("followup-example")?).await? };
             if !matches!(proposal.state,ActionState::PendingReview) { return Err("proposal was not awaiting review".into()); }

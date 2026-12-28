@@ -1,5 +1,5 @@
 use super::*;
-use org_harness::actions::*;
+use remorse::actions::*;
 
 pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     for (tail, boundary) in [
@@ -37,8 +37,8 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     )?;
     let people: ReplyParticipants = serde_json::from_value(json!({
         "aliases":["also-me@example.org"],"fold_ascii":true,
-        "reply_to":["desk@example.org"],"to":["Me <me@example.org>","other@example.org"],
-        "cc":["OTHER@example.org","desk@example.org","author@example.org","Final <last@example.org>"]
+        "reply_to":["records@example.org"],"to":["Me <me@example.org>","other@example.org"],
+        "cc":["OTHER@example.org","records@example.org","author@example.org","Final <last@example.org>"]
     }))?;
     let mut envelope = people.envelope(
         &account,
@@ -46,7 +46,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         "parent-1",
         Some(QuoteBoundary::DatedReply),
     )?;
-    assert_eq!(envelope.to(), ["desk@example.org"]);
+    assert_eq!(envelope.to(), ["records@example.org"]);
     assert!(envelope.cc.is_empty());
     let manual = vec![
         "[More](mailto:Extra@example.org)".into(),
@@ -147,7 +147,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     };
     for (needle, expected) in [
         ("THREAD", 1),
-        ("DESK@", 1),
+        ("RECORDS@", 1),
         ("Extra@", 1),
         ("LAST@", 1),
         ("AUTHOR@", 0),
@@ -159,7 +159,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         assert_eq!(result["entries"].as_array().unwrap().len(), expected);
         assert!(!result.to_string().contains("@example.org"));
     }
-    let headings = org_harness::work_history::WorkHistory::new(sql.clone(), scope.clone(), bytes)
+    let headings = remorse::work_history::WorkHistory::new(sql.clone(), scope.clone(), bytes)
         .actions()
         .await?;
     assert_eq!(headings[0].destination.thread(), Some(("thread", "parent")));

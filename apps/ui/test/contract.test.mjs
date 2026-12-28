@@ -1,5 +1,5 @@
 // Keeps the mock honest. Requests: every op the UI sends, and every nested command, is a variant of the Rust enum that
-// parses it. Replies: every mock reply fits the shape recorded from the real desk (record.mjs), turn states match the
+// parses it. Replies: every mock reply fits the shape recorded from the real local API (record.mjs), turn states match the
 // Rust `TurnState`, and the few fields only the hosted Worker adds are named in Worker.ts. Run: node --test.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -12,9 +12,9 @@ const root = new URL('../../../', import.meta.url), read = path => readFileSync(
 const shapes = JSON.parse(readFileSync(new URL('recorded-shapes.json', import.meta.url), 'utf8'))
 const ops = operations()
 // Nested commands the UI sends inside `change`, `memory_review`, `connection_learning`, `space_learning` and `conversation_question`.
-const nested = { ...rustOps(read('crates/core/harness/src/desk/types.rs'), 'Command'), ...rustOps(read('crates/runtime/harness/src/memory/hosted.rs'), 'Control'),
-  ...rustOps(read('crates/runtime/desk/src/desk/team/attention.rs'), 'Control'),
-  ...rustOps(read('crates/runtime/desk/src/desk/team/learning.rs'), 'Control'), ...rustOps(read('crates/runtime/desk/src/desk/backend.rs'), 'SpaceLearning'),
+const nested = { ...rustOps(read('crates/core/harness/src/records/types.rs'), 'Command'), ...rustOps(read('crates/runtime/harness/src/memory/hosted.rs'), 'Control'),
+  ...rustOps(read('crates/runtime/team/src/api/team/attention.rs'), 'Control'),
+  ...rustOps(read('crates/runtime/team/src/api/team/learning.rs'), 'Control'), ...rustOps(read('crates/runtime/team/src/api/backend.rs'), 'SpaceLearning'),
   ...rustOps(read('crates/core/harness/src/conversation/questions.rs'), 'Command') }
 const conversation = read('crates/core/harness/src/conversation.rs')
 const turnStates = rustOps(conversation, 'TurnState'), stopReasons = Object.keys(rustOps(conversation, 'StopReason')), stages = Object.keys(rustOps(conversation, 'Stage'))
@@ -35,7 +35,7 @@ const correctionSource = read('crates/core/harness/src/conversation/corrections.
 const correctionFields = rustFields(correctionSource, 'Correction'), correctionStatuses = Object.keys(rustOps(correctionSource, 'CorrectionStatus'))
 const refusals = Object.keys(rustOps(read('crates/core/harness/src/spaces.rs'), 'Refusal'))
 
-// Fields the credential-free local desk cannot produce, with the source line that adds each.
+// Fields the credential-free local server cannot produce, with the source line that adds each.
 const HOSTED = {
   'snapshot.member.email': ['string', 'apps/cloudflare/host/Worker.ts', 'snapshot.member.email = who.email'],
   'snapshot.foreground.backend': ['string', 'apps/cloudflare/host/Worker.ts', 'foreground = { enabled: true, backend'],
@@ -52,7 +52,7 @@ const HOSTED = {
   'space_messages.messages[].images': ['array?', 'apps/cloudflare/host/Worker.ts', 'Images.label((reply.ok as { messages: { request: string }[] }).messages'],
   'space_messages.messages[].images[]': ['string', 'apps/cloudflare/host/Images.ts', 'export function label(messages: { request: string; images?: string[] }[]'],
   'conversation.host.turns_remaining': ['number', 'apps/cloudflare/host/Worker.ts', 'turns_remaining: Math.max'],
-  'conversation.host.active': ['null|object', 'apps/local/src/desk/conversation.rs', '"active":self.active'],
+  'conversation.host.active': ['null|object', 'apps/local/src/service/conversation.rs', '"active":self.active'],
   'conversation_send': ['object', 'apps/cloudflare/host/Worker.ts', "json(200, { request, accepted: true, replayed: false })"],
   'conversation_send.request': ['string', 'apps/cloudflare/host/Worker.ts', "json(200, { request, accepted: true, replayed: false })"],
   'conversation_send.accepted': ['boolean', 'apps/cloudflare/host/Worker.ts', "json(200, { request, accepted: true, replayed: false })"],
@@ -66,9 +66,9 @@ const HOSTED = {
   'teammate_sign_ins.teammates[].first_seen': ['null|string', 'apps/cloudflare/host/Worker.ts', 'first_seen: days[email]?.first ?? null'],
   'teammate_sign_ins.teammates[].last_seen': ['null|string', 'apps/cloudflare/host/Worker.ts', 'last_seen: days[email]?.last ?? null'],
 }
-// Legacy suggestions can carry a model inference which the credential-free local desk cannot produce.
+// Legacy suggestions can carry a model inference which the credential-free local server cannot produce.
 for (const [field, types] of [['', 'object'], ['.summary', 'string'], ['.document', 'string'], ['.uncertainty', 'string']])
-  HOSTED[`space_learning.candidates.*.inference${field}`] = [types, 'crates/core/harness/src/desk/types.rs', field ? `pub ${field.slice(1)}: String,` : 'pub inference: Option<LearningInference>,']
+  HOSTED[`space_learning.candidates.*.inference${field}`] = [types, 'crates/core/harness/src/records/types.rs', field ? `pub ${field.slice(1)}: String,` : 'pub inference: Option<LearningInference>,']
 for (const op of ['github', 'github_disconnect'])
   Object.assign(HOSTED, { [op]: ['object', 'apps/cloudflare/host/GitHubPush.ts', 'return { available: true, login: null }'],
     [`${op}.available`]: ['boolean', 'apps/cloudflare/host/GitHubPush.ts', 'return { available: true, login: null }'],
@@ -85,7 +85,7 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
   for (const file of readdirSync(new URL('../', import.meta.url)).filter(f => f.endsWith('.js')))
     for (const [, op] of read(`apps/ui/${file}`).matchAll(/\{\s*op:\s*'(\w+)'/g)) sent.add(op)
   const unknown = [...sent].filter(op => !ops[op] && !nested[op])
-  assert.deepEqual(unknown, [], `ops the desk would refuse: ${unknown.join(', ')}`)
+  assert.deepEqual(unknown, [], `ops the server would refuse: ${unknown.join(', ')}`)
   for (const op of ['teammate_sign_ins', 'attention', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
 })
 
@@ -98,10 +98,10 @@ test('fields only the hosted Worker adds or takes are still in its source', () =
 // One turn or space reply against the Rust types. Returns problems.
 function turnState(state, where, reply = false) {
   // A mention its host has not opened yet, one waiting for the reply before it, and a message the agent has yet to read,
-  // is still considering or chose to stay quiet about carry no fields (desk/spaces.rs).
+  // is still considering or chose to stay quiet about carry no fields (api/spaces.rs).
   if (reply && ['starting', 'queued', 'pending', 'considering', 'considered'].includes(state.status)) return Object.keys(state).length === 1 ? [] : [`${where}: ${JSON.stringify(state)}`]
   if (reply && state.status === 'unavailable') return Object.keys(state).every(k => ['status', 'reason'].includes(k)) && refusals.includes(state.reason) ? [] : [`${where}: ${JSON.stringify(state)}`]
-  // A running space reply carries its stage and partial text (desk/spaces.rs), and the Worker adds any pending question (SpaceAgent.settle).
+  // A running space reply carries its stage and partial text (api/spaces.rs), and the Worker adds any pending question (SpaceAgent.settle).
   const variant = turnStates[state.status], fields = reply && state.status === 'running' ? ['stage', 'partial', 'question'] : variant ? [...variant.required, ...variant.optional] : null
   if (!fields) return [`${where}: unknown status ${state.status}`]
   const keys = Object.keys(state).filter(k => k !== 'status').sort()
@@ -127,14 +127,14 @@ test('heartbeat history and owner state use the Rust receipt fields', async () =
   }
   const [code, state] = await answer('owner', { op: 'attention', control: { op: 'read' } })
   assert.equal(code, 200)
-  const source = read('crates/runtime/desk/src/desk/team/attention.rs')
+  const source = read('crates/runtime/team/src/api/team/attention.rs')
   const body = source.slice(source.indexOf('fn status(&self)'), source.indexOf('fn dismiss_findings('))
   for (const field of Object.keys(state)) assert.ok(body.includes(`"${field}":`), field)
   assert.equal(state.last.at_ms, page.attention[0].at_ms)
   assert.equal(state.last.outcome, page.attention[0].outcome)
 })
 
-test('mock replies fit the real desk', async () => {
+test('mock replies fit the real server', async () => {
   control.reset()
   const problems = [], replies = []
   const call = async (member, op) => { const [status, body] = await answer(member, op); replies.push([status === 200 ? op.op : 'error', structuredClone(body)]); return body }
@@ -200,7 +200,7 @@ test('mock replies fit the real desk', async () => {
   assert.ok(replies.some(([op]) => op === 'error'), 'refusals were exercised')
 })
 
-test('the mock refuses what the desk refuses', async () => {
+test('the mock refuses what the server refuses', async () => {
   for (const op of [{ op: 'snapshot', principal: 'owner' }, { op: 'space_send', space: 'x', text: 'hi' }, { op: 'made_up' }]) {
     const [status, body] = await answer('owner', op)
     assert.deepEqual([status, body], [400, { error: 'Invalid operation or fields' }], JSON.stringify(op))

@@ -286,7 +286,7 @@ const receipt = await destination({
 })
 ```
 
-[Import](../crates/runtime/desk/src/desk/team/transfer.rs) adds one procedure
+[Import](../crates/runtime/team/src/api/team/transfer.rs) adds one procedure
 and verifies readback. A case-insensitive name collision gets the first
 free suffix starting with `-2`. Reserved `org-` names, `compact`, missing
 capabilities and recorded unhealthy dependencies are refused. The copy
@@ -301,7 +301,7 @@ The import authorizes neither tool access nor scheduled execution.
    `CatalogStore::prepare(context, max_bytes)` or `context.with_catalog(record,
    max_bytes)`. This pins selected procedures, explicit writing references and a
    digest of the complete catalog. No catalog preserves legacy unconfigured use.
-3. Review/register the resulting immutable `SessionBinding`. The [Team API](../crates/runtime/desk/src/desk/sessions.rs)
+3. Review/register the resulting immutable `SessionBinding`. The [Team API](../crates/runtime/team/src/api/sessions.rs)
    returns the complete catalog and preference copy for review. A changed
    digest prevents creation. `sessions` reports `catalog_drift` on existing bindings.
 4. Compose using the Rust harness and authentic installed tools. The composer
@@ -532,7 +532,7 @@ the reviewed account label and changes the pin.
 
 ## Deferred reads
 
-A trusted adapter can use [`Team::deferred_read`](../crates/runtime/desk/src/desk/team/deferred.rs)
+A trusted adapter can use [`Team::deferred_read`](../crates/runtime/team/src/api/team/deferred.rs)
 when a provider accepts a lookup and finishes later. It must admit only
 read operations, validate arguments, bind the real provider ticket to
 that query and recheck credentials before transport. There is no model

@@ -4,7 +4,7 @@ use nanocode::claude::transport::{
     HttpError, HttpFuture, HttpRequest, HttpResponse, HttpTransport,
 };
 use nanocode_http::types::{HeaderMap, HeaderValue, StatusCode};
-use org_harness::actions::{ActionState, Destination, MessageDraft};
+use remorse::actions::{ActionState, Destination, MessageDraft};
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 
@@ -196,7 +196,10 @@ fn client(phase: Phase, calls: Arc<AtomicU64>, version: &'static str) -> Result<
 
 async fn seed(root: &Path, policy: &Policy) -> Result<()> {
     nanocode_executor::fs::create_dir_all(root).await?;
-    let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+    let sql = Arc::new(Sqlite::open(
+        &root.join("remorse.sqlite"),
+        Synchronous::Full,
+    )?);
     let store = ActionStore::open(sql.clone()).await?;
     let message = MessageDraft {
         account: AccountId::new("local-imports")?,
@@ -208,7 +211,7 @@ async fn seed(root: &Path, policy: &Policy) -> Result<()> {
     store
         .scoped(policy.scope.clone())
         .prepare(
-            org_harness::ActionId::new("existing-draft")?,
+            remorse::ActionId::new("existing-draft")?,
             SessionId::new("earlier-session")?,
             TaskId::new("earlier-task")?,
             message.clone(),
@@ -222,13 +225,13 @@ async fn seed(root: &Path, policy: &Policy) -> Result<()> {
     store
         .scoped(policy.scope.clone())
         .prepare(
-            org_harness::ActionId::new("other-account")?,
+            remorse::ActionId::new("other-account")?,
             SessionId::new("earlier-session")?,
             TaskId::new("earlier-task")?,
             other_account,
         )
         .await?;
-    let other = org_harness::Scope::new(
+    let other = remorse::Scope::new(
         policy.scope.organization().clone(),
         PrincipalId::new("other")?,
         policy.scope.project().clone(),
@@ -238,7 +241,7 @@ async fn seed(root: &Path, policy: &Policy) -> Result<()> {
     store
         .scoped(other)
         .prepare(
-            org_harness::ActionId::new("private")?,
+            remorse::ActionId::new("private")?,
             SessionId::new("other-session")?,
             TaskId::new("other-task")?,
             secret,
@@ -276,7 +279,7 @@ fn native_operator_revises_then_withdraws_the_same_cross_session_draft() -> Resu
                     policy.clone(),
                     policy.scope.principal().clone(),
                     session.clone(),
-                    org_harness::RoleId::new("executive")?,
+                    remorse::RoleId::new("executive")?,
                     prompt.into(),
                     client(phase, calls.clone(), "role2.1.executive")?,
                     ClaudeModel::Haiku55,
@@ -286,7 +289,10 @@ fn native_operator_revises_then_withdraws_the_same_cross_session_draft() -> Resu
                 )
                 .await?;
                 assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
-                let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+                let sql = Arc::new(Sqlite::open(
+                    &root.join("remorse.sqlite"),
+                    Synchronous::Full,
+                )?);
                 let registry = SessionRegistry::open(sql.clone()).await?;
                 let sessions = registry
                     .sessions(&policy.scope, policy.request_bytes)
@@ -343,7 +349,10 @@ fn native_operator_reopens_a_legacy_binding_without_rewriting_its_policy() -> Re
                     LegacyRole::Executive.policy(PromptVersion::V1),
                 )?,
             );
-            let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+            let sql = Arc::new(Sqlite::open(
+                &root.join("remorse.sqlite"),
+                Synchronous::Full,
+            )?);
             let registry = SessionRegistry::open(sql.clone()).await?;
             registry.register(&binding).await?;
             let calls = Arc::new(AtomicU64::new(0));
@@ -352,7 +361,7 @@ fn native_operator_reopens_a_legacy_binding_without_rewriting_its_policy() -> Re
                 Arc::new(gates::ClaudeExtract::new(Vec::new())),
             );
             let seed_calls = Arc::new(AtomicU64::new(0));
-            let runtime = org_harness::compose_claude(
+            let runtime = remorse::compose_claude(
                 &binding,
                 client(Phase::Revise, calls.clone(), "desk-v1")?
                     .with_transport(SeedModel(seed_calls.clone())),
@@ -383,7 +392,7 @@ fn native_operator_reopens_a_legacy_binding_without_rewriting_its_policy() -> Re
                 policy.clone(),
                 policy.scope.principal().clone(),
                 Some(binding.session().clone()),
-                org_harness::RoleId::new("executive")?,
+                remorse::RoleId::new("executive")?,
                 "Tighten the existing draft".into(),
                 client(Phase::Revise, calls.clone(), "desk-v1")?,
                 ClaudeModel::Haiku55,
@@ -393,7 +402,10 @@ fn native_operator_reopens_a_legacy_binding_without_rewriting_its_policy() -> Re
             )
             .await?;
             assert_eq!(calls.load(Ordering::SeqCst), 2);
-            let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+            let sql = Arc::new(Sqlite::open(
+                &root.join("remorse.sqlite"),
+                Synchronous::Full,
+            )?);
             let registry = SessionRegistry::open(sql.clone()).await?;
             assert_eq!(
                 registry.load(&policy.scope, binding.session()).await?,
@@ -412,13 +424,16 @@ fn operator_recognizes_pinned_roles_and_legacy_policies_without_accepting_drift(
         .build()?
         .block_on(async {
             use crate::roles::{for_binding, is_operator_binding, latest};
-            use org_harness::{Error, RoleId, organization::Membership, roles::RoleDraft};
+            use remorse::{Error, RoleId, organization::Membership, roles::RoleDraft};
             let root = Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../output/operator-roles")
                 .join(nanocode_platform::uuid_v4().to_string());
             std::fs::create_dir_all(&root)?;
             let policy = Policy::local()?;
-            let sql = Arc::new(Sqlite::open(&root.join("desk.sqlite"), Synchronous::Full)?);
+            let sql = Arc::new(Sqlite::open(
+                &root.join("remorse.sqlite"),
+                Synchronous::Full,
+            )?);
             let roles = crate::roles::open(sql.clone(), &policy).await?;
             let session = |revision: Revision, text: String| -> Result<SessionBinding> {
                 Ok(SessionBinding::new(
@@ -496,7 +511,7 @@ fn operator_recognizes_pinned_roles_and_legacy_policies_without_accepting_drift(
             assert_eq!(first.revision.as_str(), "role2.1.support");
             let previous = LegacyRole::Executive.policy(PromptVersion::V3);
             let old_policy = previous.replacen(
-                include_str!("../../../../packs/legacy/executive-desk-v2.md"),
+                include_str!("../../../../packs/legacy/executive-session-v2.md"),
                 "Answer support tickets.",
                 1,
             );
@@ -549,8 +564,8 @@ fn operator_recognizes_pinned_roles_and_legacy_policies_without_accepting_drift(
                 member.clone(),
                 Membership::Active {
                     project: policy.scope.project().clone(),
-                    project_access: org_harness::memory::Access::Write,
-                    organization_access: org_harness::memory::Access::Write,
+                    project_access: remorse::memory::Access::Write,
+                    organization_access: remorse::memory::Access::Write,
                 },
             )?;
             assert!(matches!(

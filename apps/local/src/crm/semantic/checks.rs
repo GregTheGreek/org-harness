@@ -119,7 +119,7 @@ fn fixture(kind: &str) -> Model {
             "gemini-4-neon",
         ),
     };
-    Model{settings:Settings{media:None,policy:serde_json::from_value(json!({"revision":"semantic-v1","backend":kind,"model":model,"input_bytes":1000000,"output_bytes":10000,"verbatim_words":4,"summary_chars":400,"excluded_terms":[]})).unwrap(),timeout_ms:1000.try_into().unwrap(),output_tokens:1024.try_into().unwrap(),expires_at_ms:i64::MAX},credentials,scope:org_harness::Scope::new(org_harness::OrganizationId::new("org").unwrap(),org_harness::PrincipalId::new("owner").unwrap(),org_harness::ProjectId::new("project").unwrap())}
+    Model{settings:Settings{media:None,policy:serde_json::from_value(json!({"revision":"semantic-v1","backend":kind,"model":model,"input_bytes":1000000,"output_bytes":10000,"verbatim_words":4,"summary_chars":400,"excluded_terms":[]})).unwrap(),timeout_ms:1000.try_into().unwrap(),output_tokens:1024.try_into().unwrap(),expires_at_ms:i64::MAX},credentials,scope:remorse::Scope::new(remorse::OrganizationId::new("org").unwrap(),remorse::PrincipalId::new("owner").unwrap(),remorse::ProjectId::new("project").unwrap())}
 }
 #[test]
 fn semantic_uses_enabled_native_backends_without_tools_or_file_store() -> Result<()> {
@@ -323,7 +323,7 @@ fn standalone_attachment_inspection_uses_the_disposable_loop() -> Result<()> {
             let mut prepared = crate::attachment::Inspection::prepare(config.clone(), serde_json::from_value(input)?)?;
             let calls = Arc::new(AtomicU64::new(0));
             prepared.client = prepared.client.with_http_layer(MediaFixture {
-                instructions: org_harness::evidence::INSPECT, backend:backend.into(), mime:media::Format::Png,calls:calls.clone(),
+                instructions: remorse::evidence::INSPECT, backend:backend.into(), mime:media::Format::Png,calls:calls.clone(),
             });
             assert!(prepared.answer().await?.contains("PRIVATE_EXTRACTED_TEXT_CANARY"));
             assert_eq!(calls.load(Ordering::SeqCst),1);

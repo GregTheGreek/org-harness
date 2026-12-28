@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke: desk Settings sign-in. For ChatGPT and Claude, starts a desk whose chat
+"""Smoke: server Settings sign-in. For ChatGPT and Claude, starts a server whose chat
 waits for a subscription credential, starts a sign-in through the API, and sends
 a forged redirect. A real sign-in needs a browser and is not covered."""
 import base64, http.client, json, os, subprocess, tempfile, time, urllib.parse
@@ -10,18 +10,18 @@ output = root / 'output'
 output.mkdir(exist_ok=True)
 def check(provider, provider_env, authorize, authorize_url, forged_status, credential=None):
     state = Path(tempfile.mkdtemp(prefix=f'settings-{provider}-', dir=output))
-    env = {k: v for k, v in os.environ.items() if not k.startswith(('DESK_CHAT_', 'OPERATOR_'))}
-    env.update(provider_env, OPERATOR_AUTHORIZE=authorize, DESK_CHAT_AUTHORIZE=authorize,
-               DESK_CHAT_MEMBER='owner', DESK_CHAT_MAX_TURNS_PER_PROCESS='1',
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('REMORSE_CHAT_', 'OPERATOR_'))}
+    env.update(provider_env, OPERATOR_AUTHORIZE=authorize, REMORSE_CHAT_AUTHORIZE=authorize,
+               REMORSE_CHAT_MEMBER='owner', REMORSE_CHAT_MAX_TURNS_PER_PROCESS='1',
                OPERATOR_MAX_REQUESTS='1', OPERATOR_MAX_OUTPUT_TOKENS='1',
                OPERATOR_MAX_REQUEST_BYTES='1048576', OPERATOR_TIMEOUT_MS='1000')
     log = (output / (state.name + '-server.log')).open('a')
-    process = subprocess.Popen([str(root / 'target/debug/org-harness-local'), 'desk', str(state / 'desk')], stdout=log, stderr=log, env=env)
+    process = subprocess.Popen([str(root / 'target/debug/remorse-local'), 'serve', str(state / 'serve')], stdout=log, stderr=log, env=env)
     try:
-        marker = state / 'desk' / 'desk-url.txt'
+        marker = state / 'serve' / 'local-url.txt'
         deadline = time.monotonic() + 30
         while not marker.exists():
-            assert process.poll() is None and time.monotonic() < deadline, 'desk did not start without a credential'
+            assert process.poll() is None and time.monotonic() < deadline, 'server did not start without a credential'
             time.sleep(0.05)
         url = urllib.parse.urlparse(marker.read_text().strip())
         token = urllib.parse.parse_qs(url.fragment)['token'][0]
@@ -37,7 +37,7 @@ def check(provider, provider_env, authorize, authorize_url, forged_status, crede
         status, page = api({'op': 'settings'})
         assert status == 200 and page['provider'] == provider and page['chat_waiting'] and not page['account']['signed_in'] and page['sign_in'] == {'state': 'idle'}, page
         assert api({'op': 'settings'}, 'not-a-member')[0] == 401
-        assert api({'op': 'snapshot'})[1]['foreground'] == {'enabled': False}
+        assert api({'op': 'snapshot', 'format': 'records'})[1]['foreground'] == {'enabled': False}
         revision = api({'op': 'team'})[1]['revision']
         assert api({'op':'team_set','revision':revision,'principal':'peer','membership':{'status':'active','project':'executive','project_access':'read','organization_access':'read'}})[0] == 200
         revision = api({'op': 'team'})[1]['revision']
@@ -67,7 +67,7 @@ def check(provider, provider_env, authorize, authorize_url, forged_status, crede
         assert credential is None or not credential.exists()
         status, page = api({'op': 'settings_sign_out'})
         assert status == 200 and page['chat_waiting'] and not page['account']['signed_in'] and page['sign_in']['state'] == 'idle', page
-        print(f'PASS settings ({provider}): desk starts without credential, owner sign-in URL, forged redirect rejected, chat stays off')
+        print(f'PASS settings ({provider}): server starts without credential, owner sign-in URL, forged redirect rejected, chat stays off')
     finally:
         process.terminate()
         process.wait(timeout=10)
@@ -86,14 +86,14 @@ check('claude', dict(OPERATOR_BACKEND='claude', OPERATOR_AUTH='subscription', NA
 
 for index, (key, value) in enumerate([
     ('OPERATOR_AUTHORIZE', 'not-authorized'),
-    ('DESK_CHAT_AUTHORIZE', 'not-authorized'),
+    ('REMORSE_CHAT_AUTHORIZE', 'not-authorized'),
     ('OPERATOR_MODEL', None),
     ('OPERATOR_MAX_REQUESTS', '0'),
     ('OPERATOR_MAX_OUTPUT_TOKENS', '0'),
     ('OPERATOR_MAX_REQUEST_BYTES', '0'),
     ('OPERATOR_TIMEOUT_MS', '0'),
-    ('DESK_CHAT_MAX_TURNS_PER_PROCESS', '0'),
-    ('DESK_CHAT_MEMBER', ''),
+    ('REMORSE_CHAT_MAX_TURNS_PER_PROCESS', '0'),
+    ('REMORSE_CHAT_MEMBER', ''),
 ]):
     invalid = dict(env)
     if value is None:
@@ -101,7 +101,7 @@ for index, (key, value) in enumerate([
     else:
         invalid[key] = value
     destination = state / ('invalid-' + str(index))
-    result = subprocess.run([str(root / 'target/debug/org-harness-local'), 'desk', str(destination)], env=invalid, capture_output=True, timeout=10)
+    result = subprocess.run([str(root / 'target/debug/remorse-local'), 'serve', str(destination)], env=invalid, capture_output=True, timeout=10)
     assert result.returncode != 0 and not destination.exists(), (key, result.stderr.decode())
 print('PASS settings: absent credentials do not bypass authorization, model, member or budget validation')
 
@@ -112,20 +112,20 @@ def diagnostic(kind, contents, expected, code=None):
         credential.mkdir()
     elif contents is not None:
         credential.write_text(contents)
-    environment = {k:v for k,v in os.environ.items() if not k.startswith(('DESK_CHAT_', 'OPERATOR_', 'AUTOREVIEW_', 'TASK_WORKER_'))}
+    environment = {k:v for k,v in os.environ.items() if not k.startswith(('REMORSE_CHAT_', 'OPERATOR_', 'AUTOREVIEW_', 'TASK_WORKER_'))}
     environment.update(OPERATOR_BACKEND='codex', OPERATOR_AUTH='chatgpt', OPERATOR_AUTH_FILE=str(credential),
                        OPERATOR_MODEL='gpt-5.4', OPERATOR_AUTHORIZE='workspace-data-to-openai',
                        OPERATOR_MAX_REQUESTS='1', OPERATOR_MAX_OUTPUT_TOKENS='1',
                        OPERATOR_MAX_REQUEST_BYTES='1048576', OPERATOR_TIMEOUT_MS='1000')
-    preflight = subprocess.run([str(root/'target/debug/org-harness-local'), '--setup-preflight'], env=environment, capture_output=True, timeout=10)
+    preflight = subprocess.run([str(root/'target/debug/remorse-local'), '--setup-preflight'], env=environment, capture_output=True, timeout=10)
     assert (preflight.returncode == 0) == (expected != 'unavailable'), preflight.stderr.decode()
     log = (destination/'server.log').open('w')
-    process = subprocess.Popen([str(root/'target/debug/org-harness-local'), 'desk', str(destination/'desk')], stdout=log, stderr=log, env=environment)
+    process = subprocess.Popen([str(root/'target/debug/remorse-local'), 'serve', str(destination/'serve')], stdout=log, stderr=log, env=environment)
     try:
-        marker = destination/'desk/desk-url.txt'
+        marker = destination/'serve/local-url.txt'
         deadline = time.monotonic() + 30
         while not marker.exists():
-            assert process.poll() is None and time.monotonic() < deadline, 'diagnostic desk did not start'
+            assert process.poll() is None and time.monotonic() < deadline, 'diagnostic server did not start'
             time.sleep(.05)
         url = urllib.parse.urlparse(marker.read_text().strip())
         token = urllib.parse.parse_qs(url.fragment)['token'][0]

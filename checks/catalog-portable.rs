@@ -1,7 +1,7 @@
 #[path = "catalog-contract.rs"]
 mod contract;
-#[path = "desk-contract.rs"]
-mod desk_contract;
+#[path = "team-contract.rs"]
+mod team_contract;
 #[path = "github-contract.rs"]
 mod github_contract;
 #[path = "procedure-contract.rs"]
@@ -18,7 +18,7 @@ async fn verify(
     result["procedure_learning"] = Box::pin(procedure_contract::verify(sql.clone())).await?;
     result["procedure_reuse"] = Box::pin(reuse_contract::verify(sql.clone())).await?;
     result["procedure_refinement"] = Box::pin(refinement_contract::verify(sql.clone())).await?;
-    result["headless_controls"] = Box::pin(desk_contract::verify(sql)).await?;
+    result["headless_controls"] = Box::pin(team_contract::verify(sql)).await?;
     result["github_issues"] = github_contract::verify()?;
     Ok(result)
 }

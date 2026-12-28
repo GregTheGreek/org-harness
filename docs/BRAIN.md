@@ -1,6 +1,6 @@
 # Brain composition
 
-`org_harness::brain::Brain` assembles the organizational harness above nanocode.
+`remorse::brain::Brain` assembles the organizational harness above nanocode.
 It accepts nanocode's `Sql` interface. It does not open files, bind sockets,
 read environment variables, start a model loop, or provision a hand.
 The local operator and automatic task worker use this composition.
@@ -39,7 +39,7 @@ let brain = Arc::new(Brain::open(
 ).await?);
 let policy = HarnessPolicy::from_brain(brain.clone())?.foreground();
 let tools = brain.tools(task_binding_factory)?;
-let runtime = org_harness::compose_harness(
+let runtime = remorse::compose_harness(
     configure, policy, model, gate_facts, remote_hand, tools,
 ).await?;
 ```
@@ -71,7 +71,7 @@ Membership checks do not cancel an external request that has already left the ho
 | Which member, account and session? | [Session registry](../crates/core/harness/src/session.rs) and current membership | Reuse the reviewed ID and digest to recover a creation receipt. Never replay a claimed start to reconstruct missing native state. |
 | Did the model receive the request? | Native gates, intake and [private receipts](CLOUDFLARE.md#private-receipts-and-waits) | Distinguish admission, partial output and completion. Resolve interruption before a new request. |
 | What was saved? | [Artifact](DELIVERABLES.md#revisions), [task](TASKS.md#durability), [action](ACTIONS.md#recovery-and-continuation) or [note](ORGANIZATION-MEMORY.md#review-and-retention) by exact identity | Read current state and the original receipt. A missing answer cannot disprove a write. |
-| What will wake it? | [Organization reservations](../crates/runtime/desk/src/task/schedule.rs) and [session alarm](../crates/runtime/desk/src/alarm.rs) | Recompute due work from persisted state. A wake grants neither authority nor a new attempt. |
+| What will wake it? | [Organization reservations](../crates/runtime/team/src/task/schedule.rs) and [session alarm](../crates/runtime/team/src/alarm.rs) | Recompute due work from persisted state. A wake grants neither authority nor a new attempt. |
 
 To reopen a session, call `SessionRegistry::load` with the authenticated scope
 and exact session ID. Keep runtime handles,
@@ -217,7 +217,7 @@ Close the turn only after native execution settles. Never reuse a prior request'
 brain for a replacement turn. Private-session behavior is unchanged.
 
 The local server admits one agent turn for an authorized contributor's mention
-through [space conversation handling](../apps/local/src/desk/conversation.rs).
+through [space conversation handling](../apps/local/src/service/conversation.rs).
 It rechecks the sender before provider dispatch. Ordinary messages run no model.
 The [host Worker](ADAPTERS.md#hosted-workspace-api) also screens ordinary
 posts in a tool-free first pass. A reply requires a separate space admission.

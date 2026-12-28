@@ -1,6 +1,6 @@
-use crate::{Result, desk::Policy};
+use crate::{Result, service::Policy};
 #[cfg(not(target_family = "wasm"))]
-use crate::{desk, operator};
+use crate::{operator, service};
 use nanocode::session_host::SessionLog;
 #[cfg(not(target_family = "wasm"))]
 use nanocode::session_host::{Attach, Driven, InboxHost, LoggedEvent, TurnInbox, TurnState};
@@ -8,7 +8,7 @@ use nanocode::session_host::{Attach, Driven, InboxHost, LoggedEvent, TurnInbox, 
 use nanocode_store_sqlite::{Sqlite, Synchronous};
 #[cfg(not(target_family = "wasm"))]
 use nanocode_tool_host::embedded::HostFuture;
-use org_harness::{organization::OrganizationStore, tasks::*, *};
+use remorse::{organization::OrganizationStore, tasks::*, *};
 #[cfg(test)]
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -22,7 +22,7 @@ use std::{
 #[cfg(test)]
 mod checks;
 
-pub(crate) use org_harness_desk::task::*;
+pub(crate) use remorse_team::task::*;
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) struct PinnedBindingFactory(pub(crate) ContextSnapshot);
@@ -35,7 +35,9 @@ impl TaskBindingFactory for PinnedBindingFactory {
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn run(root: &Path, member: &str) -> Result<()> {
-    let policy: Policy = serde_json::from_slice(&std::fs::read(root.join("desk-config.json"))?)?;
+    let policy: Policy = serde_json::from_slice(&std::fs::read(
+        root.join(crate::service::files(root)?.config),
+    )?)?;
     let mut input = String::new();
     std::io::stdin()
         .take(
@@ -55,10 +57,10 @@ pub(crate) fn run(root: &Path, member: &str) -> Result<()> {
         .build()?
         .block_on(async {
             let sql = Arc::new(Sqlite::exclusive(
-                &root.join("desk.sqlite"),
+                &root.join(crate::service::files(root)?.database),
                 Synchronous::Full,
             )?);
-            let result = apply(&policy, sql.clone(), &member, command, desk::now()?).await;
+            let result = apply(&policy, sql.clone(), &member, command, service::now()?).await;
             let close = sql.close().await;
             let value = result?;
             close?;
@@ -78,9 +80,9 @@ fn lock(root: &Path) -> Result<std::fs::File> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(".desk.lock"))?;
+        .open(root.join(crate::service::files(root)?.lock))?;
     lock.try_lock().map_err(|error| {
-        format!("stop the desk and other operators before accessing tasks: {error}")
+        format!("stop the server and other operators before accessing tasks: {error}")
     })?;
     Ok(lock)
 }
@@ -134,7 +136,9 @@ impl InboxHost for Quiet {
 pub(crate) fn run_live(root: &Path, member: &str, task: &str) -> Result<()> {
     let config = operator::Config::from_env()?;
     let client = config.client()?;
-    let policy: Policy = serde_json::from_slice(&std::fs::read(root.join("desk-config.json"))?)?;
+    let policy: Policy = serde_json::from_slice(&std::fs::read(
+        root.join(crate::service::files(root)?.config),
+    )?)?;
     let member = PrincipalId::new(member)?;
     let task = TaskId::new(task)?;
     let _lock = lock(root)?;
@@ -151,7 +155,7 @@ pub(crate) fn run_live(root: &Path, member: &str, task: &str) -> Result<()> {
         .build()?
         .block_on(async {
             let sql = Arc::new(Sqlite::exclusive(
-                &root.join("desk.sqlite"),
+                &root.join(crate::service::files(root)?.database),
                 Synchronous::Full,
             )?);
             let result: Result<()> = async {

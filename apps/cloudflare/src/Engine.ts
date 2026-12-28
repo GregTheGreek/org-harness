@@ -15,7 +15,7 @@ type Exports = {
   history_execute(): void
   hand_execute(): void
   chat_execute(): void
-  desk_execute(): void
+  team_execute(): void
   review_execute(): void
   alarm_execute(): void
   initialize(): void
@@ -32,7 +32,7 @@ type SqlRequest = {
 
 type Reply = { status: 'ok'; value: unknown } | { status: 'error'; message: string }
 
-const endpoints = ['alarm', 'chat', 'desk', 'github', 'hand', 'history'] as const
+const endpoints = ['alarm', 'chat', 'team', 'github', 'hand', 'history'] as const
 type Endpoint = typeof endpoints[number] | 'organization' | { review: Contracts.ModelProvider }
 
 export function create(options: create.Options): create.ReturnType {

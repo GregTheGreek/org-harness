@@ -9,12 +9,12 @@ import time
 import urllib.parse
 
 root = Path(__file__).resolve().parents[1]
-subprocess.run(['cargo', 'build', '--locked', '--offline', '-p', 'org-harness-local'], cwd=root, check=True)
+subprocess.run(['cargo', 'build', '--locked', '--offline', '-p', 'remorse-local'], cwd=root, check=True)
 (root / 'output').mkdir(exist_ok=True)
 state = Path(tempfile.mkdtemp(prefix='check-login-', dir=root / 'output'))
 env = dict(os.environ, OPERATOR_AUTH_FILE=str(state / 'auth.json'))
 with (state / 'url').open('w') as out, (state / 'log').open('w') as err:
-    process = subprocess.Popen([str(root / 'target/debug/org-harness-local'), 'login'], stdin=subprocess.PIPE, stdout=out, stderr=err, env=env)
+    process = subprocess.Popen([str(root / 'target/debug/remorse-local'), 'login'], stdin=subprocess.PIPE, stdout=out, stderr=err, env=env)
     try:
         deadline = time.monotonic() + 10
         while not (state / 'log').read_text():

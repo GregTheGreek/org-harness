@@ -1,13 +1,13 @@
 mod history;
 use crate::{
     Error, SessionBinding,
-    desk::{DeskState, DeskStore, MemoryReviewStatus, ReviewPermit},
     organization::OrganizationStore,
     prompt::TurnAuthorization,
+    records::{MemoryReviewStatus, RecordStore, ReviewPermit, ScopeRecords},
 };
 use nanocode_sync::Atom;
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
-pub use org_harness_core::memory::review::*;
+pub use remorse_core::memory::review::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{num::NonZeroUsize, sync::Arc};
@@ -23,7 +23,7 @@ struct FinishArgs {
 pub struct ReviewTools {
     binding: SessionBinding,
     directory: OrganizationStore,
-    store: DeskStore,
+    store: RecordStore,
     permit: ReviewPermit,
     max_bytes: NonZeroUsize,
     progress: Atom<Progress>,
@@ -46,7 +46,7 @@ impl ReviewTools {
     pub fn new(
         binding: SessionBinding,
         directory: OrganizationStore,
-        store: DeskStore,
+        store: RecordStore,
         permit: ReviewPermit,
         max_bytes: NonZeroUsize,
     ) -> Self {
@@ -75,7 +75,7 @@ impl ReviewTools {
             ),
         ]
     }
-    pub async fn authorize(&self) -> Result<DeskState, Error> {
+    pub async fn authorize(&self) -> Result<ScopeRecords, Error> {
         self.directory
             .load()
             .await?

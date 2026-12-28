@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import * as Path from 'node:path'
 import * as Fs from 'node:fs/promises'
 const root = Path.resolve('../..')
-globalThis.organizationModule = await WebAssembly.compile(await Fs.readFile(Path.join(root,'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm')))
+globalThis.organizationModule = await WebAssembly.compile(await Fs.readFile(Path.join(root,'target/wasm32-unknown-unknown/debug/remorse_cloudflare.wasm')))
 let now = Date.parse('2026-12-01T00:00:00.001Z')
 Date.now = () => now
 const dir = await Fs.mkdtemp(Path.join(root, 'output/host-task-contract-'))
@@ -61,27 +61,27 @@ function context(){return {storage:new Storage(), waitUntil(promise){promise.cat
     module:globalThis.organizationModule, limits:()=>limits, sqlValueBytes:()=>Host.sqlValueBytes,
   })
   const org=new OrganizationObject(context(),envBase)
-  const snapshot={policy:Host.deskPolicy(envBase),principal:'owner',request:{kind:'operation',operation:{op:'snapshot'}}}
-  assert.equal(org.desk(snapshot).ok.member.principal,'owner')
+  const snapshot={policy:Host.teamPolicy(envBase),principal:'owner',request:{kind:'operation',operation:{op:'snapshot'}}}
+  assert.equal(org.team(snapshot).ok.member.principal,'owner')
   limits={...limits,request_bytes:1}
-  assert.throws(()=>org.desk(snapshot),/request exceeds host policy/)
+  assert.throws(()=>org.team(snapshot),/request exceeds host policy/)
   limits=Host.limits
-  assert.equal(org.desk(snapshot).ok.member.principal,'owner')
-  const desk=operation=>org.desk({...snapshot,request:{kind:'operation',operation}})
-  const before=desk({op:'team'}).ok
+  assert.equal(org.team(snapshot).ok.member.principal,'owner')
+  const team=operation=>org.team({...snapshot,request:{kind:'operation',operation}})
+  const before=team({op:'team'}).ok
   const add={op:'team_set',revision:before.revision,principal:'peer',
     membership:{status:'active',project:'peer',project_access:'write',organization_access:'read'}}
   limits={...Host.limits,result_bytes:1}
-  assert.throws(()=>desk(add),/response exceeds host policy/)
+  assert.throws(()=>team(add),/response exceeds host policy/)
   limits=Host.limits
-  assert.deepEqual(desk({op:'team'}).ok,before)
-  assert.ok('ok' in desk(add))
-  assert.equal(desk({op:'team'}).ok.members.peer.status,'active')
-  console.log('pass cached desk honors changed limits and rolls back mutation when the reply exceeds policy')
+  assert.deepEqual(team({op:'team'}).ok,before)
+  assert.ok('ok' in team(add))
+  assert.equal(team({op:'team'}).ok.members.peer.status,'active')
+  console.log('pass cached team honors changed limits and rolls back mutation when the reply exceeds policy')
 }
-function fixture(desk=async()=>({ok:{finished:true}})){
+function fixture(team=async()=>({ok:{finished:true}})){
   const ctx=context(),done=[]
-  const env={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({desk,execute:async()=>({})})},DIRECTORY:{idFromName:x=>x,get:()=>({taskDone:async(...args)=>done.push(args)})}}
+  const env={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({team,execute:async()=>({})})},DIRECTORY:{idFromName:x=>x,get:()=>({taskDone:async(...args)=>done.push(args)})}}
   return {ctx,env,done,session:new SessionObject(ctx,env)}
 }
 globalThis.chatCount=0;globalThis.physicalCount=0
@@ -135,7 +135,7 @@ console.log('pass review controls recover an unindexed acknowledgment and preser
 const dirCtx=context();const directory=new DirectoryObject(dirCtx,envBase);await dirCtx.storage.put('taskRun',{session:run.binding.session,task:{...run,request:'new-task'},state:'waiting',started_ms:Date.now()});await directory.taskDone(run.binding.session,run.request);assert.equal((await dirCtx.storage.get('taskRun')).task.request,'new-task')
 console.log('pass stale same-session acknowledgment cannot release a different request')
 const ambiguousCtx=context(),ambiguousSessionCtx=context();let firstAdmission=true;let settlementAttempts=0
-const ambiguousEnv={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({execute:async()=>({}),desk:async command=>command.request.kind==='task_pass'?{ok:{state:firstAdmission?'start':'idle',task:firstAdmission?(firstAdmission=false,run):null,next_due_ms:Date.now()+2000}}:(++settlementAttempts,{ok:{finished:true}})})},SESSIONS:{idFromName:x=>x,get:()=>({provision:(...args)=>ambiguousSession.provision(...args),startTask:async(...args)=>{await ambiguousSession.startTask(...args);throw new Error('response lost after accepted handoff')},settleTask:(...args)=>ambiguousSession.settleTask(...args)})},DIRECTORY:{idFromName:x=>x,get:()=>ambiguousDirectory}}
+const ambiguousEnv={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({execute:async()=>({}),team:async command=>command.request.kind==='task_pass'?{ok:{state:firstAdmission?'start':'idle',task:firstAdmission?(firstAdmission=false,run):null,next_due_ms:Date.now()+2000}}:(++settlementAttempts,{ok:{finished:true}})})},SESSIONS:{idFromName:x=>x,get:()=>({provision:(...args)=>ambiguousSession.provision(...args),startTask:async(...args)=>{await ambiguousSession.startTask(...args);throw new Error('response lost after accepted handoff')},settleTask:(...args)=>ambiguousSession.settleTask(...args)})},DIRECTORY:{idFromName:x=>x,get:()=>ambiguousDirectory}}
 const ambiguousDirectory=new DirectoryObject(ambiguousCtx,ambiguousEnv),ambiguousSession=new SessionObject(ambiguousSessionCtx,ambiguousEnv)
 const beforeAmbiguous=globalThis.chatCount;await ambiguousDirectory.alarm();assert.equal(await ambiguousCtx.storage.get('taskRun'),undefined);assert.equal((await ambiguousSessionCtx.storage.get('taskRun')).state,'settling');await ambiguousSession.alarm();assert.equal(globalThis.chatCount,beforeAmbiguous);assert.equal(settlementAttempts,1);assert.equal(await ambiguousCtx.storage.get('taskRun'),undefined)
 console.log('pass ambiguous startup settles through Session only and never resubmits')
@@ -143,7 +143,7 @@ const lost=context(), recovered=[]
 let passes=0
 const expiry=Date.now()+600000
 const recoveryEnv={...envBase,
-  ORGANIZATIONS:{idFromName:x=>x,get:()=>({desk:async({request})=>{
+  ORGANIZATIONS:{idFromName:x=>x,get:()=>({team:async({request})=>{
     assert.equal(request.kind,'task_pass')
     if (++passes===1) throw new Error('lost admission response')
     if (passes===2) return {ok:{state:'waiting',next_due_ms:expiry}}
@@ -242,7 +242,7 @@ console.log('pass every private chat is reviewed by default with the host policy
   const calls=[]
   const env={...envBase,GITHUB_ISSUES:JSON.stringify({account:'release'}),GITHUB_ISSUES_TOKEN:'token',ORGANIZATIONS:{idFromName:x=>x,get:()=>({
     execute:async command=>{calls.push(command.op);return command.op==='github_catalog'?{accounts:[{id:'release'}]}:{}},
-    desk:async({principal,request})=>{
+    team:async({principal,request})=>{
       if(request.kind==='operation'){
         const op=request.operation;calls.push(op.op)
         if(op.op==='host_health')return{ok:{catalog:installed?catalog:{status:'unconfigured'},hand:{status:'unsupported'}}}

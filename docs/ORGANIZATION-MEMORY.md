@@ -38,7 +38,7 @@ These steps use the local server. On the hosted Worker, Cloudflare Access
 signs members in and the deploy settings' `members` list admits them; see
 [Access control](ACCESS.md).
 
-1. Start `scripts/desk` and authenticate JSON commands with the private owner bearer.
+1. Start `scripts/serve` and authenticate JSON commands with the private owner bearer.
 2. Use `team_set` to add a stable member/project ID and explicit project/organization
    read/write grants. Active members can read organization memory. A member has one
    current project; the bootstrap owner cannot be changed or revoked through this API.
@@ -103,7 +103,7 @@ const receipt = await api({
 })
 ```
 
-[Team](../crates/runtime/desk/src/desk/team.rs) checks the owner and loads
+[Team](../crates/runtime/team/src/api/team.rs) checks the owner and loads
 the installed text on both calls. [Scoped memory](../crates/core/harness/src/memory/store/guidance.rs)
 binds the offer to the reviewer’s scope, source copy, action and base revision.
 An intervening edit or pack change requires a fresh review. Retry an uncertain
@@ -265,7 +265,7 @@ a note or returns that text to the model. The next ordinary edit creates
 the current postings. Indexed matches and older rows use the same ranking
 and result budget. Checking coverage still costs work with
 the size of the audience, and broad terms can match most records. The
-[scale and upgrade checks](../crates/org-harness/tests/memory.rs) cover
+[scale and upgrade checks](../crates/remorse/tests/memory.rs) cover
 10,000 distractors, ties across pages, mixed index generations, stale
 replays and withdrawal. These checks measure retrieval mechanics. Model
 choices under ambiguity need [separate evaluation](EVALUATION.md#memory-and-procedure-review).

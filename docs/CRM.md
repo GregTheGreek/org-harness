@@ -58,7 +58,7 @@ Create a local manifest outside Git:
 ```
 
 ```sh
-target/debug/org-harness-local crm-import /path/to/state owner /path/to/manifest.json
+target/debug/remorse-local crm-import /path/to/state owner /path/to/manifest.json
 ```
 
 Import makes no network calls and publishes nothing to shared memory.
@@ -113,7 +113,7 @@ HTTPS is mandatory; redirects and embedded credentials are rejected.
 export CRM_CONFIG=/private/path/crm.json
 export CRM_AUTHORIZE=selected-workspace-data-to-reviewed-crm-adapter
 # Supply CRM_TOKEN through the approved host credential mechanism, never this file.
-scripts/desk /path/to/state
+scripts/serve /path/to/state
 ```
 
 Read/prepare access does not enable writes.
@@ -172,7 +172,7 @@ No live CRM account, source account or model credentials are needed by these che
 Scripted results do not establish model effectiveness, live provider acceptance or cloud deployment.
 
 The [portable service](../crates/workflows/crm/src) accepts a host transport.
-Test the [local binding](../apps/local/src/desk/team.rs) separately from
+Test the [local binding](../apps/local/src/service/team.rs) separately from
 the [contract and store](../crates/workflows/crm-core/src). Neither the
 foundation nor the Cloudflare bridge acquires this dependency.
 

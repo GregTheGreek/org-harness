@@ -11,7 +11,7 @@ mod tools;
 use crate::{Error, SessionBinding, continuation::ContinuationReceipt};
 use nanocode_agent::{SessionLog, Submission, Submitted};
 use nanocode_durability_core::Sql;
-pub use org_harness_core::tasks::*;
+pub use remorse_core::tasks::*;
 pub use tools::TaskTools;
 
 pub const TASK_TOOLS: &[&str] = &[
@@ -23,7 +23,7 @@ pub const TASK_TOOLS: &[&str] = &[
     "cancel_current_task_follow_up",
     "current_task_outcome",
 ];
-pub use org_harness_core::prompt::TASK_PROMPT;
+pub use remorse_core::prompt::TASK_PROMPT;
 
 pub async fn enqueue_task_event<H: Sql + Send + Sync + ?Sized + 'static>(
     tasks: &ScopedTasks,

@@ -8,7 +8,7 @@ import * as Engine from '../src/Engine.ts'
 const root = Path.resolve('../..')
 const dir = await Fs.mkdtemp(Path.join(root, 'output/hand-policy-'))
 const Module = WebAssembly.Module as unknown as new (bytes: Uint8Array) => WebAssembly.Module
-const module = new Module(await Fs.readFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/org_harness_cloudflare.wasm')))
+const module = new Module(await Fs.readFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/remorse_cloudflare.wasm')))
 const db = new DatabaseSync(':memory:')
 const limits = { page_items: 10, request_bytes: 2097152, result_bytes: 2097152, state_bytes: 2097152, tool_output_tokens: 4096 }
 const engine = Engine.create({ module, hand: true, limits, sql: { transaction(_kind, _operation, statements) {

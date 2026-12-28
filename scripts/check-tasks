@@ -14,20 +14,20 @@ process = None
 log = None
 url = None
 token = None
-binary = root/'target/debug/org-harness-local'
-env = {k:v for k,v in os.environ.items() if not k.startswith('DESK_CHAT_') and k not in ['ANTHROPIC_API_KEY','OPERATOR_AUTHORIZE','AUTOREVIEW_AUTHORIZE','TASK_WORKER_AUTHORIZE']}
+binary = root/'target/debug/remorse-local'
+env = {k:v for k,v in os.environ.items() if not k.startswith('REMORSE_CHAT_') and k not in ['ANTHROPIC_API_KEY','OPERATOR_AUTHORIZE','AUTOREVIEW_AUTHORIZE','TASK_WORKER_AUTHORIZE']}
 
 
 def start():
     global process, log, url, token
-    marker = state/'desk-url.txt'
+    marker = state/'local-url.txt'
     if marker.exists():
         marker.unlink()
     log = (state.parent/(state.name+'-server.log')).open('a')
-    process = subprocess.Popen([str(binary),'desk',str(state)],stdout=log,stderr=log,env={**env,'ANTHROPIC_API_KEY':'synthetic-not-a-real-key','OPERATOR_AUTHORIZE':'workspace-data-to-anthropic','AUTOREVIEW_AUTHORIZE':'periodic-workspace-data-to-anthropic','TASK_WORKER_AUTHORIZE':'periodic-workspace-data-to-anthropic'})
+    process = subprocess.Popen([str(binary),'serve',str(state)],stdout=log,stderr=log,env={**env,'ANTHROPIC_API_KEY':'synthetic-not-a-real-key','OPERATOR_AUTHORIZE':'workspace-data-to-anthropic','AUTOREVIEW_AUTHORIZE':'periodic-workspace-data-to-anthropic','TASK_WORKER_AUTHORIZE':'periodic-workspace-data-to-anthropic'})
     deadline = time.monotonic()+30
     while not marker.exists():
-        assert process.poll() is None and time.monotonic()<deadline, f'desk startup failed: {state}'
+        assert process.poll() is None and time.monotonic()<deadline, f'server startup failed: {state}'
         time.sleep(.05)
     url = urllib.parse.urlsplit(marker.read_text().strip())
     token = urllib.parse.parse_qs(url.fragment)['token'][0]
@@ -73,7 +73,7 @@ try:
     start()
     task({'command':'create','id':'release','role':'executive','details':{'title':'Review release','rationale':'Resolve scope','description':'Imported evidence only. No sending.'}})
     assert read()['state']['status']=='recorded'
-    snapshot=api({'op':'snapshot'})
+    snapshot=api({'op':'snapshot', 'format': 'records'})
     assert snapshot['tasks'][0]['details']['title']=='Review release'
     assert snapshot['task_worker']=={'enabled':False}
     assert snapshot['task_attempts']==[]

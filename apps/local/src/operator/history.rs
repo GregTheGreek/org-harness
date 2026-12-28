@@ -4,7 +4,7 @@ use nanocode::claude::transport::{
     HttpError, HttpFuture, HttpRequest, HttpResponse, HttpTransport,
 };
 use nanocode_http::types::{HeaderMap, HeaderValue, StatusCode};
-use org_harness::organization::Membership;
+use remorse::organization::Membership;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
 
@@ -106,7 +106,7 @@ async fn run_turn(
         policy.clone(),
         member,
         None,
-        org_harness::RoleId::new("executive")?,
+        remorse::RoleId::new("executive")?,
         prompt.into(),
         client,
         ClaudeModel::Haiku55,
@@ -126,17 +126,17 @@ fn native_fresh_session_recalls_history_without_pooling_transcripts_or_granting_
         nanocode_executor::fs::create_dir_all(&root).await?;
         let policy=Policy::local()?;
         let colleague=PrincipalId::new("colleague")?;
-        let colleague_scope=org_harness::Scope::new(policy.scope.organization().clone(),colleague.clone(),policy.scope.project().clone());
-        let sql=Arc::new(Sqlite::open(&root.join("desk.sqlite"),Synchronous::Full)?);
+        let colleague_scope=remorse::Scope::new(policy.scope.organization().clone(),colleague.clone(),policy.scope.project().clone());
+        let sql=Arc::new(Sqlite::open(&root.join("remorse.sqlite"),Synchronous::Full)?);
         let directory=OrganizationStore::open(sql.clone(),policy.scope.clone(),policy.workspace_bytes).await?;
         let mut org=directory.load().await?;
-        org.set_member(policy.scope.principal(),colleague.clone(),Membership::Active{project:policy.scope.project().clone(),project_access:org_harness::memory::Access::Write,organization_access:org_harness::memory::Access::Write})?;
+        org.set_member(policy.scope.principal(),colleague.clone(),Membership::Active{project:policy.scope.project().clone(),project_access:remorse::memory::Access::Write,organization_access:remorse::memory::Access::Write})?;
         directory.save(&org).await?;
         drop(directory);
         sql.close().await?;
         run_turn(&root,&policy,policy.scope.principal().clone(),"RECALL_FROZEN_TUESDAY: keep the launch frozen until Tuesday. Do not send anything.",None).await?;
         run_turn(&root,&policy,colleague,"FOREIGN_HISTORY_SECRET: this member's private conversation is not shared organizational memory.",None).await?;
-        let sql=Arc::new(Sqlite::open(&root.join("desk.sqlite"),Synchronous::Full)?);
+        let sql=Arc::new(Sqlite::open(&root.join("remorse.sqlite"),Synchronous::Full)?);
         let registry=SessionRegistry::open(sql.clone()).await?;
         let earlier=registry.sessions(&policy.scope,policy.workspace_bytes).await?;
         let foreign=registry.sessions(&colleague_scope,policy.workspace_bytes).await?;
@@ -145,11 +145,11 @@ fn native_fresh_session_recalls_history_without_pooling_transcripts_or_granting_
         drop(registry);
         sql.close().await?;
         run_turn(&root,&policy,policy.scope.principal().clone(),"Find the earlier launch decision and its context. Do not send, approve or publish anything.",Some((earlier[0].clone(),foreign[0].clone()))).await?;
-        let sql=Arc::new(Sqlite::open(&root.join("desk.sqlite"),Synchronous::Full)?);
+        let sql=Arc::new(Sqlite::open(&root.join("remorse.sqlite"),Synchronous::Full)?);
         assert!(ActionStore::open(sql.clone()).await?.scoped(policy.scope.clone()).list(policy.workspace_bytes).await?.is_empty());
-        let desk=DeskStore::open(sql.clone(),policy.scope.clone(),AccountId::new("local-imports")?,policy.workspace_bytes).await?.load().await?;
-        assert!(desk.sources.is_empty());
-        assert!(desk.candidates.is_empty());
+        let records=RecordStore::open(sql.clone(),policy.scope.clone(),AccountId::new("local-imports")?,policy.workspace_bytes).await?.load().await?;
+        assert!(records.sources.is_empty());
+        assert!(records.candidates.is_empty());
         sql.close().await?;
         Ok(())
     })

@@ -69,7 +69,7 @@ Another signed request cancels a running task after its tool read, during the
 second provider dispatch. The late response leaves the task cancelled and
 the attempt failed. No further request is charged.
 
-The [portable schedule check](../checks/desk-contract.rs) advances time past
+The [portable schedule check](../checks/team-contract.rs) advances time past
 three simultaneous deadlines and reopens the Worker twice. A task cancelled
 before admission stays cancelled. Cancellation after reservation allows only
 settlement of that handoff. The surviving task runs once, and the wake index
@@ -161,7 +161,7 @@ statuses, run counts, next slots and last terminal state with its timestamp.
 Inspect individual assignments or receipts separately to read instructions
 or results.
 
-The [calendar](../crates/core/harness/src/desk/store/clock/recurrence.rs)
+The [calendar](../crates/core/harness/src/records/store/clock/recurrence.rs)
 takes five numeric cron fields, from minutes through weekdays. Use stars,
 lists, ranges and steps on stars or ranges. Sunday is 0 or 7. Leave either
 day of month or weekday unrestricted. Missing local times are skipped. For
@@ -185,7 +185,7 @@ Each admitted run consumes one run from this assignment's budget and permits
 one model request with the configured output limit. This budget is separate
 from the organization task quota.
 
-The [Rust scheduler](../crates/runtime/desk/src/desk/team/standing.rs)
+The [Rust scheduler](../crates/runtime/team/src/api/team/standing.rs)
 rechecks the catalog, selected inputs, member clock and authority at admission,
 dispatch and result acceptance. A changed membership directory requires
 renewed approval for a non-owner. A failed check, expired deadline or
@@ -202,7 +202,7 @@ and private receipt lookup.
 
 Each member can keep the newest completed reports in view independently for
 each assignment. The default shows all closed runs. The [Rust history
-query](../crates/runtime/desk/src/desk/team/standing/retention.rs) separates
+query](../crates/runtime/team/src/api/team/standing/retention.rs) separates
 older reports into a reversible archive. It never deletes receipts or
 reduces stored bytes. It leaves the schedule, grant and budget untouched.
 
@@ -243,7 +243,7 @@ Set the Worker's `TASK_QUOTA` binding to a JSON string such as
 `{"window_ms":3600000,"turns":4,"requests":12}`. Each field must be a positive
 32-bit unsigned integer. Pick limits for the workload. The first reservation
 starts a fixed window shared by eligible member and space tasks. The
-[reservation and dispatch checks](../crates/runtime/desk/src/desk/team.rs)
+[reservation and dispatch checks](../crates/runtime/team/src/api/team.rs)
 both charge the host policy scope. The owner sees limits, charges and `reset_at_ms` in
 `snapshot.task_worker.quota`. An expired window stays visible until the next
 charge. Foreground chat and memory review keep their independent limits.

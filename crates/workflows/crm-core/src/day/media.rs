@@ -1,7 +1,7 @@
 use super::{Error, content::Kind, rejected};
 pub use foundation::{Format, INSTRUCTIONS};
-use org_harness_core::Revision;
-use org_harness_core::evidence::media as foundation;
+use remorse_core::Revision;
+use remorse_core::evidence::media as foundation;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::num::NonZeroUsize;

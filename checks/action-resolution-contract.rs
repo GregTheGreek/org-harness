@@ -2,7 +2,7 @@
 mod reply_envelope;
 use super::*;
 use nanocode::loop_guard::{GuardDecision, GuardEvent, GuardInvocation, LoopGuard};
-use org_harness::{actions::*, prompt::confirms_resolutions};
+use remorse::{actions::*, prompt::confirms_resolutions};
 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     Box::pin(reply_envelope::verify(sql.clone())).await?;
@@ -17,7 +17,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             SessionId::new(session)?,
             ContextSnapshot::new(
                 scope.clone(),
-                TaskId::new("desk")?,
+                TaskId::new("records")?,
                 AccountId::new(account)?,
                 Revision::new("one")?,
                 vec![],
@@ -45,8 +45,8 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         body: "secret body".into(),
     };
     for (id, session, task, account) in [
-        ("a", "other", "desk", "current"),
-        ("b", "origin", "desk", "foreign"),
+        ("a", "other", "records", "current"),
+        ("b", "origin", "records", "foreign"),
         ("c", "origin", "different", "current"),
     ] {
         let row = store
@@ -126,11 +126,11 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         .await?;
     let page = brain.resolutions(request.clone()).await?.unwrap();
     let verified = page.wake_event().unwrap();
-    let key = org_harness::continuation::action_request(&scope, verified)?;
+    let key = remorse::continuation::action_request(&scope, verified)?;
     assert!(key.as_str().starts_with("org-action-"));
     assert_eq!(
         key,
-        org_harness::continuation::action_request(
+        remorse::continuation::action_request(
             &scope,
             brain
                 .resolutions(request.clone())
@@ -420,7 +420,7 @@ async fn watch_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     );
     let requests = page
         .wake_events()
-        .map(|event| org_harness::continuation::action_request(&scope, event).unwrap())
+        .map(|event| remorse::continuation::action_request(&scope, event).unwrap())
         .collect::<Vec<_>>();
     assert_ne!(requests[0], requests[1]);
     assert_ne!(requests[2], requests[3]);

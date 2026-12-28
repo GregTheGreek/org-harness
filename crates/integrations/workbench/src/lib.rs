@@ -6,7 +6,7 @@ mod scratch;
 pub use hand::Hand;
 
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
-use org_harness_runtime::{Error, SessionBinding, prompt::TurnAuthorization};
+use remorse_runtime::{Error, SessionBinding, prompt::TurnAuthorization};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -52,7 +52,7 @@ pub struct Workbench {
     authorization: Vec<Arc<dyn TurnAuthorization>>,
     limits: Limits,
     busy: AtomicBool,
-    store: Option<org_harness_runtime::artifacts::ScopedArtifacts>,
+    store: Option<remorse_runtime::artifacts::ScopedArtifacts>,
 }
 
 impl Workbench {
@@ -73,7 +73,7 @@ impl Workbench {
 
     pub fn local_artifacts(
         mut self,
-        store: org_harness_runtime::artifacts::ScopedArtifacts,
+        store: remorse_runtime::artifacts::ScopedArtifacts,
     ) -> Result<Self, Error> {
         store.authorize(&self.binding)?;
         self.store = Some(store);
@@ -210,7 +210,7 @@ fn file_bytes<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Vec<u8>, D
     match Body::deserialize(decoder)? {
         Body::Text(value) => Ok(value.into_bytes()),
         Body::Binary { base64 } => {
-            org_harness_runtime::artifacts::ArtifactDocument::decode_binary(&base64)
+            remorse_runtime::artifacts::ArtifactDocument::decode_binary(&base64)
                 .map_err(serde::de::Error::custom)
         }
     }

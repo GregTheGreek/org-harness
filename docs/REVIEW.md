@@ -97,7 +97,7 @@ the attempt incomplete. Only the current window advances.
 ### One alarm per private session
 
 [`SessionObject.alarm()`](../apps/cloudflare/host/SessionObject.ts) calls
-[Rust alarm selection](../crates/runtime/desk/src/alarm.rs). Nanocode's
+[Rust alarm selection](../crates/runtime/team/src/alarm.rs). Nanocode's
 `WakeIndex` stores three independent deadlines in the session's SQL.
 
 | Key | Work when due |
@@ -149,12 +149,12 @@ await review.control(identity, { op: 'read' })
 await review.export(identity, afterGateSequence, gateCount)
 ```
 
-Use `Desk.create<Env, Principal, Review.Command>` to apply the existing bearer,
+Use `Api.create<Env, Principal, Review.Command>` to apply the existing bearer,
 same-origin, no-cookie, bounded-body and no-store HTTP boundary to review commands.
 Export can be a separately authenticated host route invoking `review.export`.
 The host must route these calls to the correct organization-qualified private
 object; exposing raw organization commands or fixture setup endpoints is unsafe.
-Mount `Desk.create<Env, Principal, Review.Command>` on a private review API route.
+Mount `Api.create<Env, Principal, Review.Command>` on a private review API route.
 The host's `target` returns `{ control: command => privateSession.reviewControl(identity, command) }`;
 that RPC delegates to `review.control`. Select the identity and organization-qualified
 object from authenticated host state, never client-supplied scope.
