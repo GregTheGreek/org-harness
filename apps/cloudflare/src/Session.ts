@@ -24,7 +24,7 @@ function isTurnCommand(command: unknown) {
 }
 
 const machineTool: Contracts.HostTool = { name: 'dev_machine_attach', effect: 'idempotent', parameters: { type: 'object', additionalProperties: false, properties: {} },
-  description: 'Attach this task\'s own development machine (a boxd Linux VM with a shell, git, the code repository and a build toolchain) as the `workbench` hand, waking it, or making a fresh copy of the organization template when the task has none. No other task or chat uses it, and it is deleted when the task ends. Takes up to a minute. Follow what it returns: its result says how you reach the shell.' }
+  description: 'Attach this thread\'s own development machine (a boxd Linux VM with a shell, git, the code repository and a build toolchain) as the `workbench` hand, waking it, or making a fresh copy of the organization template when the thread has none. No other thread, chat or Space uses it, and it is deleted when the thread ends. Takes up to a minute. Follow what it returns: its result says how you reach the shell.' }
 const execTool: Contracts.HostTool = { name: 'dev_machine_exec', effect: 'external', parameters: { type: 'object', additionalProperties: false, required: ['cmd'], properties: { cmd: { type: 'string', description: 'A bash command, run as the agent user in a login shell.' }, workdir: { type: 'string', description: 'Directory to run in. Default ~/work/remorse, the organization\'s checkout.' } } },
   description: 'Run one shell command on the development machine dev_machine_attach attached in this reply, and return its exit code with stdout and stderr together. Each call gets up to five minutes. A failed call is reported, never run again.' }
 const pushTool: Contracts.HostTool = { name: 'github_push', effect: 'external', parameters: { type: 'object', additionalProperties: false, properties: {} },
@@ -33,13 +33,16 @@ const pushTool: Contracts.HostTool = { name: 'github_push', effect: 'external', 
 function pushInstructions(push: NonNullable<connect.Options['push']>) {
   const how = `Pushing to GitHub works only through the harness: each person connects their own GitHub account in Settings, and the github_push tool pushes the attached development machine's commits to ${push.repository} master from the account of the person who sent the current message, with a one-time pass the harness gives the machine for that one push. The machine holds no GitHub credential by design, so never use gh auth, git credentials, tokens or SSH keys, and never ask anyone for a token.`
   if (!push.login) return `${how} The person who sent this message has not connected GitHub. When they ask to push or whether GitHub is connected, tell them to click Connect next to GitHub in Settings, then ask again. Never push with another person's account.`
-  return `${how} The person who sent this message is connected to GitHub as @${push.login}. ${push.run ? 'Call github_push after the checks pass.' : 'Pushes happen inside a task: the task that changes the code calls github_push from its own development machine once its checks pass.'}`
+  return `${how} The person who sent this message is connected to GitHub as @${push.login}. ${push.run ? 'Call github_push after the checks pass.' : 'Pushes happen inside a thread: the thread that changes the code calls github_push from its own development machine once its checks pass.'}`
 }
-const machineInstructions = 'This task can use its own remote development machine (boxd), asleep while unused. When the work needs a real shell, a repository, a build, tests or git, call dev_machine_attach instead of saying you cannot, then follow what it returns. Until its shell is attached you have no machine: never say you ran, downloaded, cloned or changed anything on one, and never ask a person to run commands for you.'
+/** Where a thread's virtual filesystem keeps its files. */
+export const vfsRoot = '/workspace'
+const vfsInstructions = `This thread works in its own virtual filesystem under ${vfsRoot}: files and a shell of builtin commands (grep, sed, jq, awk and similar) that persist for the thread's life. It has no network, package installs, compilers, git or code repository.`
+const machineInstructions = 'When the work needs more than the virtual filesystem, this thread can get its own dedicated remote development machine (boxd), asleep while unused. When the work needs a real shell, a repository, a build, tests or git, call dev_machine_attach instead of saying you cannot, then follow what it returns. Until its shell is attached you have no machine: never say you ran, downloaded, cloned or changed anything on one, and never ask a person to run commands for you.'
 /** A chat or space turn holds no machine, so its reply stays short and the next message never waits behind shell work. */
-const taskInstructions = `This conversation never runs shell work itself, so its replies stay short and the next message never waits. Running commands, reading or changing code, builds, tests, git and pushes each run inside a task: a separate thread with its own fresh development machine, which works in the background as the person who asked and pushes as them.
-When someone asks for that kind of work, call list_tasks first. If an open task covers the same piece of work, one that would ship together with it, send the request into that task with follow_up_task, even when another person started it. Otherwise start a new task with create_task and start:true, with a self-contained description; pass start:false only when the person asks to record the work for later. Then end the reply at once, in one or two plain sentences that name the task you used and say whether it is new, such as: Started a new task, "Make the save button green". Or: Added this to the open task "API routes for projects".
-Never do the work here, wait for a task, poll it or claim its result: people follow each task, its progress and its result in the task's own thread.`
+const taskInstructions = `This conversation is a coordination space: it never runs shell work itself, so its replies stay short and the next message never waits. Running commands, reading or changing code, builds, tests, git and pushes each happen in a thread it spins off. A thread works in the background as the person who asked, in its own virtual filesystem or on its own dedicated development machine, and pushes as that person. People open a thread to follow it and message it directly.
+When someone asks for that kind of work, call list_tasks first (threads are tasks in your tools). If an open thread covers the same piece of work, one that would ship together with it, send the request into that thread with follow_up_task, even when another person started it. Otherwise start a new thread with create_task and start:true, with a self-contained description; pass start:false only when the person asks to record the work for later. Then end the reply at once, in one or two plain sentences that name the thread you used and say whether it is new, such as: Started a new thread, "Make the save button green". Or: Added this to the open thread "API routes for projects".
+Never do the work here, wait for a thread, poll it or claim its result: people follow each thread, its progress and its result in the thread itself.`
 
 export async function connect(options: connect.Options): Promise<connect.ReturnType> {
   const scope = { ...options.scope }
@@ -70,6 +73,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   if (remote?.tools.some(tool => manifest.tools.some(existing => existing.name === tool.name)))
     throw new Error('brain and hand tool names must be distinct')
 
+  const vfs = remote ? undefined : options.vfs
   const tools = [...manifest.tools, ...(remote?.tools ?? []), ...(options.machine ? [machineTool] : []), ...(options.exec ? [execTool] : []), ...(options.push?.run ? [pushTool] : []), ...(options.questionTools ?? [])]
   if (new Set(tools.map(tool => tool.name)).size !== tools.length) throw new Error('Host tool names must be distinct')
   if (manifest.catalog_execution) {
@@ -79,10 +83,11 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   }
 
   return {
-    configuration: { session_id: session, tools, ...(remote?.configuration ?? {}) },
+    configuration: { session_id: session, tools, ...(remote?.configuration ?? {}), ...(vfs ? { workspace: vfsRoot, environment: { cwd: vfsRoot }, workspace_tools: 'all' as const } : {}) },
     options: {
       ...(remote ? { remote } : {}),
-      instructions: [manifest.project_instructions, remote?.instructions, options.machine ? machineInstructions : null, options.tasks ? taskInstructions : null, options.push ? pushInstructions(options.push) : null].filter(Boolean).join('\n\n'),
+      ...(vfs ? { workspace: vfs } : {}),
+      instructions: [manifest.project_instructions, remote?.instructions, vfs ? vfsInstructions : null, options.machine ? machineInstructions : null, options.tasks ? taskInstructions : null, options.push ? pushInstructions(options.push) : null].filter(Boolean).join('\n\n'),
       loopGuard: async (invocation, signal) => {
         const { resolutions, ...decision } = await execute({
           op: 'guard', invocation,
@@ -158,6 +163,8 @@ export declare namespace connect {
     hand?: Pick<Hand.create.ReturnType, 'bind' | 'remote'>
     /** Offers a task's agent a tool that wakes the task's own development machine and attaches it. Set only in a task turn while no hand is attached. */
     machine?: { attach(signal: AbortSignal): Promise<string> }
+    /** A thread's virtual filesystem, its native workspace until it attaches a hand. Set only in a task turn while no hand is attached. */
+    vfs?: Contracts.WorkspaceHost | undefined
     /** A chat or space turn, which hands shell work to tasks. Set when the host has development machines. */
     tasks?: boolean
     /** GitHub pushes for the member who sent the message: their connected login, and `run` while a hand is attached. Set when the host has the GitHub App. */

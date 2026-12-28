@@ -28,7 +28,7 @@ hand before releasing data.
 | --- | --- |
 | Local operator or task worker | A loopback hand runs [structured requests](#tool-contract) on all four guarded backends. |
 | Custom hosted adapter | [Attach a reviewed lease](CLOUDFLARE.md#authenticated-computation-hand) for Claude, Codex or Antigravity. Pi fails setup on this route. |
-| Host Worker | Only [eligible task sessions](CLOUDFLARE.md#development-machine) can attach the configured machine. A chat or space reply delegates shell work to a task. |
+| Host Worker | A thread (task session) works in its own [virtual filesystem](CLOUDFLARE.md#development-machine) with the SDK's native shell, or attaches its dedicated machine, whose hand offers `workbench_run`. A chat or space reply delegates shell work to a thread. |
 | Periodic reviewer | Receives no computation or artifact tools. |
 | Remote development machine | A grant that names `development` adds a [real shell](#development-shell) next to `workbench_run`. |
 

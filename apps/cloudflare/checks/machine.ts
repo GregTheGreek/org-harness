@@ -436,11 +436,12 @@ try {
 
   // A chat's reply hands the work to a new task and ends; the task runs in its own session and gets a fresh machine.
   const ui = 'Make the save button green'
-  const started = await turn(chat, 'ui', [create(ui, 'ui'), `Started a new task, "${ui}".`, 'YES', shell, done(2), null])
+  const started = await turn(chat, 'ui', [create(ui, 'ui'), `Started a new thread, "${ui}".`, 'YES', shell, done(2), null])
   Assert.equal(started.state.status, 'completed', JSON.stringify(started.state))
   Assert.ok(!['dev_machine_attach', 'dev_machine_exec', 'github_push', 'exec'].some(name => tools(started.requests[0]!).includes(name)), tools(started.requests[0]!).join())
   Assert.ok(['list_tasks', 'create_task', 'follow_up_task'].every(name => tools(started.requests[0]!).includes(name)))
   Assert.match(started.requests[0]!, /never runs shell work itself/)
+  Assert.ok(!tools(started.requests[0]!).includes('Bash'), 'a chat reply has no virtual filesystem')
   const first = await task(ui)
   Assert.equal(first.attempt!.state.status, 'finished', JSON.stringify(first) + Buffer.concat(stub.logs))
   Assert.notEqual(first.session, chat)
@@ -473,7 +474,7 @@ try {
   console.log('PASS a chat reply hands the work to a new task and ends; the task gets a fresh locked-down machine: wake, grant file 0600, detached start, grant used once')
 
   // A follow-up that ships with the open task joins it: the chat steers the task, which runs on the same machine.
-  const more = await turn(chat, 'ui-more', [{ name: 'follow_up_task', input: { id: first.id, message: 'Also make the cancel button grey.' } }, `Added this to the open task "${ui}".`, shell, done(first.revision + 1), null], 'ui')
+  const more = await turn(chat, 'ui-more', [{ name: 'follow_up_task', input: { id: first.id, message: 'Also make the cancel button grey.' } }, `Added this to the open thread "${ui}".`, shell, done(first.revision + 1), null], 'ui')
   Assert.equal(more.state.status, 'completed', JSON.stringify(more.state))
   const second = await task(ui, first.revision)
   Assert.deepEqual([second.session, second.state.status, second.attempt!.state.status], [first.session, 'reviewable', 'finished'])
@@ -491,7 +492,7 @@ try {
   Assert.ok(!ops().includes('CreateVmFromSnapshot'))
   // Separate work gets its own task, session and fresh machine.
   const auth = 'Change the auth scheme'
-  const separate = await turn(chat, 'auth', [create(auth, 'auth'), `Started a new task, "${auth}".`, 'YES', forkShell, done(2), null], 'ui-more')
+  const separate = await turn(chat, 'auth', [create(auth, 'auth'), `Started a new thread, "${auth}".`, 'YES', forkShell, done(2), null], 'ui-more')
   Assert.equal(separate.state.status, 'completed', JSON.stringify(separate.state))
   const other = await task(auth)
   Assert.ok(other.session !== first.session && other.session !== chat)
@@ -580,19 +581,21 @@ try {
   await handExited()
   console.log('PASS a follow-up wakes the task\'s own machine, a dropped hand reconnects at the next turn, and an idle machine sleeps and stays with its task')
 
-  // A task's agent attaches its machine mid-turn and runs commands in that same turn.
+  // A thread without a machine works in its in-process virtual filesystem; it attaches its machine mid-turn and runs commands in that same turn.
   const build = 'Run the build'
-  await turn(chat, 'build', [create(build, 'build'), 'Started.', 'NO', { name: 'dev_machine_attach', input: {} }, { name: 'dev_machine_exec', input: { cmd: 'echo task-$((5*5)) && pwd && exit 3', workdir: '/usr' } }, done(2, false), null], 'ui-drop')
+  const vfs = { name: 'Bash', input: { command: "printf '[2,3,5]' > in.json && jq add in.json && pwd" } }
+  await turn(chat, 'build', [create(build, 'build'), 'Started.', 'NO', vfs, { name: 'dev_machine_attach', input: {} }, { name: 'dev_machine_exec', input: { cmd: 'echo task-$((5*5)) && pwd && exit 3', workdir: '/usr' } }, done(2, false), null], 'ui-drop')
   const built = await task(build)
   Assert.equal(built.attempt!.state.status, 'finished', JSON.stringify(built))
   const buildRun = await requests()
   Assert.equal(buildRun.unused, 0)
-  Assert.ok(['dev_machine_attach', 'dev_machine_exec'].every(name => tools(buildRun.requests[3]!).includes(name)))
-  Assert.match(buildRun.requests[4]!, /This task's development machine owner-[0-9a-f]{6} is attached[^"]*dev_machine_exec/)
-  Assert.match(buildRun.requests[5]!, /exit 3\\ntask-25\\n\/usr/)
+  Assert.ok(['Bash', 'Read', 'Write', 'dev_machine_attach', 'dev_machine_exec'].every(name => tools(buildRun.requests[3]!).includes(name)))
+  Assert.match(buildRun.requests[4]!, /stdout[^,]*"10[^,]*\/workspace/)
+  Assert.match(buildRun.requests[5]!, /This thread's development machine owner-[0-9a-f]{6} is attached[^"]*dev_machine_exec/)
+  Assert.match(buildRun.requests[6]!, /exit 3\\ntask-25\\n\/usr/)
   Assert.equal(stub.sessions.get('vm-fork-2'), built.session)
   Assert.equal(pushes.length, 0)
-  console.log('PASS a task attaches its own machine mid-turn and runs commands in that turn')
+  console.log('PASS a thread without a machine computes in its in-process virtual filesystem, then attaches its own machine mid-turn and runs commands in that turn')
 
   // Spaces: a contributor's request starts a task with its own machine; another contributor's follow-up joins it and runs as them.
   async function said(room: string, request: string, steps: unknown[], identity = owner) {
@@ -610,7 +613,7 @@ try {
   const room = (await api({ op: 'space_create', name: 'Dev room', goal: 'Ship the API' })).id as string
   await api({ op: 'space_member', space: room, principal: 'member', role: 'contributor' })
   const routes = 'Add the projects API route'
-  const asked = await said(room, 'm1', [create(routes, 'routes'), `Started a new task, "${routes}".`, 'YES', shell, done(2), null], member)
+  const asked = await said(room, 'm1', [create(routes, 'routes'), `Started a new thread, "${routes}".`, 'YES', shell, done(2), null], member)
   Assert.equal(asked.reply.status, 'completed', JSON.stringify(asked.reply))
   Assert.ok(!['dev_machine_attach', 'dev_machine_exec', 'exec'].some(name => tools(asked.requests[0]!).includes(name)))
   Assert.match(asked.requests[0]!, /never runs shell work itself/)
@@ -620,7 +623,7 @@ try {
   Assert.ok(await seen(/auto-16/))
   Assert.deepEqual(forkCalls().filter(call => call !== 'GetVm'), ['CreateVmFromSnapshot', 'SetDeleteAfter', 'WakeVm', 'FsWrite', 'Exec start'])
   Assert.equal(stub.sessions.get('vm-fork-3'), spaceTask.session)
-  const steered = await said(room, 'm2', [{ name: 'follow_up_task', input: { id: spaceTask.id, message: 'Also change the parameters of the xyz route.' } }, `Added this to the open task "${routes}".`, shell, done(spaceTask.revision + 1), null])
+  const steered = await said(room, 'm2', [{ name: 'follow_up_task', input: { id: spaceTask.id, message: 'Also change the parameters of the xyz route.' } }, `Added this to the open thread "${routes}".`, shell, done(spaceTask.revision + 1), null])
   Assert.equal(steered.reply.status, 'completed', JSON.stringify(steered.reply))
   const steeredTask = await task(routes, spaceTask.revision, member)
   Assert.equal(steeredTask.session, spaceTask.session)
@@ -705,10 +708,10 @@ try {
   calls(); forkCalls()
   const push = { name: 'exec', input: { code: 'text(await tools.github_push({}))' } }
   const ship = 'Ship the notes'
-  const asking = await turn(chat, 'push', [create(ship, 'push'), `Started a new task, "${ship}".`, 'YES', push, done(2), null], 'rebuild')
+  const asking = await turn(chat, 'push', [create(ship, 'push'), `Started a new thread, "${ship}".`, 'YES', push, done(2), null], 'rebuild')
   // The chat's instructions say how pushing works and that the sender is connected, and that pushes happen inside a task.
   Assert.match(asking.requests[0]!, /never use gh auth/)
-  Assert.match(asking.requests[0]!, /connected to GitHub as @owner-gh\. Pushes happen inside a task/)
+  Assert.match(asking.requests[0]!, /connected to GitHub as @owner-gh\. Pushes happen inside a thread/)
   Assert.ok(!tools(asking.requests[0]!).includes('github_push'))
   const shipped = await task(ship)
   Assert.equal(shipped.attempt!.state.status, 'finished', JSON.stringify(shipped))

@@ -137,6 +137,7 @@ export async function create(options: create.Options) {
         delete host.push
         delete host.machine
         delete host.exec
+        delete host.vfs
       }
       const base = options.configuration
       let routed: Routed = { action: 'run', route: { model: base.model } }
@@ -357,7 +358,7 @@ export declare namespace create {
     takeImages?(request: string, ids: string[]): string[]
     dispatch: Turn.ProviderDispatch
     cells?: Contracts.RuntimeOptions['cells']
-    connection?: Pick<Session.connect.Options, 'hand' | 'machine' | 'exec' | 'push' | 'tasks' | 'history' | 'github' | 'readback'>
+    connection?: Pick<Session.connect.Options, 'hand' | 'machine' | 'exec' | 'vfs' | 'push' | 'tasks' | 'history' | 'github' | 'readback'>
     handoff?: TurnHandoff | undefined
     waitUntil(promise: Promise<unknown>, turn?: TurnHandoff): void
     /** Prepares the turn `request` after its send returned, or after a new instance of the object resumed it. A failure here interrupts the turn. */

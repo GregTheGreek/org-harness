@@ -99,8 +99,11 @@ silently turned into a shared one.
 - The owner controls attach, inspect and revoke (`development_hand`).
   Other members get 403. Attach requires an open task whose session the
   host has already provisioned. Chat sessions are ineligible.
-- Each attached machine is dedicated to one task. A chat
-  or space holds none: its agent starts or follows up a task instead.
+- Each attached machine is dedicated to one thread (a task in the API). A
+  chat or space holds none: its agent starts or follows up a thread instead.
+- A thread without a machine works in its own virtual filesystem, stored in
+  its session with no network, programs or credentials. Nobody else's turn
+  reaches it, and it is erased with the session.
 - Machines go to the owner's private tasks and to tasks in any space. In a
   space, any contributor can start or follow up a task; viewers cannot.
   Every machine bills the owner's boxd account.

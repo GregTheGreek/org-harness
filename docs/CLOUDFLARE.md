@@ -2694,9 +2694,21 @@ reconnect and external business connectors are not supplied here.
 
 ### Development machine
 
-The host Worker gives each task its own remote machine, restored from one
-template snapshot. A chat or space never holds a machine: its agent hands
-shell work to a task, as Amp hands work to a thread with its own orb.
+A Space or chat is a coordination layer that spins off threads. A thread
+(a task in the API and tools) does the work in one of two places: its own
+virtual filesystem, or a dedicated remote machine restored from one template
+snapshot. A chat or Space never holds either: its agent hands shell work to a
+thread, as Amp hands work to a thread with its own orb.
+
+- **Virtual filesystem:** every thread turn without an attached hand gets the
+  SDK's native `Bash`, `Read`, `Write` and `Edit` tools on a `SqlFileSystem`
+  in the thread's own session storage, rooted at `/workspace`. Its shell runs
+  only builtin commands (grep, sed, jq, awk and similar), with no network,
+  package installs, compilers, git or repository. Files persist for the
+  thread's life and are erased with its session. Chat and Space replies never
+  get it. When the thread attaches its machine, the hand's tools replace it
+  from the next turn.
+
 Each machine runs the same `hand-attach` client as above and offers
 `workbench_run` plus the [development shell](WORKBENCH.md#development-shell):
 the host policy grants root `/home/agent`, 4 sessions, 64 KiB of output per
@@ -2714,14 +2726,16 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
 | [DirectoryObject.ts](../apps/cloudflare/host/DirectoryObject.ts) | Keeps each machine and the task session it belongs to in the `machine/<organization>` object's storage |
 | [SessionObject.ts](../apps/cloudflare/host/SessionObject.ts) | Owns `Hand`, issues and revokes the grant, and passes the hand to task turns while it is ready |
 
-- **Routing:** a chat or space reply has no machine, shell or push tool.
-  Its instructions say that shell work, code changes, builds, tests, git and
-  pushes run inside a task. The agent calls `list_tasks`, then either sends
-  the request into an open task that ships with it (`follow_up_task`) or
-  starts a new task (`create_task` with `start: true`). It ends the reply in a sentence or two
-  that names the task and says whether it is new. The reply stays short, so
+- **Routing:** a chat or space reply has no virtual filesystem, machine,
+  shell or push tool. Its instructions call it a coordination space whose
+  shell work, code changes, builds, tests, git and pushes happen in threads it
+  spins off. The agent calls `list_tasks`, then either sends the request into
+  an open thread that ships with it (`follow_up_task`) or starts a new thread
+  (`create_task` with `start: true`). It ends the reply in a sentence or two
+  that names the thread and says whether it is new, such as `Started a new
+  thread, "Make the save button green"`. The reply stays short, so
   the next message in the chat or space never waits behind shell work.
-- **Tasks:** each task runs in its own session, with its own transcript, as
+- **Threads:** each thread runs in its own session, with its own transcript, as
   the member who started it or last followed it up (see
   [Tasks](TASKS.md#follow-ups-from-chat)). `follow_up_task` works like a person
   steering the task: it records a follow-up, or answers the task's pending

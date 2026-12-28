@@ -5,11 +5,15 @@ import * as Alarm from '../src/Alarm.ts'
 import * as Review from '../src/Review.ts'
 import * as History from '../src/History.ts'
 import * as Chat from '../src/Chat.ts'
+import { vfsRoot } from '../src/Session.ts'
 import * as Engine from '../src/Engine.ts'
 import * as Hand from '../src/Hand.ts'
 import type * as HandControl from '../src/HandControl.ts'
 import { HostCells } from 'nanocode-ts'
 import * as LoaderCells from 'nanocode-ts/cloudflare/loader-cells'
+import { Bash, SqlFileSystem } from 'nanocode-ts/bash'
+import { Sql } from 'nanocode-ts/cloudflare/session'
+import type { Contracts } from 'nanocode-ts'
 import * as Procedure from './Procedure.ts'
 import * as SourceTurn from './SourceTurn.ts'
 import * as Standing from './Standing.ts'
@@ -36,6 +40,7 @@ export class SessionObject extends DurableObject<Env> {
   #active: Active | undefined
   #hand: Hand.create.ReturnType | undefined
   #handLive = false
+  #workspace: Promise<Contracts.WorkspaceHost> | undefined
   /** Chat turns still running in this object. */
   #busy = 0
   /** The hand URL while the current task turn's sender may use the task's development machine. A chat turn never has one. */
@@ -66,6 +71,8 @@ export class SessionObject extends DurableObject<Env> {
    * Only a task turn (`task`) gets the development machine: a machine it attaches mid-turn is reached through dev_machine_exec.
    * A chat or space turn gets none, and its agent hands shell work to tasks instead. */
   #handOptions(connection: NonNullable<Chat.create.Options['connection']>, task: boolean): Pick<Chat.create.Options, 'connection' | 'cells'> {
+    // A thread works in its virtual filesystem until it attaches its own machine, which replaces it.
+    Object.defineProperty(connection, 'vfs', { get: () => task && !this.#handLive ? this.#vfs() : undefined, enumerable: true })
     if (!this.env.LOADER || !Host.devMachine(this.env)) return { connection }
     // The machine's attachment outlives a turn: the runtime disposes its remote when a turn ends, but only revoke, expiry or a failed call close it.
     const remote: Hand.create.ReturnType['remote'] = async provider => ({ ...await this.#hand!.remote(provider), dispose: async () => {} })
@@ -83,6 +90,19 @@ export class SessionObject extends DurableObject<Env> {
       tasks: { value: !task, enumerable: true } }),
       cells: HostCells.create({ evaluate: LoaderCells.create({ loader: this.env.LOADER }) }) }
   }
+  /** The thread's virtual filesystem: files in this object's storage under vfsRoot and a shell of builtin commands,
+   * with no network, programs or credentials. It lasts as long as the thread's session, and erase deletes it. */
+  #vfs(): Contracts.WorkspaceHost {
+    const host = () => this.#workspace ??= Bash.create({
+      fs: SqlFileSystem.create(Sql.create(this.ctx.storage, { valueLimit: Host.sqlValueBytes }), { scope: 'thread-vfs' }), cwd: vfsRoot,
+    }).then(bash => bash.workspace(), error => { this.#workspace = undefined; throw error })
+    return {
+      read: async path => (await host()).read(path),
+      write: async (path, contents) => (await host()).write(path, contents),
+      remove: async path => (await host()).remove(path),
+      run: async (request, signal) => (await host()).run(request, signal),
+    }
+  }
   /** The task agent's own request for its development machine, mid-turn. */
   async #attachMachine(url: string, signal: AbortSignal): Promise<string> {
     const { binding } = await this.#setup()
@@ -90,7 +110,7 @@ export class SessionObject extends DurableObject<Env> {
     signal.throwIfAborted()
     if (record.state !== 'Attached' || record.session !== binding.session)
       return `No development machine could be attached now${name ? ` (${name} is ${record.state})` : ''}${record.reason ? `: ${record.reason}` : ''}. Say so plainly, and do not ask the person to run anything.`
-    return `This task's development machine ${name} is attached as the \`workbench\` hand; name it when you report work on it. Its shell tools reach you at the next turn of this task; until then run commands on it in this turn with dev_machine_exec, which starts in ~/work/remorse.`
+    return `This thread's development machine ${name} is attached as the \`workbench\` hand; name it when you report work on it. Its shell tools reach you at the next turn of this thread; until then run commands on it in this turn with dev_machine_exec, which starts in ~/work/remorse.`
   }
   /** One command on the machine attached in this space reply, as the agent user. A lost reply is reported, never run again. */
   async #exec(cmd: string, workdir: string | undefined, signal: AbortSignal): Promise<string> {
@@ -103,7 +123,7 @@ export class SessionObject extends DurableObject<Env> {
       return 'The command may or may not have run: the call failed or passed five minutes. Check its effects before running it again.'
     }
     signal.throwIfAborted()
-    if (!result) return 'No development machine is attached to this task. Call dev_machine_attach first.'
+    if (!result) return 'No development machine is attached to this thread. Call dev_machine_attach first.'
     const output = result.stdout.length > execOutputChars
       ? `[first ${result.stdout.length - execOutputChars} characters omitted]\n${result.stdout.slice(-execOutputChars)}` : result.stdout
     return `exit ${result.exitCode}\n${output}`
@@ -129,7 +149,7 @@ export class SessionObject extends DurableObject<Env> {
       return `The push may or may not have reached GitHub. Compare \`git ls-remote origin master\` with HEAD before pushing again.`
     }
     finally { await github.githubRevoke(granted.grant) }
-    if (!result) return 'No development machine is attached to this task, so nothing was pushed.'
+    if (!result) return 'No development machine is attached to this thread, so nothing was pushed.'
     const output = result.stdout.trim()
     if (result.exitCode !== 0) return `Nothing was pushed (exit ${result.exitCode}).${output ? `\n${output}` : ''}`
     let published: Awaited<ReturnType<typeof github.githubPublish>>
@@ -480,7 +500,7 @@ export class SessionObject extends DurableObject<Env> {
         sql.exec('UPDATE chat_attached SET delivered = 1 WHERE seq = ? AND ord = ? AND id = ?', seq, ord, id)
     })
   }
-  /** Erases everything this object stores: transcript, images, memory review, hand grant and lease, and alarm. The Worker calls it only after the organization deleted the session. */
+  /** Erases everything this object stores: transcript, images, memory review, virtual filesystem, hand grant and lease, and alarm. The Worker calls it only after the organization deleted the session. */
   async erase(): Promise<void> {
     this.#active?.abort.abort()
     const chat = this.#chat
@@ -488,6 +508,7 @@ export class SessionObject extends DurableObject<Env> {
     this.#review = undefined
     this.#hand = undefined
     this.#handLive = false
+    this.#workspace = undefined
     await chat?.then(open => open.dispose(), () => {})
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()

@@ -775,14 +775,17 @@ stored binding, never from model-supplied task or account overrides.
 
 ## Follow-ups from chat
 
-On the hosted Worker, a chat or space reply never runs shell work. It hands
-the work to a task. Each task runs in its own session. Eligible tasks can
-attach a dedicated [development machine](CLOUDFLARE.md#development-machine). The agent first
-lists tasks. When the request is the same piece of work as an open task, one
-that ships with it, the agent calls `follow_up_task` with the task's ID and
-the message. Otherwise it starts a new task with `create_task` and
-`"start": true`. Its reply
-names the task in a sentence or two and says whether it is new.
+On the hosted Worker, a Space or chat is a coordination layer that spins off
+threads; people see tasks as threads, and the tools and API keep the `task`
+names. A chat or space reply never runs shell work. It hands the work to a
+thread. Each thread runs in its own session and works either in its own
+[virtual filesystem](CLOUDFLARE.md#development-machine) or on a dedicated
+[development machine](CLOUDFLARE.md#development-machine) it attaches. The
+agent first lists tasks. When the request is the same piece of work as an
+open thread, one that ships with it, the agent calls `follow_up_task` with the
+task's ID and the message. Otherwise it starts a new thread with `create_task`
+and `"start": true`. Its reply names the thread in a sentence or two and says
+whether it is new.
 
 `follow_up_task` acts like a person steering the task. A running, waiting or
 reviewable task gets a `followup` change. A task waiting on a question gets
