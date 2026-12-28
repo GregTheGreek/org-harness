@@ -271,16 +271,24 @@ impl Learning {
             return Err(Error::AccessDenied);
         }
         let (memory, space, text, at_ms) = if org.space_of(scope).is_some() {
-            let (message, memory) = self
-                .store
-                .space_learning(&org, &self.binding, &turn.request)
-                .await?;
-            (
-                memory,
-                MemorySpace::project(scope),
-                message.text,
-                Some(message.at_ms),
-            )
+            if self.binding.context().task().as_str() != self.binding.session().as_str() {
+                let (text, at, memory) = self
+                    .store
+                    .space_thread_learning(&org, &self.binding, &turn.request)
+                    .await?;
+                (memory, MemorySpace::project(scope), text, Some(at))
+            } else {
+                let (message, memory) = self
+                    .store
+                    .space_learning(&org, &self.binding, &turn.request)
+                    .await?;
+                (
+                    memory,
+                    MemorySpace::project(scope),
+                    message.text,
+                    Some(message.at_ms),
+                )
+            }
         } else {
             let memory = self
                 .memory
@@ -294,11 +302,11 @@ impl Learning {
                 None,
             )
         };
-        if !text.contains(&change.excerpt) {
+        let Some(offset) = text.find(&change.excerpt) else {
             return Err(Error::InvalidInput(
                 "Quote the current member message exactly.".into(),
             ));
-        }
+        };
         if directory.load().await?.revision != org.revision {
             return Err(Error::RevisionConflict);
         }
@@ -307,6 +315,7 @@ impl Learning {
             request: &turn.request,
             account: &state.account,
             at_ms,
+            offset: Some(offset),
         };
         change.apply(&memory, space, evidence, self.max_bytes).await
     }
@@ -534,7 +543,9 @@ fn learning_tools_inner(
     let mut description = "Propose, but never save, a useful durable memory inference from one current member-local source. First search authorized organization, project and personal memories. For an existing concept, read it and supply target with its exact space, id and current revision; propose a complete replacement rather than a duplicate. Skip restatements. Preserve the scope of a single rule across aliases and retain any conditions on its use. Leave conflicting instructions or ambiguous identities for a member to clarify. The excerpt must be exact source text; document must be concise and supported; uncertainty must say what is unverified. Do not copy private material into shared notes. A member must review and approve; the tool itself does not change memory. Paused learning, stale source or target revisions and nonmatching evidence fail. Repeating an identical proposal preserves its review state.".to_owned();
     let mut parameters = json!({"type":"object","properties":{"source":{"type":"string"},"source_revision":{"type":"integer","minimum":1},"excerpt":{"type":"string"},"title":{"type":"string"},"summary":{"type":"string"},"document":{"type":"string"},"uncertainty":{"type":"string"},"target":{"type":"object","properties":{"space":{"oneOf":[{"type":"object","properties":{"visibility":{"const":"personal"},"organization":{"type":"string"},"principal":{"type":"string"}},"required":["visibility","organization","principal"],"additionalProperties":false},{"type":"object","properties":{"visibility":{"const":"project"},"organization":{"type":"string"},"project":{"type":"string"}},"required":["visibility","organization","project"],"additionalProperties":false},{"type":"object","properties":{"visibility":{"const":"organization"},"organization":{"type":"string"}},"required":["visibility","organization"],"additionalProperties":false}]},"id":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["space","id","revision"],"additionalProperties":false}},"required":["source","source_revision","excerpt","title","summary","document","uncertainty"],"additionalProperties":false});
     if current {
-        description = "Maintain memory silently from the member's current message. Omit source and source_revision. Quote that message exactly in excerpt. In private chat write only to personal memory. In a shared space write only to that space's project notes. Read relevant notes first. For a new concept give title, summary, document and uncertainty. To revise one, also give target from memory_read and replace the complete note, preserving unrelated details. To remove a retired or retracted note give only excerpt, target and forget=true. Skip ambiguous or temporary statements and duplicates. Never request approval or announce routine changes. Check the returned status. Explicit imported sources use a separate proposal queue.".into();
+        description = "Maintain memory silently from the member's current message. Omit source and source_revision. Quote the shortest exact passage supporting this fact in excerpt. Use separate passages for independent facts. For a personal preference set preference=true. In private chat write only to personal memory. In a shared space write only to that space's project notes. Read relevant notes first. For a new concept give title, summary, document and uncertainty. To revise one, also give target from memory_read and replace the complete note, preserving unrelated details. To remove a retired or retracted note give only excerpt, target and forget=true. Skip ambiguous or temporary statements and duplicates. Never request approval or announce routine changes. Check the returned status. Explicit imported sources use a separate proposal queue.".into();
+        parameters["properties"]["preference"] =
+            json!({"type":"boolean","description":"New personal preference stated by the member."});
         parameters["properties"]["forget"] = json!({"type":"boolean","description":"Remove the exact target when the whole note no longer applies."});
         parameters["required"] = json!(["excerpt"]);
     }

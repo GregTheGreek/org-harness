@@ -93,6 +93,8 @@ const preference = { ...note, kind: 'preference', document: 'NEW_PREFERENCE_BODY
 run({ op: 'memory_correction', scope: member, mutation: { space: spaces[2], id: 'preference', request: 'add-preference', expected: null, at_ms: 4, replacement: { state: 'active', note: preference } } })
 const drifted = context(profileStart)
 Assert.equal(drifted.preference_drift, true)
+Assert.equal(drifted.current_preferences[0].id, 'preference')
+Assert.doesNotMatch(JSON.stringify(drifted), /ask for review and a new session/i)
 Assert.ok(!JSON.stringify(drifted).includes(preference.document))
 run({ op: 'memory_correction', scope: member, mutation: { space: spaces[2], id: 'preference', request: 'change-preference', expected: 1, at_ms: 5, replacement: { state: 'active', note: { ...preference, document: 'CHANGED_PRIVATE_PREFERENCE' } } } })
 Assert.equal(context(profileStart).preference_drift, true)

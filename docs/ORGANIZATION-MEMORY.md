@@ -471,7 +471,10 @@ For a foreground change the host binds the current message to
 `org_learning_propose`. Omit `source` and `source_revision` and quote the
 message exactly in `excerpt`. In a space the host checks the open turn, its
 contributor and the original post. Earlier messages and generated instructions
-cannot supply the quote. A task turn has no such authority.
+cannot supply the quote. On a delegated Thread, a member’s direct answer or
+follow-up carries the exact event revision. Generated work and timers cannot
+supply this evidence. Private preferences take effect on the next turn.
+The original pinned profile and procedure bindings stay intact.
 
 1. Search for the concept and read related notes. Skip transient, ambiguous
    or already covered information.
@@ -481,7 +484,10 @@ cannot supply the quote. A task turn has no such authority.
    and `forget: true`.
 3. Check the result. The store checks the audience and revision and retains
    a receipt. A forgotten note leaves a content-free marker. Replaying an
-   earlier save cannot restore it.
+   earlier save cannot restore it. New automatic changes record a digest
+   of the source message and its quoted byte range. Overlapping excerpts
+   cannot create another note, even with a different summary. Separate
+   facts and fresh messages remain eligible.
 
 The [default hosted reviewer](REVIEW.md#private-scheduled-memory-review)
 can also reconcile later evidence with personal notes. On the next workspace

@@ -266,6 +266,7 @@ pub(super) fn finish(
     }
     scan.outcome = Outcome::Suggested;
     state.pending.push(Proposal {
+        offset: None,
         id: format!("pattern-{attempt}"),
         source_session: windows[0].session.clone(),
         request: cite.request,
@@ -280,6 +281,7 @@ pub(super) fn finish(
             _ => None,
         },
         draft: Draft {
+            preference: false,
             seq: m.seq,
             entry: m.entry,
             excerpt: cite.excerpt,

@@ -903,9 +903,7 @@ pub async fn agent_prompt(
 /// `request` without mentioning the agent. Returns the prompt and instructions
 /// for the host's decision model, or `skip` with why no pass runs: the
 /// message is no longer new, the agent is answering, the message was
-/// considered already or the space used up today's passes. A message stays
-/// new for a minute, or while it is the space's newest for `PASS_WAIT_MS`, so
-/// the host can take one posted while a reply ran once that reply ends.
+/// considered already or the space used up today's passes. All queued posts share the same catch-up window.
 async fn consider(
     sql: Arc<dyn Sql + Send + Sync>,
     policy: &Policy,
@@ -939,8 +937,7 @@ async fn consider(
     }
     let now = super::now()?;
     let age = now.saturating_sub(message.at_ms);
-    let newest = page.messages.iter().all(|m| m.seq <= seq);
-    if age >= START_WINDOW_MS && !(newest && age < PASS_WAIT_MS) {
+    if age >= PASS_WAIT_MS {
         return Ok(json!({"skip":"stale"}));
     }
     if let Some(binding) = agent_session(sql.clone(), policy, &scope).await?
@@ -954,8 +951,12 @@ async fn consider(
     }
     // The host may ask twice for the newest message, after its post and once no reply runs.
     if !triage.consider(&scope, &request, now, DAILY_PASSES).await? {
-        let considered = !triage.triaged(&scope, &[&request]).await?.is_empty();
-        return Ok(json!({"skip": if considered { "considered" } else { "limit" }}));
+        let status = match triage.triaged(&scope, &[&request]).await?.get(&request) {
+            Some(t) if matches!(t.act, Some(Act::Reply | Act::Task | Act::Remember)) => "resume",
+            Some(_) => "considered",
+            None => "limit",
+        };
+        return Ok(json!({"skip":status}));
     }
     let (_, record) = org.space_of(&scope).ok_or(Error::NotFound)?;
     let requests = page

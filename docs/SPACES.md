@@ -214,10 +214,8 @@ request and tool call, that the sender is still an active member and a contribut
 revoking them stops the reply. A Space has one active foreground reply at a time. A
 mention during a reply reads as `queued`. [Independent tasks](SCHEDULING.md#hosted-execution)
 run in separate sessions and can overlap. Once no reply
-runs, the host Worker answers the newest queued mention at the next read of the
-space; that reply's prompt holds every message since the last reply, so the
-earlier queued mentions then read as `completed` without an answer of their
-own. The local server does not start it by itself: the next mention covers it. The [host Worker](ADAPTERS.md#hosted-workspace-api)
+runs, the Worker drains the Space queue in message order. The session
+signals completion and a durable alarm covers restarts and missed signals. The local server does not start it by itself: the next mention covers it. The [host Worker](ADAPTERS.md#hosted-workspace-api)
 runs the same turn in the space session's own object, and opens it after
 `space_send` returns, so a post never waits on the agent and readers see
 `starting` until the reply opens. An
@@ -235,10 +233,9 @@ no tools, and returns `quiet`, `reply`, `remember` (silently add, update or
 forget a Space note) or `task` (record work for a member to start). The prompt asks it to act
 on clear questions, requests and decisions and stay out of chatter and
 questions put to a person. For any act except `quiet`, the Worker tries to
-start an ordinary space turn on the chat model. Admission can still fail. A message stays eligible for a
-minute, or for 30 minutes while it is the space's newest. No pass runs while a
-reply is running. Once idle, a [space read](CLOUDFLARE.md#reads-that-can-start-work)
-can pick up the newest pending message.
+start an ordinary space turn on the chat model. Admission can still fail. Each post stays eligible for 30 minutes.
+No pass runs during a reply. The next pass needs no reader, and a later
+post cannot displace an earlier correction.
 `space_messages` shows `reply` `{status: "pending"}` on a message still waiting
 for its pass, `{status: "considering"}` while the pass or the reply it chose
 starts, and `{status: "considered"}` once the agent stayed quiet; the UI marks

@@ -306,6 +306,8 @@ pub struct Task {
     format: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     listing: Option<Listing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    member_input_ms: Option<i64>,
     binding: SessionBinding,
     details: TaskDetails,
     revision: u64,
@@ -333,6 +335,7 @@ impl Task {
         Self {
             format: 1,
             listing: (!space).then_some(Listing::Organization),
+            member_input_ms: None,
             binding,
             details,
             revision: 1,
@@ -352,6 +355,27 @@ impl Task {
     }
     pub fn state(&self) -> &TaskState {
         &self.state
+    }
+    pub fn member_input(&self, event: &TaskEvent) -> Option<(&str, i64)> {
+        if self.revision != event.revision {
+            return None;
+        }
+        let TaskState::Running { cause } = &self.state else {
+            return None;
+        };
+        if cause != &event.cause {
+            return None;
+        }
+        let text = match cause {
+            ResumeCause::UserFollowup { message, .. } => message,
+            ResumeCause::InputAnswered {
+                input_kind: TaskInputKind::Question,
+                answer,
+                ..
+            } => answer,
+            _ => return None,
+        };
+        Some((text, self.member_input_ms?))
     }
     pub fn agent_message(&self) -> Option<&str> {
         self.agent_message.as_deref()
@@ -377,6 +401,11 @@ impl Task {
             return Err(Error::RevisionConflict);
         }
         let mut next = self.clone();
+        next.member_input_ms = matches!(
+            change,
+            TaskChange::Followup { .. } | TaskChange::Answer { .. }
+        )
+        .then_some(now_ms);
         match change {
             TaskChange::Edit { details } => {
                 time(now_ms)?;

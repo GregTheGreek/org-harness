@@ -128,6 +128,8 @@ pub struct TurnContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     preference_drift: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    current_preferences: Option<Vec<MemoryHint>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     account_actions: Option<AccountActions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     catalog: Option<serde_json::Value>,
@@ -240,6 +242,7 @@ impl TurnContext {
             memory,
             pinned_memory: None,
             preference_drift: None,
+            current_preferences: None,
             account_actions: None,
             catalog: None,
             space: None,
@@ -348,6 +351,24 @@ impl TurnContext {
             .ok_or(Error::InvalidRecord)?;
         self.preference_drift =
             Some(pinned != crate::preferences::fingerprint(binding.context().scope(), current)?);
+        if self.preference_drift == Some(true) {
+            self.current_preferences = Some(
+                current
+                    .iter()
+                    .map(|record| {
+                        let note = record.note()?;
+                        Ok::<_, Error>(MemoryHint {
+                            id: record.id.clone(),
+                            revision: record.revision,
+                            title: note.title.clone(),
+                            summary: note.summary.clone(),
+                            kind: note.kind.clone(),
+                            modified_at_ms: record.modified_at_ms,
+                        })
+                    })
+                    .collect::<Result<_, _>>()?,
+            );
+        }
         Ok(self)
     }
 
@@ -505,7 +526,7 @@ impl TurnContext {
             _ => {}
         }
         if self.preference_drift == Some(true) {
-            notes.push("Preferences changed. Ask for review and an explicit new session to apply the updated profile. Never silently adopt it.");
+            notes.push("Preferences changed. Use current_preferences for this turn in place of the original personal profile. Read relevant current notes before applying them. Drop withdrawn preferences. Preferences never grant permission or change a pinned procedure.");
         }
         if self
             .account_actions

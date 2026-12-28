@@ -387,6 +387,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         input.headers.get('x-nanocode-relay-secret') !== 'synthetic-relay-secret-for-testing')
       throw new Error('Incorrect relay request')
     const body = await input.text()
+    if (body.includes('A proposal awaits human review')) throw new Error('Obsolete memory policy')
     const payload = JSON.parse(body)
     if (handoffCheck) {
       const response = await handoffStep(body, payload.input, async () => {
@@ -676,6 +677,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         { name: 'request_current_task_input_from_user', input: { revision: 2, message: 'Which release?' } },
         null,
         { name: 'current_task_read', input: {} },
+        { name: 'org_learning_propose', input: { excerpt: 'Release A', title: 'Release selection', summary: 'Release A', document: 'Review Release A.', uncertainty: 'Chosen for this review.' } },
         { name: 'schedule_current_task_follow_up', input: { revision: 4, run_at_ms: Date.now() + 2500, instruction: 'Check the evidence once.',
           additional: [
             { run_at_ms: Date.now() + 3000, instruction: 'Inspect delivery.', agent_message: 'Verify the second event.' },
@@ -693,7 +695,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
         null,
       ]
       const call = calls[taskRequests++]
-      if ([7, 10, 13].includes(taskRequests) && !body.includes('followup_due')) throw new Error('Missing scheduled event')
+      if ([8, 11, 14].includes(taskRequests) && !body.includes('followup_due')) throw new Error('Missing scheduled event')
       if (call === undefined || (taskRequests === 4 && !body.includes('Release A'))) throw new Error('Unexpected task continuation')
       return Provider.response(call, 'codex')
     }

@@ -1181,13 +1181,13 @@ impl Team {
                 {
                     return Err("Automatic worker owns task admission while this backend is running; use task state and execution receipts instead".into());
                 }
-                crate::task::apply(
+                Box::pin(crate::task::apply(
                     &self.policy,
                     self.sql.clone(),
                     principal,
                     command,
                     super::now()?,
-                )
+                ))
                 .await
             }
             Operation::Activity {} => {

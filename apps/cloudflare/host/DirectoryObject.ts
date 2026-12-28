@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers'
 import * as SourceTurn from './SourceTurn.ts'
 import * as Attention from './Attention.ts'
+import * as SpaceAgent from './SpaceAgent.ts'
 import * as Standing from './Standing.ts'
 import * as Machine from './Machine.ts'
 import * as MachineBoxd from './MachineBoxd.ts'
@@ -416,12 +417,54 @@ export class DirectoryObject extends DurableObject<Env> {
   async machineExpects(session: string): Promise<boolean> {
     return (await this.#records()).some(({ record }) => record.session === session && (record.state === 'Attaching' || record.state === 'Attached'))
   }
+  #spaceRun: Promise<void> | undefined
+  async enqueuePost(post: SpaceAgent.Post) {
+    const key = 'post:' + String(post.seq).padStart(String(Number.MAX_SAFE_INTEGER).length, '0')
+    await this.ctx.storage.transaction(async tx => {
+      await tx.put('spaceQueue', true)
+      await tx.put(key, post)
+      if (await tx.getAlarm() === null) await tx.setAlarm(Date.now() + Host.taskRetryMs)
+    })
+    if (post.mention) {
+      const live = await SpaceAgent.settle(this.env, post.who, post.space)
+      if (live && live.request !== post.request) await SpaceAgent.queued(this.env, post)
+    }
+    this.ctx.waitUntil(this.drainPosts())
+  }
+  async drainPosts() {
+    if (this.#spaceRun) return this.#spaceRun
+    this.#spaceRun = this.#processPosts().finally(() => { this.#spaceRun = undefined })
+    return this.#spaceRun
+  }
+  async #processPosts() {
+    const storage = this.ctx.storage
+    for (;;) {
+      const next = await storage.transaction(async tx => {
+        const [row] = await tx.list<SpaceAgent.Post>({ prefix: 'post:', limit: 1 })
+        if (!row) await tx.deleteAlarm()
+        else await tx.setAlarm(Date.now() + Host.taskRetryMs)
+        return row
+      })
+      if (!next) return
+      const [key, post] = next
+      const { space, who, origin } = post
+      try {
+        if (await SpaceAgent.settle(this.env, who, space)) return
+        if (post.mention) await SpaceAgent.start(this.env, who, space, post, new URL(origin))
+        else await SpaceAgent.consider(this.env, who, space, post, new URL(origin))
+      } catch (error) {
+        console.error('Space post unavailable', error instanceof Error ? error.message : 'unknown')
+      }
+      await storage.delete(key)
+    }
+  }
   async attentionByDefault() {
     return Attention.byDefault(this.ctx.storage, this.env)
   }
   override async alarm(): Promise<void> {
     // Only the `machine/<organization>` object stores machineIdle, and it runs no attention or tasks.
     if (await this.ctx.storage.get('machineIdle')) return this.#idleAlarm(await this.#idleMap())
+    if (await this.ctx.storage.get('spaceQueue')) return this.drainPosts()
     const assignment = await this.ctx.storage.get<Standing.Identity>('standing')
     if (assignment) return Standing.alarm(this.ctx.storage, this.env, assignment)
     if (await this.ctx.storage.get('attention')) return Attention.alarm(this.ctx.storage, this.env)

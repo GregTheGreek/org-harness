@@ -506,6 +506,33 @@ try {
    }
    console.log('PASS private scheduled memory '+provider+' saves, updates and forgets without a member decision')
  }
+ {
+   const source = '01a29970-b4fd-7569-bbcb-214eb1e7e5c1'
+   await admin({op:'register',scope:owner,binding:binding(source)})
+   await fixture(source,'setup',{binding:binding(source),provider})
+   const check=(command:unknown)=>review(command,source)  
+   await reviewFixture(source,'automatic')
+   const space={visibility:'personal',organization:'org',principal:'owner'}
+   const text='Use Thursday for launch reviews.', excerpt='Thursday for launch reviews'
+   const summaries=async()=> (await check({op:'search',audience:'personal',query:'launch',after:null})).entries.map((e:any)=>({summary:e.summary,id:e.id,revision:e.revision}))
+   const proposal={name:'org_learning_propose',input:{excerpt,title:'Release policy',summary:text,document:text,uncertainty:'Direct evidence'}}
+   await fixture(source,'script',{steps:[proposal,null]})
+   await api(send('decision',text),source)
+   await until(v=>v.conversation.turns.at(-1)?.state.status==='completed',source)
+   const first=await summaries()
+   Assert.equal(first.length,1)
+   await admin({op:'memory_correction',scope:owner,mutation:{space,id:first[0].id,expected:first[0].revision,request:'manual-forget',at_ms:Date.now(),replacement:{state:'forgotten'}}})
+   const page=await check({op:'export',after:0,gates:policy.page_gates})
+   const msg=page.entries.find((e:any)=>e.content.request==='decision' && e.content.role==='human')
+   const update={name:'org_learning_propose',input:{...proposal.input,seq:msg.seq,entry:msg.entry,excerpt:text,summary:'Thursday launch reviews',correction:null}}
+   const lookup={name:'memory_search',input:{space,query:'launch'}}
+   await reviewFixture(source,'script',{steps:[noSignal[0],lookup,update,{name:'org_review_finish',input:{result:'proposals'}},null]})
+   await check({op:'enable',revision:(await check({op:'read'})).revision,policy})
+   const res=await reviewed(v=>v.cursor===page.through && v.pending.length===0||v.phase.status==='incomplete',source)
+   Assert.equal(res.cursor,page.through)
+   Assert.deepEqual(await summaries(),[])
+   console.log('PASS private review cannot revive forgotten evidence with a longer excerpt')
+ }
  const p=await review({op:'read'},peer,'fixture-engineer')
  await reviewFixture(peer,'script',{steps:noSignal,revoke:{scope:owner,revision:1,principal:'engineer'}})
  await review({op:'enable',revision:p.revision,policy},peer,'fixture-engineer')

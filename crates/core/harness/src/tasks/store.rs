@@ -236,6 +236,27 @@ impl ScopedTasks {
         self.change_by(binding, expected, change, None, now_ms)
             .await
     }
+    pub async fn route_followup(
+        &self,
+        binding: &SessionBinding,
+        expected: u64,
+        change: TaskChange,
+        by: PrincipalId,
+        now_ms: i64,
+    ) -> Result<Task, Error> {
+        if !matches!(
+            change,
+            TaskChange::Followup { .. } | TaskChange::Answer { .. }
+        ) {
+            return Err(Error::AccessDenied);
+        }
+        binding.authorize(&self.scope)?;
+        let task = self.read(binding.context().task()).await?;
+        task.authorize(binding)?;
+        let mut next = task.preview_by(expected, change, Some(by), now_ms)?;
+        next.member_input_ms = None;
+        self.commit_transition(expected, next, true).await
+    }
     /// Changes a task on behalf of `by`, which starts, answers and acceptances record.
     pub async fn change_by(
         &self,

@@ -461,7 +461,7 @@ impl TaskCatalog {
         self.value(
             &self
                 .tasks
-                .change_by(&binding, current.revision(), change, Some(member), now)
+                .route_followup(&binding, current.revision(), change, member, now)
                 .await?
                 .summary(),
         )

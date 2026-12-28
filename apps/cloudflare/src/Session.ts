@@ -51,7 +51,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   let previous: unknown, note: unknown, issue: unknown
   const execute = async (command: unknown, signal?: AbortSignal): Promise<unknown> => {
     signal?.throwIfAborted()
-    const value = await options.organization.execute({ op: 'session', scope, session, command, ...(options.readback ? { readback: options.readback } : {}), ...(options.history ? { history: true } : {}), ...(options.turn && isTurnCommand(command) ? { turn: options.turn } : {}), ...(options.github ? { github: options.github.source, source_event: options.sourceEvent } : {}) })
+    const value = await options.organization.execute({ op: 'session', scope, session, command, ...(options.readback ? { readback: options.readback } : {}), ...(options.history ? { history: true } : {}), ...(options.turn && isTurnCommand(command) ? { turn: options.turn } : {}), ...(options.github ? { github: options.github.source } : {}), ...(options.sourceEvent ? { source_event: options.sourceEvent } : {}) })
     signal?.throwIfAborted()
     return value
   }

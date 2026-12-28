@@ -236,9 +236,20 @@ impl HarnessPolicy {
             Mode::Foreground(_) => ("", HANDOFF_GUIDANCE, REPLIES_GUIDANCE),
             Mode::Task(..) => (remorse_core::prompt::TASK_PROMPT, "", ""),
         };
+        let policy = self.binding.context().operating_policy();
+        let current = policy
+            .strip_suffix(include_str!(
+                "../../../../../packs/legacy/scoped-knowledge.md"
+            ))
+            .map(|prefix| {
+                format!(
+                    "{prefix}{}",
+                    include_str!("../../../../../packs/executive/memory.md")
+                )
+            });
         format!(
             "{}{}{task}{}{handoff}{replies}",
-            self.binding.context().operating_policy(),
+            current.as_deref().unwrap_or(policy),
             self.tool_guidance,
             self.bound_instructions
         )

@@ -35,6 +35,8 @@ pub struct ConversationChange {
     pub target: Option<Target>,
     #[serde(default)]
     pub forget: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preference: bool,
 }
 
 pub struct Evidence<'a> {
@@ -42,6 +44,7 @@ pub struct Evidence<'a> {
     pub request: &'a RequestId,
     pub account: &'a AccountId,
     pub at_ms: Option<i64>,
+    pub offset: Option<usize>,
 }
 
 impl ConversationChange {
@@ -116,7 +119,11 @@ impl ConversationChange {
             }
             None => (
                 MemoryId::new(key(json!([source, self.excerpt]))?)?,
-                MemoryKind::Observation,
+                if self.preference && space == MemorySpace::personal(memory.access().scope()) {
+                    MemoryKind::Preference
+                } else {
+                    MemoryKind::Observation
+                },
             ),
         };
         let replacement = if self.forget {
@@ -159,6 +166,16 @@ impl ConversationChange {
                 required,
                 allowed: max_bytes.get(),
             });
+        }
+        if let Some(start) = evidence.offset {
+            let end = start
+                .checked_add(self.excerpt.len())
+                .ok_or(Error::InvalidRecord)?;
+            let citation = key(json!(source))?;
+            return memory
+                .commit_cited(&mutation, &citation, start..end)
+                .await
+                .map(Some);
         }
         memory.commit(&mutation).await.map(Some)
     }
@@ -250,12 +267,14 @@ pub async fn settle_pending(
                 revision: t.revision,
             }),
             forget: false,
+            preference: false,
         };
         let evidence = Evidence {
             session,
             request,
             account: &state.account,
             at_ms: Some(candidate.observed_at_ms),
+            offset: source.content.find(&candidate.excerpt),
         };
         let outcome = if supported && source.revision == candidate.source_revision {
             change

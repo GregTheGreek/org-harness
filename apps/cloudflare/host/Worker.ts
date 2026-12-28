@@ -369,30 +369,23 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
     if (images.length) await Images.store(env, { space }).attachImages(posted.request, images, posted.seq)
     // The agent starts or takes its first pass after the post returns, so posting never waits on the agent or a model.
     // Readers see a mention as starting until its reply opens; one that never opens reads as failed.
-    background(posted.mention ? SpaceAgent.start(env, who, space, posted, url) : SpaceAgent.consider(env, who, space, posted, url))
+    await Host.spaceQueue(env, space).enqueuePost({ space, who: { principal: who.principal, project: who.project }, origin: url.origin, ...posted })
   }
   if (op === 'space_messages' && typeof space === 'string')
     Images.label((reply.ok as { messages: { request: string }[] }).messages, await Images.store(env, { space }).attachedImages())
   // This host passes over messages without a mention, so readers follow one still waiting for its pass. The organization takes a
-  // message for a minute, or for 30 minutes while it is the space's newest (api/spaces.rs `consider`).
+  // message for 30 minutes while waiting behind a running reply.
   if (op === 'space_messages' && typeof space === 'string') {
     const page = reply.ok as { messages: { at_ms: number; mention?: boolean; reply?: unknown }[]; next?: unknown }
-    const newest = page.next == null ? page.messages.at(-1) : undefined
     for (const message of page.messages)
-      if (!message.mention && !message.reply && Date.now() - message.at_ms < (message === newest ? 30 : 1) * 60_000) message.reply = { status: 'pending' }
+      if (!message.mention && !message.reply && Date.now() - message.at_ms < 30 * 60_000) message.reply = { status: 'pending' }
   }
   if (live) for (const message of (reply.ok as { messages: { request: string; reply?: { status: string; [key: string]: unknown } }[] }).messages)
     if (message.request === live.request && message.reply?.status === 'running') message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial, ...(Array.isArray(live.state.steps) && live.state.steps.length ? { steps: live.state.steps } : {}), ...(live.question ? { question: live.question } : {}) }
-  // Once no reply runs, the agent answers the newest mention that came in while it was busy, for its sender. That reply's
-  // prompt holds every message since the last reply, so it covers the earlier ones too. A repeated start is a replay.
-  // Otherwise it takes its first pass, for its sender, over the newest message it has not read, such as one that came in while it
-  // was busy. The organization passes over each message once, so a pass already under way makes this one skip.
   if (op === 'space_messages' && typeof space === 'string' && !live) {
-    const messages = (reply.ok as { messages: { request: string; seq: number; sender: string; reply?: { status?: string } }[] }).messages
-    const queued = messages.findLast(message => message.reply?.status === 'queued')
-    const pending = messages.at(-1)?.reply?.status === 'pending' ? messages.at(-1) : undefined
-    if (queued) background(SpaceAgent.start(env, { ...who, principal: queued.sender }, space, queued, url))
-    else if (pending) background(SpaceAgent.consider(env, { ...who, principal: pending.sender }, space, pending, url))
+    const posts = (reply.ok as { messages: { reply?: { status?: string } }[] }).messages
+    if (posts.some(post => post.reply?.status === 'queued' || post.reply?.status === 'pending'))
+      background(Host.spaceQueue(env, space).drainPosts())
   }
   // Chat runs on this host for every member, so the snapshot says so. Access verified the member's email.
   if (op === 'snapshot') {

@@ -122,6 +122,7 @@ pub enum SessionCommand {
         binding: Box<SessionBinding>,
         request: remorse::RequestId,
         at_ms: Option<i64>,
+        offset: Option<usize>,
         change: Box<remorse::records::automatic::ConversationChange>,
     },
     ReviewPublication {
@@ -261,7 +262,6 @@ pub async fn execute(
             command,
             github: None,
             readback: None,
-            source_event: None,
             ..
         } if matches!(**command,
             SessionCommand::Installation { .. }
@@ -493,6 +493,22 @@ pub async fn execute(
                     brain = brain.with_turn(*turn)?;
                 }
             }
+            if let Some(event) = source_event.as_deref()
+                && matches!(
+                    &*command,
+                    SessionCommand::Manifest {} | SessionCommand::Tool { .. }
+                )
+            {
+                let task = brain.tasks().check_event(&binding, event).await?;
+                if let Some((text, _)) = task.member_input(event) {
+                    task_permit(&brain, &binding, event, sql.clone(), limits.state_bytes).await?;
+                    let (request, _) = remorse::tasks::task_event_turn(&scope, event)?;
+                    brain = brain.with_turn(remorse::records::CurrentTurn {
+                        request,
+                        prompt: text.to_owned(),
+                    })?;
+                }
+            }
             let brain = Arc::new(brain);
             let mut policy = HarnessPolicy::from_brain(brain.clone())?;
             let mut tools = brain.tools(Arc::new(Factory(binding.clone())))?;
@@ -577,6 +593,7 @@ pub async fn execute(
                     binding: attached_binding,
                     request,
                     at_ms,
+                    offset,
                     change,
                 } => {
                     if *attached_binding != binding || attached || space {
@@ -598,6 +615,7 @@ pub async fn execute(
                         request: &request,
                         account: &state.account,
                         at_ms,
+                        offset,
                     };
                     match change
                         .apply(&memory, personal, evidence, limits.result_bytes)

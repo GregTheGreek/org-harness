@@ -45,6 +45,34 @@ impl RecordStore {
             max_bytes,
         })
     }
+    pub async fn space_thread_learning(
+        &self,
+        org: &crate::organization::Organization,
+        binding: &crate::SessionBinding,
+        request: &crate::RequestId,
+    ) -> Result<(String, i64, ScopedMemory), Error> {
+        let tasks =
+            crate::tasks::ScopedTasks::open(self.sql.clone(), self.scope.clone(), self.max_bytes)
+                .await?;
+        let event = tasks.latest_event(binding).await?.ok_or(Error::NotFound)?;
+        let turn = crate::spaces::SpaceTurns::open(self.sql.clone())
+            .await?
+            .authorize(org, binding)
+            .await?
+            .ok_or(Error::AccessDenied)?;
+        if &turn.request != request
+            || crate::tasks::task_event_turn(&self.scope, &event)?.0 != *request
+        {
+            return Err(Error::AccessDenied);
+        }
+        let task = tasks.check_event(binding, &event).await?;
+        let (text, at) = task.member_input(&event).ok_or(Error::AccessDenied)?;
+        let memory = MemoryStore::open(self.sql.clone())
+            .await?
+            .scoped(MemoryAccess::shared(self.scope.clone()).with_project(Access::Write));
+        Ok((text.to_owned(), at, memory))
+    }
+
     pub async fn space_learning(
         &self,
         org: &crate::organization::Organization,

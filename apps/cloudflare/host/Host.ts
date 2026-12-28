@@ -204,6 +204,10 @@ export async function roles(env: Env): Promise<Model.Roles> {
   return Model.roles(env, await directory(env).modelRoles())
 }
 
+export function spaceQueue(env: Env, space: string) {
+  return env.DIRECTORY.get(env.DIRECTORY.idFromName(['space-posts', env.ORGANIZATION, space].join('/'))) as unknown as DirectoryObject
+}
+
 /** Where first passes over space messages run, apart from the task and attention schedules. */
 export function decisions(env: Env) {
   return env.DIRECTORY.get(env.DIRECTORY.idFromName('decision/' + env.ORGANIZATION)) as unknown as DirectoryObject

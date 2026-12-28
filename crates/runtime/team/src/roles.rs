@@ -124,7 +124,16 @@ pub async fn for_binding(store: &RoleStore, binding: &SessionBinding) -> Result<
     };
     let stored = store.read(&id, Some(revision)).await?;
     let role = if stored.pin()? == *context.revision() {
-        BoundRole::pinned(&stored)?
+        let mut pinned = BoundRole::pinned(&stored)?;
+        let previous = format!(
+            "{}\n{}",
+            stored.instructions,
+            include_str!("../../../../packs/legacy/scoped-knowledge.md")
+        );
+        if context.operating_policy() == previous {
+            pinned.policy = previous;
+        }
+        pinned
     } else {
         BoundRole {
             id,

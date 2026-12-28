@@ -9,12 +9,17 @@ use std::sync::Arc;
 
 const NOTES: &str = "CREATE TABLE IF NOT EXISTS org_memory (space TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, state TEXT NOT NULL, search_text TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (space,id))";
 const RECEIPTS: &str = "CREATE TABLE IF NOT EXISTS org_memory_receipts (space TEXT NOT NULL, request TEXT NOT NULL, digest TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(space,request))";
+const CITATIONS: &str = "CREATE TABLE IF NOT EXISTS org_memory_citations (space TEXT NOT NULL, source TEXT NOT NULL, first_byte BIGINT NOT NULL, past_byte BIGINT NOT NULL, request TEXT NOT NULL, PRIMARY KEY(space,source,request))";
+const CITE: &str = "INSERT INTO org_memory_citations (space,request,source,first_byte,past_byte) SELECT $1,$2,$3,CAST($4 AS BIGINT),CAST($5 AS BIGINT) FROM org_memory_receipts WHERE space=$1 AND request=$2 AND digest=$6 ON CONFLICT DO NOTHING";
 const CLAIM: &str = "INSERT INTO org_memory_receipts (space,request,digest,id,revision) SELECT $1,$2,$3,$4,$5 WHERE (($6 = '0' AND NOT EXISTS (SELECT 1 FROM org_memory WHERE space = $1 AND id = $4)) OR EXISTS (SELECT 1 FROM org_memory WHERE space = $1 AND id = $4 AND revision = $6)) ON CONFLICT(space,request) DO NOTHING";
 const LOCK_REVIEW: &str = "SELECT 'locked' FROM pg_advisory_xact_lock(hashtextextended($1::text,hashtextextended($2::text,0)))";
 const CLAIM_REVIEW: [&str; 2] = [
     "WITH a(space,request,digest,id,revision,search,record) AS (VALUES ($1,$2,$3,$4,$5,$6,$7))
      INSERT INTO org_memory_receipts (space,request,digest,id,revision)
      SELECT space,request,digest,id,revision FROM a WHERE NOT EXISTS (
+       SELECT 1 FROM org_memory_citations c WHERE c.space=a.space AND c.source=$8
+         AND c.past_byte > CAST($9 AS BIGINT) AND c.first_byte < CAST($10 AS BIGINT))
+       AND NOT EXISTS (
        SELECT 1 FROM org_memory n WHERE n.space=a.space AND (n.id=a.id OR (
          n.state='active' AND n.search_text=a.search AND
          json_extract(n.record,'$.state.note.kind','$.state.note.title','$.state.note.summary','$.state.note.document') =
@@ -23,6 +28,9 @@ const CLAIM_REVIEW: [&str; 2] = [
     "WITH a(space,request,digest,id,revision,search,record) AS (VALUES ($1,$2,$3,$4,$5,$6,$7))
      INSERT INTO org_memory_receipts (space,request,digest,id,revision)
      SELECT space,request,digest,id,revision FROM a WHERE NOT EXISTS (
+       SELECT 1 FROM org_memory_citations c WHERE c.space=a.space AND c.source=$8
+         AND c.past_byte > CAST($9 AS BIGINT) AND c.first_byte < CAST($10 AS BIGINT))
+       AND NOT EXISTS (
        SELECT 1 FROM org_memory n WHERE n.space=a.space AND (n.id=a.id OR (
          n.state='active' AND n.search_text=a.search AND
          (n.record::jsonb #> '{state,note}') - 'provenance' =
@@ -91,6 +99,10 @@ impl MemoryStore {
                     sql: RECEIPTS,
                     params: vec![],
                 },
+                SqlStatement {
+                    sql: CITATIONS,
+                    params: vec![],
+                },
             ],
         )
         .await?;
@@ -155,13 +167,26 @@ impl ScopedMemory {
     }
 
     pub async fn commit(&self, mutation: &MemoryMutation) -> Result<MemoryReceipt, Error> {
-        self.commit_with_guidance(mutation, None).await
+        Box::pin(self.commit_note(mutation, None, None)).await
     }
 
-    async fn commit_with_guidance(
+    pub async fn commit_cited(
+        &self,
+        mutation: &MemoryMutation,
+        source: &str,
+        span: std::ops::Range<usize>,
+    ) -> Result<MemoryReceipt, Error> {
+        if source.is_empty() || span.is_empty() {
+            return Err(Error::InvalidRecord);
+        }
+        self.commit_note(mutation, None, Some((source, span))).await
+    }
+
+    async fn commit_note(
         &self,
         mutation: &MemoryMutation,
         marker: Option<&guidance::Marker>,
+        citation: Option<(&str, std::ops::Range<usize>)>,
     ) -> Result<MemoryReceipt, Error> {
         self.access.check(&mutation.space, true)?;
         if matches!(mutation.replacement, NoteState::Forgotten) && mutation.expected.is_none() {
@@ -193,6 +218,9 @@ impl ScopedMemory {
         let postings = related::postings(&search, &mutation.replacement)?;
         let mut statements = Vec::new();
         let dialect = self.store.sql.dialect();
+        let (source, span) = citation.unwrap_or(("", 0..0));
+        let first = span.start.to_string();
+        let past = span.end.to_string();
         let claim = if marker.is_none()
             && mutation.expected.is_none()
             && matches!(&mutation.replacement, NoteState::Active { note } if match &note.provenance {
@@ -205,6 +233,10 @@ impl ScopedMemory {
                     sql: LOCK_REVIEW,
                     params: vec![&space, &search],
                 });
+                statements.push(SqlStatement {
+                    sql: LOCK_REVIEW,
+                    params: vec![&space, source],
+                });
             }
             SqlStatement {
                 sql: dialect.pick(&CLAIM_REVIEW),
@@ -216,6 +248,9 @@ impl ScopedMemory {
                     &next,
                     &search,
                     &encoded,
+                    source,
+                    &first,
+                    &past,
                 ],
             }
         } else {
@@ -256,6 +291,19 @@ impl ScopedMemory {
                 params: vec![&space, mutation.id.as_str(), &next, &encoded, &postings],
             },
         ]);
+        if !source.is_empty() {
+            statements.push(SqlStatement {
+                sql: CITE,
+                params: vec![
+                    &space,
+                    mutation.request.as_str(),
+                    source,
+                    &first,
+                    &past,
+                    &digest,
+                ],
+            });
+        }
         if let Some(marker) = marker {
             statements.push(SqlStatement {
                 sql: guidance::ACCEPT,

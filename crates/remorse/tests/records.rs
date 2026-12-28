@@ -361,7 +361,7 @@ fn learning_tool_enforces_session_scope_evidence_pause_and_budget_before_writing
             assert_eq!(state.format, 2);
             assert!(matches!(state.candidates.values().next().unwrap().state, LearningState::Proposed));
             let chat = |request, prompt: &str| learning_tools_with_memory(binding("owner","imports").unwrap(),store.clone(),budget,memory.clone(),directory.clone(),Some(CurrentTurn {request: RequestId::new(request).unwrap(),prompt:prompt.into()}));
-            let current = chat("remember-1", "Please remember: I prefer short replies.")?;
+            let current = chat("remember-1", "Please remember: I prefer short replies. Use UTC.")?;
             let required = |tool: &nanocode_tool_host::FunctionTool| serde_json::to_value(tool.definition().parameters()).map(|schema| schema["required"].to_string()).unwrap_or_default();
             assert!(required(&current[0]).contains("excerpt") && !required(&current[0]).contains("source"));
             assert!(required(&tools[0]).contains("\"source\""));
@@ -371,13 +371,15 @@ fn learning_tool_enforces_session_scope_evidence_pause_and_budget_before_writing
                 result.success.then(|| serde_json::from_str(result.output.structured_result().as_str().unwrap()).unwrap())
             }
             assert!(invoke(&current[0], remember("I prefer long replies.")).await.is_none());
-            let add = remember("I prefer short replies.");
+            let mut add = remember("I prefer short replies.");
+            add["preference"] = json!(true);
             let saved = invoke(&current[0], add.clone()).await.unwrap();
             assert_eq!(saved["status"], "saved");
             assert_eq!(saved["receipt"]["revision"], 1);
             assert_eq!(invoke(&current[0], add.clone()).await.unwrap(), saved);
             let id: MemoryId = serde_json::from_value(saved["id"].clone())?;
             let note = memory.read(&space, &id).await?;
+            assert_eq!(note.note()?.kind, memory::MemoryKind::Preference);
             assert_eq!(note.note()?.document, "Keep replies short.");
             assert!(matches!(note.note()?.provenance, memory::Provenance::Inference { .. }));
             let target = json!({"space":space,"id":id,"revision":1});
@@ -401,6 +403,14 @@ fn learning_tool_enforces_session_scope_evidence_pause_and_budget_before_writing
             assert_eq!(invoke(&later[0],edit).await.unwrap()["current"],false);
             assert!(memory.read(&space,&id).await.is_err());
             assert_eq!(memory.inspect(&space,&id).await?.state, memory::NoteState::Forgotten);
+            let mut again = remember("Please remember: I prefer short replies.");
+            again["summary"] = json!("Brevity preferred");
+            assert!(invoke(&current[0], again).await.is_none());
+            assert!(invoke(&later[0], remember("the details now")).await.is_none());
+            let second = json!({"excerpt":"Use UTC.","title":"Time zone","summary":"Use UTC","document":"Use UTC.","uncertainty":"Stated once."});
+            assert_eq!(invoke(&current[0], second).await.unwrap()["status"],"saved");
+            let fresh = chat("remember-4", "I prefer short replies.")?;
+            assert_eq!(invoke(&fresh[0],remember("I prefer short replies.")).await.unwrap()["status"],"saved");
             assert_eq!(store.load().await?.candidates.len(),1);
             let mut paused=store.load().await?;
             paused.apply(Command::Settings { learning_enabled: false, attention_enabled: true }, 22)?;

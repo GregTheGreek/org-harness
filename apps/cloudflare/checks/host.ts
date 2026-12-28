@@ -45,7 +45,7 @@ const vault = codex ? 'PlanVault' : 'MockPlans'
 const bindings = [
   ...(decision ? [text('TASK_WRITER_READBACK', JSON.stringify({ scope: { organization: 'org', principal: 'owner', project: 'executive' }, account: 'local-imports', connection_revision: 'fixture' }))] : []),
   text('MODEL_ROUTING', JSON.stringify({ base: codex ? 'gpt-6.2-astra' : 'claude-haiku-5-5', alternate: codex ? 'gpt-6.3-astra' : 'claude-opus-5-6', context_window: 200000, max_tokens: 1024, timeout_ms: 5000 })),
-  text('TASK_QUOTA', JSON.stringify({ window_ms: 3600000, turns: 8, requests: 24 })),
+  text('TASK_QUOTA', JSON.stringify({ window_ms: 3600000, turns: 8, requests: 25 })),
   text('PLAN_SECRET', 'synthetic-fixture-not-a-credential'), text('ACCESS_ISSUER', issuer), text('ACCESS_AUDIENCE', audience),
   text('OWNER_EMAIL', 'owner@example.test'), text('ORGANIZATION', 'org'), text('OWNER_PROJECT', 'executive'), text('READ_ACCOUNT', 'business'),
   text('CONTEXT_REVISION', 'host-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
@@ -925,7 +925,15 @@ async function verify() {
       Assert.equal(added.length, 1)
       Assert.equal(added[0].summary, 'Launch moves to Monday.')
       Assert.equal(added[0].provenance.kind, 'inference')
-      await maintain('p5-change', 'Launch now Tuesday.', owner)
+      await api({ op: 'space_send', space: room, request: 'p5-busy', text: '@agent SPACE_HOLD sketch the timeline' })
+      await holding()
+      await api({ op: 'space_send', space: room, request: 'p5-change', text: 'PROACTIVE_REMEMBER Launch now Tuesday.' })
+      await api({ op: 'space_send', space: room, request: 'p5-thanks', text: 'Thanks!' }, member)
+      await fetch(base + '/__fixture/in-flight', { method: 'POST' })
+      const deadline = Date.now() + 30000
+      while ((await notes())[0]?.revision !== 2 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20))
+      Assert.equal((await notes())[0]?.revision, 2)
+      await waitFor('p5-thanks', reply => reply?.status === 'considered')
       const revised = await notes()
       Assert.equal(revised.length, 1)
       Assert.equal(revised[0].id, added[0].id)
@@ -1015,6 +1023,9 @@ async function verify() {
     Assert.equal((await api({ op: 'snapshot', format: 'records' }, member)).task_attempts.length, 0)
     await task({ command: 'change', revision: question.revision, change: { command: 'answer', request: question.state.request, answer: 'Release A' } })
     const scheduled = await settled('waiting_for_followup')
+    const lookup = { op: 'memory_search', audience: 'personal', query: 'selection' }
+    Assert.equal((await api(lookup)).entries[0]?.summary, 'Release A')
+    Assert.deepEqual((await api(lookup, member)).entries, [])
     const reviewed = await settled('reviewable')
     Assert.ok(Date.now() >= scheduled.state.run_at_ms)
     Assert.equal(reviewed.revision, 11)
@@ -1062,7 +1073,7 @@ async function verify() {
     Assert.equal(paused.pending.length, 1)
     Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot', format: 'records' }, member)), /Keep drafts private for review|without sending anything/)
     console.log('PASS private review alongside task alarms: opt-in, source isolation, pending-only proposal, premature approval rejected and pause')
-    Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, taskRequests: 15, reviewRequests: 5, blockedFetches: 0 })
+    Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, taskRequests: 16, reviewRequests: 5, blockedFetches: 0 })
     await restartedSpace?.()
     const initialDraft = await api({ op: 'draft', id: 'copy-check', recipient: 'review@example.test', body: 'First copy', attention: null })
     const see = { op: 'copy_preview', id: initialDraft.id, revision: initialDraft.revision }
@@ -1150,7 +1161,7 @@ async function verify() {
     Assert.equal(outcome.state.summary, 'Signal received. Evidence still needs verification.')
     const quota = (await api({ op: 'snapshot', format: 'records' })).task_worker.quota
     Assert.equal(quota.turns, 6)
-    Assert.equal(quota.requests, 18)
+    Assert.equal(quota.requests, 19)
     Assert.equal((await api({ op: 'snapshot', format: 'records' }, member)).task_worker?.quota, undefined)
     console.log('PASS host quota across private sessions and process restart')
     console.log('PASS host event: authenticated one-shot watch, peer and mismatched ID denied, one alarm turn, no automatic acceptance')
@@ -1244,7 +1255,7 @@ async function verify() {
         const snapshot = await api({ op: 'snapshot', format: 'records' })
         if (!snapshot.task_worker.active) {
           Assert.equal(snapshot.task_attempts.find((attempt: { task: string }) => attempt.task === id).state.status, 'failed')
-          Assert.equal(snapshot.task_worker.quota.requests, 20)
+          Assert.equal(snapshot.task_worker.quota.requests, 21)
           Assert.equal(snapshot.task_worker.quota.turns, 7)
           break
         }
@@ -1337,7 +1348,7 @@ async function verify() {
       if (latest && latest.state.status !== 'reserved') {
         Assert.equal(latest.state.status, 'finished', JSON.stringify(latest))
         Assert.equal(snapshot.task_worker.quota.turns, 8)
-        Assert.equal(snapshot.task_worker.quota.requests, 24)
+        Assert.equal(snapshot.task_worker.quota.requests, 25)
         break
       }
       if (Date.now() > executionDeadline) throw new Error('Attention task never settled')

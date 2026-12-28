@@ -256,7 +256,7 @@ impl ScopedMemory {
                     } if current == *approval => {}
                     _ => return Err(Error::RevisionConflict),
                 }
-                self.commit_with_guidance(&mutation, Some(&marker)).await?
+                self.commit_note(&mutation, Some(&marker), None).await?
             }
         };
         let (saved, origin) = self

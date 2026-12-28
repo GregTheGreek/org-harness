@@ -326,6 +326,9 @@ export class SessionObject extends DurableObject<Env> {
             if (this.#busy === 1) await this.#markTurn(null).catch(error => console.error('chat turn marker not cleared:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
             this.#busy--
             await this.#drainConversation()
+            const principal = setup.binding.context.scope.principal
+            if (principal.startsWith('space:'))
+              this.ctx.waitUntil(Host.spaceQueue(this.env, principal.slice('space:'.length)).drainPosts())
             // Cover a lost tool reply or wake after the organization committed the task.
             await Host.directory(this.env).wake(this.#origin).catch(() => {})
           }))
