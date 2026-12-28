@@ -62,8 +62,10 @@ flowchart TD
 
 A private conversation coordinates the same way. Only a Thread it or a Space
 spins off gets a virtual filesystem or a [hand](docs/MACHINES.md#development-machine).
-Hosted Spaces and Threads [summarize older context](docs/ADAPTERS.md#api-admission-and-recovery)
-between replies and during long runs of tool calls. The Worker maintains
+Hosted Spaces, private chats and Threads [summarize older context](docs/ADAPTERS.md#api-admission-and-recovery)
+between replies and during long runs of tool calls. If saved history already
+exceeds the request limit, the Worker can omit older exchanges from the model's
+request without deleting them from the conversation. The Worker maintains
 [Space notes](docs/SPACES.md#the-agent-in-a-space) silently using only memory tools.
 
 In the hosted app, ask the agent for two independent jobs in a private

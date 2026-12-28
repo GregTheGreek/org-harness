@@ -250,6 +250,8 @@ export async function create(options: create.Options) {
             return result
           } },
           dispatch: Turn.dispatch({ send, signal: job.abort.signal, check,
+            history: { limit: options.policy.request_bytes, prompt: input.prompt,
+              fit: layout => command('fit_history', layout) as { omit: number[]; shorten: number[] } | null },
             charge(bytes) {
               const result = command('dispatch', { bytes, terminal: true }) as { authorized: true } | { authorized: false; reason: string; recover?: boolean }
               if (result.authorized === true) return

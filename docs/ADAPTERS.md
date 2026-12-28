@@ -431,6 +431,16 @@ window at one token per eight budget bytes (250,000 tokens on the Worker).
 At roughly four bytes per token this leaves half for growth, escaping, signatures
 and images. That estimate never replaces the exact byte check.
 
+Existing sessions can already exceed the limit, even on a summary call.
+For oversized Claude and Codex requests, [the bridge](../apps/cloudflare/bridge/src/chat/inputs.rs)
+selects older exchanges to omit, oldest first. Within one long reply it can
+replace older tool outputs with explicit notices, keeping call IDs and the
+newest batch of results. [The transport](../apps/cloudflare/src/Turn.ts)
+marks omissions for the model and checks the encoded size again before sending.
+This changes only the outgoing request. The current prompt, new attachments,
+instructions and saved conversation stay intact. The model may need a reminder
+of an older decision. The host never resubmits an earlier tool call to recover it.
+
 On a host size refusal or provider HTTP 413, Claude can summarize once with
 media placeholders and continue. The host skips this fallback for turns with
 new images. Summary and follow-up calls use the original budget and deadline.

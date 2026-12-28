@@ -714,6 +714,18 @@ async function verify() {
     await api({ op: 'space_send', space: room, request: 'size-new', text: '@agent SPACE_NEW_IMAGE', images: [png] }, member)
     Assert.equal(await until(async () => (await reply('size-new'))?.reason), 'request_too_large')
     Assert.equal((await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests, beforePhoto + 1)
+    // Each batch fits on its own, but the second request with both batches would exceed 2 MB.
+    const photos = (await api({ op: 'space_create', name: 'Photos', goal: 'Check new images' })).id
+    for (const batch of ['A', 'B']) {
+      const images = Array(4).fill(png + batch.repeat(260_000))
+      await api({ op: 'space_send', space: photos, request: 'batch-' + batch, text: '@agent PHOTO_BATCH_' + batch, images })
+      const answer = await until(async () => {
+        const reply = (await api({ op: 'space_messages', space: photos })).messages.at(-1)?.reply
+        Assert.notEqual(reply?.status, 'interrupted', JSON.stringify(reply))
+        return reply?.answer
+      })
+      Assert.equal(answer, 'Saw four ' + batch)
+    }
     const notesRoom = (await api({ op: 'space_create', name: 'Review days', goal: 'Keep review decisions' })).id
     await api({ op: 'space_send', space: notesRoom, request: 'friday', text: 'PROACTIVE_REMEMBER Reviews move to Friday.' })
     await until(async () => {

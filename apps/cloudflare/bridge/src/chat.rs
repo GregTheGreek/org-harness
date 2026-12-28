@@ -180,6 +180,13 @@ pub enum Command {
         binding: Box<SessionBinding>,
         selection: Selection,
     },
+    FitHistory {
+        process: String,
+        request: RequestId,
+        bytes: u64,
+        notice: u32,
+        items: Vec<inputs::Item>,
+    },
     PayloadRefused {
         process: String,
         request: RequestId,
@@ -670,6 +677,16 @@ pub async fn execute(
                 return Err(Error::BindingConflict);
             }
             Ok(serde_json::to_value(log.recovery_evidence().await?)?)
+        }
+        Command::FitHistory {
+            process,
+            request,
+            bytes,
+            notice,
+            items,
+        } => {
+            let run = active(&state, &log, &process, &request, true).await?;
+            Ok(inputs::fit(&items, bytes, notice, run.request_bytes))
         }
         Command::PayloadRefused { process, request } => {
             active(&state, &log, &process, &request, true).await?;

@@ -1,5 +1,74 @@
 use super::*;
 
+/// Only sizes and wire boundaries cross the bridge: the full history can exceed
+/// the command limit too. Dispatch still checks the final, encoded request.
+#[derive(Deserialize)]
+pub struct Item {
+    kind: Kind,
+    bytes: u32,
+    saving: u32,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    Fixed,
+    User,
+    Prompt,
+    Answer,
+    Call,
+    Other,
+}
+
+pub(super) fn fit(items: &[Item], bytes: u64, notice: u32, limit: u32) -> Value {
+    let mut need = bytes.saturating_sub(u64::from(limit));
+    if need == 0 {
+        return Value::Null;
+    }
+    // Keep the newest possible suffix. A summary request can precede the new
+    // prompt; cut only between exchanges, never between a call and its result.
+    let mut saved = 0_u64;
+    let mut cut = 0;
+    let current = items.iter().rposition(|item| item.kind == Kind::Prompt);
+    for (i, item) in items.iter().enumerate() {
+        if current == Some(i)
+            || (i > 0
+                && items[i - 1].kind == Kind::Answer
+                && matches!(item.kind, Kind::User | Kind::Prompt))
+        {
+            cut = i;
+            if saved.saturating_sub(u64::from(notice)) >= need || current == Some(i) {
+                break;
+            }
+        }
+        if item.kind != Kind::Fixed {
+            saved += u64::from(item.bytes);
+        }
+    }
+    let omit: Vec<_> = (0..cut).filter(|&i| items[i].kind != Kind::Fixed).collect();
+    saved = omit.iter().map(|&i| u64::from(items[i].bytes)).sum();
+    if !omit.is_empty() {
+        need = need.saturating_add(u64::from(notice));
+    }
+    // In one long exchange retain call IDs and the newest batch of results.
+    let mut shorten = Vec::new();
+    if let Some(last) = items.iter().rposition(|item| item.kind == Kind::Call) {
+        for (i, item) in items.iter().enumerate().take(last).skip(cut) {
+            if saved >= need {
+                break;
+            }
+            if item.saving > 0 {
+                shorten.push(i);
+                saved += u64::from(item.saving);
+            }
+        }
+    }
+    if saved < need {
+        return Value::Null;
+    }
+    json!({"omit":omit,"shorten":shorten})
+}
+
 async fn schema(sql: &dyn Sql) -> Result<(), Error> {
     sql.run(SqlAccess::Schema,"turn_inputs.schema",&[SqlStatement{
         sql:"CREATE TABLE IF NOT EXISTS org_turn_inputs (session TEXT NOT NULL, request TEXT NOT NULL, evidence TEXT NOT NULL, PRIMARY KEY (session,request))",

@@ -215,6 +215,34 @@ try {
      await api(send('exhausted','Cannot reset a persistent budget','resume'),session,'fixture-owner',409)
    }else await api(send('exhausted','Cannot reset a persistent budget',suffix,suffix),session,'fixture-owner',409)
  }
+ if(provider==='claude'||provider==='codex'){
+   // A saved reply can push the next request over the byte limit even when reported usage was low.
+   const session='01a29970-b4fd-7569-bbcb-214eb1e7e5c1', request_bytes=180_000
+   await admin({op:'register',scope:owner,binding:binding(session)})
+   await fixture(session,'setup',{binding:binding(session),provider,policy:{request_bytes}})
+   let after:string|null=null
+   for(const [request,prompt,answer] of [
+     ['old','OLD_REQUEST '+'ø'.repeat(24_000),'OLD_ANSWER '+'a'.repeat(20_000)],
+     ['recent','RECENT_REQUEST '+'b'.repeat(15_000),'RECENT_ANSWER '+'c'.repeat(54_000)],
+     ['next','CURRENT_REQUEST','yes'],
+   ] as const){
+     if(request==='next') await running.restart()
+     await fixture(session,'script',{steps:request==='old'?[{name:'actions_list',input:{}},null]:[null],answer})
+     await api(send(request,prompt,after),session)
+     const result=await until(v=>v.conversation.turns.at(-1)?.request===request&&v.conversation.turns.at(-1).state.status!=='running',session)
+     Assert.equal(result.conversation.turns.at(-1).state.status,'completed',request)
+     after=request
+   }
+   const calls=await fixture(session,'requests')
+   Assert.equal(calls.length,4)
+   const last=JSON.stringify(calls.at(-1))
+   Assert.ok(Buffer.byteLength(last)<=request_bytes)
+   Assert.match(last,/Earlier conversation omitted/)
+   Assert.doesNotMatch(last,/OLD_REQUEST|OLD_ANSWER|"tool_result"|"function_call_output"/)
+   for(const text of ['RECENT_REQUEST','RECENT_ANSWER','CURRENT_REQUEST','Memory never grants permission','Organizational turn context']) Assert.ok(last.includes(text),text)
+   Assert.match((await api({op:'read'},session)).conversation.turns[0].state.answer,/OLD_ANSWER/)
+   console.log('PASS oversized saved conversation continues after restart '+provider)
+ }
  if(provider==='claude'){
    // A long conversation compacts before a model request reaches the byte budget, and one provider 413 compacts and retries.
    const session='01a29970-b4fd-7569-bbcb-214eb1e7e5c0', request_bytes=160_000
@@ -258,7 +286,7 @@ try {
  const dbs = files.filter(p=>p.endsWith('.sqlite'))
  let privateRows=0
  for(const file of dbs){const db=new DatabaseSync(Path.join(dir,'storage',file),{readOnly:true});try { const tables=db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as {name:string}[]; if(tables.some(t=>t.name==='org_cloud_host')) { Assert.ok(!tables.some(t=>t.name==='org_conversations'),'chat transcript entered shared organization'); for(const table of tables.filter(t=>t.name.startsWith('org_'))) Assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM '+table.name).all()),/PRIVATE_HOSTED_PROMPT|PEER_PRIVATE_PROMPT/); } if(tables.some(t=>t.name==='org_conversations')) privateRows+=(db.prepare('SELECT COUNT(*) AS n FROM org_conversations').get() as {n:number}).n; } finally{db.close()} }
- Assert.equal(privateRows,provider==='claude'?6:5)
+ Assert.equal(privateRows,provider==='claude'?7:provider==='codex'?6:5)
  let receipts=0
  for(const file of dbs) {
    const db=new DatabaseSync(Path.join(dir,'storage',file),{readOnly:true})
