@@ -672,6 +672,16 @@ async function verify() {
     await api({ op: 'space_send', space: room, request: 'size-new', text: '@agent SPACE_NEW_IMAGE', images: [png] }, member)
     Assert.equal(await until(async () => (await reply('size-new'))?.reason), 'request_too_large')
     Assert.equal((await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests, beforePhoto + 1)
+    const notesRoom = (await api({ op: 'space_create', name: 'Review days', goal: 'Keep review decisions' })).id
+    await api({ op: 'space_send', space: notesRoom, request: 'friday', text: 'PROACTIVE_REMEMBER Reviews move to Friday.' })
+    await until(async () => {
+      const reply = (await api({ op: 'space_messages', space: notesRoom })).messages[0]?.reply
+      Assert.ok(['pending', 'considering', 'considered'].includes(reply?.status), JSON.stringify(reply))
+      return reply.status === 'considered' || undefined
+    })
+    const saved = await api({ op: 'space_learning', space: notesRoom, command: { op: 'notes', after: null } })
+    Assert.deepEqual(saved.entries.map((note: { summary: string }) => note.summary), ['Reviews move to Friday.'])
+    console.log('PASS Claude Space maintenance with only the three memory tools and no public reply')
     const taskRoom = (await api({ op: 'space_create', name: 'Task room', goal: 'Track launch work' })).id as string
     await api({ op: 'space_member', space: taskRoom, principal: 'member', role: 'contributor' })
     const privateChat = await api({ op: 'session_new', role: 'executive' })

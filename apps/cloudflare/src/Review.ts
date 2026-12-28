@@ -133,7 +133,7 @@ export function create(options: create.Options) {
         module: options.agentModule, sql,
         session: input.session, request: input.attempt, metadata: {}, recover: null,
         prompt: input.prompt, check, signal: job.abort.signal,
-        configuration: { ...Turn.configuration(options.configuration, input.session), tools: input.tools },
+        configuration: { ...Turn.configuration(options.configuration, input.session), ...Turn.hostToolsOnly, tools: input.tools },
         runtime: {
           instructions: input.instructions,
           loopGuard: async invocation => { await check(); return command('guard', { invocation }) as Contracts.GuardDecision },

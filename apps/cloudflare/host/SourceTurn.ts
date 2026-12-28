@@ -105,7 +105,7 @@ async function step(storage: DurableObjectStorage, env: Host.Env, command: Comma
   const report = await Native.run({
     module: agentModule, sql: Native.Sql.create(storage, { valueLimit: Host.sqlValueBytes }),
     session: attempt, request: attempt, metadata: {}, recover: null, prompt, signal, check,
-    configuration: { ...Turn.configuration({ scope: attempt, session_id: attempt, ...Model.configuration(env, undefined, work.max_tokens) }, attempt), tools: [] },
+    configuration: { ...Turn.configuration({ scope: attempt, session_id: attempt, ...Model.configuration(env, undefined, work.max_tokens) }, attempt), ...Turn.hostToolsOnly, tools: [] },
     runtime: {
       instructions: work.instructions,
       tools: { call: async () => { throw new Error('No source turn tools') } },

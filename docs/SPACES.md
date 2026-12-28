@@ -240,8 +240,9 @@ post cannot displace an earlier correction.
 for its pass, `{status: "considering"}` while the pass or the reply it chose
 starts, and `{status: "considered"}` once the agent stayed quiet; the UI marks
 considered messages as seen by the agent. A `remember` turn uses the same
-indicator through completion. It exposes only memory tools and never posts
-a reply. In that turn, search and read default to the current Space's
+indicator through completion. It can search, read and maintain notes. The
+Worker disables built-in web search and workspace tools for this turn. It
+never posts a reply. In that turn, search and read default to the current Space's
 project. The agent looks up the current note and targets its exact revision
 when a decision changes. It can recover that reference after a restart.
 A failed proactive reply stays hidden.

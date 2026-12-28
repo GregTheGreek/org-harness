@@ -1,5 +1,7 @@
 import type { Contracts } from 'nanocode-ts'
 
+export const hostToolsOnly = { web_search: false, workspace_tools: 'none' } as const
+
 export type ProviderDispatch = (...args: [...Parameters<Contracts.RuntimeOptions['dispatch']>, beforePhysicalDispatch: () => Promise<void>]) => ReturnType<Contracts.RuntimeOptions['dispatch']>
 
 export function configuration(configuration: Contracts.AgentConfiguration, session: string): Contracts.AgentConfiguration {

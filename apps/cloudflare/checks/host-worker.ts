@@ -290,6 +290,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (JSON.parse(body).messages?.some((m: { content?: unknown }) => Array.isArray(m.content) && m.content.some((p: { type: string; text?: string }) => p.type === 'text' && p.text === '')))
       throw new Error('Empty text block')
     if (body.includes(passMarker)) return firstPass(body, JSON.parse(body), 'claude')
+    if (body.includes('PROACTIVE_REMEMBER Reviews move to Friday.')) {
+      const tools = JSON.parse(body).tools.map((tool: { name: string }) => tool.name).sort()
+      if (tools.join(',') !== 'memory_read,memory_search,org_learning_propose') throw new Error('Unexpected memory tools ' + tools)
+      if (toolResultIn(body)) return Provider.response(null, 'claude', 'This text must stay hidden.')
+      const excerpt = 'Reviews move to Friday.'
+      return Provider.response({ name: 'org_learning_propose', input: { excerpt, title: 'Reviews', summary: excerpt, document: excerpt, uncertainty: 'Team decision.' } }, 'claude')
+    }
     if (body.includes('SPACE_NEW_IMAGE')) return new Response('Oversized', { status: 413 })
     if (body.includes('SPACE_SUMMARY')) return Provider.response(null, 'claude', 'Continued from summary')
     if (body.includes('SPACE_SIZE_TEST')) {

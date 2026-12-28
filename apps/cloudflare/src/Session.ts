@@ -86,6 +86,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   }
 
   return {
+    memoryOnly: manifest.memory_only === true,
     configuration: { session_id: session, tools, ...(remote?.configuration ?? {}), ...(vfs ? { workspace: vfsRoot, environment: { cwd: vfsRoot }, workspace_tools: 'all' as const } : {}) },
     options: {
       ...(remote ? { remote } : {}),
@@ -198,6 +199,7 @@ export declare namespace connect {
     signal?: AbortSignal
   }
   type ReturnType = {
+    memoryOnly: boolean
     configuration: Pick<Contracts.AgentConfiguration, 'session_id' | 'tools'> & Hand.Configuration
     options: Pick<Contracts.RuntimeOptions, 'loopGuard' | 'instructions' | 'tools' | 'remote'>
   }

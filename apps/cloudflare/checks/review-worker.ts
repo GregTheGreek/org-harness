@@ -58,7 +58,10 @@ export class ReviewObject extends ChatObject {
         const plan = await this.ctx.storage.get<Script>('reviewScript')
         if (!plan?.steps.length) throw new Error('Review fixture exhausted')
         const requests = await this.ctx.storage.get<unknown[]>('reviewRequests') ?? []
-        requests.push(JSON.parse(await new Response(request.body as BodyInit).text()))
+        const payload = JSON.parse(await new Response(request.body as BodyInit).text())
+        if (payload.tools?.some((tool: { name?: string; type?: string }) => tool.name === 'WebSearch' || tool.name === 'web_search' || tool.type === 'web_search'))
+          throw new Error('Review offered web search')
+        requests.push(payload)
         await this.ctx.storage.put('reviewRequests', requests)
         const step = plan.steps.shift()!
         await this.ctx.storage.put('reviewScript', plan)

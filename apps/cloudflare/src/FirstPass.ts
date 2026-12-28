@@ -7,7 +7,7 @@ export async function run(options: run.Options): Promise<string> {
   const session = Contracts.sessionUuid()
   const { endpoint, subscription, model, provider, thinking, max_tokens, codex_options, google, gateway, cloudflare_account_id } = configuration
   const isolated: Contracts.AgentConfiguration = {
-    scope: session, session_id: session, endpoint, subscription, tools: [], web_search: false, workspace_tools: 'none',
+    scope: session, session_id: session, endpoint, subscription, tools: [], ...Turn.hostToolsOnly,
     hedge: { cap_percent: 0 },
     ...('system' in instructions ? { instructions: instructions.system } : {}),
   }

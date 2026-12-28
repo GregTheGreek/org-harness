@@ -207,6 +207,7 @@ export async function create(options: create.Options) {
             if (input.procedure) procedure = context
             if (inputs) inputs.context = context
           } }) })
+      const hostToolsOnly = job.automatic || connection.memoryOnly
       const tools = job.automatic ? [] : connection.configuration.tools ?? []
       // A resumed turn already recorded its inputs before the restart.
       if (!input.resume && !input.event && !job.automatic && !identity.scope.principal.startsWith('space:'))
@@ -229,6 +230,7 @@ export async function create(options: create.Options) {
           auto_compact_window_tokens: Math.min(base.auto_compact_window_tokens ?? Infinity, Math.ceil(options.policy.request_bytes / 8)),
           ...(bound.transcript ? { inherited_transcript: bound.transcript } : {}),
           tools,
+          ...(hostToolsOnly ? Turn.hostToolsOnly : {}),
           ...(resume_model ? { resume_model } : {}),
         },
         runtime: {
@@ -237,7 +239,7 @@ export async function create(options: create.Options) {
             const observed = command('route', { step: { step: 'reopened', session_id, model, hand: !!host.hand } }) as { thinking?: Contracts.Thinking }
             if (settings && observed.thinking) settings.thinking = observed.thinking
           } } : {}),
-          ...(options.cells && !job.automatic ? { cells: options.cells } : {}),
+          ...(options.cells && !hostToolsOnly ? { cells: options.cells } : {}),
           tools: { call: async (name, value, signal, context) => {
             await check()
             if (job.automatic) throw new Error('Status updates cannot use tools')
