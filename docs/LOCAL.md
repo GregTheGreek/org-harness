@@ -16,12 +16,14 @@ It holds `local.json`, `remorse.sqlite` and the process lock. Keep the entire
 directory together, including any SQLite journal files.
 
 Use the same directory for the server and preview. Read `local-url.txt` on
-each start. If `local.json` contains `state_bytes`, keep the directory.
+each start. Keep the directory if `local.json` has `state_bytes` and its `scope` contains
+only `organization` and `principal`.
 The [Rust schema upgrade](ADAPTERS.md#storage-upgrades) runs on open.
 
 For an older policy or file layout, stop the server, back up its state and
 run [`scripts/migrate-local SOURCE NEW_DIRECTORY`](../scripts/migrate-local).
-It preserves the previous byte limit as `state_bytes`. Use the new directory
+It removes the obsolete scope field from the copied policy and preserves
+its byte limit as `state_bytes`. The first start upgrades the database. Use the new directory
 for every launcher. The no-argument form copies the original default location
 to `output/local`.
 The destination must be new. The copy includes committed SQLite changes,
@@ -540,7 +542,7 @@ recoverable pass failure instead of preventing API access.
 
 Use the authenticated Team API for a short note submitted outside chat.
 The caller supplies an immutable ID, text and intent. The server supplies
-member, project, account and time. A capture never becomes a user turn,
+member, account and time. A capture never becomes a user turn,
 an imported document, a memory candidate or an approved action.
 
 ```json
@@ -676,7 +678,7 @@ is labelled non-atomic; it is not a transactional backup or migration importer.
 real localhost API/restart acceptance (`scripts/check-server`, `scripts/check-team`), and the existing
 scripted native-runtime integration scenarios. `check-server` uses isolated local
 state and no credentials. These checks do not prove model quality or end-to-end
-effectiveness; presentation acceptance belongs to a separate UI project.
+effectiveness; the client has separate acceptance checks.
 
 ## Task controls
 
@@ -702,7 +704,7 @@ See [Attached tasks](TASKS.md) for lifecycle and recovery boundaries.
 ## Conversation recall
 
 The foreground operator can query retained native conversation history through
-`log_query`. Private recall stays within the member, project and bound account.
+`log_query`. Private recall stays within the member and bound account.
 [Member history](BRAIN.md#history-composition) also includes sessions of
 spaces the caller currently belongs to, under each space's own account.
 A space cannot query a member's private thread.
@@ -732,7 +734,7 @@ overnight activity report. Typed text is checked for required content and a
 500-byte text limit, not English wording, semantic quality or feasibility. Plans
 use revision checks. Changed suggestion revisions require a fresh read. Planning
 does not approve the suggested actions or start tasks. Records are scoped to the
-organization and person across projects, bounded by host storage policy; older
+organization and person, bounded by host storage policy; older
 plans are not silently removed. No automatic retention job is installed.
 
 ### Quiet unchanged work
@@ -755,8 +757,7 @@ planning revision to `morning` with one of these commands. Use one object per re
 ```
 
 Use a future absolute millisecond time for a snooze. Read `suppressed` for
-current decisions and reasons. Decisions apply only to that person's current
-project and exact revision. A changed question or revised draft is eligible
+current decisions and reasons. Each decision applies to this member and the exact item revision. A changed question or revised draft is eligible
 again. Suppressed suggestions cannot be committed as priorities. Canonical
 tasks, approval state, deadlines and existing plans stay intact. Notes and
 reminders use their own `attention` decision so an unrelated import edit

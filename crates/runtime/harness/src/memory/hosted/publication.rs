@@ -49,7 +49,7 @@ impl ReviewedCopy {
         }
         note.validate()?;
         Ok(MemoryMutation {
-            space: self.audience.resolve(scope),
+            space: self.audience.resolve(scope)?,
             id: self
                 .target
                 .as_ref()

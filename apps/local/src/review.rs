@@ -672,7 +672,6 @@ mod tests {
         let other_scope = remorse::Scope::new(
             policy.scope.organization().clone(),
             PrincipalId::new("other")?,
-            policy.scope.project().clone(),
         );
         let other = RecordStore::open(
             sql.clone(),

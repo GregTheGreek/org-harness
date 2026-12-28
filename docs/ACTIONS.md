@@ -139,7 +139,7 @@ stateDiagram-v2
     accepted --> verified : exact object readback
 ```
 
-The canonical action belongs to an organization/principal/project and retains its
+The canonical action belongs to an organization/principal and retains its
 originating session and task. It survives a change of session within that scope.
 
 - The model may prepare, read, list, and revise a proposal. It cannot approve or dispatch.

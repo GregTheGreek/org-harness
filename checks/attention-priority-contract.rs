@@ -20,18 +20,16 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     call(&mut f.team, &f.owner, note.clone()).await?;
     assert!(begin(&f, rules.clone()).await.is_err());
     assert!(begin(&f, json!({})).await.is_err());
-    for audience in ["organization", "project"] {
+    for (revision, instruction) in [(1, "DEFER"), (2, "ESCALATE")] {
+        let audience = "organization";
         note["audience"] = json!(audience);
         note["review"] =
             json!({"evidence":"HIDDEN_REVIEW","uncertainty":"Only for planned releases."});
-        note["request"] = json!(audience);
-        note["document"] = json!(if audience == "project" {
-            "ESCALATE"
-        } else {
-            "DEFER"
-        });
+        note["request"] = json!(instruction);
+        if revision > 1 { note["expected"] = json!(revision - 1); }
+        note["document"] = json!(instruction);
         call(&mut f.team, &f.owner, note.clone()).await?;
-        rules[audience] = json!({"id":"threshold","revision":1});
+        rules[audience] = json!({"id":"threshold","revision":revision});
         let work = begin(&f, rules.clone()).await?;
         let prompt: Value = serde_json::from_str(work["prompt"].as_str().unwrap())?;
         assert_eq!(prompt["interruption_priority"]["rule"], note["document"]);
@@ -39,7 +37,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             !work.to_string().contains("HIDDEN_REVIEW")
                 && !work.to_string().contains("PERSONAL_ONLY")
         );
-        if audience == "project" {
+        if revision == 2 {
             assert!(!work.to_string().contains("DEFER"));
         }
         f.run(
@@ -47,7 +45,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             json!({"op":"dispatch","attempt":work["attempt"],"bytes":300}),
         )
         .await?;
-        let decision = if audience == "organization" {
+        let decision = if revision == 1 {
             json!({"decision":"quiet"})
         } else {
             json!({"decision":"propose","source_id":"I_plan","details":{"title":"Review","rationale":"Release deadline","description":"Verify schedule"}})
@@ -56,10 +54,10 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             "request_id":work["attempt"],"status":"completed","ok":{"message":decision.to_string()}}})).await?;
         assert_eq!(
             done["last"]["priority"],
-            json!({"audience":audience,"id":"threshold","revision":1})
+            json!({"audience":audience,"id":"threshold","revision":revision})
         );
     }
-    call(&mut f.team,&f.owner,json!({"op":"memory_forget","audience":"project","id":"threshold","expected":1,"request":"forget","at_ms":15})).await?;
+    call(&mut f.team,&f.owner,json!({"op":"memory_forget","audience":"organization","id":"threshold","expected":2,"request":"forget","at_ms":15})).await?;
     assert!(begin(&f, rules).await.is_err());
     let state = call(&mut f.team, &f.owner, json!({"op":"snapshot"})).await?;
     assert_eq!(state["tasks"][0]["state"]["status"], "recorded");
@@ -73,6 +71,6 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     )
     .await?;
     let changed = json!({"organization":{"id":"threshold","revision":1}});
-    assert!(begin(&f, changed).await?.is_null());
+    assert!(begin(&f, changed).await.is_err());
     Ok(())
 }

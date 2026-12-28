@@ -84,7 +84,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let owner = Scope::new(
         OrganizationId::new("spaces-parity")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("private")?,
     );
     let directory = OrganizationStore::open(sql.clone(), owner.clone(), bytes).await?;
     let mut org = directory.load().await?;
@@ -93,8 +92,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         owner.principal(),
         peer.clone(),
         Membership::Active {
-            project: ProjectId::new("retired")?,
-            project_access: Access::Write,
             organization_access: Access::Read,
         },
     )?;
@@ -108,7 +105,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         "Check evidence".into(),
         account.clone(),
     )?;
-    assert_ne!(scope.project(), &ProjectId::new("retired")?);
+    assert_eq!(scope.space_id(), Some("retired"));
     assert!(
         org.authorize_scope(&scope)?
             .check(&MemoryScope::personal(&owner), false)
@@ -118,8 +115,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         owner.principal(),
         peer.clone(),
         Membership::Active {
-            project: ProjectId::new("new-private")?,
-            project_access: Access::Write,
             organization_access: Access::Read,
         },
     )?;

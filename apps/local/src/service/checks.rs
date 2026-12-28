@@ -633,8 +633,6 @@ fn team_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 .revision,
                 principal: foreign.clone(),
                 membership: remorse::organization::Membership::Active {
-                    project: policy.scope.project().clone(),
-                    project_access: Access::Read,
                     organization_access: Access::Read,
                 },
             },
@@ -1042,8 +1040,6 @@ fn activity_shows_recorded_origins_and_only_work_the_member_may_see_now() -> Res
             OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
         let mut org = directory.load().await?;
         let active = Membership::Active {
-            project: ProjectId::new("bob-project")?,
-            project_access: Access::Write,
             organization_access: Access::Read,
         };
         org.set_member(&owner, bob.clone(), active)?;

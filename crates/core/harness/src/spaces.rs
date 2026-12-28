@@ -946,7 +946,7 @@ pub async fn purge(
     let registry = SessionRegistry::open(sql.clone()).await?;
     let sessions = registry.sessions(space, max_bytes).await?;
     let scope = serde_json::to_string(space)?;
-    let notes = serde_json::to_string(&MemoryScope::project(space))?;
+    let notes = serde_json::to_string(&MemoryScope::local(space))?;
     let mut statements: Vec<SqlStatement<'_>> = [
         "DELETE FROM org_catalog WHERE scope = $1",
         "DELETE FROM org_scope_records WHERE scope = $1",

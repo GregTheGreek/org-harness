@@ -14,7 +14,7 @@ flowchart TD
     M -->|"No"| X["Refused"]
     M -->|"Yes"| R{"Current Rust membership and scope?"}
     R -->|"Revoked or denied"| X
-    R -->|"Allowed"| P["Principal and project"]
+    R -->|"Allowed"| P["Organization and member"]
     P --> C["Private threads, personal memory, drafts"]
     P --> S["Spaces the member belongs to"]
     P --> O["Organization memory and work summaries"]
@@ -27,10 +27,10 @@ flowchart TD
    [Host Worker](CLOUDFLARE.md#host-worker).
 2. **Membership.** One Worker serves one organization. The configured owner
    email becomes the owner on first sign-in. `members` in the deploy
-   settings maps other emails to a principal and a project; every other email
-   is refused. A member the owner revoked stays revoked.
-3. **Scope.** Every command runs in a scope of organization, principal and
-   project. The host derives identity from sign-in. A turn uses its reviewed
+   settings maps each teammate’s email to a principal. All other emails
+   are refused. A member the owner revoked stays revoked.
+3. **Scope.** Every command runs under an organization and a member or
+   Space principal. The host derives identity from sign-in. A turn uses its reviewed
    binding. Dedicated controls such as `model_roles` and `catalog_replace`
    configure future selections. Distinguish the [installed Worker routes](CLOUDFLARE.md#worker-and-adapter-coverage)
    from the [directory adapter](ADAPTERS.md#hosted-directory-api).
@@ -40,7 +40,7 @@ flowchart TD
 | Role | Where it applies | What it allows |
 | --- | --- | --- |
 | Organization owner | The whole organization | Everything a member can do, plus team membership (`team`, `team_set`), roles, settings, the model plan, the connected-account catalog, teammate sign-in history, procedure upgrades and the development machine controls. Manages and deletes any space. Cannot be changed or revoked through the API. |
-| Member | Their own scope | Private threads, personal memory, their project memory, read access to organization memory, and creating spaces. A member the Worker admits from `members` gets project write and organization read; the owner changes grants with `team_set`. |
+| Member | Their own scope | Private Threads, personal memory, read access to organization memory and creating Spaces. Hosted admission grants organization read access. The owner changes the grant with `team_set`. |
 | Space owner | One space | The member who created it, always a contributor and never removable. Adds and removes people, archives, reopens and deletes the space. |
 | Space contributor | One space | Posts, mentions `@agent`, stops a reply, approves the space's drafts, starts, follows up, answers, edits, accepts or cancels its tasks and publishes reviewed copies under their own grant. |
 | Space viewer | One space | Reads messages, sessions and documents. Cannot post, direct a reply or manage. Reading can wake work for a contributor. |
@@ -51,14 +51,9 @@ Only the owner edits them. See [Roles](LOCAL.md#roles).
 
 ## Member scopes and Spaces
 
-[Scope](../crates/core/harness/src/context.rs) identifies an organization,
-principal and project. `is_member()` recognizes a member-shaped scope.
-`space_id()` requires a matching reserved pair. Neither establishes access.
-The directory checks current membership and grants before a command runs.
-
-A project groups memory by project ID. Two members can share project notes
-without sharing Threads or belonging to the same Space. Inviting someone to
-a Space grants no access to the inviter's project notes.
+[Scope](../crates/core/harness/src/context.rs) pairs an organization ID with
+a principal ID. `is_member()` and `space_id()` distinguish a member from a
+Space. The directory checks current membership and grants before a command runs.
 
 - **Member scope.** Each member's private Threads, personal memory, imports,
   drafts and task details stay in their own scope. Active members can see
@@ -70,8 +65,8 @@ a Space grants no access to the inviter's project notes.
   so removed or revoked members lose the history at once. A refused space
   operation answers 409 without saying whether the space exists. See
   [Spaces](SPACES.md#spaces) and [Shared spaces](ORGANIZATION-MEMORY.md#shared-spaces).
-- **Space scope.** The reserved [principal and project](../crates/core/harness/src/identity.rs)
-  are `space:<id>`. The [account](../crates/runtime/team/src/api/spaces.rs)
+- **Space scope.** The reserved [principal ID](../crates/core/harness/src/identity.rs)
+  is `space:<id>`. The [account](../crates/runtime/team/src/api/spaces.rs)
   is `space-<id>`. Each space has its own drafts, tasks, documents, imports,
   learning queue and notes.
 
@@ -80,12 +75,14 @@ a Space grants no access to the inviter's project notes.
 [`Audience::resolve`](../crates/core/harness/src/memory/types.rs) turns an
 audience and the caller's scope into one `MemoryScope`. The serialized
 `space` field on a memory is that storage key, including its visibility.
-Only the reserved project of a Space holds that Space's shared notes.
+In a private Thread, `personal` resolves to the signed-in member. In a Space,
+`space` resolves to that Space. Requesting the other kind fails. Both can
+read `organization`. A note ID alone never selects an audience.
 
 | Audience | Who reads | Who writes |
 | --- | --- | --- |
 | Personal | The member | The member and their private threads |
-| Project (or space notes) | Members of that project or space | Members with a project write grant, space contributors and their space agent for that space’s own notes |
+| Space | Current Space members | Contributors and the Space agent maintaining that Space’s own notes |
 | Organization | Every active member | Members with an organization write grant, through explicit review |
 
 [Conversation memory](ORGANIZATION-MEMORY.md#remember-requests) updates

@@ -34,17 +34,11 @@ const LIST: &str = "SELECT scope,json_object(
     FROM org_attention WHERE scope>$1 AND scope<$2 ORDER BY scope LIMIT $3";
 
 impl Team {
-    pub async fn standing_list(
-        &self,
-        principal: &PrincipalId,
-        project: &ProjectId,
-        page: Page,
-    ) -> Result<Value> {
+    pub async fn standing_list(&self, principal: &PrincipalId, page: Page) -> Result<Value> {
         let directory = self.directory.load().await?;
         let access = directory.access(principal)?;
         let scope = access.scope();
         if !matches!(self.admission, Admission::Hosted)
-            || scope.project() != project
             || page.limit > self.policy.memory_page_items
         {
             return Err(Error::AccessDenied.into());

@@ -19,6 +19,7 @@ pub async fn execute(
     limits: Limits,
     command: Command,
 ) -> Result<Value, Error> {
+    remorse::upgrade_scopes(sql.as_ref()).await?;
     sql.run(SqlAccess::Schema, "history.schema", &[SqlStatement {
         sql: "CREATE TABLE IF NOT EXISTS org_history_host (id INTEGER PRIMARY KEY CHECK(id = 1), binding TEXT NOT NULL)", params: vec![],
     }]).await?;

@@ -79,6 +79,7 @@ pub struct MemoryStore {
 
 impl MemoryStore {
     pub async fn open(sql: Arc<dyn Sql + Send + Sync>) -> Result<Self, Error> {
+        crate::migration::apply(sql.as_ref()).await?;
         sql.run(
             SqlAccess::Schema,
             "memory.schema",

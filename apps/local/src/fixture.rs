@@ -1,7 +1,7 @@
 use crate::Result;
 use remorse::{
-    AccountId, ContextSnapshot, OrganizationId, PrincipalId, ProjectId, Revision, Scope,
-    SessionBinding, SessionId, TaskId,
+    AccountId, ContextSnapshot, OrganizationId, PrincipalId, Revision, Scope, SessionBinding,
+    SessionId, TaskId,
 };
 
 pub const SESSION: &str = "019b0000-0000-7000-8000-000000000001";
@@ -13,7 +13,6 @@ pub fn scope(principal: &str) -> Result<Scope> {
     Ok(Scope::new(
         OrganizationId::new("demo-org")?,
         PrincipalId::new(principal)?,
-        ProjectId::new("demo-project")?,
     ))
 }
 

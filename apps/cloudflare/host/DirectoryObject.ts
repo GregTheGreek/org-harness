@@ -35,18 +35,8 @@ function summary<T extends Machine.Record>(records: T[]): Machine.Record {
 }
 
 export class DirectoryObject extends DurableObject<Env> {
-  constructor(ctx: DurableObjectState, env: Env) {
-    super(ctx, env)
-    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS members (email TEXT PRIMARY KEY, principal TEXT NOT NULL UNIQUE, project TEXT NOT NULL)')
-  }
-  /** Returns the member for a verified email. The configured owner email is admitted on first use. */
   member(email: string): Member | null {
-    if (email !== this.env.OWNER_EMAIL.toLowerCase()) return null
-    const sql = this.ctx.storage.sql
-    const found = sql.exec('SELECT principal, project FROM members WHERE email = ?', email).toArray()[0] as Member | undefined
-    if (found) return found
-    sql.exec('INSERT INTO members (email, principal, project) VALUES (?, ?, ?)', email, 'owner', this.env.OWNER_PROJECT)
-    return { principal: 'owner', project: this.env.OWNER_PROJECT }
+    return email === this.env.OWNER_EMAIL.toLowerCase() ? { principal: 'owner' } : null
   }
   // Sign-in days: the first and last UTC day a configured teammate passed Access, and the day recording began.
   // Nothing else about a visit is kept: no time of day, page, operation, address or device.
@@ -213,6 +203,13 @@ export class DirectoryObject extends DurableObject<Env> {
         if (reply.status === 'quiet' || reply.status === 'review') await storage.put('learned:' + key, true)
       } catch { console.warn('Connection sample unavailable for this grant') }
     }
+  }
+  async adoptStandingAlarm(identity: Standing.Identity) {
+    await this.ctx.storage.transaction(async tx => {
+      if (await tx.get('standing')) return
+      await tx.put('standing', identity)
+      await tx.setAlarm(Date.now())
+    })
   }
   async standing(identity: Standing.Identity, control: unknown) {
     return Standing.control(this.ctx.storage, this.env, identity, control)
@@ -541,6 +538,12 @@ export class DirectoryObject extends DurableObject<Env> {
     if (await this.ctx.storage.get('machineIdle')) return this.#idleAlarm(await this.#idleMap())
     if (await this.ctx.storage.get('spaceQueue')) return this.drainPosts()
     const assignment = await this.ctx.storage.get<Standing.Identity>('standing')
+    if (assignment && 'project' in assignment) {
+      const { principal, assignment: name } = assignment
+      await Host.standing(this.env, { principal }, name).adoptStandingAlarm({ principal, assignment: name })
+      await this.ctx.storage.delete('standing')
+      return
+    }
     if (assignment) return Standing.alarm(this.ctx.storage, this.env, assignment)
     if (await this.ctx.storage.get('attention')) return Attention.alarm(this.ctx.storage, this.env)
     const retry = Date.now() + Host.taskRetryMs

@@ -52,9 +52,9 @@ class Storage {
   async transaction(fn){return fn(this)}
   async list(options={}){return new Map([...this.rows].filter(([key])=>(!options.prefix||key.startsWith(options.prefix))&&(!options.startAfter||key>options.startAfter)).sort(([a],[b])=>a.localeCompare(b)).slice(0,options.limit??1000).map(([k,v])=>[k,clone(v)]))}
 }
-const run = {binding:{session:'private-session',context:{scope:{organization:'org',principal:'owner',project:'main'},task:'task'}},event:{revision:1},attempt:{task:'task',session:'private-session',revision:1,state:{status:'reserved',started_at_ms:100}},request:'task-1',prompt:'Execute approved task'}
-const envBase={ORGANIZATION:'org',OWNER_PROJECT:'main',MODEL_PROVIDER:'claude',MODEL:'model',OWNER_EMAIL:'owner@example.test',READ_ACCOUNT:'imports',CONTEXT_REVISION:'v1',OPERATING_POLICY:'Review required'}
-function context(){return {storage:new Storage(), waitUntil(promise){promise.catch(()=>{})}}}
+const run = {binding:{session:'private-session',context:{scope:{organization:'org',principal:'owner'},task:'task'}},event:{revision:1},attempt:{task:'task',session:'private-session',revision:1,state:{status:'reserved',started_at_ms:100}},request:'task-1',prompt:'Execute approved task'}
+const envBase={ORGANIZATION:'org',MODEL_PROVIDER:'claude',MODEL:'model',OWNER_EMAIL:'owner@example.test',READ_ACCOUNT:'imports',CONTEXT_REVISION:'v1',OPERATING_POLICY:'Review required'}
+function context(){return {storage:new Storage(),blockConcurrencyWhile(fn){return this.ready=fn()}, waitUntil(promise){promise.catch(()=>{})}}}
 {
   let limits={...Host.limits}
   const OrganizationObject=Organization.create({
@@ -70,7 +70,7 @@ function context(){return {storage:new Storage(), waitUntil(promise){promise.cat
   const team=operation=>org.team({...snapshot,request:{kind:'operation',operation}})
   const before=team({op:'team'}).ok
   const add={op:'team_set',revision:before.revision,principal:'peer',
-    membership:{status:'active',project:'peer',project_access:'write',organization_access:'read'}}
+    membership:{status:'active',organization_access:'read'}}
   limits={...Host.limits,result_bytes:1}
   assert.throws(()=>team(add),/response exceeds host policy/)
   limits=Host.limits
@@ -87,6 +87,38 @@ function fixture(team=async()=>({ok:{finished:true}})){
 globalThis.chatCount=0;globalThis.physicalCount=0
 globalThis.createChat=async options=>({control:async(_,command)=>{if(command.op==='read')return {conversation:{turns:[]}};if(command.op==='send'){const work=Promise.resolve().then(()=>options.finished(command.request,{status:'completed'}));options.waitUntil(work);return {}}},dispose:async()=>{}})
 const setup = f=>f.session.provision({binding:run.binding,provider:'claude',model:'model'})
+{
+  const {ctx,env} = fixture()
+  await ctx.ready
+  const old = clone(run)
+  old.binding.context.scope.project = 'former'
+  await ctx.storage.put('hostSetup',{binding:old.binding,provider:'claude',model:'model'})
+  await ctx.storage.put('taskRun',{...old,state:'sent'})
+  await ctx.storage.put('taskIdentity:task-1',old)
+  const session = new SessionObject(ctx,env)
+  await ctx.ready
+  assert.deepEqual((await setup({session})).binding,run.binding)
+  assert.deepEqual(await ctx.storage.get('taskRun'),{...run,state:'sent'})
+  assert.deepEqual(await ctx.storage.get('taskIdentity:task-1'),run)
+}
+{
+  const prior = context(), current = context()
+  const target = new DirectoryObject(current,envBase)
+  const env = {...envBase,DIRECTORY:{idFromName:id=>id,get:id=>{
+    assert.equal(id,'standing/org/owner/briefing')
+    return target
+  }}}
+  const identity = {principal:'owner',assignment:'briefing'}
+  const legacy = new DirectoryObject(prior,env)
+  await prior.storage.put('standing',{...identity,project:'old'})
+  await legacy.alarm()
+  assert.equal(await prior.storage.get('standing'),undefined)
+  assert.deepEqual(await current.storage.get('standing'),identity)
+  assert.equal(current.storage.alarm,now)
+  await current.storage.deleteAlarm()
+  await target.adoptStandingAlarm(identity)
+  assert.equal(current.storage.alarm,null)
+}
 let calls=0
 const denied=fixture(async()=>++calls===1?{error:'temporarily denied',denied:true}:{ok:{finished:true}})
 await setup(denied);await denied.session.startTask(run);assert.equal(denied.ctx.storage.alarm,now);await denied.session.alarm()
@@ -210,7 +242,7 @@ console.log('pass denied charge and withdrawal at both dispatch awaits prevent e
 
 {
   // Default chat review: armed at a private chat's first message with Host.reviewPolicy; an explicit pause sticks.
-  const pending=[], ctx={storage:new Storage(), waitUntil(promise){pending.push(promise)}}
+  const pending=[], ctx={storage:new Storage(),blockConcurrencyWhile(fn){return this.ready=fn()}, waitUntil(promise){pending.push(promise)}}
   const env={...envBase,ORGANIZATIONS:{idFromName:x=>x,get:()=>({execute:async()=>({authorized:true})})}}
   globalThis.createChat=()=>({control:async()=>({}),dispose:async()=>{}})
   const session=new SessionObject(ctx,env)
@@ -228,10 +260,10 @@ console.log('pass denied charge and withdrawal at both dispatch awaits prevent e
   await session.review(identity,{op:'pause',revision:armed.revision})
   await send('third')
   assert.equal((await session.review(identity,{op:'read'})).phase.status,'paused')
-  const space=new SessionObject({storage:new Storage(),waitUntil(promise){pending.push(promise)}},env)
-  const room={...binding,session:'space-session',context:{...binding.context,task:'space-session',scope:{...binding.context.scope,principal:'space:room'}}}
+  const space=new SessionObject({storage:new Storage(),blockConcurrencyWhile(fn){return this.ready=fn()},waitUntil(promise){pending.push(promise)}},env)
+  const room={...binding,session:'space-session',context:{...binding.context,task:'space-session',scope:{...binding.context.scope,principal:'space:'}}}
   await assert.rejects(space.provision({binding:room,provider:'claude',model:'model'}),/Invalid Space scope/)
-  room.context.scope.project='space:room'
+  room.context.scope.principal='space:room'
   await space.provision({binding:room,provider:'claude',model:'model'})
   await space.converse({scope:room.context.scope,session:room.session},{op:'send',request:'s',prompt:'hi',after:null,acknowledge:null});await Promise.all(pending.splice(0))
   assert.equal((await space.review({scope:room.context.scope,session:room.session},{op:'read'})).phase.status,'paused')
@@ -295,9 +327,9 @@ console.log('pass every private chat is reviewed by default with the host policy
   catalog.accounts.shift()
   await learner.learnConnected('owner',true)
   assert.equal(started,null)
-  catalog.accounts.push({id:'project',configuration:'v2',status:'available'})
+  catalog.accounts.push({id:'planning',configuration:'v2',status:'available'})
   await learner.learnConnected('owner',true)
-  assert.deepEqual(sampled,['denied','release','project'])
+  assert.deepEqual(sampled,['denied','release','planning'])
   assert.equal(started.configuration,'v2')
   await learner.learn('owner',{op:'read'})
   assert.equal(sampled.length,3)

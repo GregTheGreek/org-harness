@@ -136,7 +136,7 @@ changes the model prompt, blocks a turn or confers approval.
 ### Confirmed member time
 
 Use the authenticated server's `member_clock` operation to read, confirm or
-clear a zone for your current organization, member and project. The client
+clear a zone for your current organization, member. The client
 supplies no identity. At revision zero the hosted client initializes an unset
 clock from the browser's IANA zone. Members can change it in
 [Settings](CLIENT.md#drafts-and-schedules). The client preserves an existing
@@ -400,8 +400,8 @@ admission/recovery boundary must still reauthorize provider dispatch.
 ## Memory discovery and authority
 
 `assemble_turn_context` reads the bound member's current directory grant and
-local server, then one index page per allowed organization, project and personal
-audience. Access is the intersection of the originally supplied memory grant and
+local server, then one index page for the organization and one for the active
+member or Space. Access is the intersection of the originally supplied memory grant and
 current membership; an expanded directory grant does not silently expand an
 existing source. The host must supply the `ScopedMemory`, never a model-selected
 principal. Directory and scope record revisions are rechecked after assembly. A detected
@@ -526,8 +526,8 @@ owns session visibility and current membership checks. No TypeScript policy or
 replacement transcript engine participates.
 
 Each query resolves the current registered sessions for the bound organization,
-member, project and account. A later registered session becomes discoverable without
-recreating the tool. Other members, projects, accounts and unregistered native
+member and account. A later registered session becomes discoverable without
+recreating the tool. Other members, Spaces, accounts and unregistered native
 sessions remain excluded, even when their identifiers appear in query parameters.
 The calling and root session must both match the immutable binding.
 
@@ -556,7 +556,7 @@ the operator's scope-data authorization.
 ## Draft awareness
 
 On each admitted turn the Rust brain loads the first page of `account_actions`
-for the bound account across sessions and tasks in this member’s project.
+for the bound account across sessions and tasks in this member’s scope.
 The store filters by scope and account before applying the page limit.
 Each entry gives the ID, revision, originating session, task, structured
 destination and status. Terminal actions remain discoverable. Bodies,

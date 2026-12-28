@@ -123,7 +123,6 @@ fn scope() -> Scope {
     Scope::new(
         OrganizationId::new("org").unwrap(),
         PrincipalId::new("owner").unwrap(),
-        ProjectId::new("project").unwrap(),
     )
 }
 fn policy() -> crm::Policy {
@@ -789,11 +788,7 @@ fn crm_page_budget_scope_and_revoked_transport_stop_before_egress() -> Result {
         proposed.context_digest = limited.context().await?["digest"].as_str().unwrap().into();
         assert!(limited.prepare(proposed).await.is_err());
         assert_eq!(provider.writes.load(Ordering::SeqCst), 0);
-        let wrong_scope = Scope::new(
-            scope().organization().clone(),
-            PrincipalId::new("other")?,
-            scope().project().clone(),
-        );
+        let wrong_scope = Scope::new(scope().organization().clone(), PrincipalId::new("other")?);
         assert!(
             crm::Service::open(
                 sql.clone(),

@@ -1,6 +1,4 @@
-use crate::{
-    AccountId, Error, OrganizationId, PrincipalId, ProjectId, Revision, SessionId, TaskId,
-};
+use crate::{AccountId, Error, OrganizationId, PrincipalId, Revision, SessionId, TaskId};
 use crate::{
     CapabilityId, MemoryId,
     memory::{MemoryRecord, MemoryScope, NoteRevision, ScopedMemory},
@@ -13,38 +11,25 @@ use serde::{Deserialize, Serialize};
 pub struct Scope {
     organization: OrganizationId,
     principal: PrincipalId,
-    project: ProjectId,
 }
 
 impl Scope {
-    pub fn new(organization: OrganizationId, principal: PrincipalId, project: ProjectId) -> Self {
+    pub fn new(organization: OrganizationId, principal: PrincipalId) -> Self {
         Self {
             organization,
             principal,
-            project,
         }
     }
 
-    /// A shared space uses reserved space-prefixed principal and project slots,
-    /// so scope-keyed drafts, tasks, documents and learning proposals belong to the
-    /// space, and its project memory holds the space's own notes. The organization
-    /// directory refuses that namespace for people, including future members.
     pub fn space(organization: OrganizationId, space: &crate::SpaceId) -> Self {
-        Self {
-            organization,
-            principal: space.principal(),
-            project: space.project(),
-        }
+        Self::new(organization, space.principal())
     }
 
     pub fn is_member(&self) -> bool {
-        self.principal.is_member() && !self.project.is_reserved()
+        self.principal.is_member()
     }
 
     pub fn space_id(&self) -> Option<&str> {
-        if self.principal.as_str() != self.project.as_str() {
-            return None;
-        }
         self.principal.as_str().strip_prefix("space:")
     }
 
@@ -53,9 +38,6 @@ impl Scope {
     }
     pub fn principal(&self) -> &PrincipalId {
         &self.principal
-    }
-    pub fn project(&self) -> &ProjectId {
-        &self.project
     }
 }
 
@@ -295,9 +277,6 @@ impl ContextSnapshot {
     }
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
-        if !self.scope.is_member() && self.scope.space_id().is_none() {
-            return Err(Error::AccessDenied);
-        }
         if self.catalog.as_ref().is_some_and(|c| {
             c.revision == 0
                 || c.digest.len() != 64
@@ -320,8 +299,7 @@ impl ContextSnapshot {
         for record in &self.memories {
             record.validate()?;
             record.note()?;
-            let valid = record.space == MemoryScope::personal(&self.scope)
-                || record.space == MemoryScope::project(&self.scope)
+            let valid = record.space == MemoryScope::local(&self.scope)
                 || record.space == MemoryScope::organization(&self.scope);
             if !valid {
                 return Err(Error::AccessDenied);

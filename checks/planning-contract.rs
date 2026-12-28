@@ -37,7 +37,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let scope = Scope::new(
         OrganizationId::new("planning-parity")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("work")?,
     );
     let store = PlanningStore::open(sql.clone(), &scope, bytes).await?;
     assert!(
@@ -149,15 +148,10 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     invalid.goals[0].created_at_ms = -1;
     assert!(store.save(&invalid).await.is_err());
     for other in [
-        Scope::new(
-            scope.organization().clone(),
-            PrincipalId::new("peer")?,
-            scope.project().clone(),
-        ),
+        Scope::new(scope.organization().clone(), PrincipalId::new("peer")?),
         Scope::new(
             OrganizationId::new("other-planning-org")?,
             scope.principal().clone(),
-            scope.project().clone(),
         ),
     ] {
         let other_store = PlanningStore::open(sql.clone(), &other, bytes).await?;
@@ -174,13 +168,8 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             .is_err()
         );
     }
-    let moved = Scope::new(
-        scope.organization().clone(),
-        scope.principal().clone(),
-        ProjectId::new("new-project")?,
-    );
     assert_eq!(
-        PlanningStore::open(sql.clone(), &moved, bytes)
+        PlanningStore::open(sql.clone(), &scope, bytes)
             .await?
             .load()
             .await?,
@@ -311,11 +300,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         )
         .await?;
     assert_eq!(rows[0][0][0].as_deref(), Some("1"));
-    let private = Scope::new(
-        scope.organization().clone(),
-        PrincipalId::new("peer")?,
-        scope.project().clone(),
-    );
+    let private = Scope::new(scope.organization().clone(), PrincipalId::new("peer")?);
     assert!(
         ScopedTasks::open(sql.clone(), private, bytes)
             .await?
@@ -336,12 +321,12 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         sql.clone(),
         &store,
         &current_inputs,
-        &moved,
+        &Scope::new(scope.organization().clone(), PrincipalId::new("separate")?),
         bytes,
     ))
     .await?;
     Ok(
-        json!({"calendar_and_unicode":true,"planning_cas":true,"reopen_and_budget":true,"no_silent_retention":true,"member_org_and_input_scope_isolation":true,"shared_person_across_projects":true,"atomic_delegation_rollback":true,"stable_intent_and_session":true,"changed_intent_rejected":true,"terminal_retry_no_replay":true,"single_start_event":true,"stale_suggestions_rejected":true,"no_external_approval_or_effect":true}),
+        json!({"calendar_and_unicode":true,"planning_cas":true,"reopen_and_budget":true,"no_silent_retention":true,"member_org_and_input_scope_isolation":true,"member_planning_survives_reopen":true,"atomic_delegation_rollback":true,"stable_intent_and_session":true,"changed_intent_rejected":true,"terminal_retry_no_replay":true,"single_start_event":true,"stale_suggestions_rejected":true,"no_external_approval_or_effect":true}),
     )
 }
 
@@ -349,7 +334,7 @@ async fn attention(
     sql: Arc<dyn Sql + Send + Sync>,
     store: &PlanningStore,
     inputs: &Inputs<'_>,
-    moved: &Scope,
+    peer: &Scope,
     bytes: NonZeroUsize,
 ) -> Result {
     let date = "2026-12-23";
@@ -450,10 +435,10 @@ async fn attention(
         .is_err()
     );
     let mut other = inputs.records.clone();
-    other.scope = moved.clone();
-    let other_store = PlanningStore::open(sql, moved, bytes).await?;
+    other.scope = peer.clone();
+    let other_store = PlanningStore::open(sql, peer, bytes).await?;
     let mut unrelated = drafts[0].clone();
-    unrelated.scope = moved.clone();
+    unrelated.scope = peer.clone();
     let other = apply(
         &other_store,
         &Inputs {

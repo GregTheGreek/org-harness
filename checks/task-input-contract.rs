@@ -79,9 +79,7 @@ pub async fn verify(
         sql.clone(),
         Scope::new(
             policy.scope.organization().clone(),
-            PrincipalId::new("peer")?,
-            policy.scope.project().clone(),
-        ),
+            PrincipalId::new("peer")?),
         policy.state_bytes,
     )
     .await?;

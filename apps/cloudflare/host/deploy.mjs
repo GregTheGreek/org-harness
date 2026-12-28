@@ -12,7 +12,7 @@ import * as Ui from './ui.mjs'
 const root = Path.dirname(Url.fileURLToPath(import.meta.url))
 const harness = Path.resolve(root, '../../..')
 
-const required = ['name', 'hostname', 'accessIssuer', 'accessAudience', 'ownerEmail', 'organization', 'ownerProject', 'readAccount', 'contextRevision', 'operatingPolicy', 'modelProvider', 'model']
+const required = ['name', 'hostname', 'accessIssuer', 'accessAudience', 'ownerEmail', 'organization', 'readAccount', 'contextRevision', 'operatingPolicy', 'modelProvider', 'model']
 
 async function settings(file = Path.join(root, 'deploy.local.json')) {
   const value = JSON.parse(await Fs.readFile(file, 'utf8'))
@@ -57,7 +57,7 @@ const variables = value => ({
   ...(value.modelProvider === 'codex' || value.relayUrl ? { RELAY_URL: value.relayUrl } : {}),
   ...(value.machine ? { BOXD_MACHINE: JSON.stringify(value.machine) } : {}),
   ACCESS_ISSUER: value.accessIssuer, ACCESS_AUDIENCE: value.accessAudience, OWNER_EMAIL: value.ownerEmail, MEMBERS: JSON.stringify(value.members ?? {}),
-  ORGANIZATION: value.organization, OWNER_PROJECT: value.ownerProject, READ_ACCOUNT: value.readAccount,
+  ORGANIZATION: value.organization, READ_ACCOUNT: value.readAccount,
   CONTEXT_REVISION: value.contextRevision, OPERATING_POLICY: value.operatingPolicy, MODEL_PROVIDER: value.modelProvider, MODEL: value.model,
 })
 const objects = { ORGANIZATIONS: 'OrganizationObject', SESSIONS: 'SessionObject', DIRECTORY: 'DirectoryObject', PLANS: 'PlanVault' }

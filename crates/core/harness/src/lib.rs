@@ -8,6 +8,7 @@ pub mod evidence;
 mod identity;
 pub mod memory;
 mod migration;
+pub use migration::apply as upgrade_scopes;
 pub mod organization;
 pub mod planning;
 pub mod preferences;
@@ -24,7 +25,7 @@ pub use context::{ContextSnapshot, MemorySelection, Scope, SessionBinding, assem
 pub use error::Error;
 pub use identity::{
     AccountId, ActionId, ArtifactId, CapabilityId, MemoryId, OrganizationId, PrincipalId,
-    ProcedureId, ProjectId, RequestId, Revision, RoleId, SessionId, SpaceId, TaskId,
+    ProcedureId, RequestId, Revision, RoleId, SessionId, SpaceId, TaskId,
 };
 pub use session::{RecallPage, SessionRegistry, SessionStart};
 

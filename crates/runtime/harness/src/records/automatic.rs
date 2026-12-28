@@ -228,7 +228,7 @@ pub async fn settle_pending(
         return Err(Error::AccessDenied);
     }
     let space = if space_post.is_some() {
-        MemoryScope::project(&state.scope)
+        MemoryScope::local(&state.scope)
     } else {
         MemoryScope::personal(&state.scope)
     };

@@ -447,7 +447,7 @@ impl Team {
         let (event, duplicate) = tasks
             .observe_reply(route, observation, super::now()?)
             .await?;
-        if self.directory.load().await?.access(principal)?.scope() != &scope {
+        if self.directory.load().await?.members.get(principal) != directory.members.get(principal) {
             return Err(Error::AccessDenied.into());
         }
         let (request, _) = tasks::task_event_turn(&scope, &event)?;
@@ -898,21 +898,22 @@ impl Team {
         writers: Option<&str>,
     ) -> Result<Value> {
         let mut org = self.directory.load().await?;
-        org.access(principal)?;
+        let access = org.access(principal)?;
         let owner = principal == &org.owner;
         match op {
             op @ (Operation::HostHealth {} | Operation::AccountRecovery { .. }) => {
-                let scope = org.access(principal)?.scope().clone();
-                let value = Box::pin(self.diagnostic(principal, &scope, op)).await?;
-                if self.directory.load().await?.access(principal)?.scope() != &scope {
+                let value = Box::pin(self.diagnostic(principal, access.scope(), op)).await?;
+                if self.directory.load().await?.members.get(principal) != org.members.get(principal)
+                {
                     return Err(Error::AccessDenied.into());
                 }
                 Ok(value)
             }
             Operation::ProcedureTransfer { pin, command } => {
-                let scope = org.access(principal)?.scope().clone();
-                let value = Box::pin(self.transfer(principal, &scope, pin, *command)).await?;
-                if self.directory.load().await?.access(principal)?.scope() != &scope {
+                let value =
+                    Box::pin(self.transfer(principal, access.scope(), pin, *command)).await?;
+                if self.directory.load().await?.members.get(principal) != org.members.get(principal)
+                {
                     return Err(Error::AccessDenied.into());
                 }
                 Ok(value)
@@ -929,11 +930,11 @@ impl Team {
                 .await
             }
             Operation::CatalogRead {} => {
-                let store = self.catalog(org.access(principal)?.scope()).await?;
+                let store = self.catalog(access.scope()).await?;
                 Ok(serde_json::to_value(store.read().await?)?)
             }
             Operation::CatalogReplace { expected, catalog } => {
-                let store = self.catalog(org.access(principal)?.scope()).await?;
+                let store = self.catalog(access.scope()).await?;
                 Ok(serde_json::to_value(
                     store.replace(expected, *catalog).await?,
                 )?)
@@ -945,19 +946,15 @@ impl Team {
             | Operation::HandHostCommand { .. }
             | Operation::HandAttach { .. }
             | Operation::HandDisconnect { .. }) => {
-                let scope = org.access(principal)?.scope().clone();
                 let context = super::host::Context {
                     sql: self.sql.clone(),
                     policy: self.policy.clone(),
                     principal: principal.clone(),
-                    scope: scope.clone(),
+                    scope: access.scope().clone(),
                 };
                 let result = self.host.handle(context, op).await;
                 let current = self.directory.load().await?;
-                if !current
-                    .access(principal)
-                    .is_ok_and(|access| access.scope() == &scope)
-                {
+                if current.members.get(principal) != org.members.get(principal) {
                     self.tokens.retain(|_, p| p != principal);
                     self.backends.remove(principal);
                     self.host.revoke(principal).await?;

@@ -5,9 +5,9 @@ import * as SourceTurn from './SourceTurn.ts'
 
 export type Identity = Host.Member & { assignment: string }
 
-export async function plan(env: Host.Env, binding: { session: string; context: {scope: { principal: string; project: string }} }, plan: unknown) {
-  const { principal, project } = binding.context.scope
-  const host = { project, reader: Feeds.reader(env), execution: { provider: env.MODEL_PROVIDER, model: env.MODEL },
+export async function plan(env: Host.Env, binding: { session: string; context: {scope: { principal: string }} }, plan: unknown) {
+  const { principal } = binding.context.scope
+  const host = { reader: Feeds.reader(env), execution: { provider: env.MODEL_PROVIDER, model: env.MODEL },
     timeout_ms: Host.chatPolicy.timeout_ms, request_bytes: Host.chatPolicy.request_bytes, max_tokens: Model.configuration(env).max_tokens }
   const response = await Host.teamReply(Host.organization(env).team({ policy: Host.teamPolicy(env), principal, automatic: Host.taskMember,
     request: { kind: 'standing_plan', session: binding.session, host, plan } }))
@@ -16,11 +16,11 @@ export async function plan(env: Host.Env, binding: { session: string; context: {
 }
 
 function bind(env: Host.Env, identity: Identity): ReturnType<typeof SourceTurn.bind> {
-  const { principal, project, assignment } = identity
+  const { principal, assignment } = identity
   return async function command<T = SourceTurn.Reply>(command: { op: string; control?: unknown; [key: string]: unknown }): Promise<T> {
     const operation = (command.control as { op?: string } | null)?.op
     const needsReader = command.op !== 'fail' && (command.op !== 'control' || operation === 'approve' || operation === 'preview')
-    const host = { project, reader: needsReader ? Feeds.reader(env) : undefined,
+    const host = { reader: needsReader ? Feeds.reader(env) : undefined,
       execution: { provider: env.MODEL_PROVIDER, model: env.MODEL }, timeout_ms: Host.chatPolicy.timeout_ms,
       request_bytes: Host.chatPolicy.request_bytes, max_tokens: Model.configuration(env).max_tokens }
     const response = await Host.organization(env).team({
@@ -47,8 +47,7 @@ export async function control(storage: DurableObjectStorage, env: Host.Env, iden
 
 export async function alarm(storage: DurableObjectStorage, env: Host.Env, identity: Identity) {
   const members = JSON.parse(env.MEMBERS || '{}') as Record<string, Host.Member>
-  const enabled = identity.principal === Host.taskMember ? identity.project === env.OWNER_PROJECT
-    : Object.values(members).some(m => m?.principal === identity.principal && m?.project === identity.project)
+  const enabled = identity.principal === Host.taskMember || Object.values(members).some(m => m?.principal === identity.principal)
   if (!enabled) return
   const command = bind(env, identity)
   const schedule = await SourceTurn.arm(storage, 'standingAlarm')

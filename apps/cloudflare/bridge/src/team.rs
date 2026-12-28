@@ -84,7 +84,6 @@ pub enum Request {
         plan: Box<remorse_team::api::standing::Plan>,
     },
     StandingList {
-        project: remorse::ProjectId,
         page: remorse_team::api::standing::Page,
     },
     Standing {
@@ -204,8 +203,8 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             host,
             plan,
         } => Box::pin(team.standing_plan(&command.principal, &session, *host, *plan)).await,
-        Request::StandingList { project, page } => {
-            Box::pin(team.standing_list(&command.principal, &project, page)).await
+        Request::StandingList { page } => {
+            Box::pin(team.standing_list(&command.principal, page)).await
         }
         Request::Standing {
             assignment,

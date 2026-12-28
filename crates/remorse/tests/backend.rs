@@ -1,8 +1,8 @@
 #![cfg(not(target_family = "wasm"))]
 use nanocode::{BackendId, ModelSelection, RuntimeBackend};
 use remorse::{
-    AccountId, ContextSnapshot, OrganizationId, PrincipalId, ProjectId, Revision, Scope,
-    SessionBinding, SessionId, TaskId, prompt::HarnessPolicy,
+    AccountId, ContextSnapshot, OrganizationId, PrincipalId, Revision, Scope, SessionBinding,
+    SessionId, TaskId, prompt::HarnessPolicy,
 };
 use std::sync::Arc;
 
@@ -41,11 +41,7 @@ fn missing_native_hooks_fail_during_composition_before_runtime_build()
                 nanocode::gates::home_gates(&root).await?,
                 Arc::new(nanocode::gates::ClaudeExtract::new(Vec::new())),
             );
-            let scope = Scope::new(
-                OrganizationId::new("org")?,
-                PrincipalId::new("member")?,
-                ProjectId::new("project")?,
-            );
+            let scope = Scope::new(OrganizationId::new("org")?, PrincipalId::new("member")?);
             let binding = SessionBinding::new(
                 SessionId::new("session")?,
                 ContextSnapshot::new(

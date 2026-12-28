@@ -129,6 +129,7 @@ packages = {member["package"]["name"] for member in members}
 for package in packages:
     require(package == "remorse" or package.startswith("remorse-"), f"unexpected workspace package {package}")
 retired_name = re.compile(r"org[-_ .]?harness|(?<![a-z])desks?(?![a-z])|org_retired_space_sessions", re.I)
+retired_scope = re.compile(r"\b(?:ProjectId|project_access|owner_?project|(?:SharedAudience|Audience|MemoryScope)::Project)\b", re.I)
 upgrade_files = {
     "crates/core/harness/src/migration.rs", "crates/runtime/team/src/roles.rs",
     "scripts/migrate-local", "scripts/serve", "scripts/check-server", "apps/cloudflare/checks/run.ts",
@@ -145,6 +146,8 @@ for name in files.split("\0"):
         continue
     data = item.read_bytes()
     if b"\0" not in data:
+        if name not in {"crates/core/harness/src/migration/scopes.rs", "checks/catalog-portable.mjs"}:
+            require(not retired_scope.search(data.decode()), f"use organization, Space or member memory in {name}")
         require(not retired_name.search(data.decode()), f"use the current package, command or API name in {name}")
 edges = set()
 for member in members:

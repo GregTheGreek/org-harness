@@ -16,9 +16,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let count = NonZeroU32::new(8).unwrap();
     let scope = Scope::new(
         OrganizationId::new("procedure-learning")?,
-        PrincipalId::new("member")?,
-        ProjectId::new("private")?,
-    );
+        PrincipalId::new("member")?);
     let source = "procedure-source";
     let account = AccountId::new("local-imports")?;
     let context = ContextSnapshot::new(

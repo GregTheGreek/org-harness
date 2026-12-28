@@ -1,8 +1,8 @@
 #![cfg(not(target_family = "wasm"))]
 
 use remorse::{
-    AccountId, ActionId, ContextSnapshot, Error, OrganizationId, PrincipalId, ProjectId, Revision,
-    Scope, SessionBinding, SessionId, TaskId,
+    AccountId, ActionId, ContextSnapshot, Error, OrganizationId, PrincipalId, Revision, Scope,
+    SessionBinding, SessionId, TaskId,
     actions::{Action, ActionState, Destination, MessageDraft},
     prompt::{RecordContext, TurnContext, tool_guidance},
 };
@@ -15,11 +15,7 @@ fn binding() -> Result<SessionBinding> {
     Ok(SessionBinding::new(
         SessionId::new("session")?,
         ContextSnapshot::new(
-            Scope::new(
-                OrganizationId::new("org")?,
-                PrincipalId::new("member")?,
-                ProjectId::new("project")?,
-            ),
+            Scope::new(OrganizationId::new("org")?, PrincipalId::new("member")?),
             TaskId::new("current-task")?,
             AccountId::new("imports")?,
             Revision::new("v1")?,
@@ -176,7 +172,6 @@ fn action_context_is_bound_account_metadata_not_draft_bodies_or_approval_proofs(
     foreign.scope = Scope::new(
         OrganizationId::new("other")?,
         binding.context().scope().principal().clone(),
-        binding.context().scope().project().clone(),
     );
     assert!(
         self::context(&binding)?

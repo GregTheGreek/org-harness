@@ -18,7 +18,6 @@ fn scope(user: &str) -> Scope {
     Scope::new(
         OrganizationId::new("org").unwrap(),
         PrincipalId::new(user).unwrap(),
-        ProjectId::new("project").unwrap(),
     )
 }
 fn binding(user: &str) -> SessionBinding {

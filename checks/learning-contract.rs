@@ -112,9 +112,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let owner = PrincipalId::new("owner")?;
     let scope = Scope::new(
         OrganizationId::new("connection")?,
-        owner.clone(),
-        ProjectId::new("private")?,
-    );
+        owner.clone());
     policy.scope = scope.clone();
     let team = Team::open_hosted(sql.clone(), policy.clone(), "initial".into()).await?;
     let source: Source = serde_json::from_value(

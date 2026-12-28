@@ -339,7 +339,7 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         assert_eq!(end["actions"].as_array().unwrap().len(),1,"cancelled tool ran");
         assert_eq!(end["actions"][0]["state"]["status"],"pending_review");
         let team=api(url,token,json!({"op":"team"}),StatusCode::OK).await?;
-        api(url,token,json!({"op":"team_set","revision":team["revision"],"principal":"colleague","membership":{"status":"active","project":"executive","project_access":"read","organization_access":"read"}}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"team_set","revision":team["revision"],"principal":"colleague","membership":{"status":"active","organization_access":"read"}}),StatusCode::OK).await?;
         let team=api(url,token,json!({"op":"team"}),StatusCode::OK).await?;
         let invited=api(url,token,json!({"op":"team_invite","revision":team["revision"],"principal":"colleague"}),StatusCode::OK).await?;
         let foreign=invited["token"].as_str().unwrap();
@@ -372,8 +372,6 @@ fn foreground_revocation_and_timeout_prevent_late_tool_effects() -> Result<()> {
                     policy.scope.principal(),
                     member.clone(),
                     Membership::Active {
-                        project: policy.scope.project().clone(),
-                        project_access: memory::Access::Read,
                         organization_access: memory::Access::Read,
                     },
                 )?;
@@ -659,7 +657,7 @@ fn space_agent_answers_only_mentions_from_current_contributors() -> Result<()> {
         api(url, owner, json!({"op":"memory_write","id":"style","request":"style","at_ms":1,"title":"Style","summary":"Personal style","document":"PINNED_PRIVATE_STYLE","kind":"preference"}), StatusCode::OK).await?;
         for member in ["maya", "dave"] {
             let revision = api(url, owner, json!({"op":"team"}), StatusCode::OK).await?["revision"].clone();
-            api(url, owner, json!({"op":"team_set","revision":revision,"principal":member,"membership":{"status":"active","project":"research","project_access":"write","organization_access":"read"}}), StatusCode::OK).await?;
+            api(url, owner, json!({"op":"team_set","revision":revision,"principal":member,"membership":{"status":"active","organization_access":"read"}}), StatusCode::OK).await?;
         }
         let invite = |member: &'static str| async move {
             let revision = api(url, owner, json!({"op":"team"}), StatusCode::OK).await?["revision"].clone();

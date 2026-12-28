@@ -18,12 +18,9 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let mut policy = Policy::local()?;
     let owner = PrincipalId::new("owner")?;
     let writer = PrincipalId::new("writer")?;
-    let project = ProjectId::new("project")?;
     policy.scope = Scope::new(
         OrganizationId::new("guidance")?,
-        owner.clone(),
-        project.clone(),
-    );
+        owner.clone());
     let space = MemoryScope::organization(&policy.scope);
     let memory = MemoryStore::open(sql.clone()).await?;
     let access = MemoryAccess::personal(policy.scope.clone()).with_organization(Access::Write);
@@ -52,9 +49,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     );
     let other = Scope::new(
         OrganizationId::new("other")?,
-        owner.clone(),
-        project.clone(),
-    );
+        owner.clone());
     let other = memory.scoped(MemoryAccess::personal(other).with_organization(Access::Write));
     assert!(
         other
@@ -89,8 +84,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             revision: 1,
             principal: writer.clone(),
             membership: Membership::Active {
-                project,
-                project_access: Access::Read,
                 organization_access: Access::Write,
             },
         },

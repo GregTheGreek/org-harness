@@ -35,9 +35,7 @@ async fn run(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let owner = PrincipalId::new("owner")?;
     policy.scope = Scope::new(
         OrganizationId::new("deferred")?,
-        owner.clone(),
-        ProjectId::new("private")?,
-    );
+        owner.clone());
     let mut team = Team::open_hosted(sql.clone(), policy.clone(), "credential".into()).await?;
     let owner = team.authenticate("credential").await?;
     let mut catalog: Catalog = serde_json::from_value(json!({

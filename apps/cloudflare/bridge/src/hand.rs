@@ -139,6 +139,7 @@ pub async fn execute(
     limits: Limits,
     command: Command,
 ) -> Result<Value, Error> {
+    remorse::upgrade_scopes(sql.as_ref()).await?;
     sql.run(SqlAccess::Schema, "hand.schema", &[SqlStatement {
         sql: "CREATE TABLE IF NOT EXISTS org_hand_host (id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL)", params: vec![],
     }]).await?;
@@ -605,8 +606,7 @@ async fn load(sql: &dyn Sql) -> Result<(State, String), Error> {
 mod tests {
     use super::*;
     use remorse::{
-        AccountId, ContextSnapshot, OrganizationId, PrincipalId, ProjectId, Revision, Scope,
-        SessionId, TaskId,
+        AccountId, ContextSnapshot, OrganizationId, PrincipalId, Revision, Scope, SessionId, TaskId,
     };
 
     const SESSION: &str = "019b0000-0000-7000-8000-000000000001";
@@ -616,7 +616,6 @@ mod tests {
         let scope = Scope::new(
             OrganizationId::new("org").unwrap(),
             PrincipalId::new("owner").unwrap(),
-            ProjectId::new("project").unwrap(),
         );
         let context = ContextSnapshot::new(
             scope,

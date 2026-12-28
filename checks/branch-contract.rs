@@ -5,9 +5,7 @@ use std::num::NonZeroU32;
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let scope = Scope::new(
         OrganizationId::new("branch")?,
-        PrincipalId::new("parent")?,
-        ProjectId::new("private")?,
-    );
+        PrincipalId::new("parent")?);
     let owner = scope.principal();
     let mut policy = Policy::local()?;
     policy.scope = scope.clone();

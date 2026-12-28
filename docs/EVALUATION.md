@@ -11,7 +11,7 @@ Use Node 24 or newer. Follow [Cloudflare setup](CLOUDFLARE.md#build-and-verify)
 through `scripts/build-cloudflare`. Run `scripts/bootstrap-eval` once to fetch
 the revision in `nanoeval.rev` and install its locked runtime dependencies.
 An optional first argument names an existing Nanoeval repository for checkout.
-The project uses Nanoeval's source modules under its MIT or Apache-2.0 license.
+Remorse uses Nanoeval's source modules under its MIT or Apache-2.0 license.
 A pin update requires checking their APIs against the adapter.
 
 `SHIPPY_REMOTE_BUILD=0 scripts/check-eval` verifies both SDK pins, the agent WASM

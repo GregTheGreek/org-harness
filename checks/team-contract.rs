@@ -66,13 +66,9 @@ impl Host for Probe {
             let membership = if command["revoke"] == true {
                 Some(Membership::Revoked)
             } else {
-                command["project"]
-                    .as_str()
-                    .map(|project| Membership::Active {
-                        project: ProjectId::new(project).unwrap(),
-                        project_access: Access::Read,
-                        organization_access: Access::Read,
-                    })
+                (command["change_grant"] == true).then_some(Membership::Active {
+                    organization_access: Access::Write,
+                })
             };
             if let Some(membership) = membership {
                 let store = OrganizationStore::open(
@@ -114,9 +110,7 @@ async fn import_coverage(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     use records::Command;
     let scope = Scope::new(
         OrganizationId::new("coverage")?,
-        PrincipalId::new("owner")?,
-        ProjectId::new("private")?,
-    );
+        PrincipalId::new("owner")?);
     let account = AccountId::new("imports")?;
     let bytes = Policy::local()?.state_bytes;
     let store = records::RecordStore::open(sql.clone(), scope.clone(), account.clone(), bytes).await?;
@@ -219,9 +213,7 @@ async fn task_quota_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let mut policy = Policy::local()?;
     policy.scope = Scope::new(
         OrganizationId::new("meter")?,
-        PrincipalId::new("owner")?,
-        ProjectId::new("private")?,
-    );
+        PrincipalId::new("owner")?);
     let owner = policy.scope.principal().clone();
     let mut team = Team::open_hosted(sql.clone(), policy.clone(), "quota".into()).await?;
     team.automatic_tasks(Some(owner.clone()));
@@ -289,9 +281,7 @@ async fn missed_schedule_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()>
     let mut policy = Policy::local()?;
     policy.scope = Scope::new(
         OrganizationId::new("schedule-contract")?,
-        PrincipalId::new("owner")?,
-        ProjectId::new("private")?,
-    );
+        PrincipalId::new("owner")?);
     let owner = policy.scope.principal().clone();
     let mut team = Team::open_hosted(sql.clone(), policy.clone(), "schedule".into()).await?;
     team.automatic_tasks(Some(owner.clone()));
@@ -380,9 +370,7 @@ async fn parallel_task_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let mut policy = Policy::local()?;
     policy.scope = Scope::new(
         OrganizationId::new("parallel-contract")?,
-        PrincipalId::new("owner")?,
-        ProjectId::new("private")?,
-    );
+        PrincipalId::new("owner")?);
     let owner = policy.scope.principal().clone();
     let mut team = Team::open_hosted(sql, policy, "parallel".into()).await?;
     team.automatic_tasks(Some(owner.clone()));
@@ -455,7 +443,7 @@ async fn parallel_task_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
 
 async fn external_event_contract(sql:Arc<dyn Sql+Send+Sync>)->Result<Value>{
     let mut policy=Policy::local()?;
-    policy.scope=Scope::new(OrganizationId::new("event-contract")?,PrincipalId::new("owner")?,ProjectId::new("private")?);
+    policy.scope=Scope::new(OrganizationId::new("event-contract")?,PrincipalId::new("owner")?);
     let owner=policy.scope.principal().clone();
     let mut team=Team::open_hosted(sql.clone(),policy.clone(),"owner".into()).await?;
     let create=json!({"op":"tasks","command":{"command":"create","id":"watch","role":"executive","details":{"title":"Check the release","rationale":"Need a reliable update","description":"Check the new evidence when notified. Draft only."}}});
@@ -502,9 +490,7 @@ async fn task_host_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let mut policy = Policy::local()?;
     policy.scope = Scope::new(
         OrganizationId::new("portable-task-host")?,
-        PrincipalId::new("owner")?,
-        ProjectId::new("project")?,
-    );
+        PrincipalId::new("owner")?);
     let owner = policy.scope.principal().clone();
     let peer = PrincipalId::new("peer")?;
     let unknown = PrincipalId::new("unknown")?;
@@ -675,8 +661,6 @@ async fn task_host_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             revision: directory.load().await?.revision,
             principal: peer.clone(),
             membership: Membership::Active {
-                project: policy.scope.project().clone(),
-                project_access: Access::Read,
                 organization_access: Access::Read,
             },
         },
@@ -807,9 +791,7 @@ async fn writer_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     use remorse::actions::*;
     let scope = Scope::new(
         OrganizationId::new("portable-writer")?,
-        PrincipalId::new("member")?,
-        ProjectId::new("work")?,
-    );
+        PrincipalId::new("member")?);
     let authority = AccountAuthority {
         scope: scope.clone(),
         account: AccountId::new("messages")?,
@@ -1173,9 +1155,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let mut policy = Policy::local()?;
     policy.scope = Scope::new(
         OrganizationId::new("portable-records")?,
-        PrincipalId::new("owner")?,
-        ProjectId::new("project")?,
-    );
+        PrincipalId::new("owner")?);
     let owner = policy.scope.principal().clone();
     let peer = PrincipalId::new("peer")?;
     let calls = Arc::new(Calls::default());
@@ -1198,8 +1178,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let directory =
         OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let membership = || Membership::Active {
-        project: policy.scope.project().clone(),
-        project_access: Access::Read,
         organization_access: Access::Read,
     };
     team.handle(
@@ -1406,7 +1384,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         call(
             &mut team,
             &peer,
-            json!({"op":"crm","command":{"project":"moved"}})
+            json!({"op":"crm","command":{"change_grant":true}})
         )
         .await
         .is_err()

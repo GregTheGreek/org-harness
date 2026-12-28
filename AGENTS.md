@@ -9,8 +9,8 @@ and check [read side effects](docs/CLOUDFLARE.md#reads-that-can-start-work) befo
 ## Change the owning layer
 
 - Use the [shared terminology](README.md#terminology). Link a Thread by
-  session ID. Change a task by scope and task ID. Check Space membership
-  separately from project grants.
+  session ID. Change a task by scope and task ID. Resolve memory against the organization and the
+  current member or Space. Check Space membership on every operation.
 - Reuse nanocode for inference, durability, hands, credentials and hosting.
   Check the installed API, license and one consumer before adding a generic
   primitive. Keep one loop. Preserve public APIs, native prompts and tool shapes.

@@ -122,11 +122,10 @@ observations. No check can approve its own proposal.
 Add optional `priorities` to the owner's attention `enable` policy.
 
 ```json
-{"priorities":{"organization":{"id":"interruptions","revision":2},"project":{"id":"release-week","revision":1}}}
+{"priorities":{"organization":{"id":"interruptions","revision":2}}}
 ```
 
-Each selected rule refers to a member-reviewed note. The project rule wins.
-Omit it to use the organization rule, or omit both by leaving out
+Select an exact revision of a member-reviewed organization note. Omit
 `priorities` for built-in judgment. A missing, changed or withdrawn selected
 rule blocks the run. It never silently selects a less specific rule.
 A rule guides relevance and urgency only. The model gets its document and
@@ -232,7 +231,7 @@ Example of a final page from the inbox follows.
 
 ```json
 {
-  "scope":{"organization":"example","principal":"owner","project":"executive"},
+  "scope":{"organization":"example","principal":"owner"},
   "account":{"id":"inbox","service":"mail","label":"Direct","self_identity":"me","configuration":"v1","health":{"status":"available"}},
   "after":null,"snapshot":"s1","total":1,"next":null,
   "items":[{"id":"m1","revision":"r1","reference":"inbox:m1","at_ms":1760000000000,
@@ -352,7 +351,7 @@ Within the owner's existing attention `enable` policy, use a connected
    `review_sessions`. The [owner briefing](#owner-briefing) is on.
    `limit` counts task operations per review. `labels` accepts existing
    IDs or ID/name pairs. The owner supplies that vocabulary. The model
-   cannot create a label, change projects, draft messages or execute work.
+   cannot create a label, change scope, draft messages or execute work.
 2. The worker compares current task, attempt and action headings with
    the selected sources. It checks all headings for duplicates even if
    the full private histories would exceed the budget. If the headings

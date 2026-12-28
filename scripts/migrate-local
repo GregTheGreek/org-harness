@@ -38,6 +38,7 @@ with (source/lock).open('rb') as owner:
     except BlockingIOError:
         sys.exit('Local state is in use. Stop the old server first.')
     policy = json.loads((source/config).read_text())
+    policy['scope'].pop('project', None)
     if 'workspace_bytes' in policy:
         if 'state_bytes' in policy:
             sys.exit('Conflicting state limits. Restore one consistent backup first.')

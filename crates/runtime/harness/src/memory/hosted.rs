@@ -637,6 +637,7 @@ pub async fn execute(
     projection: &dyn export::TextProjection,
     command: Command,
 ) -> Result<Value, Error> {
+    remorse_core::upgrade_scopes(sql.as_ref()).await?;
     sql.run(SqlAccess::Schema, "review.schema", &[SqlStatement { sql:"CREATE TABLE IF NOT EXISTS org_review_host (id INTEGER PRIMARY KEY CHECK(id = 1), state TEXT NOT NULL)", params:vec![] }]).await?;
     let current_format = format!("{format}:review-v4");
     let compatible = |stored: &str| {
@@ -888,7 +889,7 @@ pub async fn execute(
                     memory_request = Some(publication_request(
                         state,
                         Operation::Inspect {
-                            space: audience.resolve(state.binding.context().scope()),
+                            space: audience.resolve(state.binding.context().scope())?,
                             id,
                         },
                     ));
@@ -901,7 +902,7 @@ pub async fn execute(
                     memory_request = Some(publication_request(
                         state,
                         Operation::Search {
-                            space: audience.resolve(state.binding.context().scope()),
+                            space: audience.resolve(state.binding.context().scope())?,
                             query,
                             after,
                         },

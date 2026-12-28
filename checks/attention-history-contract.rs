@@ -106,9 +106,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     ));
     let other = Scope::new(
         scope.organization().clone(),
-        PrincipalId::new("other")?,
-        scope.project().clone(),
-    );
+        PrincipalId::new("other")?);
     let foreign = WorkHistory::new(sql.clone(), other, bytes);
     assert!(foreign.tasks().await?.is_empty());
     assert!(foreign.actions().await?.is_empty());

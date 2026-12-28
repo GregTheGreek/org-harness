@@ -452,7 +452,6 @@ fn membership_change_cancellation_and_new_event_invalidate_permit_and_foreign_sc
             remorse::Scope::new(
                 policy.scope.organization().clone(),
                 PrincipalId::new("foreign")?,
-                policy.scope.project().clone(),
             ),
             policy.state_bytes,
         )
@@ -469,8 +468,6 @@ fn membership_change_cancellation_and_new_event_invalidate_permit_and_foreign_sc
             policy.scope.principal(),
             PrincipalId::new("peer")?,
             Membership::Active {
-                project: policy.scope.project().clone(),
-                project_access: remorse::memory::Access::Write,
                 organization_access: remorse::memory::Access::Write,
             },
         )

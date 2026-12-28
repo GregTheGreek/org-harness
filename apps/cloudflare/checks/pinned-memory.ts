@@ -32,20 +32,19 @@ function run(command: unknown, allowed = true): any {
   Assert.equal('value' in result, allowed, JSON.stringify(result))
   return result.value
 }
-const owner = { organization: 'org', principal: 'owner', project: 'project' }
+const owner = { organization: 'org', principal: 'owner' }
 const member = { ...owner, principal: 'member' }
 run({ op: 'initialize', owner })
-run({ op: 'member', scope: owner, revision: 0, principal: 'member', membership: { status: 'active', project: 'project', project_access: 'read', organization_access: 'read' } })
+run({ op: 'member', scope: owner, revision: 0, principal: 'member', membership: { status: 'active', organization_access: 'read' } })
 const spaces = [
   { visibility: 'organization', organization: 'org' },
-  { visibility: 'project', organization: 'org', project: 'project' },
   { visibility: 'personal', organization: 'org', principal: 'member' },
 ]
 const note = { title: 'Selected rule', summary: 'Discovery only', document: 'PINNED_BODY', kind: 'reference', provenance: { kind: 'unknown' } }
 for (const space of spaces) for (const id of ['a-first', 'z-pin'])
   run({ op: 'memory_correction', scope: space.visibility === 'personal' ? member : owner, mutation: { space, id, request: id, expected: null, at_ms: 1, replacement: { state: 'active', note } } })
 const pins = spaces.map(space => ({ format: 1, space, id: 'z-pin', revision: 1, modified_at_ms: 1, state: { state: 'active', note } }))
-pins.push({ ...pins[2]!, id: 'missing-pin' })
+pins.push({ ...pins[1]!, id: 'missing-pin' })
 const binding = { session: 'session', context: { scope: member, task: 'task', read_account: 'account', revision: 'v1', preferences: ['Keep approvals explicit'], operating_policy: 'Memory does not authorize external actions', memories: pins } }
 run({ op: 'register', scope: member, binding })
 const start = { op: 'session', scope: member, session: 'session', command: { op: 'policy', available: { turn_start: true, before_tool: true, turn_stop: false }, invocation: { session_id: 'session', root_session_id: 'session', event: 'turn_start' } } }
@@ -60,7 +59,7 @@ run({ ...index, command: { op: 'review_index', binding: { ...binding, context: {
 const current = context()
 Assert.deepEqual(run(index), current.memory)
 Assert.ok(current.memory.every((page: any) => !page.latest_off_page_edit))
-Assert.deepEqual(current.pinned_memory.map((pin: any) => pin.state.status), ['current', 'current', 'current', 'missing'])
+Assert.deepEqual(current.pinned_memory.map((pin: any) => pin.state.status), ['current', 'current', 'missing'])
 Assert.ok(current.memory.every((page: any) => page.entries.length === 1 && page.next === 'a-first'))
 for (const space of spaces)
   run({ op: 'memory_correction', scope: space.visibility === 'personal' ? member : owner, mutation: { space, id: 'z-pin', request: 'correct', expected: 1, at_ms: 2, replacement: { state: 'active', note: { ...note, document: 'CORRECTED_BODY' } } } })
@@ -71,16 +70,16 @@ for (const page of changed.memory) {
   Assert.deepEqual(page.entries.map((entry: any) => entry.id), ['a-first'])
   Assert.deepEqual(page.latest_off_page_edit, { id: 'z-pin', revision: 2, title: note.title, summary: note.summary, kind: note.kind, modified_at_ms: 2 })
 }
-Assert.deepEqual(changed.pinned_memory.map((pin: any) => pin.state.status), ['changed', 'changed', 'changed', 'missing'])
+Assert.deepEqual(changed.pinned_memory.map((pin: any) => pin.state.status), ['changed', 'changed', 'missing'])
 Assert.equal(changed.pinned_digest, current.pinned_digest)
 for (const space of spaces)
   run({ op: 'memory_correction', scope: space.visibility === 'personal' ? member : owner, mutation: { space, id: 'z-pin', request: 'forget', expected: 2, at_ms: 3, replacement: { state: 'forgotten' } } })
 const forgotten = context()
 Assert.deepEqual(run(index), forgotten.memory)
 Assert.ok(forgotten.memory.every((page: any) => !page.latest_off_page_edit))
-Assert.deepEqual(forgotten.pinned_memory.map((pin: any) => pin.state.status), ['forgotten', 'forgotten', 'forgotten', 'missing'])
+Assert.deepEqual(forgotten.pinned_memory.map((pin: any) => pin.state.status), ['forgotten', 'forgotten', 'missing'])
 Assert.equal(forgotten.pinned_digest, current.pinned_digest)
-Assert.deepEqual(forgotten.pinned_memory.slice(0, 3).map((pin: any) => pin.state.revision), [3, 3, 3])
+Assert.deepEqual(forgotten.pinned_memory.slice(0, spaces.length).map((pin: any) => pin.state.revision), [3, 3])
 run({ ...start, scope: owner }, false)
 run({ ...start, command: { ...start.command, invocation: { ...start.command.invocation, root_session_id: 'foreign' } } }, false)
 run({ op: 'register', scope: member, binding: { ...binding, context: { ...binding.context, memories: [] } } }, false)
@@ -90,15 +89,15 @@ run({ op: 'register', scope: member, binding: profileBinding })
 const profileStart = { ...start, session: 'profile', command: { ...start.command, invocation: { ...start.command.invocation, session_id: 'profile', root_session_id: 'profile' } } }
 Assert.equal(context(profileStart).preference_drift, false)
 const preference = { ...note, kind: 'preference', document: 'NEW_PREFERENCE_BODY_REQUIRES_REBIND' }
-run({ op: 'memory_correction', scope: member, mutation: { space: spaces[2], id: 'preference', request: 'add-preference', expected: null, at_ms: 4, replacement: { state: 'active', note: preference } } })
+run({ op: 'memory_correction', scope: member, mutation: { space: spaces[1], id: 'preference', request: 'add-preference', expected: null, at_ms: 4, replacement: { state: 'active', note: preference } } })
 const drifted = context(profileStart)
 Assert.equal(drifted.preference_drift, true)
 Assert.equal(drifted.current_preferences[0].id, 'preference')
 Assert.doesNotMatch(JSON.stringify(drifted), /ask for review and a new session/i)
 Assert.ok(!JSON.stringify(drifted).includes(preference.document))
-run({ op: 'memory_correction', scope: member, mutation: { space: spaces[2], id: 'preference', request: 'change-preference', expected: 1, at_ms: 5, replacement: { state: 'active', note: { ...preference, document: 'CHANGED_PRIVATE_PREFERENCE' } } } })
+run({ op: 'memory_correction', scope: member, mutation: { space: spaces[1], id: 'preference', request: 'change-preference', expected: 1, at_ms: 5, replacement: { state: 'active', note: { ...preference, document: 'CHANGED_PRIVATE_PREFERENCE' } } } })
 Assert.equal(context(profileStart).preference_drift, true)
-run({ op: 'memory_correction', scope: member, mutation: { space: spaces[2], id: 'preference', request: 'forget-preference', expected: 2, at_ms: 6, replacement: { state: 'forgotten' } } })
+run({ op: 'memory_correction', scope: member, mutation: { space: spaces[1], id: 'preference', request: 'forget-preference', expected: 2, at_ms: 6, replacement: { state: 'forgotten' } } })
 Assert.equal(context(profileStart).preference_drift, false)
 run({ op: 'register', scope: member, binding: { ...profileBinding, context: { ...profileBinding.context, preference_profile: 'forged' } } }, false)
 const space = spaces[0]!
@@ -130,7 +129,7 @@ Assert.deepEqual(hints.entries.map((entry: any) => [entry.id, entry.matched]), [
 Assert.doesNotMatch(JSON.stringify(hints), /purchase|details|Always|provenance/)
 Assert.equal(lookup({ ...preview, after: hints.next }).entries[0].id, 'other')
 Assert.equal(run(invoke('memory_search', { ...preview, preview: false, related: true, after: hints.next })).success, false)
-Assert.equal(run(invoke('memory_search', { ...preview, space: { ...spaces[2], principal: 'owner' } })).success, false)
+Assert.equal(run(invoke('memory_search', { ...preview, space: { ...spaces[1], principal: 'owner' } })).success, false)
 const pair = { space, id: 'other', compare: { id: 'z-original', revision: 1 } }
 const comparison = lookup(pair, 'memory_read')
 Assert.deepEqual(comparison.comparison.finding, { status: 'possible_conflict', basis: 'opposite_instructions', line: 1, other_line: 1 })
@@ -145,7 +144,7 @@ Assert.equal(indexed.filter(r => r.term === 'p').length, 2)
 Assert.ok(indexed.every(r => r.revision === (r.id === 'other' ? '1' : '2')))
 Assert.doesNotMatch(JSON.stringify(indexed), /disclose|details|purchase/)
 Assert.equal(lookup({ ...pair, compare: { ...pair.compare, revision: 2 } }, 'memory_read').comparison.finding.status, 'same_text')
-for (const input of [{ ...terms, after: first.next }, { ...terms, after: second.next, query: 'external' }, { ...terms, space: spaces[1], after: second.next }, { ...terms, space: { ...spaces[2], principal: 'owner' } }])
+for (const input of [{ ...terms, after: first.next }, { ...terms, after: second.next, query: 'external' }, { ...terms, space: spaces[1], after: second.next }, { ...terms, space: { ...spaces[1], principal: 'owner' } }])
   Assert.equal(run(invoke('memory_search', input)).success, false)
 Assert.equal(run(invoke('memory_read', pair)).success, false)
 const browse = { space, query: '', preview: true }
@@ -164,7 +163,7 @@ Assert.deepEqual(JSON.parse(reviewed.output), directory)
 const more = { ...browse, after: directory.next }
 const next = lookup(more)
 Assert.deepEqual(next.entries.map((e: any) => [e.id, e.preview, e.truncated]), [['01-short', 'Updated term', false]])
-for (const input of [{ ...browse, related: true }, { ...more, query: 'new' }, { ...browse, after: hints.next }, { ...browse, space: spaces[1] }, { ...browse, space: spaces[2] }, { ...browse, space: { ...space, organization: 'other' } }])
+for (const input of [{ ...browse, related: true }, { ...more, query: 'new' }, { ...browse, after: hints.next }, { ...browse, space: spaces[1] }, { ...browse, space: { visibility: 'space', organization: 'org', space: 'restricted' } }, { ...browse, space: { ...space, organization: 'other' } }])
   Assert.equal(run(invoke('memory_search', input)).success, false)
 limits.page_items = 12
 limits.tool_output_tokens = Buffer.byteLength(JSON.stringify(directory))

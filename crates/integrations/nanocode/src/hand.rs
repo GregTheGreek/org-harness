@@ -168,7 +168,6 @@ mod checks {
                 Scope::new(
                     OrganizationId::new("org").unwrap(),
                     PrincipalId::new("member").unwrap(),
-                    ProjectId::new("project").unwrap(),
                 ),
                 TaskId::new("task").unwrap(),
                 AccountId::new("account").unwrap(),

@@ -2,8 +2,8 @@
 
 use nanocode_store_sqlite::{Sqlite, Synchronous};
 use remorse::{
-    AccountId, ContextSnapshot, Error, MemoryId, OrganizationId, PrincipalId, ProjectId, RequestId,
-    Revision, Scope, SessionBinding, SessionId, TaskId, assemble_turn_context,
+    AccountId, ContextSnapshot, Error, MemoryId, OrganizationId, PrincipalId, RequestId, Revision,
+    Scope, SessionBinding, SessionId, TaskId, assemble_turn_context,
     memory::*,
     organization::{Membership, OrganizationStore},
     prompt::{MemoryIndex, RecordContext, TurnContext},
@@ -33,11 +33,10 @@ impl remorse::TurnContextSource for FixedContext {
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-fn scope(principal: &str, project: &str) -> Result<Scope> {
+fn scope(principal: &str) -> Result<Scope> {
     Ok(Scope::new(
         OrganizationId::new("organization")?,
         PrincipalId::new(principal)?,
-        ProjectId::new(project)?,
     ))
 }
 
@@ -74,7 +73,7 @@ fn native_hook_is_bound_and_uses_only_explicit_context_before_inference() -> Res
         .enable_all()
         .build()?
         .block_on(async {
-            let bound = binding(scope("member", "project")?, "session")?;
+            let bound = binding(scope("member")?, "session")?;
             let source = Arc::new(FixedContext {
                 value: TurnContext::new(&bound, 1, 0, record_context(), vec![])?,
                 loads: std::sync::atomic::AtomicU64::new(0),
@@ -113,7 +112,7 @@ fn native_hook_is_bound_and_uses_only_explicit_context_before_inference() -> Res
             let small = remorse::ClaudePrompt::new(&bound)?
                 .turn_context(source.clone(), NonZeroUsize::new(1).unwrap());
             assert!(small.lifecycle(&invocation).await.is_err());
-            let foreign = binding(scope("other", "project")?, "session")?;
+            let foreign = binding(scope("other")?, "session")?;
             let wrong = remorse::ClaudePrompt::new(&bound)?.turn_context(
                 Arc::new(FixedContext {
                     value: TurnContext::new(&foreign, 1, 0, record_context(), vec![])?,
@@ -155,7 +154,7 @@ fn limits() -> MemoryLimits {
 
 #[test]
 fn context_is_bound_bounded_and_keeps_index_data_separate_from_authority() -> Result {
-    let binding = binding(scope("member", "project")?, "session")?;
+    let binding = binding(scope("member")?, "session")?;
     let page = || MemoryPage {
         space: MemoryScope::organization(binding.context().scope()),
         entries: vec![MemoryEntry {
@@ -196,9 +195,9 @@ fn context_is_bound_bounded_and_keeps_index_data_separate_from_authority() -> Re
         context.render(NonZeroUsize::new(rendered.len() - 1).unwrap()),
         Err(Error::BudgetExceeded { .. })
     ));
-    let other = self::binding(scope("other", "project")?, "session")?;
+    let other = self::binding(scope("other")?, "session")?;
     assert!(context.authorize(&other).is_err());
-    let other = self::binding(scope("member", "project")?, "other")?;
+    let other = self::binding(scope("member")?, "other")?;
     assert!(matches!(
         context.authorize(&other),
         Err(Error::WrongSession)
@@ -230,7 +229,7 @@ fn context_is_bound_bounded_and_keeps_index_data_separate_from_authority() -> Re
         .is_err()
     );
     let mut foreign = page();
-    foreign.space = MemoryScope::personal(&scope("other", "project")?);
+    foreign.space = MemoryScope::personal(&scope("other")?);
     assert!(matches!(
         TurnContext::new(
             &binding,
@@ -261,8 +260,8 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
                 .join(nanocode::platform::uuid_v4().to_string());
             std::fs::create_dir_all(&root)?;
             let sql = Arc::new(Sqlite::open(&root.join("state.sqlite"), Synchronous::Full)?);
-            let owner = scope("owner", "project")?;
-            let member_scope = scope("member", "project")?;
+            let owner = scope("owner")?;
+            let member_scope = scope("member")?;
             let binding = binding(member_scope.clone(), "session")?;
             let directory =
                 OrganizationStore::open(sql.clone(), owner.clone(), limits().result_bytes).await?;
@@ -271,22 +270,17 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
                 owner.principal(),
                 member_scope.principal().clone(),
                 Membership::Active {
-                    project: member_scope.project().clone(),
-                    project_access: Access::Read,
                     organization_access: Access::Read,
                 },
             )?;
             directory.save(&organization).await?;
             let store = MemoryStore::open(sql.clone()).await?;
             let writer = store.scoped(
-                MemoryAccess::personal(member_scope.clone())
-                    .with_project(Access::Write)
-                    .with_organization(Access::Write),
+                MemoryAccess::personal(member_scope.clone()).with_organization(Access::Write),
             );
             let spaces = [
                 MemoryScope::organization(&member_scope),
-                MemoryScope::project(&member_scope),
-                MemoryScope::personal(&member_scope),
+                MemoryScope::local(&member_scope),
             ];
             for space in &spaces {
                 for id in ["first", "second"] {
@@ -324,7 +318,7 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
             let rendered = first.render(limits().result_bytes)?;
             assert!(!rendered.contains("BODY_MUST_BE_RETRIEVED_SEPARATELY"));
             let data = serde_json::to_value(first)?;
-            assert_eq!(data["memory"].as_array().unwrap().len(), 3);
+            assert_eq!(data["memory"].as_array().unwrap().len(), 2);
             for page in data["memory"].as_array().unwrap() {
                 assert_eq!(page["next"], "first");
                 assert_eq!(page["entries"].as_array().unwrap().len(), 1);
@@ -358,8 +352,6 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
                 owner.principal(),
                 member_scope.principal().clone(),
                 Membership::Active {
-                    project: member_scope.project().clone(),
-                    project_access: Access::Write,
                     organization_access: Access::Write,
                 },
             )?;
@@ -417,7 +409,7 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
                     .is_err()
             );
             let mut foreign = pin.clone();
-            foreign.space = MemoryScope::personal(&scope("other", "project")?);
+            foreign.space = MemoryScope::personal(&scope("other")?);
             assert!(
                 review
                     .clone()
@@ -503,7 +495,7 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
             assert!(rollback.authorize(&pinned).is_err());
             let foreign_records = RecordStore::open(
                 sql.clone(),
-                scope("other", "project")?,
+                scope("other")?,
                 AccountId::new("imports")?,
                 limits().result_bytes,
             )
@@ -552,7 +544,7 @@ fn portable_guard_refreshes_memory_without_replaying_it_at_resume() -> Result {
         .enable_all()
         .build()?
         .block_on(async {
-            let bound = binding(scope("member", "project")?, "session")?;
+            let bound = binding(scope("member")?, "session")?;
             let source = Arc::new(FixedContext {
                 value: TurnContext::new(&bound, 1, 0, record_context(), vec![])?,
                 loads: std::sync::atomic::AtomicU64::new(0),

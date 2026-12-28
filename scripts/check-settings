@@ -39,7 +39,7 @@ def check(provider, provider_env, authorize, authorize_url, forged_status, crede
         assert api({'op': 'settings'}, 'not-a-member')[0] == 401
         assert api({'op': 'snapshot'})[1]['foreground'] == {'enabled': False}
         revision = api({'op': 'team'})[1]['revision']
-        assert api({'op':'team_set','revision':revision,'principal':'peer','membership':{'status':'active','project':'executive','project_access':'read','organization_access':'read'}})[0] == 200
+        assert api({'op':'team_set','revision':revision,'principal':'peer','membership':{'status':'active','organization_access':'read'}})[0] == 200
         revision = api({'op': 'team'})[1]['revision']
         peer = api({'op':'team_invite','revision':revision,'principal':'peer'})[1]['token']
         for op in ['settings', 'settings_sign_in', 'settings_sign_out']:

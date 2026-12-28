@@ -1,8 +1,8 @@
 use crate::{Result, backend, ephemeral, operator};
 use nanocode_agent::input::PromptInput;
 use remorse::{
-    AccountId, ContextSnapshot, OrganizationId, PrincipalId, ProjectId, Revision, Scope,
-    SessionBinding, SessionId, TaskId,
+    AccountId, ContextSnapshot, OrganizationId, PrincipalId, Revision, Scope, SessionBinding,
+    SessionId, TaskId,
     evidence::{self, media},
 };
 use serde::Deserialize;
@@ -48,7 +48,6 @@ impl Inspection {
         let scope = Scope::new(
             OrganizationId::new("ephemeral")?,
             PrincipalId::new("local")?,
-            ProjectId::new(session.as_str())?,
         );
         let binding = SessionBinding::new(
             session.clone(),

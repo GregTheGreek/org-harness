@@ -27,18 +27,17 @@ fn limits() -> BrainLimits {
         },
     }
 }
-fn scope(member: &str, project: &str) -> Scope {
+fn scope(member: &str) -> Scope {
     Scope::new(
         OrganizationId::new("org").unwrap(),
         PrincipalId::new(member).unwrap(),
-        ProjectId::new(project).unwrap(),
     )
 }
-fn binding(member: &str, project: &str, session: &str, account: &str) -> Result<SessionBinding> {
+fn binding(member: &str, session: &str, account: &str) -> Result<SessionBinding> {
     Ok(SessionBinding::new(
         SessionId::new(session)?,
         ContextSnapshot::new(
-            scope(member, project),
+            scope(member),
             TaskId::new(session)?,
             AccountId::new(account)?,
             Revision::new("task-v1")?,
@@ -123,7 +122,7 @@ fn portable_brain_reopens_shared_organization_memory_without_sharing_private_sta
     runtime()?.block_on(async {
         let root = root()?;
         let sql = open(&root, "organization.sqlite")?;
-        let owner = scope("owner", "executive");
+        let owner = scope("owner");
         let directory =
             OrganizationStore::open(sql.clone(), owner.clone(), limits().state_bytes).await?;
         let mut organization = directory.load().await?;
@@ -131,8 +130,6 @@ fn portable_brain_reopens_shared_organization_memory_without_sharing_private_sta
             owner.principal(),
             PrincipalId::new("engineer")?,
             Membership::Active {
-                project: ProjectId::new("engineering")?,
-                project_access: Access::Read,
                 organization_access: Access::Read,
             },
         )?;
@@ -152,12 +149,7 @@ fn portable_brain_reopens_shared_organization_memory_without_sharing_private_sta
                 "private-owner-note",
             ))
             .await?;
-        let binding = binding(
-            "engineer",
-            "engineering",
-            "engineering-session",
-            "engineering-imports",
-        )?;
+        let binding = binding("engineer", "engineering-session", "engineering-imports")?;
         let brain =
             Arc::new(Brain::open(sql.clone(), owner.clone(), binding.clone(), limits()).await?);
         let tools = brain.tools(Arc::new(Factory(binding.clone())))?;
@@ -291,7 +283,7 @@ fn split_task_and_session_storage_recovers_lost_ack_but_never_replays_running_wo
         let root = root()?;
         let organization = open(&root, "organization.sqlite")?;
         let session = open(&root, "session.sqlite")?;
-        let binding = binding("owner", "executive", "attached", "imports")?;
+        let binding = binding("owner", "attached", "imports")?;
         let tasks = ScopedTasks::open(Arc::new(LoseAck { sql: organization.clone(), armed: AtomicBool::new(true) }), binding.context().scope().clone(), limits().state_bytes).await?;
         tasks.create(binding.clone(), details()).await?;
         tasks.change(&binding, 1, TaskChange::Start {}, 1).await?;
@@ -336,7 +328,7 @@ fn repeated_alarm_admission_respects_followup_time_and_supersedes_only_queued_wo
         let root = root()?;
         let organization = open(&root, "organization.sqlite")?;
         let session = open(&root, "session.sqlite")?;
-        let binding = binding("owner", "executive", "followup", "imports")?;
+        let binding = binding("owner", "followup", "imports")?;
         let tasks = ScopedTasks::open(
             organization.clone(),
             binding.context().scope().clone(),
@@ -441,7 +433,7 @@ fn intake_rechecks_canonical_state_when_member_supersedes_work_during_session_re
         let root = root()?;
         let organization = open(&root, "organization.sqlite")?;
         let session = open(&root, "session.sqlite")?;
-        let binding = binding("owner", "executive", "racing-intake", "imports")?;
+        let binding = binding("owner", "racing-intake", "imports")?;
         let tasks = ScopedTasks::open(
             organization.clone(),
             binding.context().scope().clone(),
@@ -532,19 +524,17 @@ fn portable_permit_keeps_final_handoff_but_fences_new_events_membership_and_requ
     runtime()?.block_on(async {
         let root = root()?;
         let sql = open(&root, "organization.sqlite")?;
-        let owner = scope("owner", "executive");
+        let owner = scope("owner");
         let directory =
             OrganizationStore::open(sql.clone(), owner.clone(), limits().state_bytes).await?;
         let mut org = directory.load().await?;
         let member = PrincipalId::new("member")?;
         let membership = Membership::Active {
-            project: ProjectId::new("executive")?,
-            project_access: Access::Read,
             organization_access: Access::Read,
         };
         org.set_member(owner.principal(), member.clone(), membership.clone())?;
         directory.save(&org).await?;
-        let binding = binding("member", "executive", "guarded", "imports")?;
+        let binding = binding("member", "guarded", "imports")?;
         let tasks = ScopedTasks::open(
             sql.clone(),
             binding.context().scope().clone(),
@@ -675,14 +665,14 @@ fn artifact_tools_preserve_private_scope_membership_and_memory_approval_boundari
     runtime()?.block_on(async {
         let root = root()?;
         let sql = open(&root, "artifacts.sqlite")?;
-        let owner = scope("owner", "executive");
+        let owner = scope("owner");
         let directory = OrganizationStore::open(sql.clone(), owner.clone(), limits().state_bytes).await?;
         let mut org = directory.load().await?;
         org.set_member(owner.principal(), PrincipalId::new("engineer")?, Membership::Active {
-            project: ProjectId::new("engineering")?, project_access: Access::Read, organization_access: Access::Read,
+            organization_access: Access::Read,
         })?;
         directory.save(&org).await?;
-        let binding = binding("engineer", "engineering", "artifact-session", "business")?;
+        let binding = binding("engineer", "artifact-session", "business")?;
         let brain = Brain::open(sql.clone(), owner.clone(), binding.clone(), limits()).await?;
         let tools = brain.tools(Arc::new(Factory(binding.clone())))?;
         let document = json!({"title":"Report","summary":"Evidence gaps","kind":"markdown","body":"# Private report","evidence":"Synthetic source","uncertainty":"Not independently verified"});
@@ -716,12 +706,12 @@ fn artifact_tools_preserve_private_scope_membership_and_memory_approval_boundari
         assert!(call(&tools,"artifacts_read",read.clone(),binding.session().as_str()).await?.0);
         assert!(call(&tools,"memory_search",json!({"query":""}),binding.session().as_str()).await?.1["entries"].as_array().unwrap().is_empty());
         assert_eq!(call(&tools,"actions_list",json!({}),binding.session().as_str()).await?.1,json!([]));
-        for (member, project, session, account, allowed) in [
-            ("engineer","engineering","next","business",true),
-            ("engineer","engineering","personal","personal",false),
-            ("owner","executive","owner","business",false),
+        for (member, session, account, allowed) in [
+            ("engineer","next","business",true),
+            ("engineer","personal","personal",false),
+            ("owner","owner","business",false),
         ] {
-            let next = SessionBinding::new(SessionId::new(session)?,ContextSnapshot::new(scope(member,project),TaskId::new(session)?,AccountId::new(account)?,Revision::new("v1")?,vec![],"Authorized evidence only".into())?);
+            let next = SessionBinding::new(SessionId::new(session)?,ContextSnapshot::new(scope(member),TaskId::new(session)?,AccountId::new(account)?,Revision::new("v1")?,vec![],"Authorized evidence only".into())?);
             let other = Brain::open(sql.clone(),owner.clone(),next.clone(),limits()).await?;
             let other_tools = other.tools(Arc::new(Factory(next)))?;
             assert_eq!(call(&other_tools,"artifacts_read",read.clone(),session).await?.0,allowed);
@@ -748,8 +738,8 @@ async fn verify_collection() -> Result {
     const READ: &str = "artifacts_read_rows";
     let root = root()?;
     let sql = open(&root, "collection.sqlite")?;
-    let owner = scope("owner", "executive");
-    let session = binding("owner", "executive", "research", "work")?;
+    let owner = scope("owner");
+    let session = binding("owner", "research", "work")?;
     let mut bounds = limits();
     bounds.memory.page_items = NonZeroU32::new(2).unwrap();
     let brain = Brain::open(sql.clone(), owner.clone(), session.clone(), bounds).await?;
@@ -908,8 +898,8 @@ fn starting_work_requires_an_explicit_first_request() -> Result {
     runtime()?.block_on(async {
         let root = root()?;
         let sql = open(&root, "starts.sqlite")?;
-        let source = binding("owner", "executive", "origin", "work")?;
-        let brain = Brain::open(sql.clone(), scope("owner", "executive"), source.clone(), limits()).await?;
+        let source = binding("owner", "origin", "work")?;
+        let brain = Brain::open(sql.clone(), scope("owner"), source.clone(), limits()).await?;
         let tools = brain.tools(Arc::new(Factory(source)))?;
         let details = json!({"title":"Follow up","rationale":"Requested","description":"Prepare a draft for review."});
         for (id, start) in [("omitted", None), ("later", Some(false)), ("now", Some(true))] {
@@ -945,9 +935,9 @@ fn session_references_are_bounded_fresh_and_never_include_work_contents() -> Res
 async fn check_references() -> Result {
     let root = root()?;
     let sql = open(&root, "references.sqlite")?;
-    let owner = scope("owner", "executive");
-    let origin = binding("owner", "executive", "origin", "work")?;
-    let other = binding("owner", "executive", "other", "work")?;
+    let owner = scope("owner");
+    let origin = binding("owner", "origin", "work")?;
+    let other = binding("owner", "other", "work")?;
     let mut budget = limits();
     budget.memory.page_items = NonZeroU32::MIN;
     let brain = Brain::open(sql.clone(), owner.clone(), origin.clone(), budget).await?;
@@ -987,7 +977,7 @@ async fn check_references() -> Result {
             "tasks":{"entries":[{"id":id,"revision":2}],"more":false}
         })
     );
-    let foreign = binding("owner", "executive", "private-task", "personal")?;
+    let foreign = binding("owner", "private-task", "personal")?;
     let details: TaskDetails = serde_json::from_value(details)?;
     brain
         .tasks()
@@ -995,10 +985,7 @@ async fn check_references() -> Result {
         .await?;
     brain
         .tasks()
-        .create(
-            binding("owner", "executive", "no-origin", "work")?,
-            details.clone(),
-        )
+        .create(binding("owner", "no-origin", "work")?, details.clone())
         .await?;
     let other_brain = Brain::open(sql.clone(), owner.clone(), other.clone(), budget).await?;
     assert!(work(other_brain.load(&other).await?)?.is_null());
@@ -1052,7 +1039,7 @@ fn selected_documents_stay_private_and_recheck_the_exact_import() -> Result {
     runtime()?.block_on(async {
         let root = root()?;
         let sql = open(&root, "attachments.sqlite")?;
-        let owner = scope("owner", "executive");
+        let owner = scope("owner");
         let directory =
             OrganizationStore::open(sql.clone(), owner.clone(), limits().state_bytes).await?;
         let mut organization = directory.load().await?;
@@ -1061,13 +1048,11 @@ fn selected_documents_stay_private_and_recheck_the_exact_import() -> Result {
             owner.principal(),
             member.clone(),
             Membership::Active {
-                project: ProjectId::new("engineering")?,
-                project_access: Access::Read,
                 organization_access: Access::Read,
             },
         )?;
         directory.save(&organization).await?;
-        let original = binding("engineer", "engineering", "session", "local-imports")?;
+        let original = binding("engineer", "session", "local-imports")?;
         let store = records::RecordStore::open(
             sql.clone(),
             original.context().scope().clone(),
@@ -1101,8 +1086,8 @@ fn selected_documents_stay_private_and_recheck_the_exact_import() -> Result {
         assert!(select(original.context(), &["terms".into(), "terms".into()]).is_err());
         assert!(select(original.context(), &["unknown".into()]).is_err());
         for other in [
-            binding("owner", "executive", "owner", "local-imports")?,
-            binding("engineer", "engineering", "other", "another")?,
+            binding("owner", "owner", "local-imports")?,
+            binding("engineer", "other", "another")?,
         ] {
             assert!(matches!(
                 select(other.context(), &ids),

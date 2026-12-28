@@ -55,7 +55,7 @@ pub struct Planning {
     pub revision: u64,
     pub goals: Vec<Goal>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub suppressed: BTreeMap<crate::ProjectId, BTreeMap<String, Suppression>>,
+    pub suppressed: BTreeMap<String, Suppression>,
     /// Keyed by the person's local date, `YYYY-MM-DD`.
     pub days: BTreeMap<String, DayPlan>,
 }
@@ -77,16 +77,14 @@ impl Planning {
         if self.format != 1 {
             return Err(Error::InvalidRecord);
         }
-        for entries in self.suppressed.values() {
-            for (id, decision) in entries {
-                text(id)?;
-                match decision {
-                    Suppression::Snoozed { until_ms, .. } if *until_ms <= 0 => {
-                        return Err(Error::InvalidRecord);
-                    }
-                    Suppression::Snoozed { reason, .. } | Suppression::Dismissed { reason } => {
-                        text(reason)?
-                    }
+        for (id, decision) in &self.suppressed {
+            text(id)?;
+            match decision {
+                Suppression::Snoozed { until_ms, .. } if *until_ms <= 0 => {
+                    return Err(Error::InvalidRecord);
+                }
+                Suppression::Snoozed { reason, .. } | Suppression::Dismissed { reason } => {
+                    text(reason)?
                 }
             }
         }
@@ -164,7 +162,7 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS planning (person TEXT PRIMARY K
 const READ: &str = "SELECT record FROM planning WHERE person = $1";
 const SAVE: &str = "WITH args(person,base,revision,record) AS (VALUES ($1,$2,$3,$4)) INSERT INTO planning (person,revision,record) SELECT person,revision,record FROM args WHERE (base = '0' AND NOT EXISTS (SELECT 1 FROM planning p WHERE p.person = args.person)) OR EXISTS (SELECT 1 FROM planning p WHERE p.person = args.person AND p.revision = args.base) ON CONFLICT(person) DO UPDATE SET revision = excluded.revision, record = excluded.record WHERE planning.revision = (SELECT base FROM args) RETURNING revision";
 
-/// One person's planning record, across all their projects.
+/// One member's planning record.
 #[derive(Clone)]
 pub struct PlanningStore {
     sql: Arc<dyn Sql + Send + Sync>,

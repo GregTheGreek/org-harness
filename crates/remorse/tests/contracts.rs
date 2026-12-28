@@ -4,7 +4,7 @@ use nanocode_durability_core::{Sql, SqlStatement};
 use nanocode_store_sqlite::{Sqlite, Synchronous};
 use nanocode_tool_host::{Tool, ToolContext, ToolInput};
 use remorse::{
-    AccountId, ContextSnapshot, Error, OrganizationId, PrincipalId, ProjectId, Revision, Scope,
+    AccountId, ContextSnapshot, Error, OrganizationId, PrincipalId, Revision, Scope,
     SessionBinding, SessionId, SessionRegistry, TaskId, context_tool,
 };
 use serde_json::json;
@@ -12,11 +12,10 @@ use std::sync::Arc;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-fn scope(org: &str, principal: &str, project: &str) -> Result<Scope> {
+fn scope(org: &str, principal: &str) -> Result<Scope> {
     Ok(Scope::new(
         OrganizationId::new(org)?,
         PrincipalId::new(principal)?,
-        ProjectId::new(project)?,
     ))
 }
 
@@ -24,7 +23,7 @@ fn binding(revision: &str) -> Result<SessionBinding> {
     Ok(SessionBinding::new(
         SessionId::new("session-1")?,
         ContextSnapshot::new(
-            scope("org-1", "user-1", "project-1")?,
+            scope("org-1", "user-1")?,
             TaskId::new("task-1")?,
             AccountId::new("account-1")?,
             Revision::new(revision)?,
@@ -80,11 +79,7 @@ fn registry_does_not_reveal_foreign_sessions() -> Result {
         let registry = SessionRegistry::open(sql).await?;
         let original = binding("v1")?;
         registry.register(&original).await?;
-        for scope in [
-            scope("org-2", "user-1", "project-1")?,
-            scope("org-1", "user-2", "project-1")?,
-            scope("org-1", "user-1", "project-2")?,
-        ] {
+        for scope in [scope("org-2", "user-1")?, scope("org-1", "user-2")?] {
             assert!(matches!(
                 registry.load(&scope, original.session()).await,
                 Err(Error::NotFound)
@@ -118,9 +113,9 @@ fn history_catalog_exposes_only_exact_scope_and_rejects_rebinding() -> Result {
             vec![original.session().clone()]
         );
         for other in [
-            scope("other", "user-1", "project-1")?,
-            scope("org-1", "other", "project-1")?,
-            scope("org-1", "user-1", "other")?,
+            scope("other", "user-1")?,
+            scope("org-1", "other")?,
+            scope("org-1", "space:restricted")?,
         ] {
             assert!(registry.sessions(&other, budget).await?.is_empty());
         }
@@ -258,7 +253,7 @@ fn prepared_start_is_one_use_and_never_restarts_registered_history() -> Result {
         assert!(registry.prepare(&binding("v2")?).await.is_err());
         assert!(
             registry
-                .start_state(&scope("org-1", "other", "project-1")?, original.session())
+                .start_state(&scope("org-1", "other")?, original.session())
                 .await
                 .is_err()
         );

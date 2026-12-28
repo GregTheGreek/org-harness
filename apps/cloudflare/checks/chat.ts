@@ -366,7 +366,7 @@ try {
  state=await directory({op:'read'})
  Assert.equal(state.spaces[0].execution_available,false)
  Assert.equal(state.spaces[0].space.account,'space-research')
- await admin({op:'member',scope:owner,revision:state.revision,principal:'engineer',membership:{status:'active',project:'engineering',project_access:'write',organization_access:'read'}})
+ await admin({op:'member',scope:owner,revision:state.revision,principal:'engineer',membership:{status:'active',organization_access:'read'}})
  state=await directory({op:'read'})
  await directory({op:'space_member',revision:state.revision,id:'research',principal:'engineer',role:'viewer'})
  const spacePeer=await directory({op:'read'},'fixture-engineer')
@@ -374,7 +374,7 @@ try {
  Assert.equal(spacePeer.spaces[0].can_manage,false)
  await directory({op:'archive_space',revision:spacePeer.revision,id:'research',archived:true},'fixture-engineer',409)
  await directory({op:'space_create',revision:spacePeer.revision,id:'escape',name:'No',goal:'No',account:'business'},'fixture-owner',409)
- const shared={organization:'org',principal:'space:research',project:'space:research'}
+ const shared={organization:'org',principal:'space:research'}
  const blocked=await fetch(running.base+'/chat-org',{method:'POST',body:JSON.stringify({op:'register',scope:shared,binding:binding('space-session',shared)})})
  Assert.equal(blocked.status,400,'management controls must not enable unauthenticated space execution')
  await directory({op:'archive_space',revision:spacePeer.revision,id:'research',archived:true})

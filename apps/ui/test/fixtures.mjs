@@ -9,10 +9,10 @@ const MIN = 60000, HOUR = 60 * MIN
 
 // Who can sign in to the mock, by token: `/#token=owner`. `newcomer` is a member with nothing yet, for empty states.
 export const MEMBERS = {
-  owner: { owner: true, membership: { status: 'active', project: 'executive', project_access: 'write', organization_access: 'write' }, email: 'owner@example.test' },
-  maya: { owner: false, membership: { status: 'active', project: 'executive', project_access: 'write', organization_access: 'read' }, email: 'maya@example.test' },
-  sam: { owner: false, membership: { status: 'active', project: 'executive', project_access: 'read', organization_access: 'read' }, email: 'sam@example.test' },
-  newcomer: { owner: false, membership: { status: 'active', project: 'research', project_access: 'write', organization_access: 'read' }, email: 'new@example.test' },
+  owner: { owner: true, membership: { status: 'active', organization_access: 'write' }, email: 'owner@example.test' },
+  maya: { owner: false, membership: { status: 'active', organization_access: 'read' }, email: 'maya@example.test' },
+  sam: { owner: false, membership: { status: 'active', organization_access: 'read' }, email: 'sam@example.test' },
+  newcomer: { owner: false, membership: { status: 'active', organization_access: 'read' }, email: 'new@example.test' },
 }
 
 const turn = (request, prompt, at_ms, state, corrections) => ({ request, prompt, at_ms, state, ...(corrections ? { corrections } : {}) })
@@ -105,11 +105,9 @@ export function scenario(now) {
       note('tone', 'Reply tone', 'Keep vendor replies short and friendly', 'Two or three sentences. No exclamation marks.', 'preference', now - 6 * HOUR, { kind: 'user_statement', request: 'tone-write', session: '01900000-0000-7000-8000-000000000001' }),
     ],
     'personal:maya': [],
-    'project:executive': [
-      note('release-rule', 'Release checklist', 'Run the checklist before every release', 'Check open incidents, then the changelog, then support macros.', 'procedure', now - 30 * HOUR,
-        { kind: 'member_review', principal: 'maya', request: 'release-rule-write', evidence: 'Used for the last three releases', uncertainty: 'May change after the April launch' }),
-    ],
     'organization:': [
+      note('release-rule', 'Release checklist', 'Run the checklist before every release', 'Check open incidents, then the changelog, then support macros.', 'procedure', now - 30 * HOUR,
+        { kind: 'member_review', principal: 'owner', request: 'release-rule-write', evidence: 'Used for the last three releases', uncertainty: 'May change after the April launch' }),
       note('travel', 'Travel policy', 'Book economy for flights under six hours', 'Economy under six hours; premium economy above.', 'reference', now - 80 * HOUR,
         { kind: 'member_review', principal: 'owner', request: 'travel-write', evidence: 'Finance policy, 2025', uncertainty: 'Finance may revise it yearly' }),
     ],

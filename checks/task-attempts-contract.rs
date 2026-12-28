@@ -47,7 +47,6 @@ fn scope(principal: &str) -> Result<Scope> {
     Ok(Scope::new(
         OrganizationId::new("attempts-contract")?,
         PrincipalId::new(principal)?,
-        ProjectId::new("project")?,
     ))
 }
 

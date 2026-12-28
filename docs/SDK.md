@@ -201,7 +201,7 @@ is historical. Use the [update workflow](#updating-upstream) to check new upstre
   the results and checkpoint. The [account reader](ATTENTION.md#connected-account-reader)
   translates the provider response. Private session projections remain scoped.
 - **[Connection learning](REVIEW.md#connection-learning)** uses `Session.run`
-  in a separate object per member and project without an alarm. A first read
+  in a separate object per member without an alarm. A first read
   can start a sample. Approval and the new revision commit in one SQL transaction.
 - **Session execution** shares one host binding for chat, tasks and review.
   The SDK's Cloudflare `Session.run` opens a private runtime, calls

@@ -7,7 +7,7 @@ import * as Turn from './Turn.ts'
 import type * as Chat from './Chat.ts'
 
 export type Policy = { interval_ms: number; timeout_ms: number; attempts: number; requests: number; requests_per_attempt: number; request_bytes: number; page_gates: number; adjacent_gates?: number; page_bytes: number; proposals: number }
-export type Audience = 'personal' | 'project' | 'organization'
+export type Audience = 'personal' | 'space' | 'organization'
 export type Copy = { audience: Audience; target: { id: string; revision: number } | null; kind: 'preference' | 'feedback' | 'procedure' | 'reference' | 'observation' | 'unspecified'; title: string; summary: string; document: string; evidence: string; uncertainty: string }
 export type EvidenceRequest = { session: string }
 type Collection = { attempt: string; requests: EvidenceRequest[] }

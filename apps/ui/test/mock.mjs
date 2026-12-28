@@ -91,7 +91,7 @@ function snapshot(principal) {
     account: 'local-imports', format: 1, revision: 5, learning_enabled: true, learning_epoch: 1, attention_enabled: true, attention_epoch: 0, attention: member.owner ? state.attention : {}, endorsements: {},
     candidates: member.owner ? state.candidates : {}, sources: member.owner ? state.sources : {},
     last_sweep: { attention_ran: true, learning_ran: true, completed_at_ms: Date.now() - 7200000, coverage: {}, imported_sources: 1, new_attention: 0, new_candidates: 1, source_revisions: {} },
-    scope: { organization: 'personal', principal, project: member.membership.project },
+    scope: { organization: 'personal', principal },
   }
   return { actions: state.drafts?.[principal] || [], background_error: null, delivery: 'disconnected', records, hand: null, hand_host: null, max_bytes: 16777216, mode: 'local_rules', now_ms: Date.now(),
     // The hosted Worker adds `email`; see Worker.ts teamApi.
@@ -106,7 +106,7 @@ function snapshot(principal) {
 
 }
 
-const audiences = principal => ({ personal: `personal:${principal}`, project: `project:${MEMBERS[principal].membership.project}`, organization: 'organization:' })
+const audiences = principal => ({ personal: `personal:${principal}`, organization: 'organization:' })
 function memoryList(principal, audience, write = false) {
   const keys = audiences(principal)
   if (!Object.hasOwn(keys, audience)) refuse('Invalid memory audience', 400)
@@ -115,9 +115,9 @@ function memoryList(principal, audience, write = false) {
   return state.memories[keys[audience]] ||= []
 }
 const memoryScope = (principal, audience) => audience === 'personal' ? { organization: 'personal', principal, visibility: 'personal' }
-  : audience === 'project' ? { organization: 'personal', project: MEMBERS[principal].membership.project, visibility: 'project' } : { organization: 'personal', visibility: 'organization' }
+  : { organization: 'personal', visibility: 'organization' }
 const binding = (principal, session) => ({ session, context: { operating_policy: '# Executive operation', preference_profile: 'p1', preferences: [], read_account: 'local-imports', revision: 'role2.1.executive',
-  scope: { organization: 'personal', principal, project: MEMBERS[principal].membership.project }, task: session } })
+  scope: { organization: 'personal', principal }, task: session } })
 const chatOf = (principal, session) => state.chats[principal].find(c => c.session === session) || refuse('record not found in the authorized scope')
 
 const draftOf = (rows, { id, revision }) => rows?.find(a => a.id === id && a.revision === revision && a.state.status === 'pending_review') || refuse('Draft changed')
@@ -221,7 +221,7 @@ const handlers = {
       host: { enabled: true, backend: chat.model?.startsWith('gpt-') ? 'codex' : 'claude', model: chat.model || MODEL, turns_remaining: 50, active: null } }
   },
   session_new: (p) => ({ session: randomUUID(), role: 'executive', previous: null, digest: 'd'.repeat(64), account: 'local-imports', attachments: [], catalog: null, preferences: [], prompt_revision: 'role2.1.executive',
-    scope: { organization: 'personal', principal: p, project: MEMBERS[p].membership.project } }),
+    scope: { organization: 'personal', principal: p } }),
   session_create: (p, { session, digest }) => { if (!state.chats[p].some(c => c.session === session)) state.chats[p].unshift({ session, model: state.roles.chat, turns: [] }); return { created: true, digest, session } },
   conversation_send: (p, { session, request, prompt, images }, queuedIds) => {
     const chat = chatOf(p, session)
@@ -497,10 +497,15 @@ const handlers = {
   },
   space_learning: (p, { space, command }) => {
     const s = spaceOf(space, p), queue = s.learning ||= { revision: 0, candidates: {}, notes: [] }
-    if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('Only contributors of an open space can review its suggestions.')
-    const scope = { organization: 'personal', project: `space:${s.id}`, visibility: 'project' }
+    if (s.state !== 'open' || !roleIn(s, p)) refuse('Space unavailable.')
+    const scope = { organization: 'personal', space: s.id, visibility: 'space' }
+    if (command.op === 'notes') return { entries: queue.notes.map(({ document, ...entry }) => entry), next: null, space: scope }
+    if (command.op === 'note') {
+      const { id, revision, modified_at_ms, ...note } = queue.notes.find(n => n.id === command.id) || refuse('No note.')
+      return { format: 1, id, space: scope, revision, modified_at_ms, state: { state: 'active', note } }
+    }
+    if (roleIn(s, p) !== 'contributor') refuse('Only contributors of an open space can review its suggestions.')
     if (command.op === 'read') return { revision: queue.revision, candidates: queue.candidates }
-    if (command.op === 'notes') return { entries: queue.notes, next: null, space: scope }
     if (command.op !== 'review') refuse('Unsupported space learning command in the mock.')
     if (command.revision !== queue.revision) refuse('revision conflict')
     const d = command.decision, c = queue.candidates[d.id] || refuse('record not found in the authorized scope')
@@ -508,7 +513,7 @@ const handlers = {
     else {
       const id = `learn-${c.id}`, request = `learn-${c.id}`, review = { evidence: d.evidence, uncertainty: d.uncertainty }
       if (d.audience === 'organization') handlers.memory_write(p, { audience: 'organization', id, expected: null, request, at_ms: Date.now(), title: d.title, summary: d.summary, document: d.document, kind: 'reference', review })
-      else queue.notes.unshift({ id, title: d.title, summary: d.summary, kind: 'reference', modified_at_ms: Date.now(), revision: 1, provenance: { kind: 'member_review', principal: p, request, ...review } })
+      else queue.notes.unshift({ id, title: d.title, summary: d.summary, document: d.document, kind: 'reference', modified_at_ms: Date.now(), revision: 1, provenance: { kind: 'member_review', principal: p, request, ...review } })
       c.state = { status: 'saved', receipt: { id, request, revision: 1, mutation_digest: 'm'.repeat(64), space: d.audience === 'organization' ? memoryScope(p, 'organization') : scope } }
     }
     return { revision: ++queue.revision }

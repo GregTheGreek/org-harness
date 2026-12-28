@@ -5,9 +5,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let owner = PrincipalId::new("owner")?;
     policy.scope = Scope::new(
         OrganizationId::new("transfer")?,
-        owner.clone(),
-        ProjectId::new("private")?,
-    );
+        owner.clone());
     let mut team = Team::open_hosted(sql.clone(), policy.clone(), "fixture".into()).await?;
     let procedure = json!({"id":"brief","revision":"v3","title":"Prepare","description":"Check the current reporting period","required":["lookup"],"instructions":"Compare changes and cite the source."});
     let mut existing = procedure.clone();

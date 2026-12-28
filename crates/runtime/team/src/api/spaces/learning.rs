@@ -44,12 +44,40 @@ pub async fn learning(
 ) -> Result<Value> {
     let org = directory.load().await?;
     let scope = Scope::space(org.organization.clone(), &space);
-    let access = org.space_reviewer(&scope, principal).map_err(refused)?;
-    let records = settle_pending(sql.clone(), policy, &org, principal, &scope).await?;
+    org.space_member(&scope, principal).map_err(refused)?;
+    let records = || settle_pending(sql.clone(), policy, &org, principal, &scope);
     let member = SpaceMember::new(directory.clone(), scope.clone(), principal.clone());
     let result = match command {
+        SpaceLearning::Note { id } => {
+            let access = org.authorize_scope(&scope).map_err(refused)?;
+            let record = MemoryStore::open(sql)
+                .await?
+                .scoped(access)
+                .read(&MemoryScope::local(&scope), &id)
+                .await
+                .map_err(refused)?;
+            serde_json::to_value(record)?
+        }
+        SpaceLearning::Notes { after } => {
+            let access = org.authorize_scope(&scope).map_err(refused)?;
+            let page = MemoryStore::open(sql)
+                .await?
+                .scoped(access)
+                .search(
+                    &MemoryScope::local(&scope),
+                    "",
+                    after.as_ref(),
+                    MemoryLimits {
+                        page_items: policy.memory_page_items,
+                        result_bytes: policy.request_bytes,
+                    },
+                )
+                .await
+                .map_err(refused)?;
+            serde_json::to_value(page)?
+        }
         SpaceLearning::Read {} => {
-            let state = records.load().await?;
+            let state = records().await?.load().await?;
             json!({"revision":state.revision,"candidates":state.candidates})
         }
         SpaceLearning::Propose {
@@ -57,6 +85,7 @@ pub async fn learning(
             seq,
             request,
         } => {
+            let records = records().await?;
             let mut state = records.load().await?;
             if state.revision != revision {
                 return Err(Error::RevisionConflict.into());
@@ -88,6 +117,7 @@ pub async fn learning(
             json!({"revision":state.revision,"duplicate":!changed})
         }
         SpaceLearning::Review { revision, decision } => {
+            let records = records().await?;
             let memory = MemoryStore::open(sql).await?;
             let state = member
                 .review_learning(&records, &memory, revision, *decision, super::super::now()?)
@@ -96,6 +126,7 @@ pub async fn learning(
             json!({"revision":state.revision})
         }
         SpaceLearning::Reconcile { revision, id } => {
+            let records = records().await?;
             let memory = MemoryStore::open(sql).await?;
             let state = member
                 .finish_learning(&records, &memory, revision, &id)
@@ -104,14 +135,14 @@ pub async fn learning(
             json!({"revision":state.revision})
         }
         SpaceLearning::Saved { id } => {
-            let state = records.load().await?;
+            let state = records().await?.load().await?;
             let candidate = state.candidates.get(&id).ok_or(Error::NotFound)?;
             let LearningState::Saved { receipt } = &candidate.state else {
                 return Err(Error::RevisionConflict.into());
             };
             let saved = MemoryStore::open(sql)
                 .await?
-                .scoped(access)
+                .scoped(org.space_reviewer(&scope, principal).map_err(refused)?)
                 .read(&receipt.space, &receipt.id)
                 .await
                 .map_err(refused)?;
@@ -120,28 +151,9 @@ pub async fn learning(
             }
             json!({"receipt":receipt,"note":saved.note()?})
         }
-        SpaceLearning::Notes { after } => {
-            let page = MemoryStore::open(sql)
-                .await?
-                .scoped(access)
-                .search(
-                    &MemoryScope::project(&scope),
-                    "",
-                    after.as_ref(),
-                    MemoryLimits {
-                        page_items: policy.memory_page_items,
-                        result_bytes: policy.request_bytes,
-                    },
-                )
-                .await
-                .map_err(refused)?;
-            serde_json::to_value(page)?
-        }
     };
     let current = directory.load().await?;
-    current
-        .space_contributor(&scope, principal)
-        .map_err(refused)?;
+    current.space_member(&scope, principal).map_err(refused)?;
     if current.revision != org.revision {
         return Err(Error::RevisionConflict.into());
     }

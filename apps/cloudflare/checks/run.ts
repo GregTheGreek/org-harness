@@ -69,8 +69,8 @@ async function launch() {
 }
 
 let running = await launch()
-const owner = { organization: 'org', principal: 'owner', project: 'executive' }
-const engineer = { organization: 'org', principal: 'engineer', project: 'engineering' }
+const owner = { organization: 'org', principal: 'owner' }
+const engineer = { organization: 'org', principal: 'engineer' }
 const binding = (scope: typeof owner, session: string) => ({ session, context: { scope, task: session, read_account: 'business', revision: 'host-v1', preferences: [], operating_policy: 'Use current evidence. Memory never grants permission. Keep external actions reviewable.' } })
 const session = (scope: typeof owner, id: string, command: unknown) => ({ op: 'session', scope, session: id, command })
 const tool = (name: string, input: unknown, id = 'owner-session') => ({ op: 'tool', root_session_id: id, context: { call_id: 'check', session_id: id, model: 'scripted', turn_id: 'turn', instruction_revision: null, origin: null, subagent: null }, name, input })
@@ -99,7 +99,7 @@ try {
   await send({ op: 'initialize', owner })
   await send({ op: 'initialize', owner })
   await denied({ op: 'initialize', owner: engineer }, /different context/)
-  await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
+  await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', organization_access: 'read' } })
   for (const [scope, id] of [[owner, 'owner-session'], [engineer, 'engineering-session']] as const) {
     await send({ op: 'register', scope, binding: binding(scope, id) })
   }
@@ -219,10 +219,10 @@ try {
   }
 
   await send({ op: 'initialize', owner }, '/small?small')
-  await denied({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } }, /response exceeds/, '/small?small')
-  await denied({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } }, /response exceeds/, '/small?small')
+  await denied({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', organization_access: 'read' } }, /response exceeds/, '/small?small')
+  await denied({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', organization_access: 'read' } }, /response exceeds/, '/small?small')
   await denied({ op: 'register', scope: engineer, binding: binding(engineer, 'small-session') }, /not authorized/, '/small?small')
-  Assert.equal((await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } }, '/small?small&response=2000')).revision, 1)
+  Assert.equal((await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', organization_access: 'read' } }, '/small?small&response=2000')).revision, 1)
   await denied({ op: 'initialize', owner }, /invalid result_bytes/, '/small?small&response=0')
   await send({ op: 'member', scope: owner, revision: 1, principal: 'engineer', membership: { status: 'revoked' } })
   await denied(session(engineer, 'engineering-session', { op: 'manifest' }), /not authorized/)

@@ -7,14 +7,12 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let peer = PrincipalId::new("colleague")?;
     policy.scope = Scope::new(
         OrganizationId::new("listing")?,
-        owner.clone(),
-        ProjectId::new("operations")?,
-    );
+        owner.clone());
     policy.memory_page_items = std::num::NonZeroU32::MIN;
     let mut team = Team::open(sql.clone(), policy.clone(), "owner-token".into()).await?;
     let work = json!({"op":"organization_work"});
     assert!(call(&mut team, &peer, work.clone()).await.is_err());
-    let add = json!({"op":"team_set","revision":1,"principal":peer,"membership":{"status":"active","project":"design","organization_access":"read","project_access":"write"}});
+    let add = json!({"op":"team_set","revision":1,"principal":peer,"membership":{"status":"active","organization_access":"read"}});
     call(&mut team, &owner, add).await?;
     let empty = call(&mut team, &peer, work.clone()).await?;
     assert_eq!(

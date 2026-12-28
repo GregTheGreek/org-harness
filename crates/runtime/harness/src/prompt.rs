@@ -36,11 +36,7 @@ pub async fn memory_indices(
 ) -> Result<Vec<MemoryIndex>, Error> {
     let scope = memory.access().scope();
     let mut indices = Vec::new();
-    for space in [
-        MemoryScope::organization(scope),
-        MemoryScope::project(scope),
-        MemoryScope::personal(scope),
-    ] {
+    for space in [MemoryScope::organization(scope), MemoryScope::local(scope)] {
         if memory.access().check(&space, false).is_err() {
             continue;
         }

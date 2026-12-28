@@ -239,7 +239,7 @@ try:
         prior = Path(directory)/'prior'
         prior.mkdir()
         policy = json.loads((state/'local.json').read_text())
-        previous = policy.copy()
+        previous = dict(policy,scope=dict(policy['scope'],project='old'))
         previous['workspace_bytes'] = previous.pop('state_bytes')
         (prior/'desk-config.json').write_text(json.dumps(previous))
         (prior/'.desk.lock').touch()
@@ -251,6 +251,13 @@ try:
             database.execute('ALTER TABLE org_scope_records RENAME TO org_desk')
             bindings = database.execute('SELECT * FROM org_harness_sessions ORDER BY session_id').fetchall()
             assert bindings
+            database.execute('DROP TABLE org_scope_version')
+            for session, raw in bindings:
+                binding = json.loads(raw)
+                binding['binding']['context']['scope']['project'] = 'old'
+                database.execute('UPDATE org_harness_sessions SET binding=? WHERE session_id=?',
+                                 (json.dumps(binding,separators=(',',':')),session))
+            database.commit()
         finally:
             original.close()
             database.close()

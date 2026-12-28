@@ -76,8 +76,9 @@ members stay refused.
 
 ### Space learning
 
-Only contributors in an open space can use `space_learning` on the local or
-hosted Team API. Use the **queue revision** from `read` for each change.
+Every member of an open Space can list saved notes with `space_learning`
+and read one with `{"op":"note","id":"note-id"}`. Only contributors can
+read or act on the review queue. Use the **queue revision** from `read` for each change.
 The directory and note revisions are separate.
 
 1. Select a human post from `space_messages` by sequence and request ID.
@@ -104,12 +105,12 @@ The directory and note revisions are separate.
 
 3. Any contributor may dismiss or accept a pending proposal. Supply an edited
    copy, including evidence and uncertainty suitable for the chosen audience.
-   Use `project` for the space’s own notes or `organization` with the
+   Use `space` for the space’s own notes or `organization` with the
    reviewer’s organization write grant. The server records the authenticated
    reviewer. A refused audience leaves the proposal pending.
 
    ```json
-   {"op":"space_learning","space":"planning","command":{"op":"review","revision":1,"decision":{"op":"accept_shared_learning","id":"candidate-id","audience":"project","title":"Release dependency","summary":"Legal review pending","document":"Wait for legal sign-off before confirming the release.","evidence":"Launch planning discussion","uncertainty":"Check the latest sign-off"}}}
+   {"op":"space_learning","space":"planning","command":{"op":"review","revision":1,"decision":{"op":"accept_shared_learning","id":"candidate-id","audience":"space","title":"Release dependency","summary":"Legal review pending","document":"Wait for legal sign-off before confirming the release.","evidence":"Launch planning discussion","uncertainty":"Check the latest sign-off"}}}
    ```
 
    To decline instead, supply `{"op":"dismiss_learning","id":"candidate-id","reason":"Temporary status"}`
@@ -245,8 +246,8 @@ starts, and `{status: "considered"}` once the agent stayed quiet; the UI marks
 considered messages as seen by the agent. A `remember` turn uses the same
 indicator through completion. It can search, read and maintain notes. The
 Worker disables built-in web search and workspace tools for this turn. It
-never posts a reply. In that turn, search and read default to the current Space's
-project. The agent looks up the current note and targets its exact revision
+never posts a reply. In that turn, search and read default to the current Space’s
+notes. The agent looks up the current note and targets its exact revision
 when a decision changes. It can recover that reference after a restart.
 A failed proactive reply stays hidden.
 Each space runs at most 200 passes and 40 acts per UTC day. The Worker log

@@ -11,7 +11,7 @@ pub(super) const READ: &str = "Read a current note. To check two notes, supply c
 pub(super) fn space_schema() -> Value {
     json!({"oneOf":[
         {"type":"object","properties":{"visibility":{"const":"personal"},"organization":{"type":"string"},"principal":{"type":"string"}},"required":["visibility","organization","principal"],"additionalProperties":false},
-        {"type":"object","properties":{"visibility":{"const":"project"},"organization":{"type":"string"},"project":{"type":"string"}},"required":["visibility","organization","project"],"additionalProperties":false},
+        {"type":"object","properties":{"visibility":{"const":"space"},"organization":{"type":"string"},"space":{"type":"string"}},"required":["visibility","organization","space"],"additionalProperties":false},
         {"type":"object","properties":{"visibility":{"const":"organization"},"organization":{"type":"string"}},"required":["visibility","organization"],"additionalProperties":false}
     ]})
 }
@@ -55,7 +55,7 @@ impl MemoryTools {
         limits: MemoryLimits,
     ) -> Result<Self, Error> {
         binding.authorize(memory.access().scope())?;
-        let default_memory_scope = MemoryScope::personal(binding.context().scope());
+        let default_memory_scope = MemoryScope::local(binding.context().scope());
         Ok(Self {
             binding,
             memory,
@@ -88,17 +88,14 @@ impl MemoryTools {
         let this = Arc::new(self);
         let space = space_schema();
         let scope = this.binding.context().scope();
-        let personal = MemoryScope::personal(scope);
+        let visible: Vec<_> = [MemoryScope::organization(scope), MemoryScope::local(scope)]
+            .into_iter()
+            .filter(|key| this.memory.access().check(key, false).is_ok())
+            .collect();
         let audiences = format!(
-            "Omit space for {}. Search other relevant authorized audiences explicitly: organization {}, project {}{}. Pass the returned page.space to memory_read. Recheck current information before consequential use.",
+            "Omit space for {}. Search other relevant authorized audiences explicitly from {}. Pass the returned page.space to memory_read. Recheck current information before consequential use.",
             json!(this.default_memory_scope),
-            json!(MemoryScope::organization(scope)),
-            json!(MemoryScope::project(scope)),
-            if this.memory.access().check(&personal, false).is_ok() {
-                format!(", personal {}", json!(personal))
-            } else {
-                String::new()
-            }
+            json!(visible)
         );
         let recall_hint = if this.recall_context {
             "\n\nThe additive recall field supplies host recall time, separate note-modification age, source observation ages and preserved uncertainty. Unknown and future times are explicit. A recently edited/reviewed note is not a newly observed fact; references have not been fetched by this call. Its timestamps and elapsed milliseconds are decimal strings for lossless Code Mode transport."

@@ -141,7 +141,7 @@ pub fn run(root: &Path, member: &str, session: &str, role: &str) -> Result<()> {
     )?;
     writeln!(
         std::io::stderr(),
-        "The operator can retrieve retained native history for this member, project and account. Retrieved conversation text can be sent to the model; other members' transcripts remain excluded. History recall does not enable learning review or publication."
+        "The operator can retrieve retained native history for this member and account. Retrieved conversation text can be sent to the model; other members' transcripts remain excluded. History recall does not enable learning review or publication."
     )?;
     if record_user_turns {
         writeln!(
@@ -852,7 +852,7 @@ mod tests {
                     || !current["records"]["source_count"].is_u64()
                     || current["memory"]
                         .as_array()
-                        .is_none_or(|pages| pages.len() != 3)
+                        .is_none_or(|pages| pages.len() != 2)
                 {
                     return Err(model::invalid("invalid current host context"));
                 }
@@ -1016,11 +1016,8 @@ mod tests {
                     1,
                 )?;
                 records.save(&state).await?;
-                let other_scope = remorse::Scope::new(
-                    scope.organization().clone(),
-                    PrincipalId::new("other")?,
-                    scope.project().clone(),
-                );
+                let other_scope =
+                    remorse::Scope::new(scope.organization().clone(), PrincipalId::new("other")?);
                 let other_records = RecordStore::open(
                     sql.clone(),
                     other_scope,
@@ -1268,8 +1265,6 @@ mod tests {
                     scope.principal(),
                     other.clone(),
                     remorse::organization::Membership::Active {
-                        project: scope.project().clone(),
-                        project_access: Access::Read,
                         organization_access: Access::Read,
                     },
                 )?;

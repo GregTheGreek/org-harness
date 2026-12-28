@@ -30,10 +30,10 @@ try {
   const as = { owner }
   // A member besides the owner, as on a shared host.
   let team = await api(owner, { op: 'team' })
-  await api(owner, { op: 'team_set', revision: team.revision, principal: 'maya', membership: { status: 'active', project: 'executive', project_access: 'write', organization_access: 'read' } })
+  await api(owner, { op: 'team_set', revision: team.revision, principal: 'maya', membership: { status: 'active', organization_access: 'read' } })
   team = await api(owner, { op: 'team' })
   // Active but in no space, so space managers see them as someone to add.
-  await api(owner, { op: 'team_set', revision: team.revision, principal: 'lee', membership: { status: 'active', project: 'executive', project_access: 'read', organization_access: 'read' } })
+  await api(owner, { op: 'team_set', revision: team.revision, principal: 'lee', membership: { status: 'active', organization_access: 'read' } })
   team = await api(owner, { op: 'team' })
   as.maya = (await api(owner, { op: 'team_invite', revision: team.revision, principal: 'maya' }, { record: false })).token
   // Display names: the owner keeps one; maya sets one and clears it.
@@ -49,9 +49,7 @@ try {
   await api(owner, note('personal', 'tone', 'preference'))
   await api(owner, note('organization', 'release-rule', 'procedure'))
   for (const audience of ['personal', 'organization']) await api(owner, { op: 'memory_search', audience, query: '', after: null })
-  await api(as.maya, { op: 'memory_search', audience: 'project', query: '', after: null })
-  await api(as.maya, note('project', 'checklist', 'procedure'))
-  for (const [audience, id] of [['personal', 'tone'], ['organization', 'release-rule'], ['project', 'checklist']]) await api(owner, { op: 'memory_read', audience, id })
+  for (const [audience, id] of [['personal', 'tone'], ['organization', 'release-rule']]) await api(owner, { op: 'memory_read', audience, id })
   await api(owner, note('personal', 'scratch', 'reference'))
   await api(owner, { op: 'memory_forget', audience: 'personal', id: 'scratch', expected: 1, request: 'scratch-forget', at_ms: 1700000000001 })
 
@@ -68,9 +66,11 @@ try {
   for (const [seq, request] of [[1, 'r1'], [2, 'r2']]) await learn(owner, { op: 'propose', revision: (await learn(owner, { op: 'read' })).revision, seq, request })
   const queue = await learn(as.maya, { op: 'read' })
   const picked = Object.values(queue.candidates).find(c => c.source.startsWith('message-2-'))
-  await learn(as.maya, { op: 'review', revision: queue.revision, decision: { op: 'accept_shared_learning', id: picked.id, audience: 'project', title: 'Press list',
+  await learn(as.maya, { op: 'review', revision: queue.revision, decision: { op: 'accept_shared_learning', id: picked.id, audience: 'space', title: 'Press list',
     summary: 'Maya owns the press list', document: picked.excerpt, evidence: 'Said in Launch', uncertainty: 'Point in time' } })
   for (const token of [owner, as.maya]) { await learn(token, { op: 'read' }); await learn(token, { op: 'notes', after: null }) }
+  const notes = await learn(owner, { op: 'notes', after: null })
+  await learn(owner, { op: 'note', id: notes.entries[0].id })
   const viewing = await api(owner, { op: 'space_create', name: 'Board', goal: 'Read only' })
   await api(owner, { op: 'space_member', space: viewing.id, principal: 'maya', role: 'viewer' })
 

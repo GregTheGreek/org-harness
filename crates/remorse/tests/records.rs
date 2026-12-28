@@ -7,7 +7,6 @@ fn scope(principal: &str) -> Scope {
     Scope::new(
         OrganizationId::new("org").unwrap(),
         PrincipalId::new(principal).unwrap(),
-        ProjectId::new("project").unwrap(),
     )
 }
 fn state() -> ScopeRecords {
@@ -99,9 +98,9 @@ fn shared_exact_excerpt_uses_format_two_even_without_model_inference() -> Result
         Command::AcceptSharedLearning {
             id,
             title: "Practice".into(),
-            summary: "Project guidance".into(),
+            summary: "Team guidance".into(),
             document: "Review current records.".into(),
-            audience: SharedAudience::Project,
+            audience: SharedAudience::Organization,
             evidence: "Reviewed guidance".into(),
             uncertainty: "Check whether current".into(),
         },

@@ -168,7 +168,7 @@ an [account reader](ATTENTION.md#connected-account-reader) or
 3. For an account reader, **Include private Threads** optionally grants access
    to [recent excerpts and new replies](ATTENTION.md#selected-private-sessions)
    during this series. Each Thread requires selection. **Use a reviewed rule**
-   shows the document and limits of a reviewed project or organization note.
+   shows the document and limits of a reviewed organization note.
    The check uses that exact revision.
 4. Review the scope before starting. An explicit schedule or **Pause checks**
    replaces [automatic renewal](CLOUDFLARE.md#reads-that-can-start-work).
@@ -304,7 +304,7 @@ page works unchanged behind Cloudflare Access.
 | Save one to the space or organization, or dismiss it | `space_learning` `review` with `accept_shared_learning`, `accept_correction` or `dismiss_learning` |
 | Suggestion from connected work | `connection_learning` `read`: the review's `observation` |
 | Save it | `connection_learning` `edit_memory`, then `approve_memory` |
-| List saved memories | `memory_search` with an empty query for each readable audience, and `space_learning` `notes` for each of those spaces |
+| List saved memories | `memory_search` with an empty query for each readable audience, and `space_learning` `notes` for every open Space the member belongs to, including as a viewer. `note` reads the selected details |
 | Show, edit or forget one | `memory_read`, `memory_write` with `expected`, `memory_forget` |
 | Write a memory | `memory_write` with a new ID; shared notes include `review` |
 | Procedure upgrades, owner only | `guidance_preview` for each [starter procedure](ORGANIZATION-MEMORY.md#starter-procedures); Save sends `guidance_approve` with the owner's evidence and uncertainty. Not now hides that offer on this device |
@@ -320,7 +320,7 @@ For a new note the form selects **Organization** and **Reference** when
 the member can publish there. Otherwise it starts on **Only me**.
 Explicit thread reviews start with a private audience. The picker offers
 only audiences the member can write. A hosted member added from `MEMBERS`
-can share to their project and read organization memory. For direct API
+can read organization memory. Space contributors can save Space notes. For direct API
 calls see [audience defaults](ORGANIZATION-MEMORY.md#what-crosses-a-boundary).
 Edit and Forget appear only on audiences the member can write. Preferences stay
 personal.

@@ -882,7 +882,7 @@ pub async fn agent_prompt(
             label(sender)
         ),
         Some(Act::Remember) => format!(
-            "\n\nNobody mentioned you. {}'s last message may change what the team needs to remember. Quietly maintain this space's project notes with org_learning_propose. Search this project's notes with memory_search before writing, even after a restart. Read matching notes and use their current space, id and revision as target for a correction or withdrawal. Add only genuinely new facts. Quote the exact supporting passage from the last message. Skip uncertain or duplicate changes. Do not ask a question, post a reply, or take any other action.",
+            "\n\nNobody mentioned you. {}'s last message may change what the team needs to remember. Quietly maintain this space's notes with org_learning_propose. Search this space's notes with memory_search before writing, even after a restart. Read matching notes and use their current space, id and revision as target for a correction or withdrawal. Add only genuinely new facts. Quote the exact supporting passage from the last message. Skip uncertain or duplicate changes. Do not ask a question, post a reply, or take any other action.",
             label(sender)
         ),
         Some(Act::Task) => format!(

@@ -376,9 +376,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let owner = PrincipalId::new("owner")?;
     policy.scope = Scope::new(
         OrganizationId::new("standing")?,
-        owner.clone(),
-        ProjectId::new("private")?,
-    );
+        owner.clone());
     let mut team = Team::open_hosted(sql.clone(), policy, "initial".into()).await?;
     team.automatic_tasks(Some(owner.clone()));
     let zone = "America/New_York";
@@ -399,7 +397,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     )
     .await?;
     let pin = call(&mut team, &owner, json!({"op":"host_health"})).await?["catalog"]["pin"].clone();
-    let host = json!({"execution":execution,"project":"private","reader":"reader","timeout_ms":5000,"request_bytes":16000,"max_tokens":1000});
+    let host = json!({"execution":execution,"reader":"reader","timeout_ms":5000,"request_bytes":16000,"max_tokens":1000});
     let assignment = json!({"procedure":"brief","expected":"v1","instruction":"Report blockers","pin":pin,
     "schedule":{"revision":1,"zone":zone,"cron":"* * * * *","gap":"skip","fold":"earlier"},
     "accounts":[],"memory":[],"budget":{"runs":2,"timeout_ms":5000,"request_bytes":16000,"max_tokens":1000,"pages":0,"page_items":1}});
@@ -429,11 +427,10 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     Box::pin(retention(&mut fixture)).await?;
     Box::pin(approvals(&mut fixture, sql)).await?;
     let registry = Box::pin(sources(&mut fixture)).await?;
-    let project = ProjectId::new("private")?;
     let page = |v| serde_json::from_value(v);
     let first = fixture
         .team
-        .standing_list(&fixture.owner, &project, page(json!({"limit":1}))?)
+        .standing_list(&fixture.owner, page(json!({"limit":1}))?)
         .await?;
     assert_eq!(first["items"][0]["assignment"], "brief");
     assert_eq!(first["items"][0]["last"]["status"], "interrupted");
@@ -442,7 +439,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         .team
         .standing_list(
             &fixture.owner,
-            &project,
             page(json!({"limit":5,"after":first["next"]}))?,
         )
         .await?;
@@ -451,7 +447,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         .team
         .standing_list(
             &fixture.owner,
-            &project,
             page(json!({"limit":1,"after":rest["next"]}))?,
         )
         .await?;
@@ -463,8 +458,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         fixture
             .team
             .standing_list(
-                &fixture.owner,
-                &ProjectId::new("wrong")?,
+                &PrincipalId::new("unknown")?,
                 page(json!({"limit":1}))?
             )
             .await

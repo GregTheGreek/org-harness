@@ -1,5 +1,5 @@
 use crate::{
-    AccountId, Error, MemoryId, OrganizationId, PrincipalId, ProjectId, RequestId, Scope, SessionId,
+    AccountId, Error, MemoryId, OrganizationId, PrincipalId, RequestId, Scope, SessionId, SpaceId,
 };
 use serde::{Deserialize, Serialize};
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
@@ -8,17 +8,18 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 #[serde(rename_all = "snake_case")]
 pub enum Audience {
     Personal,
-    Project,
+    Space,
     #[default]
     Organization,
 }
 
 impl Audience {
-    pub fn resolve(self, scope: &Scope) -> MemoryScope {
+    pub fn resolve(self, scope: &Scope) -> Result<MemoryScope, Error> {
         match self {
-            Self::Personal => MemoryScope::personal(scope),
-            Self::Project => MemoryScope::project(scope),
-            Self::Organization => MemoryScope::organization(scope),
+            Self::Personal if scope.is_member() => Ok(MemoryScope::personal(scope)),
+            Self::Space if !scope.is_member() => Ok(MemoryScope::local(scope)),
+            Self::Organization => Ok(MemoryScope::organization(scope)),
+            _ => Err(Error::AccessDenied),
         }
     }
 }
@@ -30,9 +31,9 @@ pub enum MemoryScope {
         organization: OrganizationId,
         principal: PrincipalId,
     },
-    Project {
+    Space {
         organization: OrganizationId,
-        project: ProjectId,
+        space: SpaceId,
     },
     Organization {
         organization: OrganizationId,
@@ -46,10 +47,13 @@ impl MemoryScope {
             principal: scope.principal().clone(),
         }
     }
-    pub fn project(scope: &Scope) -> Self {
-        Self::Project {
-            organization: scope.organization().clone(),
-            project: scope.project().clone(),
+    pub fn local(scope: &Scope) -> Self {
+        match SpaceId::of(scope.principal()) {
+            Some(space) => Self::Space {
+                organization: scope.organization().clone(),
+                space,
+            },
+            None => Self::personal(scope),
         }
     }
     pub fn organization(scope: &Scope) -> Self {
@@ -69,31 +73,24 @@ pub enum Access {
 #[derive(Clone)]
 pub struct MemoryAccess {
     scope: Scope,
-    personal: bool,
-    project: Option<Access>,
+    local: Option<Access>,
     organization: Option<Access>,
 }
 
 impl MemoryAccess {
     pub fn personal(scope: Scope) -> Self {
         Self {
+            local: scope.is_member().then_some(Access::Write),
             scope,
-            personal: true,
-            project: None,
             organization: None,
         }
     }
-    /// Access for a shared space session: no personal memory, because every space
-    /// member can read the session. Add project and organization grants explicitly.
-    pub fn shared(scope: Scope) -> Self {
+    pub fn space(scope: Scope, access: Access) -> Self {
         Self {
-            personal: false,
-            ..Self::personal(scope)
+            local: scope.space_id().map(|_| access),
+            scope,
+            organization: None,
         }
-    }
-    pub fn with_project(mut self, access: Access) -> Self {
-        self.project = Some(access);
-        self
     }
     pub fn with_organization(mut self, access: Access) -> Self {
         self.organization = Some(access);
@@ -110,8 +107,7 @@ impl MemoryAccess {
         };
         Ok(Self {
             scope: self.scope.clone(),
-            personal: self.personal && current.personal,
-            project: narrow(self.project, current.project),
+            local: narrow(self.local, current.local),
             organization: narrow(self.organization, current.organization),
         })
     }
@@ -119,10 +115,8 @@ impl MemoryAccess {
         &self.scope
     }
     pub fn check(&self, space: &MemoryScope, write: bool) -> Result<(), Error> {
-        let grant = if space == &MemoryScope::personal(&self.scope) {
-            self.personal.then_some(Access::Write)
-        } else if space == &MemoryScope::project(&self.scope) {
-            self.project
+        let grant = if space == &MemoryScope::local(&self.scope) {
+            self.local
         } else if space == &MemoryScope::organization(&self.scope) {
             self.organization
         } else {

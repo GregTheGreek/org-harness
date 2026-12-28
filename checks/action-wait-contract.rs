@@ -26,9 +26,7 @@ async fn scenario(sql: Arc<dyn Sql + Send + Sync>, case: &str) -> Result<()> {
     let member = PrincipalId::new("member")?;
     policy.scope = Scope::new(
         OrganizationId::new(format!("wait-{case}"))?,
-        owner.clone(),
-        ProjectId::new("personal")?,
-    );
+        owner.clone());
     let limit = policy.state_bytes;
     let mut team = Team::open(sql.clone(), policy.clone(), "owner".into()).await?;
     let directory = OrganizationStore::open(sql.clone(), policy.scope.clone(), limit).await?;
@@ -38,8 +36,6 @@ async fn scenario(sql: Arc<dyn Sql + Send + Sync>, case: &str) -> Result<()> {
             revision: directory.load().await?.revision,
             principal: member.clone(),
             membership: Membership::Active {
-                project: policy.scope.project().clone(),
-                project_access: Access::Read,
                 organization_access: Access::Read,
             },
         },

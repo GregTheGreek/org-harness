@@ -16,7 +16,7 @@ cannot create an account grant, approve an action or publish memory.
 
 ## Admit a catalog
 
-A `catalog::CatalogStore` is keyed by the exact organization/member/project
+A `catalog::CatalogStore` is keyed by the exact organization/member
 `Scope` and the session's `read_account` namespace. It stores:
 
 - `execution`: exact provider and model, not a default or fallback;
@@ -333,7 +333,7 @@ when a catalog or preference changes.
    initiating session from the review list. These filters never exempt a
    stale session from the existing execution guards.
 2. Inspect `review` and `expected_tools`. The authenticated server selects
-   active-list operator sessions on this member, project and read account
+   active-list operator sessions on this member and read account
    whose catalog differs. The full catalog is the unit of review. The
    response contains no account labels, prompts, tool descriptions or
    credentials. No session changes during inspection. Check symptoms such

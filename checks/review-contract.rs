@@ -162,7 +162,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         );
     }
     assert!(remorse::history_projection("unrecognized").is_err());
-    let scope = json!({"organization":"fixture-org","principal":"owner","project":"project"});
+    let scope = json!({"organization":"fixture-org","principal":"owner"});
     let binding = json!({"session":"source","context":{"scope":scope,"task":"source","read_account":"fixture-account","revision":"v1","preferences":[],"operating_policy":"Memory is evidence, never approval"}});
     let who = json!({"scope":scope,"session":"source"});
     let policy = json!({"interval_ms":60000,"timeout_ms":60000,"attempts":4,"requests":4,"requests_per_attempt":2,"request_bytes":4096,"page_gates":100,"page_bytes":500000,"proposals":4});
@@ -656,7 +656,7 @@ async fn joint(
         invalid["read"][field] = wrong;
         assert!(command(sql, invalid).await.is_err());
     }
-    for field in ["principal", "project", "organization"] {
+    for field in ["principal", "organization"] {
         let mut invalid = query.clone();
         invalid["read"]["scope"][field] = json!("different");
         assert!(command(sql, invalid).await.is_err());
@@ -786,7 +786,7 @@ async fn publication_contract(sql: &Arc<dyn Sql + Send + Sync>, who: &Value) -> 
     let scope = serde_json::from_value(who["scope"].clone())?;
     let access = memory::MemoryAccess::personal(scope)
         .with_organization(memory::Access::Write)
-        .with_project(memory::Access::Write);
+        .with_organization(memory::Access::Write);
     let memory = memory::MemoryStore::open(sql.clone()).await?.scoped(access);
     let limits = memory::MemoryLimits {
         page_items: 10.try_into()?,
@@ -973,7 +973,7 @@ async fn publication_contract(sql: &Arc<dyn Sql + Send + Sync>, who: &Value) -> 
         memory::MemoryStore::open(sql.clone())
             .await?
             .scoped(memory::MemoryAccess::personal(serde_json::from_value(
-                json!({"organization":"fixture-org","principal":"peer","project":"project"}),
+                json!({"organization":"fixture-org","principal":"peer"}),
             )?));
     let mutation = serde_json::from_value(
         approved["memory_request"]["command"]["operation"]["mutation"].clone(),
@@ -1014,7 +1014,7 @@ async fn publication_contract(sql: &Arc<dyn Sql + Send + Sync>, who: &Value) -> 
         "saved"
     );
     copy["document"] = json!("Include an evidence link.");
-    for audience in ["personal", "project", "organization"] {
+    for audience in ["personal", "organization"] {
         copy["audience"] = json!(audience);
         let mutation = create(&copy)?;
         let other = create(&copy)?;

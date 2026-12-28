@@ -6,9 +6,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let owner = PrincipalId::new("owner")?;
     let scope = Scope::new(
         OrganizationId::new("source-correction")?,
-        owner.clone(),
-        ProjectId::new("private")?,
-    );
+        owner.clone());
     policy.scope = scope.clone();
     let mut team = Team::open_hosted(sql.clone(), policy.clone(), "token".into()).await?;
     let source: github::Source = serde_json::from_value(

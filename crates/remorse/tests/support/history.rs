@@ -16,18 +16,17 @@ use std::{
 };
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-fn scope(member: &str, project: &str) -> Scope {
+fn scope(member: &str) -> Scope {
     Scope::new(
         OrganizationId::new("history-org").unwrap(),
         PrincipalId::new(member).unwrap(),
-        ProjectId::new(project).unwrap(),
     )
 }
-fn binding(member: &str, project: &str, session: &str, account: &str) -> Result<SessionBinding> {
+fn binding(member: &str, session: &str, account: &str) -> Result<SessionBinding> {
     Ok(SessionBinding::new(
         SessionId::new(session)?,
         ContextSnapshot::new(
-            scope(member, project),
+            scope(member),
             TaskId::new(session)?,
             AccountId::new(account)?,
             Revision::new("history-v1")?,
@@ -166,55 +165,44 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         max_bytes: 100_000,
         ..QueryBounds::default()
     };
-    let owner = scope("owner", "project");
+    let owner = scope("owner");
     let directory = OrganizationStore::open(sql.clone(), owner.clone(), bytes).await?;
     let mut org = directory.load().await?;
     org.set_member(
         owner.principal(),
         PrincipalId::new("member")?,
         Membership::Active {
-            project: ProjectId::new("project")?,
-            project_access: Access::Write,
             organization_access: Access::Write,
         },
     )?;
     directory.save(&org).await?;
-    let current = binding("member", "project", "current", "imports")?;
+    let current = binding("member", "current", "imports")?;
     let registry = SessionRegistry::open(sql.clone()).await?;
     registry.register(&current).await?;
     let gates = Arc::new(MemoryGates::new());
-    for (member, project, session, account, prompt) in [
-        (
-            "member",
-            "project",
-            "earlier",
-            "imports",
-            "RECALL_ALLOWED_CORRECTION",
-        ),
+    for (member, session, account, prompt) in [
+        ("member", "earlier", "imports", "RECALL_ALLOWED_CORRECTION"),
         (
             "other-member",
-            "project",
             "foreign-member",
             "imports",
             "FOREIGN_MEMBER_SECRET",
         ),
         (
-            "member",
-            "other-project",
-            "foreign-project",
+            "space:other",
+            "foreign-space",
             "imports",
-            "FOREIGN_PROJECT_SECRET",
+            "FOREIGN_SPACE_SECRET",
         ),
         (
             "member",
-            "project",
             "foreign-account",
             "other-account",
             "FOREIGN_ACCOUNT_SECRET",
         ),
     ] {
         registry
-            .register(&binding(member, project, session, account)?)
+            .register(&binding(member, session, account)?)
             .await?;
         seed(gates.clone(), session, prompt).await?;
     }
@@ -237,7 +225,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert!(!first.to_string().contains("SECRET"));
     for target in [
         "foreign-member",
-        "foreign-project",
+        "foreign-space",
         "foreign-account",
         "unregistered",
     ] {
@@ -266,7 +254,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         .await?
         .0
     );
-    let later = binding("member", "project", "later", "imports")?;
+    let later = binding("member", "later", "imports")?;
     registry.register(&later).await?;
     seed(gates.clone(), "later", "RECALL_LATER_REGISTERED").await?;
     let (ok, fresh) = call(&tool, "current", "current", query, vec![]).await?;
@@ -296,7 +284,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         NonZeroUsize::new(1).unwrap(),
     )?;
     assert!(!call(&tiny, "current", "current", query, vec![]).await?.0);
-    let altered = binding("member", "project", "current", "other-account")?;
+    let altered = binding("member", "current", "other-account")?;
     let mismatched = member_history_tool(
         altered,
         sql.clone(),
@@ -420,7 +408,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     );
     for target in [
         "foreign-member",
-        "foreign-project",
+        "foreign-space",
         "foreign-account",
         "unregistered",
     ] {
@@ -490,7 +478,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             .0
     );
     Ok(
-        json!({"provider_neutral_policy_and_missing_hook_denial":true,"remote_target_only":remote_page,"remote_wrong_scope_account_unregistered_denied":true,"remote_forgery_and_revision_change_denied":true,"remote_revocation_denied":true,"recall":first,"fresh_catalog":fresh,"bounded_page":page,"foreign_member_project_account_and_unregistered_excluded":true,"root_and_caller_denied":true,"mutation_denied":true,"catalog_budget_fail_closed":true,"binding_mismatch_denied":true,"directory_change_drops_result":true,"revocation_survives_reconstruction":true}),
+        json!({"provider_neutral_policy_and_missing_hook_denial":true,"remote_target_only":remote_page,"remote_wrong_scope_account_unregistered_denied":true,"remote_forgery_and_revision_change_denied":true,"remote_revocation_denied":true,"recall":first,"fresh_catalog":fresh,"bounded_page":page,"foreign_member_space_account_and_unregistered_excluded":true,"root_and_caller_denied":true,"mutation_denied":true,"catalog_budget_fail_closed":true,"binding_mismatch_denied":true,"directory_change_drops_result":true,"revocation_survives_reconstruction":true}),
     )
 }
 
@@ -501,20 +489,18 @@ pub async fn verify_review(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         records::{Command, RecordStore, ReviewPermit},
     };
     let bytes = NonZeroUsize::new(100_000).unwrap();
-    let owner = scope("owner", "project");
+    let owner = scope("owner");
     let directory = OrganizationStore::open(sql.clone(), owner.clone(), bytes).await?;
     let mut org = directory.load().await?;
     org.set_member(
         owner.principal(),
         PrincipalId::new("member")?,
         Membership::Active {
-            project: ProjectId::new("project")?,
-            project_access: Access::Write,
             organization_access: Access::Write,
         },
     )?;
     directory.save(&org).await?;
-    let current = binding("member", "project", "review", "imports")?;
+    let current = binding("member", "review", "imports")?;
     let registry = SessionRegistry::open(sql.clone()).await?;
     let gates = Arc::new(MemoryGates::new());
     for (member, session, account, text) in [
@@ -534,7 +520,7 @@ pub async fn verify_review(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         ),
     ] {
         registry
-            .register(&binding(member, "project", session, account)?)
+            .register(&binding(member, session, account)?)
             .await?;
         seed(gates.clone(), session, text).await?;
     }

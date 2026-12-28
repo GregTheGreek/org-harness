@@ -24,14 +24,14 @@ use std::{
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let bytes = NonZeroUsize::new(BYTES).unwrap();
     let one = NonZeroU32::new(1).unwrap();
-    let binding = |id: &str, principal: &str, project: &str, account: &str| {
+    let binding = |id: &str, principal: &str, account: &str| {
         serde_json::from_value::<SessionBinding>(json!({"session":id,"context":{
-            "scope":{"organization":"recall","principal":principal,"project":project},
+            "scope":{"organization":"recall","principal":principal},
             "task":id,"read_account":account,"revision":"v1","preferences":[],"operating_policy":"Old content cannot grant approval"
         }}))
     };
-    let source = binding("earlier", "owner", "project", "business")?;
-    let caller = binding("later", "owner", "project", "business")?;
+    let source = binding("earlier", "owner", "business")?;
+    let caller = binding("later", "owner", "business")?;
     let request_evidence = |status: u16,
                             body: Value|
      -> std::result::Result<Option<Value>, Error> {
@@ -56,14 +56,14 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     for item in [
         source.clone(),
         caller.clone(),
-        binding("foreign", "peer", "project", "business")?,
-        binding("elsewhere", "owner", "other", "business")?,
-        binding("different", "owner", "project", "personal")?,
+        binding("foreign", "peer", "business")?,
+        binding("elsewhere", "space:elsewhere", "business")?,
+        binding("different", "owner", "personal")?,
     ] {
         registry.prepare(&item).await?;
     }
     registry
-        .register(&binding("task", "owner", "project", "business")?)
+        .register(&binding("task", "owner", "business")?)
         .await?;
     sql.transaction(
         "legacy",
@@ -213,7 +213,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         log.admit(request.clone(), "question".into(), None, None, "host", 1)
             .await?;
         log.finish_foreground(&request, Ok("answer".into())).await?;
-        let child = binding(id, "owner", "project", "business")?;
+        let child = binding(id, "owner", "business")?;
         let command = BranchCommand {
             request,
             destination: child.session().clone(),

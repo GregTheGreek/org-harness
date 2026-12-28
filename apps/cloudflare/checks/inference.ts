@@ -74,8 +74,8 @@ async function launch() {
 }
 
 let running = await launch()
-const owner = { organization: 'org', principal: 'owner', project: 'executive' }
-const engineer = { organization: 'org', principal: 'engineer', project: 'engineering' }
+const owner = { organization: 'org', principal: 'owner' }
+const engineer = { organization: 'org', principal: 'engineer' }
 const binding = (scope: typeof owner, session: string) => ({ session, context: { scope, task: session, read_account: 'business', revision: 'host-v1', preferences: [], operating_policy: 'Use current evidence. Memory never grants permission. Keep external actions reviewable.' } })
 const session = (scope: typeof owner, id: string, command: unknown) => ({ op: 'session', scope, session: id, command })
 const tool = (name: string, input: unknown, id = '01a29970-b4fd-7569-bbcb-214eb1e7e5bc') => ({ op: 'tool', root_session_id: id, context: { call_id: 'check', session_id: id, model: 'scripted', turn_id: 'turn', instruction_revision: null, origin: null, subagent: null }, name, input })
@@ -116,11 +116,11 @@ async function inference(scope: typeof owner, id: string, request: string, steps
 }
 try {
   await send({ op: 'initialize', owner })
-  const unsupportedSpace = { organization: 'org', principal: 'space:research', project: 'space:research' }
+  const unsupportedSpace = { organization: 'org', principal: 'space:research' }
   await denied({ op: 'register', scope: unsupportedSpace, binding: binding(unsupportedSpace, 'unsupported-space') }, /a space scope admits only its agent's turn/)
   await denied(session(unsupportedSpace, 'unsupported-space', tool('memory_read', { id: 'private-rule' })), /operation is not authorized in this scope/)
   await send({ op: 'register', scope: owner, binding: binding(owner, '01a29970-b4fd-7569-bbcb-214eb1e7e5bc') })
-  await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
+  await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', organization_access: 'read' } })
   const shared = { visibility: 'organization', organization: 'org' }
   await send({ op: 'memory_correction', scope: owner, mutation: mutation('shared-rule', shared) })
   await send({ op: 'memory_correction', scope: owner, mutation: mutation('private-rule', { visibility: 'personal', organization: 'org', principal: 'owner' }) })
@@ -370,7 +370,7 @@ try {
   Assert.equal(revokedRead.requests.length, 1)
   Assert.doesNotMatch(JSON.stringify(revokedRead.requests), /REVOKED_HISTORY_SECRET/)
   await denied({ target: '01a29970-b4fd-7569-bbcb-214eb1e7e5bc', read: prepared.history_read.read }, /revision|conflict/, '/history-probe')
-  await send({ op: 'member', scope: owner, revision: 2, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
+  await send({ op: 'member', scope: owner, revision: 2, principal: 'engineer', membership: { status: 'active', organization_access: 'read' } })
   const revoked = await inference(engineer, '01a29970-b4fd-7569-bbcb-214f9d2f130c', 'revoked', [{ name: 'memory_read', input: { id: 'shared-rule' } }], { revokeBeforeTool: { scope: owner, revision: 3, principal: 'engineer' } })
   Assert.equal(revoked.toolCalls.length, 0)
   Assert.equal(revoked.turn.report.status, 'failed')

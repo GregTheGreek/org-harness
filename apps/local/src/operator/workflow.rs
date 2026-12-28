@@ -234,7 +234,6 @@ async fn seed(root: &Path, policy: &Policy) -> Result<()> {
     let other = remorse::Scope::new(
         policy.scope.organization().clone(),
         PrincipalId::new("other")?,
-        policy.scope.project().clone(),
     );
     let mut secret = message;
     secret.body = "OTHER_MEMBER_SECRET".into();
@@ -563,8 +562,6 @@ fn operator_recognizes_pinned_roles_and_legacy_policies_without_accepting_drift(
                 &owner,
                 member.clone(),
                 Membership::Active {
-                    project: policy.scope.project().clone(),
-                    project_access: remorse::memory::Access::Write,
                     organization_access: remorse::memory::Access::Write,
                 },
             )?;

@@ -194,7 +194,7 @@ function maintainLaunch(payload: { input: { type?: string; role?: string; output
   const excerpt = forget ? 'Launch cancelled.' : latest.includes('Launch now Tuesday.') ? 'Launch now Tuesday.' : 'Launch moves to Monday.'
   if (!results.length) return Provider.response({ name: 'memory_search', input: { query: 'Launch' } }, 'codex')
   const { space, entries } = JSON.parse(results[0]!.output!)
-  if (space.visibility !== 'project') throw new Error('Silent recall searched the wrong audience')
+  if (space.visibility !== 'space') throw new Error('Silent recall searched the wrong audience')
   const found = entries.find((note: { title: string }) => note.title === 'Launch')
   const launch = found && { space, id: found.id, revision: found.revision }
   if (launch && results.length === 1) return Provider.response({ name: 'memory_read', input: { space, id: launch.id } }, 'codex')
@@ -226,13 +226,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (input.redirect !== 'manual' || input.method !== 'POST' || input.headers.get('authorization') !== 'Bearer PRIVATE_READER')
       throw new Error('Incorrect reader request')
     const { scope, account, after, snapshot, limit } = await input.json<{
-      scope: { organization: string; principal: string; project: string }
+      scope: { organization: string; principal: string }
       account: { id: string; self_identity: string }
       after: string | null; snapshot: string | null; limit: number
     }>()
-    if (scope.organization === 'org' && scope.principal === 'editor' && scope.project === 'operations' && url.endsWith('/catalog'))
+    if (scope.organization === 'org' && scope.principal === 'editor' && url.endsWith('/catalog'))
       return new Response('PRIVATE_ACCOUNT_DIAGNOSTIC', { status: 403 })
-    if (scope.organization !== 'org' || scope.principal !== 'owner' || scope.project !== 'executive') throw new Error('Reader scope')
+    if (scope.organization !== 'org' || scope.principal !== 'owner') throw new Error('Reader scope')
     if (url.endsWith('/catalog')) return Response.json({ scope, accounts: ['two', 'one'].map(id => ({
       id, service: 'mail', label: 'Inbox ' + id, self_identity: 'me-' + id, configuration: 'r1', health: { status: 'available' },
     })) })

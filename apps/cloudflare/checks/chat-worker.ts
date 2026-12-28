@@ -149,7 +149,7 @@ const team = Api.create<Env, string>({ requestBytes: () => 100000,
   authenticate(request) { const token = request.headers.get('authorization'); return token === 'Bearer fixture-owner' ? 'owner' : token === 'Bearer fixture-engineer' ? 'engineer' : null },
   target(principal, request, env) {
     const session = new URL(request.url).pathname.split('/')[2]!
-    const scope = { organization: 'org', principal, project: principal === 'owner' ? 'executive' : 'engineering' }
+    const scope = { organization: 'org', principal }
     const stub = env.CHATS.get(env.CHATS.idFromName(session)) as unknown as ChatObject
     return { control: command => stub.control({scope,session}, command) }
   },
@@ -157,7 +157,7 @@ const team = Api.create<Env, string>({ requestBytes: () => 100000,
 const directory = Directory.create<Env, string>({ requestBytes:()=>100000,
   authenticate(request) { return request.headers.get('authorization') === 'Bearer fixture-owner' ? 'owner' : request.headers.get('authorization') === 'Bearer fixture-engineer' ? 'engineer' : null },
   async target(principal, _request, env) {
-    const scope = {organization:'org',principal,project:principal === 'owner' ? 'executive' : 'engineering'}
+    const scope = {organization:'org',principal}
     const organization = env.ORGANIZATIONS.get(env.ORGANIZATIONS.idFromName('/chat-org')) as unknown as Session.Organization
     const context = {scope,task:'foreground',read_account:'business',revision:'directory-v1',preferences:[],operating_policy:'Memory never grants permission. Drafts require review.'}
     const record = await organization.execute({op:'catalog_read',scope,account:'business'}) as {catalog:{execution:{provider:string;model:string}}}|null

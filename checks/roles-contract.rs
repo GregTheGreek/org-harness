@@ -9,7 +9,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let scope = Scope::new(
         OrganizationId::new("role-contract")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("project")?,
     );
     let bytes = NonZeroUsize::new(65_536).unwrap();
     let owner = scope.principal();
@@ -19,8 +18,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         owner,
         peer.clone(),
         Membership::Active {
-            project: scope.project().clone(),
-            project_access: Access::Read,
             organization_access: Access::Read,
         },
     )?;

@@ -10,7 +10,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let scope = Scope::new(
         OrganizationId::new("action-input")?,
         PrincipalId::new("member")?,
-        ProjectId::new("project")?,
     );
     let bind = |session: &str, account: &str| -> Result<SessionBinding> {
         Ok(SessionBinding::new(
@@ -228,7 +227,6 @@ async fn watch_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let scope = Scope::new(
         OrganizationId::new("private-watch")?,
         PrincipalId::new("member")?,
-        ProjectId::new("project")?,
     );
     let bind = |session: &str| -> Result<SessionBinding> {
         Ok(SessionBinding::new(

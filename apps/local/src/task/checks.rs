@@ -577,8 +577,6 @@ fn task_admission_budgets_authentication_and_foreign_events_fail_closed() -> Res
                 policy.scope.principal(),
                 PrincipalId::new("colleague")?,
                 Membership::Active {
-                    project: policy.scope.project().clone(),
-                    project_access: remorse::memory::Access::Write,
                     organization_access: remorse::memory::Access::Write,
                 },
             )?;

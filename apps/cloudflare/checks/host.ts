@@ -44,27 +44,27 @@ const text = (name: string, value: string) => `(name = ${JSON.stringify(name)}, 
 const codex = decision || process.argv.includes('--codex')
 const vault = codex || personal ? 'PlanVault' : 'MockPlans'
 const bindings = [
-  ...(decision ? [text('TASK_WRITER_READBACK', JSON.stringify({ scope: { organization: 'org', principal: 'owner', project: 'executive' }, account: 'local-imports', connection_revision: 'fixture' }))] : []),
+  ...(decision ? [text('TASK_WRITER_READBACK', JSON.stringify({ scope: { organization: 'org', principal: 'owner' }, account: 'local-imports', connection_revision: 'fixture' }))] : []),
   text('MODEL_ROUTING', JSON.stringify({ base: codex ? 'gpt-6.2-astra' : 'claude-haiku-5-5', alternate: codex ? 'gpt-6.3-astra' : 'claude-opus-5-6', context_window: 200000, max_tokens: 1024, timeout_ms: 5000 })),
   text('TASK_QUOTA', JSON.stringify({ window_ms: 3600000, turns: 8, requests: 25 })),
   text('PLAN_SECRET', 'synthetic-fixture-not-a-credential'), text('ACCESS_ISSUER', issuer), text('ACCESS_AUDIENCE', audience),
-  text('OWNER_EMAIL', 'owner@example.test'), text('ORGANIZATION', 'org'), text('OWNER_PROJECT', 'executive'), text('READ_ACCOUNT', 'business'),
+  text('OWNER_EMAIL', 'owner@example.test'), text('ORGANIZATION', 'org'), text('READ_ACCOUNT', 'business'),
   text('CONTEXT_REVISION', 'host-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
   text('MODEL_PROVIDER', codex ? 'codex' : 'claude'), text('MODEL', codex ? 'gpt-6.2-astra' : 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)),
   ...(personal ? ['(name = "CHATGPT_RELAY", durableObjectNamespace = (className = "FixtureRelay"))'] : []),
   ...(codex ? [text('RELAY_URL', 'https://relay.invalid'), text('RELAY_SECRET', 'synthetic-relay-secret-for-testing')] : []),
   ...(codex ? [text('ATTENTION_READER', 'https://reader.invalid'), text('ATTENTION_READER_TOKEN', 'PRIVATE_READER')] : []),
   ...(codex ? [text('GITHUB_ISSUES_TOKEN', 'PRIVATE_ISSUES'), text('GITHUB_ISSUES', JSON.stringify({
-    scope: { organization: 'org', principal: 'owner', project: 'executive' }, account: 'release', configuration: 'v1',
+    scope: { organization: 'org', principal: 'owner' }, account: 'release', configuration: 'v1',
     task_reads: true, login: 'operator', viewer_id: 'U_owner', repository: 'example/product', repository_id: 'R_product',
   }))] : []),
   text('MEMBERS', JSON.stringify({
-    'member@example.test': { principal: 'member', project: 'engineering' },
-    'ody@example.test': { principal: 'ody', project: 'engineering' }, 'gone@example.test': { principal: 'gone', project: 'engineering' },
+    'member@example.test': { principal: 'member' },
+    'ody@example.test': { principal: 'ody' }, 'gone@example.test': { principal: 'gone' },
     ...(decision ? {
-      'editor@example.test': { principal: 'editor', project: 'operations' },
-      'legal@example.test': { principal: 'legal', project: 'legal' },
-      'accounts@example.test': { principal: 'accounts', project: 'accounts' },
+      'editor@example.test': { principal: 'editor' },
+      'legal@example.test': { principal: 'legal' },
+      'accounts@example.test': { principal: 'accounts' },
     } : {}),
   })),
   '(name = "ORGANIZATIONS", durableObjectNamespace = (className = "OrganizationObject"))',
@@ -407,14 +407,23 @@ async function verify() {
   } })
   await api(decide('organization'), member, 409)
   Assert.deepEqual(await api(queue), proposed)
-  await api(decide('project'), owner)
-  await api(decide('project'), member, 409)
+  await api(decide('space'), owner)
+  await api(decide('space'), member, 409)
   const confirmed = learning({ op: 'saved', id })
   const reviewed = await api(confirmed, member)
   Assert.equal(reviewed.note.provenance.principal, 'owner')
   Assert.equal(reviewed.note.document, 'The draft awaits review.')
   Assert.doesNotMatch(JSON.stringify(reviewed), /Draft is in|MEMBER_FILE_/)
-  await api({ op: 'memory_read', audience: 'project', id: reviewed.receipt.id }, member, 409)
+  await api({ op: 'memory_read', audience: 'space', id: reviewed.receipt.id }, member, 401)
+  const savedNote = learning({ op: 'note', id: reviewed.receipt.id })
+  await api(savedNote, ody, 409)
+  await api({ op: 'space_member', space, principal: 'ody', role: 'viewer' }, member)
+  Assert.equal((await api(learning({ op: 'notes', after: null }), ody)).entries[0].id, reviewed.receipt.id)
+  Assert.equal((await api(savedNote, ody)).state.note.document, reviewed.note.document)
+  await api(queue, ody, 409)
+  await api(confirmed, ody, 409)
+  await api({ op: 'space_member', space, principal: 'ody', role: null }, member)
+  await api(savedNote, ody, 409)
   console.log('PASS space learning: selected shared post, denied organization grant, attributed space-only approval and readback')
   // Without a signed-in plan, a mention posts and records why the agent did not answer.
   const asked = await api({ op: 'space_send', space, request: 'h3', text: '@agent summarize' }, member)

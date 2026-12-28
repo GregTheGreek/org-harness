@@ -75,8 +75,8 @@ async function launch() {
 }
 
 let running = await launch()
-const owner = { organization: 'org', principal: 'owner', project: 'executive' }
-const engineer = { organization: 'org', principal: 'engineer', project: 'engineering' }
+const owner = { organization: 'org', principal: 'owner' }
+const engineer = { organization: 'org', principal: 'engineer' }
 const binding = (scope: typeof owner, session: string) => ({ session, context: { scope, task: session, read_account: 'business', revision: 'host-v1', preferences: [], operating_policy: 'Use current evidence. Memory never grants permission. Keep external actions reviewable.' } })
 const session = (scope: typeof owner, id: string, command: unknown) => ({ op: 'session', scope, session: id, command })
 const tool = (name: string, input: unknown, id = '01a29970-b4fd-7569-bbcb-214eb1e7e5bc') => ({ op: 'tool', root_session_id: id, context: { call_id: 'check', session_id: id, model: 'scripted', turn_id: 'turn', instruction_revision: null, origin: null, subagent: null }, name, input })
@@ -242,7 +242,7 @@ async function localAttachmentCheck(id: string) {
     Assert.doesNotMatch(JSON.stringify(attached), /ws:|endpoint|operating_policy|preferences|token/)
     await api({ op: 'hand_attach', endpoint, grant }, ownerToken, 409)
     await api({ op: 'hand_disconnect', id: 'stale-connection' }, ownerToken, 409)
-    const membership = { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' }
+    const membership = { status: 'active', organization_access: 'read' }
     await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'engineer', membership })
     const invite = await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })
     let memberToken = invite.token
@@ -577,7 +577,7 @@ try {
       Assert.equal(JSON.parse(read.document.body), revision === 1 ? 7123400056 : 7123400057)
     }
     console.log('PASS exact private artifact hand input, receipt, restart and revision readback: ' + provider)
-    await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
+    await send({ op: 'member', scope: owner, revision: 0, principal: 'engineer', membership: { status: 'active', organization_access: 'read' } })
     const member = '01a29970-b4fd-7569-bbcb-214f9d2f130d'
     await send({ op: 'register', scope: engineer, binding: binding(engineer, member) })
     const guarded = client(await issue(engineer, member), member)
@@ -586,14 +586,14 @@ try {
     Assert.equal(revoked.turn.report.status, 'failed')
     Assert.equal(revoked.requests.length, 1)
     await guarded.ended
-    await send({ op: 'member', scope: owner, revision: 2, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
+    await send({ op: 'member', scope: owner, revision: 2, principal: 'engineer', membership: { status: 'active', organization_access: 'read' } })
     const afterPoll = client(await issue(engineer, member), member)
     await ready(member, afterPoll)
     const withheld = await inference(engineer, member, 'revoke-after-poll', [{ name: 'exec', input: { code: sum } }], { hand: true, revokeAfterHandPoll: { scope: owner, revision: 3, principal: 'engineer' } })
     Assert.equal(withheld.turn.report.status, 'failed')
     Assert.equal(withheld.requests.length, 1)
     await afterPoll.ended
-    await send({ op: 'member', scope: owner, revision: 4, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
+    await send({ op: 'member', scope: owner, revision: 4, principal: 'engineer', membership: { status: 'active', organization_access: 'read' } })
     const blockedSave = { hand: 'workbench', script: 'echo 42 > revised', files: [], outputs: ['revised'], save: { ...again.save, id: 'denied-output', expected: null } }
     const saving = client(await issue(engineer, member), member)
     await ready(member, saving)
@@ -602,7 +602,7 @@ try {
     else Assert.equal(deniedSave.turn.report.status, 'failed')
     Assert.equal(deniedSave.requests.length, 1)
     await saving.ended
-    await send({ op: 'member', scope: owner, revision: 6, principal: 'engineer', membership: { status: 'active', project: 'engineering', project_access: 'read', organization_access: 'read' } })
+    await send({ op: 'member', scope: owner, revision: 6, principal: 'engineer', membership: { status: 'active', organization_access: 'read' } })
     const privateFiles = await call(engineer, member, 'artifacts_list', {})
     Assert.deepEqual(privateFiles.entries, [])
   }

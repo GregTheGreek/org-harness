@@ -108,7 +108,7 @@ intend to revise that file. The hosted Code Mode call also requires
 ```
 
 1. Supply either `body` or `artifact` per path. The Rust bridge loads
-   the immutable revision under the current member, project and account.
+   the immutable revision under the current member and account.
    Inline and expanded requests must fit policy. The shell receives bytes
    in fresh scratch. It has no database handle.
 2. Omit `save` for inline results. With `save`, declare exactly one matching

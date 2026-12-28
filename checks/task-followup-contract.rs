@@ -10,7 +10,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
     let scope = Scope::new(
         OrganizationId::new("task-handoff")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("private")?,
     );
     let session = "check";
     let binding = SessionBinding::new(
@@ -119,16 +118,10 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> Res
 
     let directory = OrganizationStore::open(sql.clone(), scope.clone(), limit).await?;
     let mut org = directory.load().await?;
-    let peer = Scope::new(
-        scope.organization().clone(),
-        PrincipalId::new("peer")?,
-        scope.project().clone(),
-    );
+    let peer = Scope::new(scope.organization().clone(), PrincipalId::new("peer")?);
     org.members.insert(
         peer.principal().clone(),
         Membership::Active {
-            project: peer.project().clone(),
-            project_access: Access::Read,
             organization_access: Access::Read,
         },
     );
@@ -605,7 +598,6 @@ async fn three_checks(sql: Arc<dyn Sql + Send + Sync>, limit: NonZeroUsize) -> R
     let scope = Scope::new(
         OrganizationId::new("pending-checks")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("private")?,
     );
     let session = "check";
     let binding = SessionBinding::new(

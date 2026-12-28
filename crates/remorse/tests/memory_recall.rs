@@ -12,7 +12,6 @@ fn scope() -> Scope {
     Scope::new(
         OrganizationId::new("org").unwrap(),
         PrincipalId::new("alice").unwrap(),
-        ProjectId::new("project").unwrap(),
     )
 }
 fn record(provenance: Provenance) -> MemoryRecord {

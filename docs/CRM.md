@@ -82,7 +82,7 @@ Create a private `crm.json`, using actual provider IDs and caller-selected limit
 
 ```json
 {
-  "scope":{"organization":"personal","principal":"owner","project":"executive"},
+  "scope":{"organization":"personal","principal":"owner"},
   "policy":{
     "account":"business-crm",
     "connection_revision":"reviewed-connection-1",
@@ -186,7 +186,7 @@ Use the server from the same approved application run as that reader.
 
 The first collection mode deliberately retains **message metadata only**: message ID, UTC timestamp and inbound/outbound direction.
 Message text, sender names, phones and other response fields are discarded before tools return or any receipt is stored.
-Receipts are member/project-private SQL records, not imported learning sources or shared memory.
+Receipts are member-private SQL records, not imported learning sources or shared memory.
 This is not an implementation of conversation summarization or the existing routine's full write plan.
 Do not replace that routine or its designated writer with this adapter without a separate route review.
 
@@ -282,7 +282,7 @@ Do not use it to supply a routine that requires complete chat-day semantic evide
 Observed-only semantic collection below retains these limits. Complete-day collection uses a stricter reader contract and does not upgrade old receipts.
 
 The local Unix adapter is host-specific; its policy, pagination, receipts and CRM evidence checks are portable Rust.
-Cloudflare source transport is not installed; presentation is a separate project. The existing hand architecture remains the place for a future remote host transport.
+Cloudflare source transport is not installed; presentation is handled separately. The existing hand architecture remains the place for a future remote host transport.
 
 
 ## Ephemeral observed-text summaries

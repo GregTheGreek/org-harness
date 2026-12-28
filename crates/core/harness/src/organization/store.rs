@@ -5,7 +5,7 @@ use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use std::{num::NonZeroUsize, sync::Arc};
 pub use work::{AttentionResult, WorkCursor, WorkPage};
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_directory (scope TEXT PRIMARY KEY, revision TEXT NOT NULL, record TEXT NOT NULL)";
+pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_directory (scope TEXT PRIMARY KEY, revision TEXT NOT NULL, record TEXT NOT NULL)";
 const READ: &str = "SELECT record FROM org_directory WHERE scope = $1";
 const SAVE: &str = "WITH args(scope,base,revision,record) AS (VALUES ($1,$2,$3,$4)) INSERT INTO org_directory (scope,revision,record) SELECT scope,revision,record FROM args WHERE (base = '0' AND NOT EXISTS (SELECT 1 FROM org_directory d WHERE d.scope = args.scope)) OR EXISTS (SELECT 1 FROM org_directory d WHERE d.scope = args.scope AND d.revision = args.base) ON CONFLICT(scope) DO UPDATE SET revision = excluded.revision, record = excluded.record WHERE org_directory.revision = (SELECT base FROM args) RETURNING revision";
 
@@ -22,6 +22,7 @@ impl OrganizationStore {
         owner: Scope,
         max_bytes: NonZeroUsize,
     ) -> Result<Self, Error> {
+        crate::migration::apply(sql.as_ref()).await?;
         sql.run(
             SqlAccess::Schema,
             "organization.schema",
@@ -113,14 +114,9 @@ impl OrganizationStore {
     }
     fn validate_owner(&self, state: &Organization) -> Result<(), Error> {
         let expected = Membership::Active {
-            project: self.owner.project().clone(),
-            project_access: Access::Write,
             organization_access: Access::Write,
         };
-        if state
-            .members
-            .iter()
-            .any(|(principal, member)| !member.valid_for(principal))
+        if state.members.keys().any(|principal| !principal.is_member())
             || state.members.get(self.owner.principal()) != Some(&expected)
             || state.spaces.values().any(|space| {
                 space.state != SpaceState::Deleted

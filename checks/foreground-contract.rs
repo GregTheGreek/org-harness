@@ -21,7 +21,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
     let scope = Scope::new(
         OrganizationId::new("foreground")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("private")?,
     );
     let binding = SessionBinding::new(
         SessionId::new("here")?,

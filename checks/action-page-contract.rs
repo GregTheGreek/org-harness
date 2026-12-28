@@ -6,7 +6,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let scope = Scope::new(
         OrganizationId::new("action-page")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("work")?,
     );
     let bind = |account: &str| -> Result<SessionBinding> {
         Ok(SessionBinding::new(

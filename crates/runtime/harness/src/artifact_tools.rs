@@ -37,7 +37,7 @@ impl ArtifactTools {
         let mut tools: Vec<_> = [
             (
                 "artifacts_list",
-                "Discover saved reports, plans and data files across this member/project/account's sessions. Returns metadata, not file bodies or a complete organization-wide inventory. Follow next with after. Saving a file does not publish memory, approve, send or accept a task.",
+                "Discover saved reports, plans and data files across this member/account's sessions. Returns metadata, not file bodies or a complete organization-wide inventory. Follow next with after. Saving a file does not publish memory, approve, send or accept a task.",
                 json!({"type":"object","properties":{"after":{"type":["string","null"]}},"additionalProperties":false}),
             ),
             (

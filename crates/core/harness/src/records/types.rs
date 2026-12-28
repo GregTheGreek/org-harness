@@ -167,16 +167,18 @@ pub enum LearningState {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SharedAudience {
-    Project,
+    Space,
     Organization,
 }
 
 impl SharedAudience {
-    pub fn space(self, scope: &Scope) -> crate::memory::MemoryScope {
+    pub fn resolve(self, scope: &Scope) -> Result<crate::memory::MemoryScope, crate::Error> {
+        use crate::memory::Audience;
         match self {
-            Self::Project => crate::memory::MemoryScope::project(scope),
-            Self::Organization => crate::memory::MemoryScope::organization(scope),
+            Self::Space => Audience::Space,
+            Self::Organization => Audience::Organization,
         }
+        .resolve(scope)
     }
 }
 

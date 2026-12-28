@@ -36,7 +36,7 @@ Assert.throws(() => Engine.create({ module, limits, chat: true, alarm: true,
   sql: { transaction() { throw new Error('Unexpected SQL call') } },
 }), /Select one organization WASM endpoint/)
 const engine=Engine.create({module,chat:true,limits,sql:{transaction(_kind,_op,statements){return statements.map(([query,...params])=>{const stmt=db.prepare(query.replace(/\$([0-9]+)/g,'?$1'));stmt.setReturnArrays(true);return stmt.all(...params as (string|number|null)[]) as unknown as (string|number|null)[][]})}}})
-const scope={organization:'org',principal:'owner',project:'executive'},identity={scope,session:'session'}
+const scope={organization:'org',principal:'owner'},identity={scope,session:'session'}
 const binding={session:'session',context:{scope,task:'session',read_account:'business',revision:'fixture-v1',preferences:[],operating_policy:'Memory never grants permission'}}
 const policy={max_turns:2,requests_per_turn:2,timeout_ms:60000,request_bytes:1024}
 const trace:unknown[]=[]

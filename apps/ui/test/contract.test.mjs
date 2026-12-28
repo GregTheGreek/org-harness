@@ -165,7 +165,7 @@ test('mock replies fit the real server', async () => {
     for (const { session } of (await call(member, { op: 'sessions' })).entries) await call(member, { op: 'conversation', session })
     await call(member, { op: 'conversation_stop', session: fresh.session, request: `${member}-r` })
     for (const op of ['workflows', 'activity', 'settings', 'teammate_sign_ins', 'github', 'github_disconnect']) await call(member, { op })
-    for (const audience of ['personal', 'project', 'organization']) {
+    for (const audience of ['personal', 'organization']) {
       const page = await call(member, { op: 'memory_search', audience, query: '', after: null })
       for (const e of page.entries || []) await call(member, { op: 'memory_read', audience, id: e.id })
     }
@@ -187,9 +187,10 @@ test('mock replies fit the real server', async () => {
   await call('owner', { op: 'change', revision: 5, command: { op: 'accept_learning', id: 'c-handbook-1', title: 'T', summary: 'S', document: 'D' } })
   const queue = await call('maya', { op: 'space_learning', space: space.id, command: { op: 'read' } })
   for (const c of Object.values(queue.candidates)) await call('maya', { op: 'space_learning', space: space.id, command: { op: 'review', revision: queue.revision,
-    decision: { op: 'accept_shared_learning', id: c.id, audience: 'project', title: 'T', summary: 'S', document: 'D', evidence: 'E', uncertainty: 'U' } } })
+    decision: { op: 'accept_shared_learning', id: c.id, audience: 'space', title: 'T', summary: 'S', document: 'D', evidence: 'E', uncertainty: 'U' } } })
   await call('maya', { op: 'space_learning', space: space.id, command: { op: 'read' } })
-  await call('maya', { op: 'space_learning', space: space.id, command: { op: 'notes', after: null } })
+  const notes = await call('maya', { op: 'space_learning', space: space.id, command: { op: 'notes', after: null } })
+  await call('sam', { op: 'space_learning', space: space.id, command: { op: 'note', id: notes.entries[0].id } })
   await call('owner', { op: 'nonexistent' })
 
   for (const [op, body] of replies) {

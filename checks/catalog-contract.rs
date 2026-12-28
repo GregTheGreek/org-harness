@@ -89,7 +89,6 @@ async fn followups(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Resu
     let scope = Scope::new(
         OrganizationId::new("followups")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("private")?,
     );
     let bind = |id: &str| -> Result<SessionBinding> {
         Ok(SessionBinding::new(
@@ -204,7 +203,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let scope = Scope::new(
         OrganizationId::new("catalog-org")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("work")?,
     );
     Box::pin(action_page_contract::verify(sql.clone())).await?;
     Box::pin(action_resolution_contract::verify(sql.clone())).await?;
@@ -656,11 +654,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             .await?,
         Some(second.clone())
     );
-    let other = Scope::new(
-        scope.organization().clone(),
-        PrincipalId::new("peer")?,
-        scope.project().clone(),
-    );
+    let other = Scope::new(scope.organization().clone(), PrincipalId::new("peer")?);
     assert!(
         CatalogStore::open(sql.clone(), other, account.clone(), bytes)
             .await?

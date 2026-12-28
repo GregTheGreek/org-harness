@@ -114,7 +114,7 @@ try:
     change({'command':'cancel','reason':'User stopped the task'})
     assert task({'command':'admit','id':'release'})==[]
     org=api({'op':'team'})
-    api({'op':'team_set','revision':org['revision'],'principal':'colleague','membership':{'status':'active','project':'executive','project_access':'write','organization_access':'write'}})
+    api({'op':'team_set','revision':org['revision'],'principal':'colleague','membership':{'status':'active','organization_access':'write'}})
     org=api({'op':'team'})
     colleague=api({'op':'team_invite','revision':org['revision'],'principal':'colleague'})['token']
     assert task({'command':'list'},access=colleague)==[]

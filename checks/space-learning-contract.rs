@@ -59,7 +59,7 @@ pub async fn verify(
         title: "Decision".into(),
         summary: "Pending".into(),
         document: "The release remains on hold.".into(),
-        audience: records::SharedAudience::Project,
+        audience: records::SharedAudience::Space,
         evidence: "Shared decision".into(),
         uncertainty: "No release date yet".into(),
     };

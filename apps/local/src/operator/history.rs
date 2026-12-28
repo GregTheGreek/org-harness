@@ -126,11 +126,11 @@ fn native_fresh_session_recalls_history_without_pooling_transcripts_or_granting_
         nanocode_executor::fs::create_dir_all(&root).await?;
         let policy=Policy::local()?;
         let colleague=PrincipalId::new("colleague")?;
-        let colleague_scope=remorse::Scope::new(policy.scope.organization().clone(),colleague.clone(),policy.scope.project().clone());
+        let colleague_scope=remorse::Scope::new(policy.scope.organization().clone(),colleague.clone());
         let sql=Arc::new(Sqlite::open(&root.join("remorse.sqlite"),Synchronous::Full)?);
         let directory=OrganizationStore::open(sql.clone(),policy.scope.clone(),policy.state_bytes).await?;
         let mut org=directory.load().await?;
-        org.set_member(policy.scope.principal(),colleague.clone(),Membership::Active{project:policy.scope.project().clone(),project_access:remorse::memory::Access::Write,organization_access:remorse::memory::Access::Write})?;
+        org.set_member(policy.scope.principal(),colleague.clone(),Membership::Active{organization_access:remorse::memory::Access::Write})?;
         directory.save(&org).await?;
         drop(directory);
         sql.close().await?;

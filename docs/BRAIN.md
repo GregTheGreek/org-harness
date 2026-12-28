@@ -15,7 +15,7 @@ The local operator and automatic task worker use this composition.
 | Host | Authentication, storage routing, writer fencing, credentials, request budgets, wakeups and hand connections |
 
 The organization database belongs to the organization, not a member or session.
-Memory spaces retain their organization, project and personal access boundaries.
+Each turn reads organization memory and the current member’s or Space’s notes.
 Task, source and action stores retain their existing principal/account boundaries.
 Sharing knowledge does not grant permission to another member's private work.
 

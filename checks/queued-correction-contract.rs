@@ -16,7 +16,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result {
     let binding: SessionBinding = serde_json::from_value(json!({
         "session":"corrections",
         "context":{
-            "scope":{"organization":"org","principal":"member","project":"private"},
+            "scope":{"organization":"org","principal":"member"},
             "task":"corrections","read_account":"work","revision":"v1","preferences":[],
             "operating_policy":"Explicit approvals only"
         }

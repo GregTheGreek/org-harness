@@ -20,7 +20,7 @@ or the Space's `download` command. Every request checks current access.
 
 | Need | Operation | What survives |
 | --- | --- | --- |
-| Resume a private report | [`artifact_write`](#host-integration) for a member or `artifacts_write` for an installed model tool | Immutable revisions under the member, project and account. The current head can change. |
+| Resume a private report | [`artifact_write`](#host-integration) for a member or `artifacts_write` for an installed model tool | Immutable revisions under the member and account. The current head can change. |
 | Work with teammates | [`space_artifact`](#space-documents) with a reviewed copy | A separate space record with contributor attribution. Updating the private original leaves this copy unchanged. |
 | Transform an existing file | [`workbench_run`](WORKBENCH.md#private-artifact-revisions) with an exact input revision | Scratch expires after the call. A successful explicit save creates a checked private revision. |
 | Record a reusable fact or request action | [Review a note](ORGANIZATION-MEMORY.md#review-and-retention) or [prepare a draft](ACTIONS.md) | A separate record with its own audience, evidence and approval state. |
@@ -55,7 +55,7 @@ Exports remain private unless explicitly shared outside the harness.
 
 ## Boundaries
 
-Each private file belongs to one organization, member, project and bound account.
+Each private file belongs to one organization, member and bound account.
 Other sessions in that exact scope can discover and revise it.
 Organization-memory access does not grant access to another member's files.
 Model tools recheck membership before access and before returning results.
@@ -144,7 +144,7 @@ the current version keeps that revision. A stale patch conflicts.
 Read `artifacts_read_rows` with `id`, then pass `next` as `after` together
 with the returned `revision`. This keeps later pages on the same version.
 The host bounds page size, input and response bytes. Reuse is private to
-the same member, project and read account. External synchronization, memory
+the same member and read account. External synchronization, memory
 publication and sending require their own separate controls.
 
 ## Opaque binary delivery

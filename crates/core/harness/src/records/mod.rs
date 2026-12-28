@@ -418,7 +418,7 @@ impl ScopeRecords {
                 note.validate()?;
                 candidate.state = LearningState::Writing {
                     mutation: MemoryMutation {
-                        space: audience.space(&self.scope),
+                        space: audience.resolve(&self.scope)?,
                         id: MemoryId::new(format!("learn-{}", candidate.id))?,
                         expected: None,
                         request,

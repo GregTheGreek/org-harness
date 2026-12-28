@@ -118,7 +118,7 @@ space can use these chat controls.
 
 A member can schedule a private, read-only report from an approved catalog
 procedure. Use authenticated `POST /api` with the same `assignment` name
-throughout. The name belongs to the signed-in member and project. The host
+throughout. The name belongs to the signed-in member. The host
 supplies the identity, execution profile and source reader. Each run starts a
 fresh nanocode session. It inherits no conversation, tools or permission to
 propose, send, approve or change anything. Procedures requiring tools and

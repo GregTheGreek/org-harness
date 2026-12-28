@@ -49,6 +49,9 @@ pub enum SpaceLearning {
     Saved {
         id: String,
     },
+    Note {
+        id: MemoryId,
+    },
     /// One page of the space's own notes, by ID.
     Notes {
         after: Option<MemoryId>,
@@ -706,7 +709,7 @@ impl Backend {
                 if let Command::AcceptSharedLearning { audience, .. } = &command {
                     self.memory
                         .access()
-                        .check(&audience.space(self.actions.scope()), true)?;
+                        .check(&audience.resolve(self.actions.scope())?, true)?;
                 }
                 let mut state = self.records.load().await?;
                 if state.revision != revision {
@@ -748,7 +751,7 @@ impl Backend {
                 let page = self
                     .memory
                     .search(
-                        &audience.resolve(self.actions.scope()),
+                        &audience.resolve(self.actions.scope())?,
                         &query,
                         after.as_ref(),
                         MemoryLimits {
@@ -761,7 +764,7 @@ impl Backend {
             }
             Operation::MemoryRead { audience, id } => Ok(serde_json::to_value(
                 self.memory
-                    .inspect(&audience.resolve(self.actions.scope()), &id)
+                    .inspect(&audience.resolve(self.actions.scope())?, &id)
                     .await?,
             )?),
             Operation::MemoryWrite {
@@ -810,7 +813,7 @@ impl Backend {
                 };
                 note.validate()?;
                 let mutation = MemoryMutation {
-                    space: audience.resolve(self.actions.scope()),
+                    space: audience.resolve(self.actions.scope())?,
                     id,
                     expected,
                     request,
@@ -827,7 +830,7 @@ impl Backend {
                 at_ms,
             } => {
                 let mutation = MemoryMutation {
-                    space: audience.resolve(self.actions.scope()),
+                    space: audience.resolve(self.actions.scope())?,
                     id,
                     expected: Some(expected),
                     request,

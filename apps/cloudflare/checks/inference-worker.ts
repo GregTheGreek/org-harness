@@ -221,8 +221,8 @@ const controls = HandControl.create<Env, HandControl.Identity>({
   requestBytes: () => 32768,
   authenticate(request) {
     const credential = request.headers.get('authorization')
-    if (credential === 'Bearer fixture-owner-control') return { scope: { organization: 'org', principal: 'owner', project: 'executive' }, session: new URL(request.url).pathname.split('/').at(-1)! }
-    if (credential === 'Bearer fixture-engineer-control') return { scope: { organization: 'org', principal: 'engineer', project: 'engineering' }, session: new URL(request.url).pathname.split('/').at(-1)! }
+    if (credential === 'Bearer fixture-owner-control') return { scope: { organization: 'org', principal: 'owner' }, session: new URL(request.url).pathname.split('/').at(-1)! }
+    if (credential === 'Bearer fixture-engineer-control') return { scope: { organization: 'org', principal: 'engineer' }, session: new URL(request.url).pathname.split('/').at(-1)! }
     return null
   },
   async target(identity, request, env) {

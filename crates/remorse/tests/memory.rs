@@ -20,7 +20,6 @@ fn scope(user: &str) -> Scope {
     Scope::new(
         OrganizationId::new("org").unwrap(),
         PrincipalId::new(user).unwrap(),
-        ProjectId::new("project").unwrap(),
     )
 }
 fn sql() -> Result<Arc<Sqlite>> {
@@ -139,14 +138,10 @@ fn scope_is_checked_before_reads_searches_and_writes() -> Result {
         let foreign_org = Scope::new(
             OrganizationId::new("elsewhere")?,
             PrincipalId::new("alice")?,
-            ProjectId::new("project")?,
         );
         for foreign in [scope("bob"), foreign_org] {
-            let denied = store.scoped(
-                MemoryAccess::personal(foreign)
-                    .with_project(Access::Write)
-                    .with_organization(Access::Write),
-            );
+            let denied =
+                store.scoped(MemoryAccess::personal(foreign).with_organization(Access::Write));
             assert!(matches!(
                 denied.read(&change.space, &change.id).await,
                 Err(Error::NotFound)
@@ -162,14 +157,10 @@ fn scope_is_checked_before_reads_searches_and_writes() -> Result {
                 Err(Error::AccessDenied)
             ));
         }
-        let another_project = Scope::new(
-            OrganizationId::new("org")?,
-            PrincipalId::new("alice")?,
-            ProjectId::new("other")?,
-        );
+        let same_member = Scope::new(OrganizationId::new("org")?, PrincipalId::new("alice")?);
         assert_eq!(
             store
-                .scoped(MemoryAccess::personal(another_project))
+                .scoped(MemoryAccess::personal(same_member))
                 .read(&change.space, &change.id)
                 .await?
                 .note()?
@@ -186,7 +177,7 @@ fn shared_notes_require_explicit_host_grants() -> Result {
     runtime()?.block_on(async {
         let store = MemoryStore::open(sql).await?;
         let mut change = mutation("procedure", "shared", None, "Shared procedure");
-        change.space = MemoryScope::project(&scope("alice"));
+        change.space = MemoryScope::organization(&scope("alice"));
         assert!(matches!(
             store
                 .scoped(MemoryAccess::personal(scope("alice")))
@@ -195,10 +186,11 @@ fn shared_notes_require_explicit_host_grants() -> Result {
             Err(Error::AccessDenied)
         ));
         store
-            .scoped(MemoryAccess::personal(scope("alice")).with_project(Access::Write))
+            .scoped(MemoryAccess::personal(scope("alice")).with_organization(Access::Write))
             .commit(&change)
             .await?;
-        let bob = store.scoped(MemoryAccess::personal(scope("bob")).with_project(Access::Read));
+        let bob =
+            store.scoped(MemoryAccess::personal(scope("bob")).with_organization(Access::Read));
         assert_eq!(
             bob.read(&change.space, &change.id).await?.note()?.document,
             "Shared procedure"

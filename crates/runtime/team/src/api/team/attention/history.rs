@@ -35,9 +35,7 @@ impl Team {
                 .await?;
         let suppressed = planning
             .suppressed
-            .get(scope.project())
-            .into_iter()
-            .flatten()
+            .iter()
             .filter(|(_, s)| s.active(now))
             .map(|(key, _)| key)
             .collect::<Vec<_>>();

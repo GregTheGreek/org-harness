@@ -49,9 +49,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         let record = CatalogRecord {
             scope: Scope::new(
                 OrganizationId::new("reuse")?,
-                PrincipalId::new("member")?,
-                ProjectId::new("private")?,
-            ),
+                PrincipalId::new("member")?),
             account: AccountId::new("work")?,
             revision: 7,
             catalog: Catalog {

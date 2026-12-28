@@ -34,7 +34,7 @@ impl Team {
     ) -> Result<Value> {
         let binding = self.foreground_binding(principal, session).await?;
         let scope = binding.context().scope();
-        if scope.project() != &host.project || !principal.is_member() {
+        if !principal.is_member() {
             return Err(Error::AccessDenied.into());
         }
         let store = self.catalog(scope).await?;
@@ -43,7 +43,6 @@ impl Team {
             Plan::List { limit, after } => {
                 self.standing_list(
                     principal,
-                    &host.project,
                     Page {
                         limit: limit.unwrap_or(self.policy.memory_page_items),
                         after,

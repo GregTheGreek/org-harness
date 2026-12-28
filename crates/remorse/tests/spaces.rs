@@ -39,8 +39,8 @@ fn org() -> OrganizationId {
 fn who(member: &str) -> PrincipalId {
     PrincipalId::new(member).unwrap()
 }
-fn scope(member: &str, project: &str) -> Scope {
-    Scope::new(org(), who(member), ProjectId::new(project).unwrap())
+fn scope(member: &str) -> Scope {
+    Scope::new(org(), who(member))
 }
 fn space_id() -> SpaceId {
     SpaceId::new("pricing").unwrap()
@@ -62,26 +62,28 @@ fn binding(scope: Scope, session: &str, account: &str) -> Result<SessionBinding>
     ))
 }
 #[test]
-fn only_a_matching_reserved_pair_identifies_a_space() {
-    let member = scope("member", "pricing");
+fn space_notes_use_the_space_id_and_never_a_personal_grant() {
+    let member = scope("member");
     assert!(member.is_member());
     assert_eq!(member.space_id(), None);
-    assert!(!space().is_member());
     assert_eq!(space().space_id(), Some("pricing"));
-    for mixed in [
-        scope("member", "space:pricing"),
-        scope("space:pricing", "pricing"),
-        scope("space:pricing", "space:other"),
-    ] {
-        assert!(!mixed.is_member());
-        assert_eq!(mixed.space_id(), None);
-        assert!(binding(mixed, "bad-scope", SPACE_ACCOUNT).is_err());
-    }
+    assert!(Audience::Space.resolve(&member).is_err());
+    assert!(Audience::Personal.resolve(&space()).is_err());
+    assert_eq!(
+        Audience::Space.resolve(&space()).unwrap(),
+        MemoryScope::Space {
+            organization: org(),
+            space: space_id()
+        }
+    );
+    assert!(
+        MemoryAccess::personal(space())
+            .check(&MemoryScope::local(&space()), false)
+            .is_err()
+    );
 }
-fn active(project: &str, access: Access) -> Membership {
+fn active() -> Membership {
     Membership::Active {
-        project: ProjectId::new(project).unwrap(),
-        project_access: access,
         organization_access: Access::Write,
     }
 }
@@ -104,7 +106,7 @@ fn note(space: MemoryScope, id: &str) -> MemoryMutation {
     }
 }
 /// Everyone works in one self-hosted organization. Alice creates the pricing
-/// space and adds the owner and carol, who works on another project, as
+/// space and adds the owner and carol as
 /// contributors and bob as a viewer. Dave is a member who is not in the space.
 async fn founders() -> Result<(Arc<Sqlite>, OrganizationStore)> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -112,15 +114,15 @@ async fn founders() -> Result<(Arc<Sqlite>, OrganizationStore)> {
         .join(nanocode::platform::uuid_v4().to_string());
     std::fs::create_dir_all(&root)?;
     let sql = Arc::new(Sqlite::open(&root.join("org.sqlite"), Synchronous::Full)?);
-    let owner = scope("owner", "founders");
+    let owner = scope("owner");
     let directory =
         OrganizationStore::open(sql.clone(), owner.clone(), limits().state_bytes).await?;
     let mut organization = directory.load().await?;
     for (member, membership) in [
-        ("alice", active("founders", Access::Write)),
-        ("bob", active("founders", Access::Read)),
-        ("carol", active("research", Access::Write)),
-        ("dave", active("founders", Access::Write)),
+        ("alice", active()),
+        ("bob", active()),
+        ("carol", active()),
+        ("dave", active()),
     ] {
         organization.set_member(owner.principal(), who(member), membership)?;
     }
@@ -221,22 +223,12 @@ fn any_member_creates_spaces_that_owners_manage_archive_and_delete() -> Result {
             )
         };
         create(&mut organization, "dave", "scratch")?;
-        for taken in ["bob", "research", "pricing"] {
+        for taken in ["bob", "pricing"] {
             assert!(create(&mut organization, "dave", taken).is_err(), "{taken}");
         }
         assert!(
             organization
-                .set_member(&who("owner"), who("erin"), active("pricing", Access::Write))
-                .is_err(),
-            "a member's project never reuses a space ID"
-        );
-        assert!(
-            organization
-                .set_member(
-                    &who("owner"),
-                    who("pricing"),
-                    active("founders", Access::Write)
-                )
+                .set_member(&who("owner"), who("pricing"), active())
                 .is_err()
         );
 
@@ -282,9 +274,9 @@ fn any_member_creates_spaces_that_owners_manage_archive_and_delete() -> Result {
                 .check(&MemoryScope::personal(&space()), false)
                 .is_err()
         );
-        access.check(&MemoryScope::project(&space()), false)?;
+        access.check(&MemoryScope::local(&space()), false)?;
         access.check(&MemoryScope::organization(&space()), false)?;
-        assert!(access.check(&MemoryScope::project(&space()), true).is_err());
+        assert!(access.check(&MemoryScope::local(&space()), true).is_err());
         assert_eq!(
             organization.space_member(&space(), &who("bob"))?,
             SpaceRole::Viewer
@@ -347,7 +339,7 @@ fn space_guard_rechecks_every_sender_of_the_running_turn() -> Result {
         let alice_memory = store.scoped(organization.access(&alice)?);
         alice_memory
             .commit(&note(
-                MemoryScope::personal(&scope("alice", "founders")),
+                MemoryScope::personal(&scope("alice")),
                 "alice-private",
             ))
             .await?;
@@ -356,9 +348,9 @@ fn space_guard_rechecks_every_sender_of_the_running_turn() -> Result {
             .await?;
         store
             .scoped(organization.space_reviewer(&space(), &alice)?)
-            .commit(&note(MemoryScope::project(&space()), "pricing-plan"))
+            .commit(&note(MemoryScope::local(&space()), "pricing-plan"))
             .await?;
-        let owner = scope("owner", "founders");
+        let owner = scope("owner");
         assert!(matches!(
             Brain::open(
                 sql.clone(),
@@ -459,13 +451,13 @@ fn space_guard_rechecks_every_sender_of_the_running_turn() -> Result {
             call(
                 &tools,
                 "memory_read",
-                json!({"space":MemoryScope::project(&space()),"id":"pricing-plan"})
+                json!({"space":MemoryScope::local(&space()),"id":"pricing-plan"})
             )
             .await?
             .0
         );
         for personal in [
-            MemoryScope::personal(&scope("alice", "founders")),
+            MemoryScope::personal(&scope("alice")),
             MemoryScope::personal(&space()),
         ] {
             let (ok, result) = call(
@@ -605,7 +597,7 @@ fn older_chat_suggestions_settle_once_using_only_the_original_space_post() -> Re
                 let LearningState::Saved { receipt } = &c.state else {
                     return Err("expected a saved space note".into());
                 };
-                assert_eq!(receipt.space, MemoryScope::project(&space()));
+                assert_eq!(receipt.space, MemoryScope::local(&space()));
                 let record = memory.read(&receipt.space, &receipt.id).await?;
                 assert_eq!(record.note()?.document, text);
                 assert!(matches!(
@@ -648,7 +640,7 @@ fn space_review_records_the_contributor_who_decided() -> Result {
             title: "Pricing comparison".into(),
             summary: "Customers compare us with spreadsheets".into(),
             document: "Customers compare us with spreadsheets.".into(),
-            audience: SharedAudience::Project,
+            audience: SharedAudience::Space,
             evidence: "Interview notes".into(),
             uncertainty: "One interview".into(),
         };
@@ -685,7 +677,7 @@ fn space_review_records_the_contributor_who_decided() -> Result {
         let LearningState::Saved { receipt } = &reviewed.candidates[&id].state else {
             panic!("proposal was not saved: {:?}", reviewed.candidates[&id].state);
         };
-        assert_eq!(receipt.space, MemoryScope::project(&space()));
+        assert_eq!(receipt.space, MemoryScope::local(&space()));
         let saved = memory
             .scoped(directory.load().await?.authorize_scope(&space())?)
             .read(&receipt.space, &receipt.id)
@@ -731,7 +723,7 @@ fn space_review_records_the_contributor_who_decided() -> Result {
                     &actions,
                     &draft.id,
                     draft.revision,
-                    &authority(scope("alice", "founders")),
+                    &authority(scope("alice")),
                     1,
                     50
                 )
@@ -861,15 +853,15 @@ fn space_members_find_space_sessions_but_spaces_never_find_private_ones() -> Res
                 "SPACE_DECISION",
             ),
             (
-                binding(scope("alice", "founders"), "alice-earlier", "local-imports")?,
+                binding(scope("alice"), "alice-earlier", "local-imports")?,
                 "ALICE_PRIVATE",
             ),
             (
-                binding(scope("bob", "founders"), "bob-current", "local-imports")?,
+                binding(scope("bob"), "bob-current", "local-imports")?,
                 "BOB_PRIVATE",
             ),
             (
-                binding(scope("dave", "founders"), "dave-current", "local-imports")?,
+                binding(scope("dave"), "dave-current", "local-imports")?,
                 "DAVE_PRIVATE",
             ),
             (
@@ -934,7 +926,7 @@ fn deleting_a_space_removes_its_work_and_keeps_members_private_work() -> Result 
         let organization = directory.load().await?;
         let registry = SessionRegistry::open(sql.clone()).await?;
         let bound = binding(space(), "space-session", SPACE_ACCOUNT)?;
-        let private = binding(scope("alice", "founders"), "alice-session", "local-imports")?;
+        let private = binding(scope("alice"), "alice-session", "local-imports")?;
         registry.register(&bound).await?;
         registry.register(&private).await?;
         let turns = SpaceTurns::open(sql.clone()).await?;
@@ -986,7 +978,7 @@ fn deleting_a_space_removes_its_work_and_keeps_members_private_work() -> Result 
         let reserved = attempts.reserve(&tasks, &running, 2).await?.unwrap();
         attempts.finish(&bound, &reserved, Ok(()), 3).await?;
         let memory = MemoryStore::open(sql.clone()).await?;
-        let plan = note(MemoryScope::project(&space()), "pricing-plan");
+        let plan = note(MemoryScope::local(&space()), "pricing-plan");
         memory
             .scoped(organization.space_reviewer(&space(), &who("alice"))?)
             .commit(&plan)
@@ -1006,13 +998,7 @@ fn deleting_a_space_removes_its_work_and_keeps_members_private_work() -> Result 
         deleting.delete_space(&who("alice"), &space_id())?;
         let deleted = directory.save(&deleting).await?;
         assert!(matches!(
-            Brain::open(
-                sql.clone(),
-                scope("owner", "founders"),
-                bound.clone(),
-                limits()
-            )
-            .await,
+            Brain::open(sql.clone(), scope("owner"), bound.clone(), limits()).await,
             Err(Error::AccessDenied)
         ));
         let removed = purge(sql.clone(), &deleted, &space(), bytes).await?;
@@ -1032,11 +1018,7 @@ fn deleting_a_space_removes_its_work_and_keeps_members_private_work() -> Result 
                 .await
                 .is_err()
         );
-        let reused = binding(
-            scope("alice", "founders"),
-            bound.session().as_str(),
-            "local-imports",
-        )?;
+        let reused = binding(scope("alice"), bound.session().as_str(), "local-imports")?;
         assert!(reopened.prepare(&reused).await.is_err());
         assert!(reopened.register(&reused).await.is_err());
         let receipts = nanocode_durability_core::Sql::run(
@@ -1071,7 +1053,7 @@ fn deleting_a_space_removes_its_work_and_keeps_members_private_work() -> Result 
         assert!(tasks.list().await?.is_empty());
         assert!(matches!(
             memory
-                .scoped(MemoryAccess::shared(space()).with_project(Access::Read))
+                .scoped(MemoryAccess::space(space(), Access::Read))
                 .read(&plan.space, &plan.id)
                 .await,
             Err(Error::NotFound)

@@ -10,7 +10,7 @@ function run(input,ok=true) {
  const process=Child.spawnSync(native,{input:JSON.stringify(input),encoding:'utf8'});Assert.equal(process.status,0,process.stderr)
  Assert.deepEqual(actual,JSON.parse(process.stdout));Assert.equal('value' in actual,ok,JSON.stringify(actual));trace.push({input,actual});return actual.value
 }
-const scope={organization:'org',principal:'owner',project:'project'}
+const scope={organization:'org',principal:'owner'}
 const policy={account:'crm',connection_revision:'v1',workspace:'workspace',list:'list',attribute:'attribute',writer:'owner',procedure:'procedure',memories:[{space:{visibility:'personal',organization:'org',principal:'owner'},id:'memory'}],page_items:1,max_pages:3,review_ttl_ms:1000}
 const context={operating:{procedure:'Preserve existing relationship notes. No stage or send.',memories:['Historical notes need current verification']},sources:['Source snapshot']}
 const proposal={id:'run',company:'company',context_digest:run({op:'digest',value:context.operating}),addition:'Evidence-backed addition',evidence:[{source:'source',revision:1,excerpt:'Source snapshot'}],uncertainty:'Not live coverage'}

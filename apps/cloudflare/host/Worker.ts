@@ -46,7 +46,7 @@ function page(url: URL): Response | null {
 
 let verifier: { key: string; value: ReturnType<typeof Access.create> } | undefined
 function access(env: Env) {
-  for (const name of ['ORGANIZATION', 'OWNER_PROJECT', 'READ_ACCOUNT', 'CONTEXT_REVISION'] as const)
+  for (const name of ['ORGANIZATION', 'READ_ACCOUNT', 'CONTEXT_REVISION'] as const)
     if (!identifier.test(env[name] ?? '')) throw new Error(`Invalid ${name}`)
   if (!env.OWNER_EMAIL?.includes('@') || !env.OPERATING_POLICY) throw new Error('Owner email and operating policy required')
   Model.configuration(env)
@@ -85,8 +85,8 @@ function teammates(env: Env): [string, Member][] {
 
 function configured(env: Env, email: string): Member | null {
   const found = (JSON.parse(env.MEMBERS || '{}') as Record<string, Partial<Member>>)[email]
-  if (!found || !identifier.test(found.principal ?? '') || !identifier.test(found.project ?? '') || found.principal === 'owner') return null
-  return { principal: found.principal!, project: found.project! }
+  if (!found || !identifier.test(found.principal ?? '') || found.principal === 'owner') return null
+  return { principal: found.principal! }
 }
 
 /** The member a space manager means: a member name, or the email that teammate signs in with. */
@@ -164,16 +164,16 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
     }
     if (op === 'standing_list') {
       if (!('page' in operation) || Object.keys(operation).length !== 2) return json(400, { error: 'Assignment page required' })
-      const result = await team({ kind: 'standing_list', project: who.project, page: operation.page })
+      const result = await team({ kind: 'standing_list', page: operation.page })
       return 'ok' in result ? json(200, result.ok) : json(result.denied ? 401 : 409, { error: result.error })
     }
     if (op === 'standing') {
       if (!('assignment' in operation) || typeof operation.assignment !== 'string' || !identifier.test(operation.assignment)
           || !('control' in operation) || Object.keys(operation).length !== 3)
         return json(400, { error: 'Assignment name and control required' })
-      const { principal, project } = who
+      const { principal } = who
       const { assignment } = operation
-      return json(200, await Host.standing(env, who, assignment).standing({ principal, project, assignment }, operation.control))
+      return json(200, await Host.standing(env, who, assignment).standing({ principal, assignment }, operation.control))
     }
     if (op === 'attention') {
       if (who.principal !== Host.taskMember) return json(403, { error: 'Owner required' })
@@ -184,7 +184,7 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
     if (op === 'attention_catalog') {
       if (who.principal !== Host.taskMember) return json(403, { error: 'Owner required' })
       if (Object.keys(operation).length !== 1) return json(400, { error: 'Invalid discovery request' })
-      const scope = { organization: env.ORGANIZATION, principal: who.principal, project: who.project }
+      const scope = { organization: env.ORGANIZATION, principal: who.principal }
       const execution = { provider: env.MODEL_PROVIDER, model: env.MODEL }
       await organization.execute({ op: 'initialize', owner: Host.owner(env) })
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(Host.chatPolicy.timeout_ms)])
@@ -195,7 +195,7 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
       const source = GitHub.source(env)
       if (!source || Object.keys(operation).length !== 1) return json(409, { error: 'GitHub Issues source unavailable' })
       await organization.execute({ op: 'initialize', owner: Host.owner(env) })
-      const scope = { organization: env.ORGANIZATION, principal: who.principal, project: who.project }
+      const scope = { organization: env.ORGANIZATION, principal: who.principal }
       const execution = { provider: env.MODEL_PROVIDER, model: env.MODEL }
       return json(200, await organization.execute({ op, scope, source, execution }))
     }
@@ -373,7 +373,7 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
     if (images.length) await Images.store(env, { space }).attachImages(posted.request, images, posted.seq)
     // The agent starts or takes its first pass after the post returns, so posting never waits on the agent or a model.
     // Readers see a mention as starting until its reply opens; one that never opens reads as failed.
-    await Host.spaceQueue(env, space).enqueuePost({ space, who: { principal: who.principal, project: who.project }, origin: url.origin, ...posted })
+    await Host.spaceQueue(env, space).enqueuePost({ space, who: { principal: who.principal }, origin: url.origin, ...posted })
   }
   if (op === 'space_messages' && typeof space === 'string')
     Images.label((reply.ok as { messages: { request: string }[] }).messages, await Images.store(env, { space }).attachedImages())
@@ -424,7 +424,7 @@ async function admit(who: Member, options: admit.Options): Promise<boolean> {
   const page = team.ok as { revision: number; members: Record<string, unknown> }
   if (page.members[who.principal]) return false
   return 'ok' in await asOwner({ op: 'team_set', revision: page.revision, principal: who.principal,
-    membership: { status: 'active', project: who.project, project_access: 'write', organization_access: 'read' } })
+    membership: { status: 'active', organization_access: 'read' } })
 }
 
 declare namespace admit {

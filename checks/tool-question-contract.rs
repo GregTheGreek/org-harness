@@ -17,7 +17,7 @@ use std::{
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result {
     let bind = |session: &str, task: &str| {
         serde_json::from_value::<SessionBinding>(json!({
-            "session": session, "context":{"scope":{"organization":"questions","principal":"owner","project":"project"},
+            "session": session, "context":{"scope":{"organization":"questions","principal":"owner"},
             "task":task,"read_account":"reader","revision":"v1","preferences":[],"operating_policy":"Input never grants authorization."}
         }))
     };

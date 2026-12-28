@@ -235,8 +235,7 @@ async fn suppression(
             "Use the source attention decision for notes and reminders".into(),
         ));
     }
-    let project = store.scope().project();
-    let entries = planning.suppressed.entry(project.clone()).or_default();
+    let entries = &mut planning.suppressed;
     entries.retain(|key, value| value.active(inputs.now_ms) && items.iter().any(|s| &s.id == key));
     match decision {
         Some(value) => {
@@ -244,9 +243,6 @@ async fn suppression(
         }
         None => {
             entries.remove(&id).ok_or(crate::Error::RevisionConflict)?;
-            if entries.is_empty() {
-                planning.suppressed.remove(project);
-            }
         }
     }
     let saved = store.save(&planning).await?;
@@ -378,11 +374,11 @@ fn rank<'a>(
     let items = backlog(inputs);
     let mut suppressed = std::collections::BTreeMap::new();
     if !items.is_empty() {
-        let decisions = planning.suppressed.get(inputs.records.scope.project());
         let mut ranked = Vec::new();
         for item in items {
-            if let Some(decision) = decisions
-                .and_then(|entries| entries.get(&item.id))
+            if let Some(decision) = planning
+                .suppressed
+                .get(&item.id)
                 .filter(|value| value.active(inputs.now_ms))
             {
                 suppressed.insert(item.id, decision);

@@ -210,8 +210,7 @@ impl TurnContext {
         for (index, page) in memory.iter().enumerate() {
             if ![
                 MemoryScope::organization(context.scope()),
-                MemoryScope::project(context.scope()),
-                MemoryScope::personal(context.scope()),
+                MemoryScope::local(context.scope()),
             ]
             .contains(&page.space)
             {

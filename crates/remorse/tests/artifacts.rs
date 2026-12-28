@@ -19,7 +19,6 @@ fn scope(member: &str) -> Scope {
     Scope::new(
         OrganizationId::new("org").unwrap(),
         PrincipalId::new(member).unwrap(),
-        ProjectId::new("project").unwrap(),
     )
 }
 fn binding(member: &str, session: &str, account: &str) -> Result<SessionBinding> {

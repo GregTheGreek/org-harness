@@ -34,6 +34,39 @@ const execOutputChars = 50_000
 const taskIdentity = (run: Admitted) => JSON.stringify([run.binding, run.event, run.attempt, run.request, run.prompt])
 
 export class SessionObject extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    void ctx.blockConcurrencyWhile(async () => {
+      const setup = await ctx.storage.get<Setup>('hostSetup')
+      if (!setup || !('project' in setup.binding.context.scope)) return
+      const scope = setup.binding.context.scope
+      const { organization, principal } = scope
+      if (spaceId(scope) && scope.project !== principal) throw new Error('Invalid stored Space scope')
+      await ctx.storage.transaction(async tx => {
+        const update = async (key: string, item: Setup | Admitted | undefined) => {
+          if (!item) return
+          const prior = item.binding.context.scope
+          if (prior.organization !== organization || prior.principal !== principal || !('project' in prior) || prior.project !== scope.project)
+            throw new Error('Conflicting stored session scopes')
+          item.binding.context.scope = { organization, principal }
+          await tx.put(key, item)
+        }
+        for (const key of ['taskRun', 'taskNext', 'taskContinue']) await update(key, await tx.get<Admitted>(key))
+        for (const prefix of ['taskIdentity:', 'taskAck:']) {
+          let startAfter: string | undefined
+          for (;;) {
+            const entries = await tx.list<Admitted>({ prefix, ...(startAfter ? { startAfter } : {}) })
+            if (!entries.size) break
+            for (const [key, item] of entries) {
+              await update(key, item)
+              startAfter = key
+            }
+          }
+        }
+        await update('hostSetup', setup)
+      })
+    })
+  }
   #schedule = Alarm.create({ storage: this.ctx.storage, module: organizationModule, limits: Host.limits, sqlValueBytes: Host.sqlValueBytes,
     taskPending: transaction => this.#taskPending(transaction) })
   #review: Promise<ReturnType<typeof Review.create>> | undefined
@@ -391,7 +424,7 @@ export class SessionObject extends DurableObject<Env> {
     const { scope } = binding.context
     const account = (b: Setup['binding']) => (b.context as { read_account?: string }).read_account
     const from = source.context.scope
-    if (scope.organization !== from.organization || scope.project !== from.project ||
+    if (scope.organization !== from.organization ||
         scope.principal !== from.principal || spaceId(scope) ||
         !account(binding) || account(binding) !== account(source) || binding.session === source.session) return null
     return (await this.#reviewer()).related({ scope, session: binding.session })

@@ -9,9 +9,7 @@ async fn call(team: &mut Team, owner: &PrincipalId, op: Value) -> Result<Value> 
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let scope = Scope::new(
         OrganizationId::new("oversize")?,
-        PrincipalId::new("owner")?,
-        ProjectId::new("private")?,
-    );
+        PrincipalId::new("owner")?);
     let owner = scope.principal();
     let mut policy = Policy::local()?;
     policy.scope = scope.clone();

@@ -281,6 +281,7 @@ pub async fn execute(
                 .into(),
         ));
     }
+    remorse::upgrade_scopes(sql.as_ref()).await?;
     sql.run(SqlAccess::Schema, "cloud.schema", &[SqlStatement {
         sql: "CREATE TABLE IF NOT EXISTS org_cloud_host (id INTEGER PRIMARY KEY CHECK(id = 1), owner TEXT NOT NULL)",
         params: vec![],
@@ -513,7 +514,7 @@ pub async fn execute(
             let mut tools = if memory_only {
                 let mut tools = brain.tools_with_default_memory_scope(
                     factory,
-                    remorse::memory::MemoryScope::project(&scope),
+                    remorse::memory::MemoryScope::local(&scope),
                 )?;
                 tools.retain(|tool| {
                     matches!(

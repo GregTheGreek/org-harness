@@ -37,13 +37,12 @@ export type Env = {
   OWNER_EMAIL: string
   /** Organization identifier: letters, digits, `.`, `_` and `-`. */
   ORGANIZATION: string
-  OWNER_PROJECT: string
   READ_ACCOUNT: string
   CONTEXT_REVISION: string
   OPERATING_POLICY: string
   MODEL_PROVIDER: string
   MODEL: string
-  /** JSON: sign-in email to member, `{ "a@b.c": { "principal": "id", "project": "id" } }`. Access must also allow each email. */
+  /** JSON: sign-in email to member, `{ "a@b.c": { "principal": "id" } }`. Access must also allow each email. */
   MEMBERS?: string
   /** Secret for the development machine's vendor. The development hand stays off without it. */
   BOXD_API_KEY?: string
@@ -53,7 +52,7 @@ export type Env = {
   LOADER?: WorkerLoader
 }
 
-export type Member = { principal: string; project: string }
+export type Member = { principal: string }
 export type Setup = { binding: Chat.create.Options['binding']; provider: string; model: string; chatgpt?: string }
 /** One admitted task turn, as the organization returned it. */
 /** `sender` is the member the turn runs as: who started the task, or the member of a private task. */
@@ -112,7 +111,7 @@ export function devMachine(env: Env): DevMachine | null {
     ...(value.region ? { region: value.region as string } : {}), ...(value.endpoint ? { endpoint: value.endpoint as string } : {}) }
 }
 
-export const owner = (env: Env): Session.Scope => ({ organization: env.ORGANIZATION, principal: 'owner', project: env.OWNER_PROJECT })
+export const owner = (env: Env): Session.Scope => ({ organization: env.ORGANIZATION, principal: 'owner' })
 export const teamPolicy = (env: Env) => ({ scope: owner(env), port: 0, request_bytes: apiBytes, state_bytes: apiBytes,
   memory_page_items: 100, request_timeout_ms: 30_000, sweep_interval_ms: 15_000, connections: 32 })
 
@@ -184,7 +183,7 @@ async function taskSignal(env: Env, request: unknown) {
 }
 
 export function learning(env: Env, who: Member) {
-  const name = ['learning', env.ORGANIZATION, who.principal, who.project].join('/')
+  const name = ['learning', env.ORGANIZATION, who.principal].join('/')
   return env.DIRECTORY.get(env.DIRECTORY.idFromName(name)) as unknown as DirectoryObject
 }
 
@@ -213,7 +212,7 @@ export function decisions(env: Env) {
 }
 
 export function standing(env: Env, who: Member, assignment: string) {
-  const name = ['standing', env.ORGANIZATION, who.principal, who.project, assignment].join('/')
+  const name = ['standing', env.ORGANIZATION, who.principal, assignment].join('/')
   return env.DIRECTORY.get(env.DIRECTORY.idFromName(name)) as unknown as DirectoryObject
 }
 

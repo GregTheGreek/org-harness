@@ -24,14 +24,13 @@
   // Audiences this member may read, and whether they may write each.
   function audiences(member = membership) {
     const list = [{id: 'personal', write: true}], m = member?.status === 'active' ? member : null;
-    if (m?.project_access) list.push({id: 'project', write: m.project_access === 'write'});
     if (m?.organization_access) list.push({id: 'organization', write: m.organization_access === 'write'});
     return list;
   }
   const writable = id => audiences().some(a => a.id === id && a.write);
-  const audienceName = id => id === 'personal' ? 'Only me' : id === 'project' ? `Project${membership?.project ? ` · ${membership.project}` : ''}` : 'Organization';
+  const audienceName = id => id === 'personal' ? 'Only me' : id === 'space' ? 'Space' : 'Organization';
   const audienceHint = id => id === 'personal' ? 'Private to you. Other members and spaces never see it.'
-    : id === 'project' ? `Everyone with access to the ${membership?.project || 'project'} project can read it.` : 'Every member of the organization can read it.';
+    : id === 'space' ? 'Only members of this space can read it.' : 'Every member of the organization can read it.';
   const spaceAudience = space => space?.visibility || 'personal';
   const chip = (id, space) => node('span', `mem-audience ${id}`, space ? space.name : audienceName(id));
   const fresh = prefix => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -65,9 +64,9 @@
         }
       }));
       // Contributors review a space's queue. A space that refuses, such as one just archived, adds nothing.
-      const queues = await Promise.all((snapshot.spaces || []).filter(s => s.role === 'contributor' && s.state === 'open').map(async s => {
+      const queues = await Promise.all((snapshot.spaces || []).filter(s => s.state === 'open').map(async s => {
         try {
-          const queue = await api({op: 'space_learning', space: s.id, command: {op: 'read'}}), notes = [];
+          const queue = s.role === 'contributor' ? await api({op: 'space_learning', space: s.id, command: {op: 'read'}}) : {}, notes = [];
           for (let after = null; ;) {
             const page = await api({op: 'space_learning', space: s.id, command: {op: 'notes', after}});
             notes.push(...page.entries.map(e => ({...e, audience: 'space', space: s})));
@@ -141,9 +140,9 @@
   function actionButton(label, key, action, primary) {
     const b = button(busy === key && primary ? 'Saving…' : label, action); b.className = primary ? 'primary' : 'secondary'; b.disabled = !!busy; return b;
   }
-  async function readNote({audience, id, revision}) {
-    const record = await api({op: 'memory_read', audience, id});
-    if (record.id !== id || record.space.visibility !== audience || record.revision !== revision || record.state.state !== 'active')
+  async function readNote({audience, space, id, revision}) {
+    const record = space ? await api({op: 'space_learning', space: space.id, command: {op: 'note', id}}) : await api({op: 'memory_read', audience, id});
+    if (record.id !== id || record.space.visibility !== audience || (space && record.space.space !== space.id) || record.revision !== revision || record.state.state !== 'active')
       throw new Error('This memory changed. Refresh Memories to see the current version.');
     return record.state.note;
   }
@@ -285,7 +284,7 @@
   // A contributor selected a post for review. Keep the space excerpt out of an organization copy.
   function spaceSuggestion(space, candidate) {
     const key = JSON.stringify(['space', space.id, candidate.id, candidate.source, candidate.source_revision]), inference = candidate.inference, target = candidate.target;
-    const state = formOf(key, () => ({audience: target ? spaceAudience(target.space) : 'project', title: candidate.title, summary: inference ? inference.summary : firstLine(candidate.excerpt),
+    const state = formOf(key, () => ({audience: target ? spaceAudience(target.space) : 'space', title: candidate.title, summary: inference ? inference.summary : firstLine(candidate.excerpt),
       document: inference ? inference.document : candidate.excerpt}));
     const decide = decision => act(key, () => api({op: 'space_learning', space: space.id, command: {op: 'review', revision: space.revision, decision}}));
     if (candidate.state.status === 'blocked') return blockedCard(candidate.id, state.title, candidate.state.reason);
@@ -297,7 +296,7 @@
     let picker = null;
     if (!target && writable('organization')) {
       picker = node('label', 'mem-inline'); const select = node('select');
-      for (const [value, label] of [['project', space.name], ['organization', 'Organization']]) {
+      for (const [value, label] of [['space', space.name], ['organization', 'Organization']]) {
         const o = node('option', undefined, label); o.value = value; o.selected = value === state.audience; select.append(o);
       }
       select.addEventListener('change', () => { state.audience = select.value; draw(); });
@@ -358,7 +357,7 @@
   }
 
   function savedItem(entry) {
-    const key = `s:${entry.audience}:${entry.id}`, item = node('article', 'wf-card mem-card mem-saved'); item.dataset.memory = `${entry.audience}:${entry.id}`;
+    const key = JSON.stringify(['s', entry.audience, entry.space?.id, entry.id]), item = node('article', 'wf-card mem-card mem-saved'); item.dataset.memory = `${entry.audience}:${entry.id}`;
     const shown = details.get(`${key}:${entry.revision}`), state = forms.get(key);
     item.append(cardHead(entry.title, entry.modified_at_ms, chip(entry.audience, entry.space)));
     const learned = entry.provenance?.kind === 'inference' && entry.provenance.sources?.some(s => s.reference.startsWith('message:'));
@@ -388,7 +387,6 @@
       return item;
     }
     item.append(node('p', 'mem-text', entry.summary), node('p', 'wf-hint', `${KIND[entry.kind] || entry.kind} · ${origin}`));
-    if (entry.space) return item; // a space's notes open in the space
     if (shown) item.append(node('p', 'mem-text mem-document', shown.document || 'No details.'));
     item.append(...errorLine(key));
     const links = node('div', 'mem-links'), link = (label, action) => { const b = button(label, action); b.className = 'plain mem-more'; b.disabled = !!busy; links.append(b); };

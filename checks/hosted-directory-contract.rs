@@ -16,18 +16,9 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let owner = Scope::new(
         OrganizationId::new("hosted-records")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("work")?,
     );
-    let peer = Scope::new(
-        owner.organization().clone(),
-        PrincipalId::new("peer")?,
-        ProjectId::new("other")?,
-    );
-    let viewer = Scope::new(
-        owner.organization().clone(),
-        PrincipalId::new("viewer")?,
-        ProjectId::new("other")?,
-    );
+    let peer = Scope::new(owner.organization().clone(), PrincipalId::new("peer")?);
+    let viewer = Scope::new(owner.organization().clone(), PrincipalId::new("viewer")?);
     let directory = OrganizationStore::open(sql.clone(), owner.clone(), bytes).await?;
     let mut org = directory.load().await?;
     for scope in [&peer, &viewer] {
@@ -35,8 +26,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             owner.principal(),
             scope.principal().clone(),
             Membership::Active {
-                project: scope.project().clone(),
-                project_access: Access::Read,
                 organization_access: Access::Read,
             },
         )?;

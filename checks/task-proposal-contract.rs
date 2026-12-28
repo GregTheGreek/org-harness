@@ -16,7 +16,6 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, bytes: NonZeroUsize) -> Res
     let scope = Scope::new(
         OrganizationId::new("proposals")?,
         PrincipalId::new("owner")?,
-        ProjectId::new("work")?,
     );
     let tasks = ScopedTasks::open(sql.clone(), scope.clone(), bytes).await?;
     let binding = |id: &str, account: &str| -> Result<SessionBinding> {
@@ -141,11 +140,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, bytes: NonZeroUsize) -> Res
     assert_eq!(entry["entries"][0]["review_only"], true);
     let peer = ScopedTasks::open(
         sql.clone(),
-        Scope::new(
-            OrganizationId::new("proposals")?,
-            PrincipalId::new("peer")?,
-            ProjectId::new("work")?,
-        ),
+        Scope::new(OrganizationId::new("proposals")?, PrincipalId::new("peer")?),
         bytes,
     )
     .await?;

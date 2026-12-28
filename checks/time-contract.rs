@@ -68,7 +68,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(saved, json!({"revision":1,"zone":zone}));
     assert!(call(&mut f.team, &owner, clear(0)).await.is_err());
     let peer = PrincipalId::new("other")?;
-    let add = json!({"op":"team_set","revision":1,"principal":peer,"membership":{"status":"active","project":"private","organization_access":"read","project_access":"read"}});
+    let add = json!({"op":"team_set","revision":1,"principal":peer,"membership":{"status":"active","organization_access":"read"}});
     call(&mut f.team, &owner, add).await?;
     assert_eq!(call(&mut f.team, &peer, read.clone()).await?, empty);
     let mut forged = confirm(0, "UTC");

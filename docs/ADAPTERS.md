@@ -46,14 +46,24 @@ adapter limits. The connected inference entrypoint supports Claude, Codex, Antig
 
 ## Storage upgrades
 
-Back up each store before upgrading and stop older writers. The first open
-of a session registry or record store runs the [Rust migration](../crates/core/harness/src/migration.rs)
-through nanocode SQL. It renames the existing tables to `org_session_bindings`,
-`org_scope_records` and `org_retired_sessions` in one transaction. IDs retired by
-a private Thread or Space deletion stay unavailable. It preserves the stored bytes,
-including [pinned instructions](LOCAL.md#roles), revisions and approval state.
-A name collision aborts the transaction. Restore a consistent backup before
-retrying. To roll back, pair the earlier binary with its pre-upgrade backup.
+Stop older writers and back up the stores. For local state, check the
+[policy and file layout](LOCAL.md) before opening the database. To roll back,
+pair the old binary with that backup.
+
+On first open [Rust](../crates/core/harness/src/migration.rs) renames earlier
+tables and [updates scope keys](../crates/core/harness/src/migration/scopes.rs)
+through nanocode SQL. The scope update commits in one transaction per store.
+Thread IDs, retired IDs, approvals, note revisions and pinned instructions
+survive. A member keeps their own records. Existing Space notes retain their
+Space. Former project notes move into a dedicated `notes-<id>` Space. Writers
+become contributors and readers become viewers. The organization owner owns
+the Space if they were a writer. Otherwise the first writer in principal ID
+order owns it. Empty groups create no Spaces.
+
+Resolve colliding IDs, conflicting private histories or groups without an
+eligible writer in the original directory before retrying. A heartbeat pinned
+to a retired audience pauses. Review and enable it with an organization note
+or the built-in policy. The upgrade never republishes a note to the organization.
 
 ## Behavioral endpoints
 
@@ -557,7 +567,7 @@ const controls = HandControl.create({
 Here `authenticateHostBearer` is the application's real, verified authentication
 implementation, not a decoded token or user-supplied identity header.
 `authorizedSessionControl` maps that identity and route to its authorized organization,
-member, project and exact registered session. These are host functions, not library
+member and exact registered session. These are host functions, not library
 exports. Neither function may take trusted scope from the command body.
 The private session object's `controlHand(identity, command)` delegates to
 `hand.control(identity, hostSelectedPolicy, command)`. Its policy has `provider`,

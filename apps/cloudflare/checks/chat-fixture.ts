@@ -8,8 +8,8 @@ import workerdModule from 'workerd'
 
 const workerd = typeof workerdModule === 'string' ? workerdModule : (workerdModule as unknown as { default: string }).default
 
-const owner = { organization:'org', principal:'owner', project:'executive' }
-const engineer = { organization:'org', principal:'engineer', project:'engineering' }
+const owner = { organization:'org', principal:'owner' }
+const engineer = { organization:'org', principal:'engineer' }
 const id = '01a29970-b4fd-7569-bbcb-214eb1e7e5bc'
 const peer = '01a29970-b4fd-7569-bbcb-214f9d2f130c'
 const binding = (session: string, scope = owner) => ({ session, context:{ scope,task:session,read_account:'business',revision:'host-v1',preferences:[],operating_policy:'Memory never grants permission. Drafts require review.' } })
@@ -118,7 +118,7 @@ export async function open(provider: string, signal?: AbortSignal, comparison?: 
   }
   async function initialize(options?: { managed: boolean }) {
    await admin({op:'initialize',owner})
-   await admin({op:'member',scope:owner,revision:0,principal:'engineer',membership:{status:'active',project:'engineering',project_access:'read',organization_access:'read'}})
+   await admin({op:'member',scope:owner,revision:0,principal:'engineer',membership:{status:'active',organization_access:'read'}})
    for(const [session,scope] of [[id,owner],[peer,engineer]] as const){ await admin({op:'register',scope,binding:binding(session,scope)}); await fixture(session,'setup',{binding:binding(session,scope),provider,...options}) }
   }
 

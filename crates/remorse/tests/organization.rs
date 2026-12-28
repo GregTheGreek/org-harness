@@ -8,18 +8,15 @@ use std::{
     sync::Arc,
 };
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-fn scope(member: &str, project: &str) -> Scope {
+fn scope(member: &str) -> Scope {
     Scope::new(
         OrganizationId::new("org").unwrap(),
         PrincipalId::new(member).unwrap(),
-        ProjectId::new(project).unwrap(),
     )
 }
-fn active(project: &str, access: Access) -> Membership {
+fn active(access: Access) -> Membership {
     Membership::Active {
-        project: ProjectId::new(project).unwrap(),
-        project_access: access,
-        organization_access: Access::Read,
+        organization_access: access,
     }
 }
 fn budget() -> NonZeroUsize {
@@ -37,7 +34,7 @@ async fn fixture() -> Result<(OrganizationStore, MemoryStore)> {
     std::fs::create_dir_all(&root)?;
     let sql = Arc::new(Sqlite::open(&root.join("org.sqlite"), Synchronous::Full)?);
     Ok((
-        OrganizationStore::open(sql.clone(), scope("owner", "executive"), budget()).await?,
+        OrganizationStore::open(sql.clone(), scope("owner"), budget()).await?,
         MemoryStore::open(sql).await?,
     ))
 }
@@ -61,7 +58,7 @@ fn mutation(space: MemoryScope, id: &str, document: &str) -> MemoryMutation {
 }
 fn context(member: &str) -> Result<ContextSnapshot> {
     Ok(ContextSnapshot::new(
-        scope(member, "executive"),
+        scope(member),
         TaskId::new("fresh-task")?,
         AccountId::new("local-imports")?,
         Revision::new("current")?,
@@ -78,7 +75,7 @@ fn membership_is_scoped_persisted_and_compare_and_swapped() -> Result {
         org.set_member(
             &PrincipalId::new("owner")?,
             PrincipalId::new("alice")?,
-            active("executive", Access::Write),
+            active(Access::Read),
         )?;
         let saved = directory.save(&org).await?;
         assert_eq!(saved.revision, 1);
@@ -88,22 +85,26 @@ fn membership_is_scoped_persisted_and_compare_and_swapped() -> Result {
         ));
         let mut loaded = directory.load().await?;
         let alice = loaded.access(&PrincipalId::new("alice")?)?;
-        alice.check(&MemoryScope::project(&scope("alice", "executive")), true)?;
+        alice.check(&MemoryScope::personal(&scope("alice")), true)?;
         assert!(
             alice
-                .check(
-                    &MemoryScope::organization(&scope("alice", "executive")),
-                    true
-                )
+                .check(&MemoryScope::organization(&scope("alice")), true)
                 .is_err()
         );
-        assert!(loaded.authorize_scope(&scope("alice", "foreign")).is_err());
+        assert!(
+            loaded
+                .authorize_scope(&Scope::new(
+                    OrganizationId::new("foreign")?,
+                    PrincipalId::new("alice")?
+                ))
+                .is_err()
+        );
         assert!(
             loaded
                 .set_member(
                     &PrincipalId::new("alice")?,
                     PrincipalId::new("mallory")?,
-                    active("executive", Access::Write)
+                    active(Access::Write)
                 )
                 .is_err()
         );
@@ -135,28 +136,28 @@ fn fresh_member_context_uses_shared_knowledge_without_private_preferences() -> R
         org.set_member(
             &PrincipalId::new("owner")?,
             PrincipalId::new("alice")?,
-            active("executive", Access::Write),
+            active(Access::Write),
         )?;
         org.set_member(
             &PrincipalId::new("owner")?,
             PrincipalId::new("bob")?,
-            active("executive", Access::Read),
+            active(Access::Read),
         )?;
         org.set_member(
             &PrincipalId::new("owner")?,
             PrincipalId::new("carol")?,
-            active("research", Access::Read),
+            active(Access::Read),
         )?;
         let org = directory.save(&org).await?;
         let alice = store.scoped(org.access(&PrincipalId::new("alice")?)?);
         let private = mutation(
-            MemoryScope::personal(&scope("alice", "executive")),
+            MemoryScope::personal(&scope("alice")),
             "style",
             "private writing preference",
         );
         alice.commit(&private).await?;
         let shared = mutation(
-            MemoryScope::project(&scope("alice", "executive")),
+            MemoryScope::organization(&scope("alice")),
             "handoff",
             "Check the current record before changing the CRM.",
         );
@@ -185,7 +186,7 @@ fn fresh_member_context_uses_shared_knowledge_without_private_preferences() -> R
         );
         let carol = store.scoped(org.access(&PrincipalId::new("carol")?)?);
         assert!(matches!(
-            carol.read(&shared.space, &shared.id).await,
+            carol.read(&private.space, &private.id).await,
             Err(Error::NotFound)
         ));
         Ok(())
@@ -199,11 +200,11 @@ fn retained_native_tools_refresh_membership_and_knowledge_on_every_call() -> Res
         let owner = PrincipalId::new("owner")?;
         let bob = PrincipalId::new("bob")?;
         let mut org = directory.load().await?;
-        org.set_member(&owner, bob.clone(), active("executive", Access::Write))?;
+        org.set_member(&owner, bob.clone(), active(Access::Write))?;
         let mut org = directory.save(&org).await?;
         let memory = store.scoped(org.access(&bob)?);
         let shared = mutation(
-            MemoryScope::project(&scope("bob", "executive")),
+            MemoryScope::organization(&scope("bob")),
             "shared",
             "Version one",
         );
@@ -281,11 +282,11 @@ fn stale_correction_grant_cannot_write_after_membership_downgrade() -> Result {
         let owner = PrincipalId::new("owner")?;
         let alice = PrincipalId::new("alice")?;
         let mut org = directory.load().await?;
-        org.set_member(&owner, alice.clone(), active("executive", Access::Write))?;
+        org.set_member(&owner, alice.clone(), active(Access::Write))?;
         let mut org = directory.save(&org).await?;
         let memory = store.scoped(org.access(&alice)?);
         let shared = mutation(
-            MemoryScope::project(&scope("alice", "executive")),
+            MemoryScope::organization(&scope("alice")),
             "never-written",
             "Not authorized anymore",
         );
@@ -302,7 +303,7 @@ fn stale_correction_grant_cannot_write_after_membership_downgrade() -> Result {
         .into_tools()
         .pop()
         .unwrap();
-        org.set_member(&owner, alice, active("executive", Access::Read))?;
+        org.set_member(&owner, alice, active(Access::Read))?;
         directory.save(&org).await?;
         let result = tool
             .execute(
@@ -326,17 +327,17 @@ fn membership_never_expands_a_personal_only_task_grant() -> Result {
         let owner = PrincipalId::new("owner")?;
         let alice = PrincipalId::new("alice")?;
         let mut org = directory.load().await?;
-        org.set_member(&owner, alice.clone(), active("executive", Access::Write))?;
+        org.set_member(&owner, alice.clone(), active(Access::Write))?;
         let org = directory.save(&org).await?;
         let shared = mutation(
-            MemoryScope::project(&scope("alice", "executive")),
+            MemoryScope::organization(&scope("alice")),
             "shared",
             "Not in this task's selection",
         );
         store.scoped(org.access(&alice)?).commit(&shared).await?;
         let tools = MemoryTools::new(
             SessionBinding::new(SessionId::new("session")?, context("alice")?),
-            store.scoped(MemoryAccess::personal(scope("alice", "executive"))),
+            store.scoped(MemoryAccess::personal(scope("alice"))),
             MemoryLimits {
                 page_items: NonZeroU32::new(10).unwrap(),
                 result_bytes: budget(),
@@ -364,9 +365,9 @@ fn organization_default_remains_authorized_and_tracks_revocation() -> Result {
         let owner = PrincipalId::new("owner")?;
         let bob = PrincipalId::new("bob")?;
         let mut org = directory.load().await?;
-        org.set_member(&owner, bob.clone(), active("executive", Access::Read))?;
+        org.set_member(&owner, bob.clone(), active(Access::Read))?;
         let mut org = directory.save(&org).await?;
-        let space = MemoryScope::organization(&scope("bob", "executive"));
+        let space = MemoryScope::organization(&scope("bob"));
         let shared = mutation(space.clone(), "shared", "Common organization practice");
         store.scoped(org.access(&owner)?).commit(&shared).await?;
         let limits = MemoryLimits {
@@ -376,7 +377,7 @@ fn organization_default_remains_authorized_and_tracks_revocation() -> Result {
         assert!(
             MemoryTools::new(
                 SessionBinding::new(SessionId::new("personal-only")?, context("bob")?),
-                store.scoped(MemoryAccess::personal(scope("bob", "executive"))),
+                store.scoped(MemoryAccess::personal(scope("bob"))),
                 limits,
             )?
             .with_default_memory_scope(space.clone())

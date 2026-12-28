@@ -36,7 +36,7 @@ includes current tasks and recent attention outcomes for the organization.
   can read the [private inbox](ATTENTION.md#selected-private-sessions)
   and mute or restore an item.
 - The cursors are independent. A null next cursor ends that listing.
-  Each call checks current membership, allowed project scopes and the
+  Each call checks current membership, the task scope and the
   directory revision. Start over if membership changes during paging.
 
 **Choose a title safe for the organization.** Keep source excerpts,
@@ -136,7 +136,7 @@ changes, certify the description or grant execution authority.
 
 ### Task groups
 
-A group organizes one member's tasks in the current project and read account.
+A group organizes one member's tasks for the current read account.
 Grouping leaves the task binding, execution state, sharing and approvals
 unchanged. The server accepts the following envelope. The model tool
 `task_groups` takes just the inner `request`.
@@ -619,7 +619,7 @@ The automatic local worker and the hosted task session accept a trusted
 has a writer that returns verified results. A sample declaration follows.
 
 ```json
-{"scope":{"organization":"org","principal":"owner","project":"executive"},"account":"local-imports","connection_revision":"connection-v1"}
+{"scope":{"organization":"org","principal":"owner"},"account":"local-imports","connection_revision":"connection-v1"}
 ```
 
 Use the bound task account and the connection revision from the writer,
@@ -904,7 +904,7 @@ authorize a send.
 ## Boundaries
 
 [Organization work](#organization-work) exposes summaries. The underlying
-task, answers and controls remain in the bound member/project or space scope.
+task, answers and controls remain in the bound member or space scope.
 A contributor can start, follow up, answer, edit, accept or cancel a space task
 with [`space_task_change`](#space-task-decisions). The [scheduler](../crates/runtime/team/src/api/team.rs)
 walks events back to the latest attributed start, answer or follow-up. It
@@ -913,7 +913,7 @@ dispatch. A member who left cannot continue the task. Task
 execution reads shared organizational memory through existing membership permissions.
 No task answer automatically becomes an organizational memory or user approval.
 The local executor also installs scoped native history recall. It can retrieve
-this member/project/account's retained earlier turns, not other members' transcripts.
+this member/account's retained earlier turns, not other members' transcripts.
 Task execution authorization covers retrieved history as data from the authorized scope;
 it does not enable periodic learning or shared publication.
 
@@ -922,7 +922,7 @@ task-worker authorization permits their disclosure, plus data from the authorize
 to the explicitly selected provider. An enabled worker can transmit an answer as soon as it is saved.
 Current membership, pinned scope/grants, event identity, execution deadline and nonterminal task state
 are checked before each model request and native top-level tool/lifecycle hook.
-Revocation, changed grants/project, cancellation or a newer continuation blocks
+Revocation, changed grants, cancellation or a newer continuation blocks
 further admission. A scheduling authorization/storage error stops the worker and
 surfaces in the worker status. Changing grants requires explicit worker restart. These checks
 are not atomic revocation of a request or multi-tool Code Mode invocation already

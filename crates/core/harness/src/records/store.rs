@@ -100,7 +100,7 @@ impl RecordStore {
         let (text, at) = task.member_input(&event).ok_or(Error::AccessDenied)?;
         let memory = MemoryStore::open(self.sql.clone())
             .await?
-            .scoped(MemoryAccess::shared(self.scope.clone()).with_project(Access::Write));
+            .scoped(MemoryAccess::space(self.scope.clone(), Access::Write));
         Ok((text.to_owned(), at, memory))
     }
 
@@ -131,7 +131,7 @@ impl RecordStore {
         }
         let memory = MemoryStore::open(self.sql.clone())
             .await?
-            .scoped(MemoryAccess::shared(self.scope.clone()).with_project(Access::Write));
+            .scoped(MemoryAccess::space(self.scope.clone(), Access::Write));
         Ok((post, memory))
     }
 

@@ -12,7 +12,7 @@ body[data-page="memories"] .rail-tab.on:not(#view-memories) { background: none; 
 .mem-document { background: var(--side); border-radius: 10px; padding: 9px 12px; }
 .mem-when { flex: none; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .mem-audience { font-size: 12px; font-weight: 550; border-radius: 20px; padding: 2px 9px; background: var(--selected); color: #565A5A; white-space: nowrap; }
-.mem-audience.project, .mem-audience.organization, .mem-audience.space { background: #F0EDFD; color: var(--accent); }
+.mem-audience.organization, .mem-audience.space { background: #F0EDFD; color: var(--accent); }
 .mem-row { display: grid; grid-template-columns: 1fr 180px; gap: 12px; }
 .mem-field { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 .mem-field .wf-label { margin: 0; }

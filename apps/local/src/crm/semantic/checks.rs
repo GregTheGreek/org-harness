@@ -119,7 +119,7 @@ fn fixture(kind: &str) -> Model {
             "gemini-4-neon",
         ),
     };
-    Model{settings:Settings{media:None,policy:serde_json::from_value(json!({"revision":"semantic-v1","backend":kind,"model":model,"input_bytes":1000000,"output_bytes":10000,"verbatim_words":4,"summary_chars":400,"excluded_terms":[]})).unwrap(),timeout_ms:1000.try_into().unwrap(),output_tokens:1024.try_into().unwrap(),expires_at_ms:i64::MAX},credentials,scope:remorse::Scope::new(remorse::OrganizationId::new("org").unwrap(),remorse::PrincipalId::new("owner").unwrap(),remorse::ProjectId::new("project").unwrap())}
+    Model{settings:Settings{media:None,policy:serde_json::from_value(json!({"revision":"semantic-v1","backend":kind,"model":model,"input_bytes":1000000,"output_bytes":10000,"verbatim_words":4,"summary_chars":400,"excluded_terms":[]})).unwrap(),timeout_ms:1000.try_into().unwrap(),output_tokens:1024.try_into().unwrap(),expires_at_ms:i64::MAX},credentials,scope:remorse::Scope::new(remorse::OrganizationId::new("org").unwrap(),remorse::PrincipalId::new("owner").unwrap())}
 }
 #[test]
 fn semantic_uses_enabled_native_backends_without_tools_or_file_store() -> Result<()> {

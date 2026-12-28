@@ -124,7 +124,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(read(latest + 86_400_001)?["total"], 0);
     assert_eq!(read(latest)?["total"], 3);
     let peer = PrincipalId::new("other")?;
-    call(&mut reopened,owner,json!({"op":"team_set","revision":1,"principal":peer,"membership":{"status":"active","project":"private","organization_access":"read","project_access":"read"}})).await?;
+    call(&mut reopened,owner,json!({"op":"team_set","revision":1,"principal":peer,"membership":{"status":"active","organization_access":"read"}})).await?;
     assert_eq!(call(&mut reopened, &peer, recent).await?["total"], 0);
     assert!(
         call(&mut reopened, &peer, handle(json!(["three"]), "dismiss"))

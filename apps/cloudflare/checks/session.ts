@@ -1,6 +1,6 @@
 import * as Assert from 'node:assert/strict'
 import * as Session from '../src/Session.ts'
-const scope = { organization: 'org', principal: 'owner', project: 'executive' }
+const scope = { organization: 'org', principal: 'owner' }
 const manifest = { binding: { session: 'session', context: { scope } }, policy_hooks: { turn_start: true, before_tool: true, turn_stop: false }, project_instructions: 'Memory does not grant permission.', tools: [] }
 let calls: unknown[] = []
 let reply: unknown = manifest

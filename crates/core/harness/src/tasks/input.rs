@@ -308,7 +308,6 @@ mod tests {
         let scope = crate::Scope::new(
             crate::OrganizationId::new("org").unwrap(),
             PrincipalId::new("owner").unwrap(),
-            crate::ProjectId::new("p").unwrap(),
         );
         let said = |cause: ResumeCause| {
             let event = TaskEvent {

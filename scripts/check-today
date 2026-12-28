@@ -70,8 +70,8 @@ def set_member(principal, membership, status=200, revision=None):
     revision = request({'op':'team'})['revision'] if revision is None else revision
     return request({'op':'team_set','revision':revision,'principal':principal,'membership':membership},status=status)
 
-def active(project='executive', project_access='write', organization_access='read'):
-    return {'status':'active','project':project,'project_access':project_access,'organization_access':organization_access}
+def active(organization_access='read'):
+    return {'status':'active','organization_access':organization_access}
 
 def invite(principal):
     return request({'op':'team_invite','revision':request({'op':'team'})['revision'],'principal':principal})['token']
@@ -92,7 +92,7 @@ try:
     assert plan['revision']==1
     request(commit,status=409)
     request({'op':'morning','command':{'command':'today','date':'2026-02-29'}},status=409)
-    set_member('peer',active())
+    set_member('peer',active('write'))
     peer=invite('peer')
     assert as_member(peer,today)['plan'] is None
     assert as_member(peer,today)['goals']==[]

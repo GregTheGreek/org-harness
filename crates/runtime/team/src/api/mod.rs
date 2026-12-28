@@ -12,7 +12,7 @@ pub use spaces::{AgentCommand, agent_binding, agent_prompt};
 pub use team::{ReadbackWatch, Team, Transfer, attention, learning, standing, token};
 
 use crate::Result;
-use remorse_runtime::{OrganizationId, PrincipalId, ProjectId, Scope};
+use remorse_runtime::{OrganizationId, PrincipalId, Scope};
 use serde::{Deserialize, Serialize};
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
@@ -57,11 +57,7 @@ impl Policy {
 
     pub fn local() -> Result<Self> {
         Ok(Self {
-            scope: Scope::new(
-                OrganizationId::new("personal")?,
-                PrincipalId::new("owner")?,
-                ProjectId::new("executive")?,
-            ),
+            scope: Scope::new(OrganizationId::new("personal")?, PrincipalId::new("owner")?),
             port: 0,
             request_bytes: NonZeroUsize::new(2 * 1024 * 1024).ok_or("invalid policy")?,
             state_bytes: NonZeroUsize::new(16 * 1024 * 1024).ok_or("invalid policy")?,

@@ -21,7 +21,6 @@ use std::num::NonZeroU32;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Host {
-    pub project: ProjectId,
     pub execution: ExecutionProfile,
     pub timeout_ms: NonZeroU32,
     pub request_bytes: NonZeroU32,
@@ -238,10 +237,7 @@ impl Team {
     ) -> Result<Value> {
         let org = self.directory.load().await?;
         let scope = org.access(principal)?.scope().clone();
-        if !matches!(self.admission, Admission::Hosted)
-            || scope.project() != &host.project
-            || now < 0
-        {
+        if !matches!(self.admission, Admission::Hosted) || now < 0 {
             return Err(Error::AccessDenied.into());
         }
         let key = ("standing", &scope, &id);

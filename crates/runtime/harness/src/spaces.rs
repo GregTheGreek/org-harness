@@ -57,7 +57,7 @@ impl SpaceMember {
     }
 
     /// Accepts or dismisses a proposal in the space's review queue. Accepted notes
-    /// go to the space's own notes (the `project` audience) or to organization
+    /// go to the space's own notes (the `space` audience) or to organization
     /// memory under the member's own grant, and record the member as reviewer.
     /// Personal memory is never a space target.
     pub async fn review_learning(

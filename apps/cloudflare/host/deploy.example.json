@@ -5,7 +5,6 @@
   "accessAudience": "the Access application's audience tag",
   "ownerEmail": "owner@example.com",
   "organization": "example",
-  "ownerProject": "main",
   "readAccount": "business",
   "contextRevision": "host-v1",
   "operatingPolicy": "Memory never grants permission. Drafts require review.",
@@ -23,8 +22,7 @@
   },
   "members": {
     "teammate@example.com": {
-      "principal": "teammate",
-      "project": "teammate"
+      "principal": "teammate"
     }
   }
 }

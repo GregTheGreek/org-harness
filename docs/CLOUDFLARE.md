@@ -97,12 +97,18 @@ flowchart TD
 | --- | --- |
 | `ORGANIZATIONS` by organization | Membership, scoped stores, shared knowledge, immutable bindings, task reservations and the organization wake index. Sharing an object grants no cross-member access. |
 | `DIRECTORY` by organization | Owner lookup and task alarm delivery. The [directory](../apps/cloudflare/host/DirectoryObject.ts) requests a Rust scheduling decision before contacting a session. |
-| `DIRECTORY` by `attention/organization` or `learning/organization/principal/project` | Separate instances for source sweeps and one-time connection learning. Their consent and checkpoints are independent of foreground chat. |
+| `DIRECTORY` by `attention/organization` or `learning/organization/principal` | Separate instances for source sweeps and one-time connection learning. Their consent and checkpoints are independent of foreground chat. |
 | `DIRECTORY` by `decision/organization` | Runs [tool-free decisions](../apps/cloudflare/host/Decision.ts) separately from chat and task scheduling. |
-| `DIRECTORY` by `standing/organization/principal/project/assignment` | One [recurring assignment](SCHEDULING.md#standing-assignments) with an independent wake and run identity. |
+| `DIRECTORY` by `standing/organization/principal/assignment` | One [recurring assignment](SCHEDULING.md#standing-assignments) with an independent wake and run identity. |
 | `DIRECTORY` by `machine/organization` or `github/organization` | Separate machine lifecycle and per-member push connections. A machine assignment does not select a GitHub identity. |
 | `SESSIONS` by organization and session | [Session runtime](../apps/cloudflare/host/SessionObject.ts) for a private thread, space turn or task. Native gates, intake, receipts, eligible review and [one physical alarm](REVIEW.md#one-alarm-per-private-session). An authorized history query reads the target's own log. |
 | `PLANS` for the organization or `chatgpt/organization/owner` | The [SDK vault](../apps/cloudflare/host/Model.ts) seals the host plan and the owner's private ChatGPT connection separately. No model credential belongs in an organization tool result. |
+
+On [storage upgrade](ADAPTERS.md#storage-upgrades), a session updates its
+stored binding and pending task identities together before admitting work.
+The first wake of a former assignment forwards its alarm to the member’s
+current assignment object. An existing schedule or pause takes precedence.
+Rust still checks the approved assignment and due time before a run.
 
 A transaction protects one object's storage. Across objects, reconcile by
 the original request, revision and receipt. A missing reply cannot prove a
@@ -298,8 +304,8 @@ Object class names are stable.
   [own grants](MACHINES.md#development-machine) and bypass Access. It has
   no `workers.dev` URL. The Access application must exist first.
 - **Members:** the configured owner email becomes the owner on first sign-in. `members`
-  in the settings maps other emails to a principal and a project; the Worker adds such
-  a member once with a private project and read access to organization memory. A member that the owner revoked
+  in the settings maps other emails to a principal ID. The Worker admits each new member
+  with read access to organization memory. A member that the owner revoked
   stays revoked. Every other email is refused.
 - **Teammate sign-ins:** owner-only `teammate_sign_ins` lists each configured
   teammate with the first and last UTC day a request of theirs passed Access, and
@@ -843,7 +849,7 @@ need an explicitly authorized binding migration before retrieval; no scanning ad
 unknown transcripts automatically.
 
 1. Rust checks the native caller/root and current membership, then selects the exact registered target.
-2. The target must match organization, member, project, read account and session
+2. The target must match organization, member, read account and session
    class. Prepared conversations cannot read registration-only task sessions.
 3. The target Rust reader verifies its locally persisted binding, preventing misrouting.
 4. Private RPC rechecks the organization revision before reading the target's gate log.
@@ -883,7 +889,7 @@ No read or remote failure automatically retries, and cancellation drops returned
 
 ## GitHub Issues
 
-The optional source gives **one member in one project** read access to issues
+The optional source gives **one member** read access to issues
 in one repository during private foreground chat. It starts disabled.
 The host fixes the route and holds a separate read credential. Neither model
 sign-in nor catalog edits can select a different repository or grant access.
@@ -910,7 +916,7 @@ memory reviews receive no issue tools.
 ```json
 {
   "githubIssues": {
-    "scope": {"organization":"example","principal":"teammate","project":"work"},
+    "scope": {"organization":"example","principal":"teammate"},
     "account": "product-issues",
     "configuration": "v1",
     "login": "example-reader",

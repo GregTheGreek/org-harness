@@ -18,7 +18,7 @@ copies, joint review and publication to another audience remain separate.
 The next message can resume an incomplete review. After budget exhaustion
 an alarm waits for the next window. Attempt IDs and cursors never reset.
 The reviewer may compare the last verified window from other active private
-chats on default review for the same member, project and account. It looks
+chats on default review for the same member and account. It looks
 through one page of chats and allocates one share of the pass request
 budget to whole excerpts. Missing coverage is marked. These statements can
 show a pattern. Only current human evidence can support a change. An explicit `enable`, `retry` or `pause`
@@ -27,7 +27,7 @@ for the member to inspect and publish.
 
 To read or change one chat's review, send an authenticated JSON POST to `/api` with the
 registered private foreground session ID. The Worker derives the principal,
-organization, project and model from authenticated state and the stored binding.
+organization and model from authenticated state and the stored binding.
 Task and space sessions are refused. Generated task prompts cannot become human
 evidence.
 
@@ -350,7 +350,7 @@ It uses synthetic provider responses and no credentials or cloud deployment.
 Use the authenticated `memory_review` envelope. Enable each private
 session separately and let it finish its current window. The coordinator
 is itself a participating session. All sessions must belong to the same
-organization, member, project and read account. Use the latest revision
+organization, member and read account. Use the latest revision
 from each session’s `read`.
 
 1. In each additional source session, issue
@@ -453,7 +453,7 @@ reviewer](#human-evidence) still requires human evidence for human
 instructions. Keep commitments, preferences and policy decisions with people.
 
 Use authenticated `POST /api` with `{"op":"source_correction","control":{"op":"read"}}`.
-One pending suggestion per member and project can be inspected at a time.
+One pending suggestion per member can be inspected at a time.
 The private record contains the proposed interpretation, uncertainty,
 conflict, note identity, issue reference and content digest. The source
 adapter supplies the reference separately from model arguments. Check

@@ -20,7 +20,6 @@ fn scope(user: &str) -> Scope {
     Scope::new(
         OrganizationId::new("org").unwrap(),
         PrincipalId::new(user).unwrap(),
-        ProjectId::new("project").unwrap(),
     )
 }
 fn binding(user: &str, task: &str, session: &str) -> Result<SessionBinding> {
@@ -301,8 +300,6 @@ fn catalog_rechecks_membership_and_rejects_forged_factory_scope() -> Result {
             &PrincipalId::new("owner")?,
             PrincipalId::new("alice")?,
             Membership::Active {
-                project: ProjectId::new("project")?,
-                project_access: memory::Access::Read,
                 organization_access: memory::Access::Read,
             },
         )?;

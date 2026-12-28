@@ -211,11 +211,8 @@
           return chat ? titleOf(chat) : 'Private Thread unavailable';
         }).join(', '));
       }
-      const rules = policy.priorities;
-      if (rules) for (const scope of ['project', 'organization']) {
-        const pin = rules[scope];
-        if (pin) row(`${scope} rule`, `${pin.id} · revision ${pin.revision}`);
-      }
+      const pin = policy.priorities?.organization;
+      if (pin) row('organization rule', `${pin.id} · revision ${pin.revision}`);
     }
     if (follow_ups.waiting) row('Follow-ups', `${follow_ups.waiting} waiting · Earliest ${stamp(follow_ups.earliest_ms)}`);
     row('Usage', `${count(state.attempts, 'attempt')} · ${count(state.requests, 'model request')}`);
@@ -263,20 +260,18 @@
       if (!priority.open || choices.options.length > 1) return;
       priority.ontoggle = null;
       try {
-        for (const audience of ['project', 'organization']) {
-          let after = null;
-          do {
-            if (!current()) return;
-            const page = await api({op: 'memory_search', audience, query: '', after});
-            for (const entry of page.entries) {
-              if (entry.provenance?.kind !== 'member_review') continue;
-              const pin = {id: entry.id, revision: entry.revision};
-              choices.append(new Option(`${audience} · ${entry.title} · revision ${entry.revision}`, JSON.stringify({[audience]: pin})));
-            }
-            after = page.next;
-          } while (after);
-        }
-        if (choices.options.length === 1) details.textContent = 'No reviewed project or organization notes. Add a reviewed note in Memories first.';
+        let after = null;
+        do {
+          if (!current()) return;
+          const page = await api({op: 'memory_search', audience: 'organization', query: '', after});
+          for (const entry of page.entries) {
+            if (entry.provenance?.kind !== 'member_review') continue;
+            const pin = {id: entry.id, revision: entry.revision};
+            choices.append(new Option(`organization · ${entry.title} · revision ${entry.revision}`, JSON.stringify({organization: pin})));
+          }
+          after = page.next;
+        } while (after);
+        if (choices.options.length === 1) details.textContent = 'No reviewed organization notes. Add a reviewed note in Memories first.';
       } catch (failure) { details.textContent = failure.message; }
     };
     choices.onchange = async () => {

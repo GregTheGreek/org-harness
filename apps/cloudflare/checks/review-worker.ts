@@ -104,7 +104,7 @@ const http = Api.create<Env, string, Review.Command | { op: 'export'; after: num
   authenticate(request) { const token = request.headers.get('authorization'); return token === 'Bearer fixture-owner' ? 'owner' : token === 'Bearer fixture-engineer' ? 'engineer' : null },
   target(principal, request, env) {
     const session = new URL(request.url).pathname.split('/')[2]!
-    const scope = { organization: 'org', principal, project: principal === 'owner' ? 'executive' : 'engineering' }
+    const scope = { organization: 'org', principal }
     const stub = env.CHATS.get(env.CHATS.idFromName(session)) as unknown as ReviewObject
     return { control: command => command.op === 'export' ? stub.reviewExport({ scope, session }, command.after, command.gates) : stub.reviewControl({ scope, session }, command) }
   },

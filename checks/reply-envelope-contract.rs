@@ -27,11 +27,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let long = format!("Reply.\nOn 2026{}wrote:\nOlder", "a".repeat(201));
     assert_eq!(authored_text(&long), (long.as_str(), None));
 
-    let scope = Scope::new(
-        OrganizationId::new("envelope")?,
-        PrincipalId::new("owner")?,
-        ProjectId::new("team")?,
-    );
+    let scope = Scope::new(OrganizationId::new("envelope")?, PrincipalId::new("owner")?);
     let account: Account = serde_json::from_value(
         json!({"id":"one","service":"messages","label":"Inbox","self_identity":"me@example.org","configuration":"v1","health":{"status":"available"}}),
     )?;

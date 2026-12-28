@@ -10,7 +10,7 @@ macro_rules! identifier {
         impl $name {
             pub fn new(value: impl Into<String>) -> Result<Self, Error> {
                 let value = value.into();
-                let part = if matches!(stringify!($name), "PrincipalId" | "ProjectId") {
+                let part = if stringify!($name) == "PrincipalId" {
                     value.strip_prefix("space:").unwrap_or(&value)
                 } else {
                     &value
@@ -47,7 +47,7 @@ macro_rules! identifier {
 
 identifier!(OrganizationId, "organization ID");
 identifier!(PrincipalId, "principal ID");
-identifier!(ProjectId, "project ID");
+
 identifier!(SpaceId, "space ID");
 identifier!(AccountId, "account ID");
 identifier!(TaskId, "task ID");
@@ -67,12 +67,6 @@ impl PrincipalId {
     }
 }
 
-impl ProjectId {
-    pub fn is_reserved(&self) -> bool {
-        self.as_str().starts_with("space:")
-    }
-}
-
 impl std::borrow::Borrow<str> for SpaceId {
     fn borrow(&self) -> &str {
         self.as_str()
@@ -84,9 +78,11 @@ impl SpaceId {
     pub fn principal(&self) -> PrincipalId {
         PrincipalId(format!("space:{}", self.0))
     }
-    /// The project ID that keys the space's own notes and work.
-    pub fn project(&self) -> ProjectId {
-        ProjectId(format!("space:{}", self.0))
+    pub(crate) fn of(principal: &PrincipalId) -> Option<Self> {
+        principal
+            .as_str()
+            .strip_prefix("space:")
+            .map(|id| Self(id.to_owned()))
     }
 }
 

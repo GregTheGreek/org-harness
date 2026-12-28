@@ -87,9 +87,7 @@ async fn fixture(
     let owner = PrincipalId::new("owner")?;
     let scope = Scope::new(
         OrganizationId::new(org)?,
-        owner.clone(),
-        ProjectId::new("private")?,
-    );
+        owner.clone());
     policy.scope = scope.clone();
     let mut team = Team::open_hosted(sql.clone(), policy.clone(), "initial".into()).await?;
     team.automatic_tasks(Some(owner.clone()));

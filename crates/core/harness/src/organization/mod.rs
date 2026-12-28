@@ -1,9 +1,9 @@
 mod store;
+pub(crate) use store::SCHEMA;
 pub use store::{AttentionResult, OrganizationStore, WorkCursor, WorkPage};
 
 use crate::{
-    AccountId, Error, OrganizationId, PrincipalId, ProjectId, Scope, SessionBinding, SpaceId,
-    memory::*,
+    AccountId, Error, OrganizationId, PrincipalId, Scope, SessionBinding, SpaceId, memory::*,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -11,19 +11,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Membership {
-    Active {
-        project: ProjectId,
-        project_access: Access,
-        organization_access: Access,
-    },
+    Active { organization_access: Access },
     Revoked,
-}
-
-impl Membership {
-    fn valid_for(&self, principal: &PrincipalId) -> bool {
-        principal.is_member()
-            && !matches!(self, Self::Active { project, .. } if project.is_reserved())
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -87,8 +76,6 @@ impl Organization {
             members: BTreeMap::from([(
                 owner.principal().clone(),
                 Membership::Active {
-                    project: owner.project().clone(),
-                    project_access: Access::Write,
                     organization_access: Access::Write,
                 },
             )]),
@@ -125,15 +112,11 @@ impl Organization {
     pub fn access(&self, principal: &PrincipalId) -> Result<MemoryAccess, Error> {
         match self.members.get(principal) {
             Some(Membership::Active {
-                project,
-                project_access,
                 organization_access,
             }) => Ok(MemoryAccess::personal(Scope::new(
                 self.organization.clone(),
                 principal.clone(),
-                project.clone(),
             ))
-            .with_project(*project_access)
             .with_organization(*organization_access)),
             _ => Err(Error::AccessDenied),
         }
@@ -146,9 +129,9 @@ impl Organization {
             if space.state != SpaceState::Open {
                 return Err(Error::AccessDenied);
             }
-            return Ok(MemoryAccess::shared(scope.clone())
-                .with_project(Access::Read)
-                .with_organization(Access::Read));
+            return Ok(
+                MemoryAccess::space(scope.clone(), Access::Read).with_organization(Access::Read)
+            );
         }
         let access = self.access(scope.principal())?;
         if access.scope() != scope {
@@ -218,8 +201,7 @@ impl Organization {
         else {
             return Err(Error::AccessDenied);
         };
-        Ok(MemoryAccess::shared(scope.clone())
-            .with_project(Access::Write)
+        Ok(MemoryAccess::space(scope.clone(), Access::Write)
             .with_organization(*organization_access))
     }
 
@@ -233,7 +215,7 @@ impl Organization {
     }
 
     /// Creates an open space owned by `actor`, who becomes its first contributor.
-    /// Any active member can. A space ID never reuses a member or project ID.
+    /// Any active member can. A space ID never reuses a member ID.
     pub fn create_space(
         &mut self,
         actor: &PrincipalId,
@@ -247,10 +229,10 @@ impl Organization {
             return Err(Error::InvalidInput("a space needs a name".into()));
         }
         if self.spaces.contains_key(&id)
-            || self.members.iter().any(|(principal, membership)| {
-                principal.as_str() == id.as_str()
-                    || matches!(membership, Membership::Active { project, .. } if project.as_str() == id.as_str())
-            })
+            || self
+                .members
+                .keys()
+                .any(|principal| principal.as_str() == id.as_str())
         {
             return Err(Error::InvalidInput("space ID is already in use".into()));
         }
@@ -352,16 +334,13 @@ impl Organization {
         if actor != &self.owner || principal == self.owner {
             return Err(Error::AccessDenied);
         }
-        if !membership.valid_for(&principal) {
+        if !principal.is_member() {
             return Err(Error::InvalidInput(
-                "space namespace cannot identify a member or private project".into(),
+                "space namespace cannot identify a member".into(),
             ));
         }
-        if self.spaces.keys().any(|id| {
-            id.as_str() == principal.as_str()
-                || matches!(&membership, Membership::Active { project, .. } if project.as_str() == id.as_str())
-        }) {
-            return Err(Error::InvalidInput("principal or project ID names a space".into()));
+        if self.spaces.contains_key(principal.as_str()) {
+            return Err(Error::InvalidInput("principal ID names a space".into()));
         }
         self.members.insert(principal, membership);
         Ok(())

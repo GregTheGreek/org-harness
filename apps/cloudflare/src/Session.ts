@@ -1,11 +1,11 @@
 import type * as Hand from './Hand.ts'
 import type { Contracts } from 'nanocode-ts'
 
-export type Scope = { organization: string; principal: string; project: string }
+export type Scope = { organization: string; principal: string }
 export function spaceId(scope: Scope): string | undefined {
-  const { principal, project } = scope
-  if (!principal.startsWith('space:') && !project.startsWith('space:')) return
-  if (principal !== project || principal === 'space:') throw new Error('Invalid Space scope')
+  const { principal } = scope
+  if (!principal.startsWith('space:')) return
+  if (!/^space:[a-zA-Z0-9_.-]+$/.test(principal)) throw new Error('Invalid Space scope')
   return principal.slice('space:'.length)
 }
 
@@ -64,8 +64,7 @@ export async function connect(options: connect.Options): Promise<connect.ReturnT
   const manifest = await execute({ op: 'manifest' }, options.signal) as Manifest
   if (manifest.binding.session !== session ||
       manifest.binding.context.scope.organization !== scope.organization ||
-      manifest.binding.context.scope.principal !== scope.principal ||
-      manifest.binding.context.scope.project !== scope.project)
+      manifest.binding.context.scope.principal !== scope.principal)
     throw new Error('organization session authority does not match')
 
   if (manifest.policy_hooks?.turn_start !== true || manifest.policy_hooks?.before_tool !== true)

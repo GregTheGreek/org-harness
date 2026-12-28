@@ -39,14 +39,15 @@ signs members in and the deploy settings' `members` list admits them; see
 [Access control](ACCESS.md).
 
 1. Start `scripts/serve` and authenticate JSON commands with the private owner bearer.
-2. Use `team_set` to add a stable member/project ID and explicit project/organization
-   read/write grants. Active members can read organization memory. A member has one
-   current project; the bootstrap owner cannot be changed or revoked through this API.
+2. Use `team_set` to grant a stable principal membership with
+   `{"status":"active","organization_access":"read"}`. Set `organization_access`
+   to `write` for a member who may publish reviewed notes.
+   The bootstrap owner cannot be changed or revoked through this API.
 3. `team_invite` issues a member bearer. It acts as that member, never as the owner.
 4. `memory_search`, `memory_read` and new `memory_write` calls default to
    organization memory. Omitted preference audiences resolve to personal
-   on write. Specify `audience` for personal or project reads, edits and
-   withdrawals. Include the current revision for changes. Sharing requires
+   on write. Specify `audience` for personal reads, edits and withdrawals.
+   Use [Space learning](SPACES.md) for Space notes. Include the current revision for changes. Sharing requires
    write access, evidence and uncertainty. A refused write stays unsaved.
 5. Sharing a private finding requires review of the exact audience-safe text, evidence
    and uncertainty. A personal preference is not silently converted into a shared
@@ -59,10 +60,9 @@ a read-only view of task titles and attention outcomes.
 On the local server, membership changes invalidate that member's access links. Reissuing a link
 invalidates the previous one. Restart invalidates every link, while membership,
 shared notes, member records and pause settings survive. Revoked members cannot
-get another link until restored. A project reassignment removes access to the old
-project; it does not move or publish records from the old scope. Personal memory follows the
-member within the organization. Imported evidence, attention inputs and actions
-remain scoped to the original member and project.
+get another link until restored. Private records stay with the member in
+that organization. Removing someone from a Space removes their access to its
+notes and history.
 
 ## Starter procedures
 
@@ -223,7 +223,7 @@ The model reads the relevant bodies and nearby human context to judge meaning.
 | Evidence | Reviewer response |
 | --- | --- |
 | Different words, same obligation | Leave the note alone. An extra example or one-time exception rarely changes a standing rule. |
-| Several names | Check how the guide applies the rule across roles, projects and accounts. Preserve an existing common rule unless evidence distinguishes responsibilities. Never merge records on name alone. Ask once if scope remains unclear. |
+| Several names | Check how the guide applies the rule across roles, Spaces and accounts. Preserve an existing common rule unless evidence distinguishes responsibilities. Never merge records on name alone. Ask once if scope remains unclear. |
 | A decision depends on a date or event | Keep the condition and its verification step in the rule. A signature can confirm the decision without proving the event occurred. Avoid guessing an interim rule. |
 | Lasting change for one subject | Propose the complete replacement against the exact revision. Preserve the reason, other conditions and exceptions. |
 | Doubtful durability | Ask whether the change should apply again. Leave the note alone until clarified. |
@@ -274,10 +274,10 @@ choices under ambiguity need [separate evaluation](EVALUATION.md#memory-and-proc
 
 | Surface | Scope and behavior |
 | --- | --- |
-| Imports, private learning candidates, attention evidence and drafts | Private to member and project |
+| Imports, private learning candidates, attention evidence and drafts | Private to the member |
 | New member tasks and attention results | All active members can read [task titles and progress, plus check outcomes and counts](TASKS.md#organization-work). |
 | Personal notes and preferences | Member/organization; other members cannot read them through the API |
-| Project memory | Reviewed knowledge visible to active members of that project |
+| Space notes | Visible to current members of that Space |
 | Organization memory | Reviewed knowledge visible to every active organization member |
 | Native session context/history | Separately scoped; no history pooling or retroactive prompt rewrite |
 | Action state | Canonical proposal/execution state, not inferred from notes or attention |
@@ -291,7 +291,7 @@ index in the same transaction. Unknown Markdown remains intact. The existing
 context assembler checks the selected revisions and byte budget before binding a
 fresh task. It does not silently replace an older session's context snapshot.
 The local foreground operator defaults its memory tools to organization memory;
-their descriptions also identify the authorized project and personal spaces.
+their descriptions identify the member’s personal audience.
 Searching one audience does not automatically search the others.
 [Search](../crates/core/harness/src/memory/store.rs) matches literal text in
 active note titles and summaries and pages by ID. It does not search the
@@ -304,7 +304,7 @@ note, audience or replacement through that tool.
 
 `MemoryTools::with_membership(directory)` checks the live organization directory
 on **every actual tool call**, including exact correction grants. It rejects
-revoked or project-reassigned bindings and reflects grant downgrades. Current
+revoked bindings and reflects grant downgrades. Current
 membership is intersected with the tool’s original task grant: it can narrow
 access but cannot broaden a deliberately personal-only task. Expanded task access
 requires an explicit new host binding. Shared
@@ -321,20 +321,19 @@ authorization. Already dispatched requests may still complete.
 
 A space is a shared place for a team to work with the model on one idea, like a
 chat channel: it has a name, a goal, its own members and its own notes, and it
-belongs to the organization, not to any member or project. Any active member can
+belongs to the organization, independently of any one member. Any active member can
 create one and becomes its owner. Archive a space when the work is done.
 Its owner, or the organization owner, can also [delete it](SPACES.md#archive-and-reopen)
 for everyone. Private sessions keep working next to spaces.
 
 `Organization::create_space` returns the space's scope, `Scope::space(organization,
-space)`. Reserved space-prefixed IDs fill its principal and project, so the existing
-stores give the space its own drafts, tasks, documents, imports, learning queue and
-notes (its project memory). Space IDs never reuse a member or project ID.
+space)`. Its reserved principal `space:<id>` keeps drafts, tasks, documents,
+imports and learning separate from members. Its memory key contains the
+organization ID and the unprefixed Space ID. Space IDs cannot reuse a member ID.
 
 - **Members:** the space's owner, or the organization owner, adds members with
   `set_space_member` as a **contributor**, who sends turns and decides on the
-  space's work, or a **viewer**, who reads its history. Members need not share a
-  project. Losing organization membership removes someone from every space.
+  space's work, or a **viewer**, who reads its history. Losing organization membership removes someone from every space.
 - **Memory:** a space session reads organization memory and the space's notes. It
   never reads anyone's personal memory, its own included, because every member can
   read its transcript. To use a personal note there, share a reviewed copy first.
@@ -369,9 +368,7 @@ notes (its project memory). Space IDs never reuse a member or project ID.
   delete from its session stores. The Team's `delete_space` does both and
   returns those IDs; the hosted Worker erases each session object.
 
-A space uses reserved `space:` principal/project identifiers. These could not name
-legacy private scopes; new member/project assignments cannot claim that namespace.
-Even a space named after a retired project cannot inherit that project's notes.
+The directory rejects `space:` principals as member IDs. Organization membership alone grants no access to a Space.
 
 Removing a contributor blocks subsequent provider dispatch and tool admission for
 turns they sent or steered. A host must construct a per-request
@@ -416,8 +413,8 @@ For an existing note, the reviewer must read the current revision before
 proposing a replacement. For explicit publication a person checks the revision, edits a separate
 copy and approves the intended audience. See [hosted review](REVIEW.md#hosted-proposal-review-api). Access to another session through a history
 tool does not authorize scheduled learning from it. [Joint review](REVIEW.md#joint-correction-review)
-requires each source to opt into one coordinator under the same member,
-project and account. It compares typed corrections among those targets,
+requires each source to opt into one coordinator under the same member
+and account. It compares typed corrections among those targets,
 including same-title conflicts and matching bodies under different titles.
 Only that member receives the comparison. Pausing removes the session’s link.
 Editing captures the settled source chat revision. If the chat advances
@@ -549,8 +546,8 @@ committed. Clients must clear private cached state when access is revoked.
 
 `scripts/check-team` exercises separate bearer identities over real HTTP, private
 source/action isolation, three knowledge audiences, review attribution, read-only
-members, project isolation, stale correction conflicts, forgetting, link rotation,
-revocation, project reassignment and restart. Portable tests exercise fresh-task
+members, Space isolation, stale correction conflicts, forgetting, link rotation,
+revocation, reactivation and restart. Portable tests exercise fresh-task
 shared context and retained native tools after knowledge and membership changes.
 The full `scripts/check` also retains the earlier learning/recovery, action and
 native-runtime checks.

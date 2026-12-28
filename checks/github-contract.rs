@@ -4,7 +4,7 @@ use std::num::{NonZeroU32, NonZeroUsize};
 
 pub fn verify() -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
     let scope: Scope = serde_json::from_value(
-        json!({"organization":"example","principal":"owner","project":"work"}),
+        json!({"organization":"example","principal":"owner"}),
     )?;
     let settings = json!({"scope":scope,"account":"release","configuration":"v1","login":"operator","viewer_id":"U_owner","repository":"example/product","repository_id":"R_product"});
     let source: Source = serde_json::from_value(settings.clone())?;

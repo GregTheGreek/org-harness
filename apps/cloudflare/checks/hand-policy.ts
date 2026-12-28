@@ -35,7 +35,7 @@ function run(command: unknown, allowed = true, pattern?: RegExp): any {
   if (pattern) Assert.match((result as { error: string }).error, pattern)
   Assert.equal(state(), before, 'denied operation changed state')
 }
-const binding = { session: 'session', context: { scope: { organization: 'org', principal: 'member', project: 'project' }, task: 'task', read_account: 'account', revision: 'v1', preferences: [], operating_policy: 'Keep private inputs private' } }
+const binding = { session: 'session', context: { scope: { organization: 'org', principal: 'member' }, task: 'task', read_account: 'account', revision: 'v1', preferences: [], operating_policy: 'Keep private inputs private' } }
 const workbench = { request_bytes: 32768, result_bytes: 32768, file_bytes: 8192, workspace_bytes: 65536, paths: 32, path_bytes: 1024, fuel: 1000000, operations: 10000, depth: 64, memory_bytes: 262144, timeout_ms: 5000, slice: 1024 }
 const write = (value: unknown) => db.prepare('UPDATE org_hand_host SET state = ? WHERE id = 1').run(JSON.stringify(value))
 run({ op: 'check', connection: 'missing' }, false)
@@ -99,7 +99,7 @@ const identity = { scope: binding.context.scope, session: binding.session }
 const policy = { provider: 'codex', workbench, max_lease_ms: 3600000 }
 const control = (command: unknown, change = {}, ok = true) => run({ op: 'control', identity, policy, command, ...change }, ok)
 run({ op: 'control_authorization', identity })
-for (const changed of [{ ...identity, session: 'foreign' }, { ...identity, scope: { ...identity.scope, principal: 'foreign' } }, { ...identity, scope: { ...identity.scope, project: 'foreign' } }, { ...identity, scope: { ...identity.scope, organization: 'foreign' } }]) {
+for (const changed of [{ ...identity, session: 'foreign' }, { ...identity, scope: { ...identity.scope, principal: 'foreign' } }, { ...identity, scope: { ...identity.scope, principal: 'space:foreign' } }, { ...identity, scope: { ...identity.scope, organization: 'foreign' } }]) {
   run({ op: 'control_authorization', identity: changed }, false)
   control({ op: 'inspect' }, { identity: changed }, false)
 }

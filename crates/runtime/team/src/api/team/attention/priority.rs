@@ -3,8 +3,7 @@ use super::*;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Priorities {
-    project: Option<Pin>,
-    organization: Option<Pin>,
+    organization: Pin,
 }
 
 pub(super) struct Selected {
@@ -28,13 +27,8 @@ impl Policy {
         if self.task_mode().is_some() || self.preparation().is_some() {
             return Ok(None);
         }
-        let (audience, space, pin) = if let Some(pin) = &settings.project {
-            ("project", MemoryScope::project(scope), pin)
-        } else if let Some(pin) = &settings.organization {
-            ("organization", MemoryScope::organization(scope), pin)
-        } else {
-            return Err(Error::InvalidInput("Select a reviewed interruption rule".into()).into());
-        };
+        let pin = &settings.organization;
+        let space = MemoryScope::organization(scope);
         let memory = team
             .memory
             .scoped(team.directory.load().await?.authorize_scope(scope)?);
@@ -44,7 +38,7 @@ impl Policy {
             return Err(Error::AccessDenied.into());
         };
         Ok(Some(Selected {
-            receipt: json!({"audience":audience,"id":pin.id,"revision":pin.revision}),
+            receipt: json!({"audience":"organization","id":pin.id,"revision":pin.revision}),
             guidance: json!({"rule":note.document,"limits":uncertainty}),
             space,
             pin: pin.clone(),
