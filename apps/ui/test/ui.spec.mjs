@@ -684,7 +684,7 @@ test('activity lists tasks by state', async ({ page, open }) => {
   await page.click('#view-activity') // a second click keeps Activity open
   const view = page.locator('#activity')
   await expect(view).toBeVisible()
-  await expect(view.locator('.act-pill')).toHaveText(['Needs your answer', 'Ready for review', 'Not started', 'Done', 'Done', 'Needs your answer', 'Ready for review', 'Done'])
+  await expect(view.locator('.act-pill')).toHaveText(['Needs your answer', 'Ready for review', 'Not started', 'Done', 'Needs your answer', 'Ready for review', 'Done'])
   await expect(view.locator('.act-stat .n')).toHaveText(['4', '0', '7'])
   await expect(view.locator('.act-bar')).toHaveCount(14)
   await shot(page, 'activity')
@@ -700,6 +700,8 @@ test('a task archives from Activity, leaves the counts and unarchives from Archi
   await page.click('#view-activity')
   const view = page.locator('#activity'), privately = view.locator('.act-place').first()
   await expect(privately.locator('.act-place-head .count')).toHaveText('4')
+  await expect(privately.locator('.act-archived-toggle')).toHaveAttribute('aria-expanded', 'false')
+  await privately.locator('.act-archived-toggle').click()
   await expect(privately.locator('.act-group', { hasText: 'Archived' }).locator('.name')).toHaveText(['Compare offsite hotels'])
   await view.getByText('Collect vendor contacts').click()
   await view.locator('.act-detail').getByRole('button', { name: 'Archive “Collect vendor contacts”' }).click()
@@ -714,6 +716,24 @@ test('a task archives from Activity, leaves the counts and unarchives from Archi
   await view.locator('.act-detail').getByRole('button', { name: 'Unarchive “Compare offsite hotels”' }).click()
   await expect(privately.locator('.act-place-head .count')).toHaveText('4')
   await expect(privately.locator('.act-group', { hasText: 'Archived' }).locator('.name')).toHaveText(['Collect vendor contacts'])
+})
+
+test('the Archived group on Activity opens from its heading and stays open after reload', async ({ page, open }) => {
+  await open('/')
+  await page.click('#view-activity')
+  const privately = page.locator('#activity .act-place').first(), toggle = privately.locator('.act-archived-toggle'), names = privately.locator('.act-archived .name')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(names).toHaveCount(0)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(names).toHaveText(['Compare offsite hotels'])
+  await shot(page, 'activity-archived-open')
+  await page.reload()
+  await page.click('#view-activity')
+  await expect(privately.locator('.act-archived-toggle')).toHaveAttribute('aria-expanded', 'true')
+  await expect(names).toHaveText(['Compare offsite hotels'])
+  await privately.locator('.act-archived-toggle').click()
+  await expect(names).toHaveCount(0)
 })
 
 test('a space task archives from the panel row and unarchives from its Archived group', async ({ page, open }) => {

@@ -799,7 +799,7 @@ Viewers and archived spaces are refused. Each `activity` entry reports
 and sub-tasks, and an agent can still advance it. The client drops an archived
 task and everything under it from Running, Waiting, Done and the counts, and
 lists it under Archived in Activity and the panel beside the chat, where it
-unarchives. Tasks have no delete: their events, runs and sub-task links have no
+unarchives. In Activity, each place's Archived group is a heading that opens and closes it; it starts closed, and the choice is kept in this browser. Tasks have no delete: their events, runs and sub-task links have no
 erasure path, and a space's tasks go only when the space is deleted.
 
 ```json

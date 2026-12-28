@@ -150,6 +150,7 @@
   const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; } };
   const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* display state only */ } };
   let detailsOpen = stored('details-open', true), closedGroups = stored('details-closed', ['Archived']);
+  let archivedPlaces = stored('activity-archived-open', []); // places whose Archived group is open on the Activity page; closed by default
   const details = node('aside', 'details'); details.id = 'details'; details.setAttribute('aria-label', 'Work here');
   view.after(details);
   const toggle = button('icon details-toggle', () => { detailsOpen = !detailsOpen; store('details-open', detailsOpen); renderHere(); }, icon('panel', ''));
@@ -291,9 +292,12 @@
       }
       if (!groups.length && !loose.length) section.append(node('div', 'none', focus ? 'No work from this chat yet' : 'No work yet'));
       if (tree.archived.length && !focus) {
-        const g = node('div', 'act-group'), origin = node('div', 'act-origin muted');
-        origin.append(icon('archive'), node('span', 'act-origin-name', 'Archived'));
-        g.append(origin, renderTasks(place, tree, tree.archived)); section.append(g);
+        const key = placeKey(place), open = archivedPlaces.includes(key), g = node('div', `act-group act-archived${open ? '' : ' closed'}`);
+        const toggle = button('act-origin muted act-archived-toggle', () => { archivedPlaces = open ? archivedPlaces.filter(k => k !== key) : [...archivedPlaces, key]; store('activity-archived-open', archivedPlaces); render(); });
+        toggle.setAttribute('aria-expanded', String(open));
+        const chev = node('span', 'chev'); chev.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5 8 6l-4 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+        toggle.append(chev, icon('archive'), node('span', 'act-origin-name', 'Archived'), node('span', 'hint', String(tree.archived.length)));
+        g.append(toggle); if (open) g.append(renderTasks(place, tree, tree.archived)); section.append(g);
       }
       listed += groups.length + loose.length;
       list.append(section);
