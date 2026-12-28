@@ -46,6 +46,7 @@ export function rustOps(source, name) {
 // The contract test checks each name still appears in Worker.ts.
 const WORKER_OPS = {
   teammate_sign_ins: { required: [], optional: [] },
+  attention: { required: ['control'], optional: [] },
   connection_learning: { required: ['control'], optional: [] },
   memory_review: { required: ['session', 'command'], optional: [] },
   settings_complete: { required: ['code'], optional: [] },
@@ -82,5 +83,8 @@ export function refusal(ops, request) {
   const missing = spec.required.filter(k => !(k in request))
   if (unknown.length) return `${request.op}: unknown field ${unknown.join(', ')}`
   if (missing.length) return `${request.op}: missing field ${missing.join(', ')}`
+  if (request.op === 'attention') return refusal(controls, request.control)
   return null
 }
+
+const controls = rustOps(read('crates/runtime/desk/src/desk/team/attention.rs'), 'Control')

@@ -13,6 +13,7 @@ const shapes = JSON.parse(readFileSync(new URL('recorded-shapes.json', import.me
 const ops = operations()
 // Nested commands the UI sends inside `change`, `memory_review`, `connection_learning`, `space_learning` and `conversation_question`.
 const nested = { ...rustOps(read('crates/core/harness/src/desk/types.rs'), 'Command'), ...rustOps(read('crates/runtime/harness/src/memory/hosted.rs'), 'Control'),
+  ...rustOps(read('crates/runtime/desk/src/desk/team/attention.rs'), 'Control'),
   ...rustOps(read('crates/runtime/desk/src/desk/team/learning.rs'), 'Control'), ...rustOps(read('crates/runtime/desk/src/desk/backend.rs'), 'SpaceLearning'),
   ...rustOps(read('crates/core/harness/src/conversation/questions.rs'), 'Command') }
 const conversation = read('crates/core/harness/src/conversation.rs')
@@ -85,7 +86,7 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
     for (const [, op] of read(`apps/ui/${file}`).matchAll(/\{\s*op:\s*'(\w+)'/g)) sent.add(op)
   const unknown = [...sent].filter(op => !ops[op] && !nested[op])
   assert.deepEqual(unknown, [], `ops the desk would refuse: ${unknown.join(', ')}`)
-  for (const op of ['teammate_sign_ins', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
+  for (const op of ['teammate_sign_ins', 'attention', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
 })
 
 test('fields only the hosted Worker adds or takes are still in its source', () => {
@@ -111,6 +112,27 @@ function turnState(state, where, reply = false) {
   if (state.stage && !stages.includes(state.stage)) problems.push(`${where}: stage ${state.stage}`)
   return problems
 }
+
+test('heartbeat history and owner state use the Rust receipt fields', async () => {
+  control.reset()
+  const work = read('crates/core/harness/src/organization/store/work.rs')
+  const result = rustFields(work, 'AttentionResult'), outcomes = rustOps(work, 'Outcome')
+  const [status, page] = await answer('maya', { op: 'organization_work', before: null })
+  assert.equal(status, 200)
+  assert.deepEqual(Object.keys(page).sort(), rustFields(work, 'WorkPage').required.sort())
+  assert.ok(page.attention.length)
+  for (const check of page.attention) {
+    assert.deepEqual(Object.keys(check).sort(), result.required.sort())
+    assert.ok(outcomes[check.outcome])
+  }
+  const [code, state] = await answer('owner', { op: 'attention', control: { op: 'read' } })
+  assert.equal(code, 200)
+  const source = read('crates/runtime/desk/src/desk/team/attention.rs')
+  const body = source.slice(source.indexOf('fn status(&self)'), source.indexOf('fn dismiss_findings('))
+  for (const field of Object.keys(state)) assert.ok(body.includes(`"${field}":`), field)
+  assert.equal(state.last.at_ms, page.attention[0].at_ms)
+  assert.equal(state.last.outcome, page.attention[0].outcome)
+})
 
 test('mock replies fit the real desk', async () => {
   control.reset()

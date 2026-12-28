@@ -10,11 +10,13 @@
 <link rel="stylesheet" href="memories.css">
 <link rel="stylesheet" href="activity.css">
 <link rel="stylesheet" href="threads.css">
+<link rel="stylesheet" href="heartbeat.css">
 <script src="app.js" defer></script>
 <script src="workflows.js" defer></script>
 <script src="memories.js" defer></script>
 <script src="activity.js" defer></script>
 <script src="threads.js" defer></script>
+<script src="heartbeat.js" defer></script>
 </head>
 <body>
 <div class="rail">
@@ -48,6 +50,41 @@
     <button class="icon" type="button" id="more" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="false" aria-controls="chat-menu" data-icon="more" hidden></button>
     <div id="chat-menu" role="menu" aria-label="Chat actions" hidden></div>
   </header>
+  <section id="heartbeat" aria-label="Heartbeat review" hidden>
+    <div class="hb-main">
+      <div class="hb-scroll">
+        <div class="hb-sheet">
+          <div class="hb-top">
+            <div class="hb-pet"></div>
+            <div class="hb-label"><h2></h2><div class="hb-next"></div></div>
+            <button type="button" class="icon" id="hb-refresh" aria-label="Refresh heartbeat" title="Refresh status and history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6"/></svg></button>
+            <button type="button" class="secondary" id="hb-history-toggle" aria-controls="hb-history" aria-expanded="false">History</button>
+          </div>
+          <div id="hb-status" role="status"></div>
+          <div id="hb-review"></div>
+        </div>
+      </div>
+      <div class="hb-bottom">
+        <div id="hb-continue"></div>
+        <form id="hb-compose" hidden>
+          <div id="hb-prompts"></div>
+          <div class="hb-input">
+            <div id="hb-quote" hidden></div>
+            <textarea rows="2" id="hb-message" aria-label="Discuss heartbeat privately" placeholder="What should I flag differently next time?"></textarea>
+            <div class="hb-controls">
+              <button type="button" class="plain" id="hb-context"></button>
+              <button type="submit" id="hb-send" aria-label="Send to private discussion" title="Send to private discussion" disabled data-icon="up"></button>
+            </div>
+          </div>
+          <div class="hint" id="hb-hint"></div>
+        </form>
+      </div>
+    </div>
+    <aside id="hb-history" aria-label="Check history">
+      <header><h2>Check history</h2><button type="button" class="icon" aria-label="Close history" data-icon="close"></button></header>
+      <nav aria-label="Checks"></nav>
+    </aside>
+  </section>
   <div class="scroll" id="scroll"><div class="thread" id="thread" role="log" aria-label="Messages"></div></div>
   <div class="foot">
     <div class="card">

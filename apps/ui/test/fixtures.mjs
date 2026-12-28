@@ -188,5 +188,25 @@ export function scenario(now) {
       document: '# Prepare a follow-up\n\nCheck the source, then the destination, then draft for review with an independent readback.' },
     approval: { id: 'prepare-followup', change: { action: 'install' }, digest: 'g'.repeat(64) } } }
 
-  return { chats, spaces, workflows, memories, candidates, sources, tasks, spaceTasks, taskTurns, taskSteps, attention, reviews, learning, guidance, roles: { chat: MODEL, decision: 'claude-haiku-5-5', hand: MODEL }, names: {}, github: { maya: 'mayachen' }, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
+  const at = now - 8 * MIN, due = at + 4 * HOUR
+  const checks = ['needs_attention', 'quiet', 'drafted', 'briefed', 'quiet', 'proposed', 'deferred', 'incomplete'].map((outcome, i) =>
+    ({ revision: 87 - 10 * i, at_ms: at - 4 * HOUR * i, outcome, drafts: outcome === 'drafted' ? 2 : 0, waiting: i ? 0 : 1 }))
+  const items = [
+    ['hot', 'The venue needs a decision on the new launch date before Friday.', 'Launch / Venue hold', 'attention'],
+    ['watching', 'The shipping forecast is due this afternoon. Check again after the update.', 'Operations / Forecast', 'revisit'],
+    ['heads_up', 'The design team added an evening walkthrough for the release.', 'Calendar / Design review', 'finding'],
+  ]
+  const lines = items.map(([section, text], i) => ({ section, text, sources: [String(i + 1).repeat(64)] }))
+  const review = items.map(([, , reference, kind], i) => ({ source: lines[i].sources[0], kind, reference, revision: 'v1', ref: i + 1,
+    ...(kind === 'attention' ? { reason: 'decision' } : kind === 'revisit' ? { at_ms: due } : {}) }))
+  const heartbeat = {
+    status: 'scheduled', revision: checks[0].revision, attempts: 8, requests: 6, alarm_ms: due, current: null,
+    last_completed_ms: at, coverage: { at_ms: at, records: 28, pages: 2, digest: 'a'.repeat(64) },
+    last: { outcome: checks[0].outcome, at_ms: at, review, briefing: { lines, markdown: lines.map(l => l.text).join('\n') } },
+    grant: { remaining: 3, policy: { interval_ms: 4 * HOUR, feeds: { briefing: true, accounts: [{ account: 'operations' }, { account: 'calendar' }] } } },
+    inbox: { [review[0].source]: { reason: 'decision', kind: 'source', reference: review[0].reference, revision: 'v1', at_ms: at } },
+    findings: { [review[2].source]: { reference: review[2].reference, text: lines[2].text, revision: 'v1', at_ms: at } },
+    muted: [], follow_ups: { waiting: 1, earliest_ms: due }, suggestions: {}, handoff: null,
+  }
+  return { heartbeat, checks, chats, spaces, workflows, memories, candidates, sources, tasks, spaceTasks, taskTurns, taskSteps, attention, reviews, learning, guidance, roles: { chat: MODEL, decision: 'claude-haiku-5-5', hand: MODEL }, names: {}, github: { maya: 'mayachen' }, signIns: { observed_since: new Date(now - 30 * 24 * HOUR).toISOString().slice(0, 10) } }
 }

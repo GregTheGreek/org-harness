@@ -61,7 +61,7 @@ let blank = 0, ready = false, reviewed = null, problem = null, authGeneration = 
 // A thread a chat or space started (a task, threads.js) has its own address: ?thread=<task ID>.
 const linkOf = session => location.pathname + (!session ? '' : session.startsWith('space:') ? `?space=${encodeURIComponent(session.slice(6))}`
   : session.startsWith('task:') ? `?thread=${encodeURIComponent(session.slice(5))}` : `?chat=${encodeURIComponent(session)}`);
-const LISTS = {spaces: 'Spaces', chats: 'Private chats'};
+const LISTS = {spaces: 'Spaces', chats: 'Private chats', heartbeat: 'Heartbeat'};
 // On a phone the rail and the sidebar form one drawer over the open page; choosing anything in it closes it.
 const phone = matchMedia('(max-width: 640px)');
 const listLink = name => `${location.pathname}?view=${name}`;
@@ -87,6 +87,7 @@ function lock() {
   authGeneration++; token = null; sessionStorage.removeItem('desk-token');
   release(attached); attached = []; attachError = null; chats = []; spaces = []; names = {}; email = ''; current = null; missing = null; listing = null; outbox.forEach(j => release(j.images)); outbox = []; $('#dialog').close?.(); $('#dialog').replaceChildren(); ready = false; spacesEnabled = false; reviewed = null; host = {enabled: false}; member = ''; query = '';
   owner = false; plan = null; planLink = null; planProblem = null; planBusy = false; planConfirm = null; planCode = ''; clearTimeout(planTimer);
+  window.heartbeatView?.reset();
   $('#message').value = ''; $('#search').value = ''; problem = 'Access expired. Open a fresh private desk URL.';
   render();
 }
@@ -152,6 +153,7 @@ async function loadChats(quiet = false) {
     const [snapshot, page] = await Promise.all([api({op: 'snapshot'}), api({op: 'sessions'})]);
     host = snapshot.foreground || {enabled: false}; member = snapshot.member?.principal || ''; owner = snapshot.member?.owner === true;
     names = snapshot.people || {}; email = snapshot.member?.email || ''; models = snapshot.models || null;
+    window.heartbeatView?.identify(snapshot);
     // Only the owner may read or change the model plan; other members never send `settings`.
     if (owner && !plan) await loadPlan();
     // One unreadable chat must not hide the others.
@@ -164,7 +166,7 @@ async function loadChats(quiet = false) {
     if (missing && chatOf(missing)) { current = missing; missing = null; reviewed = null; }
     if (!seen) { seen = Object.fromEntries(chats.filter(c => c.turns.length).map(c => [c.session, c.turns.at(-1).request])); store('chat-seen', seen); }
     problem = null;
-  } catch (error) { problem = error.message; }
+  } catch (error) { if (token) problem = error.message; }
   if (!quiet) render(true);
 }
 async function loadChat(session, space) {
@@ -765,6 +767,7 @@ function addSection(list, title, items, action, empty) {
 // "Need you" lists the threads waiting on the reader's answer or review, as Amp's filter does.
 let needOnly = false;
 function renderAll(list) {
+  if (ready && token && window.heartbeatView) list.append(window.heartbeatView.entry());
   const need = window.threads?.needing() || [];
   if (needOnly && !need.length) needOnly = false;
   if (need.length) {
@@ -773,7 +776,7 @@ function renderAll(list) {
     list.append(chip);
     if (needOnly) { list.append(...need); return; }
   }
-  const roots = chats.filter(c => !c.parent && !isArchived(c) && c.kind !== 'task'), pinned = roots.filter(c => pins.includes(c.session)), rest = roots.filter(c => !pins.includes(c.session));
+  const roots = chats.filter(c => !c.parent && !isArchived(c) && c.kind !== 'task' && (!window.heartbeatView?.discussion(c) || pins.includes(c.session))), pinned = roots.filter(c => pins.includes(c.session)), rest = roots.filter(c => !pins.includes(c.session));
   const alone = rest.filter(c => !spaceOf(c.space)), open = spaces.filter(s => s.state !== 'archived');
   if (pinned.length) addSection(list, 'Pinned', pinned);
   if (spacesEnabled) {
@@ -1103,6 +1106,14 @@ function render(jump = false) {
   pin.hidden = !chat || !!parent || isArchived(chat); pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
   $('#more').hidden = chat?.kind === 'task' ? !window.threads.actions(chat).length : !space && !manageable(chat); if ($('#more').hidden) showMenu(false);
 
+  const heartbeat = listing === 'heartbeat', discussion = window.heartbeatView?.discussion(chat);
+  $('#heartbeat').hidden = !heartbeat; scroll.hidden = heartbeat;
+  window.heartbeatView?.sync(heartbeat);
+  if (discussion) {
+    crumb.textContent = 'Heartbeat'; crumb.href = listLink('heartbeat'); crumb.title = 'Back to Heartbeat';
+    $('#title').textContent = discussion === '0' ? 'Private discussion' : `Check ${discussion} · Private discussion`;
+  }
+  $('.chat').classList.toggle('hb-discussion', !!discussion);
   const thread = $('#thread'); thread.replaceChildren();
   // Compact rows: one header per run of messages from the same sender within five minutes; later rows show their time on hover.
   // A member who chose the right side in Settings sees their own messages mirrored: avatar on the right, then their time.
@@ -1129,7 +1140,10 @@ function render(jump = false) {
     const picked = asked?.options.find(o => o.label === turn.prompt.replace(/^@agent\s+/i, '').trim());
     if (answer || status !== 'completed' || mentionsAgent(turn.prompt)) asked = null;
     // A thread's turn that no person started, such as a scheduled check-in, shows only the agent's side.
-    if (turn.prompt.trim() || turn.images?.length || chat.kind !== 'task') row(turn.sender || me, turn.at_ms, [...said(turn.prompt, picked), ...pictures(imageUrls(chat, turn.images))], picked || !turn.prompt.trim() ? null : turn.prompt);
+    if (turn.prompt.trim() || turn.images?.length || chat.kind !== 'task') {
+      const parts = discussion && turn === chat.turns[0] ? window.heartbeatView.message(turn.prompt) : said(turn.prompt, picked);
+      row(turn.sender || me, turn.at_ms, [...parts, ...pictures(imageUrls(chat, turn.images))], picked || !turn.prompt.trim() ? null : turn.prompt);
+    }
     // In a space, a small robot marks every message the agent has read: waiting its turn, weighing it, passed over, answering or answered.
     if (isSpaceChat(chat) && (SEEN.includes(status) || turn.state.considered || (status === 'completed' && (turn.mention || answer)))) {
       const mark = setIcon(node('span', 'seen'), 'robot'); mark.title = 'Seen by the agent'; mark.setAttribute('aria-label', mark.title);
@@ -1173,7 +1187,9 @@ function render(jump = false) {
     row(me, job.at, [...(job.choice ? [pickedLine(job.prompt, job.prompt.replace(/^@agent\s+/i, ''))] : said(job.prompt)), ...pictures(job.images?.map(i => i.preview)), ...(job.sending ? [] : [node('div', 'status', 'Not confirmed')])]);
     if (job.sending) thread.lastChild.classList.add('sending');
   }
-  if (listing) {
+  if (heartbeat) {
+    if (!ready || !token) $('#hb-status').textContent = problem || 'Opening…';
+  } else if (listing) {
     const spaced = listing === 'spaces', items = spaced ? spaces.map(s => chatOf(spaceKey(s.id))).filter(Boolean) : chats.filter(c => !c.parent && !spaceOf(c.space));
     const top = node('div', 'list-top'), add = button(spaced ? 'New space' : 'New chat', () => spaced ? newSpace() : openChat(null)); add.className = 'secondary';
     top.append(node('p', 'hint', spaced ? 'Shared chats with colleagues. Members see the whole history.' : 'Your own chats with the agent. Only you see them.'));
@@ -1409,7 +1425,7 @@ $('.chat').addEventListener('drop', e => {
 function route() {
   if (document.body.dataset.page) $('#view-all').click(); // leave Workflows or Memories for the chat
   const target = linked(), list = listed();
-  if (list) { current = null; missing = null; listing = list; query = $('#search').value = ''; $('#search').hidden = true; showSidebar(true); render(true); return; }
+  if (list) { current = null; missing = null; listing = list; query = $('#search').value = ''; $('#search').hidden = true; if (list !== 'heartbeat') showSidebar(true); else if (phone.matches) showSidebar(false); render(true); return; }
   if (target?.startsWith('task:')) window.threads?.ensure(target.slice(5)); // a thread's chat exists once its task has loaded
   if (target && !chatOf(target)) { current = null; listing = null; missing = target; render(true); return; }
   openChat(target);
@@ -1417,7 +1433,7 @@ function route() {
 function navigate(href) { history.pushState(null, '', href); route(); }
 addEventListener('popstate', route);
 appLink($('#crumb'), listLink('chats'));
-$('#view-all').addEventListener('click', () => { query = $('#search').value = ''; $('#search').hidden = true; if (!phone.matches) showSidebar(true); renderSidebar(); });
+$('#view-all').addEventListener('click', () => { if (listing === 'heartbeat' && !document.body.dataset.page) openChat(null); query = $('#search').value = ''; $('#search').hidden = true; if (!phone.matches) showSidebar(true); renderSidebar(); });
 $('#model').addEventListener('click', showPlan);
 $('#share').addEventListener('click', () => { const space = currentSpace(); if (space) showSpace(space); });
 $('#more').addEventListener('click', () => showMenu(chatMenu.hidden));
@@ -1540,7 +1556,7 @@ setInterval(async () => {
   if (polling || outbox.some(j => j.sending) || !token || !(live || host.active || shared || open)) return;
   polling = true;
   // Redraw only on change, so reading, selecting text and scrolling are not disturbed.
-  const shape = () => JSON.stringify([chats, spaces, host, problem]), before = shape();
+  const shape = () => JSON.stringify([chats, spaces, host, member, owner, problem]), before = shape();
   try {
     if (shared || !(live || open)) await loadChats(true);
     else { if (live) await loadChat(live.session); if (open) await loadChat(current); }
@@ -1587,7 +1603,7 @@ window.chatApp = {api, markdown, titleOf, isRunning, chats: () => chats, signedI
   where: () => ({session: rootOf(chatOf(current))?.session || current, space: rootOf(chatOf(current))?.space || null})};
 if (!token) problem = 'Open a private desk URL to sign in.';
 if (phone.matches && (linked() || listed())) showSidebar(false);
-placeRail(); if (token) loadChats();
+placeRail(); document.addEventListener('DOMContentLoaded', () => { if (token) loadChats(); }, {once: true});
 
 // Dictation: the mic button transcribes speech into the message box with the browser's own speech recognition.
 // Browsers without it hide the button. Recognition may run on the browser vendor's servers.

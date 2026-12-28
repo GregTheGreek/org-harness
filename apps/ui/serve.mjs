@@ -9,6 +9,8 @@ const desk = new URL((await readFile(join(state, 'desk-url.txt'), 'utf8')).trim(
 const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],
   '/workflows.js': ['workflows.js', 'text/javascript'], '/workflows.css': ['workflows.css', 'text/css'],
   '/memories.js': ['memories.js', 'text/javascript'], '/memories.css': ['memories.css', 'text/css'],
+  '/heartbeat.js': ['heartbeat.js', 'text/javascript'], '/heartbeat.css': ['heartbeat.css', 'text/css'],
+  '/threads.js': ['threads.js', 'text/javascript'], '/threads.css': ['threads.css', 'text/css'],
   '/activity.js': ['activity.js', 'text/javascript'], '/activity.css': ['activity.css', 'text/css'] }
 const origin = `http://127.0.0.1:${port}`
 

@@ -18,12 +18,42 @@ Keep the printed URL private. Stop both processes when done.
 | Private Threads and Spaces | [app.js](../apps/ui/app.js) | [Conversations](LOCAL.md#foreground-conversation-api), [space messages](SPACES.md#spaces) |
 | Tracked Threads | [threads.js](../apps/ui/threads.js) | [Thread reads, answers and follow-ups](TASKS.md#a-tasks-thread) |
 | Activity and side panel | [activity.js](../apps/ui/activity.js) | [Task origin and state](#activity) |
+| [Heartbeat](#heartbeat) | [heartbeat.js](../apps/ui/heartbeat.js) | [Organization results](TASKS.md#organization-work) and [owner briefing](ATTENTION.md#owner-briefing) |
 | Scheduled work | [workflows.js](../apps/ui/workflows.js) | [Workflows](#workflows) |
 | Knowledge | [memories.js](../apps/ui/memories.js) | [Memories](#memories) |
 
 Use the [module index](../crates/README.md#module-index) for supporting files.
 Check owner, member and viewer states when changing visible actions.
 Only the authenticated host can authorize an operation.
+
+## Heartbeat
+
+Select the owl in All chats or open `?view=heartbeat`. The owl marks a running
+check, unread results or discussion replies, and a paused schedule. **History**
+groups checks by day. A check number is its recorded revision. Every member can
+read outcomes, draft counts and waiting follow-ups. The client pages backward
+through `organization_work` with `next_before`.
+
+The hosted owner also sees the [latest briefing](ATTENTION.md#owner-briefing),
+source decisions, outstanding items, schedule and coverage through the Worker's
+`attention` read. A running check shows a deadline. **Last proposed work** links
+to tracked Threads and shows draft statuses from the most recent handoff.
+Older checks retain only the shared result. **Mute** hides a reminder from
+future checks until **Restore**.
+**Dismiss** retires a finding until its evidence changes. These actions require
+the current revision. Refresh after an unconfirmed change. The Worker's existing
+[default schedule](CLOUDFLARE.md#reads-that-can-start-work) still applies.
+
+Use **Discuss** to select one item or **Preview context** to inspect the check
+summary before sending. A full briefing includes decision counts and read
+coverage. Selecting an item limits the briefing and reasons to that item.
+Neither includes the source links. **View applied rule** reads the exact memory revision
+used by the check when it is still available. **Discuss a revision** adds the rule
+and its limits to an editable draft. Sending starts a private Thread. The first
+request ID ties it to the check, so **Continue private discussion** and History
+can reopen it after a reload. Open **Heartbeat context** in the Thread to see the
+original attachment. The Thread uses [private conversation memory](ORGANIZATION-MEMORY.md#remember-requests).
+Suggestions leave the schedule and pinned rules unchanged.
 
 ## Test the UI without Rust
 

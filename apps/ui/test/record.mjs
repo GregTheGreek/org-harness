@@ -108,6 +108,7 @@ try {
   const toggle = flows.workflows.find(w => w.control.kind === 'toggle')
   if (toggle) await api(owner, { op: 'workflow_set', id: toggle.id, enabled: !toggle.control.enabled, revision: toggle.control.revision })
   await api(owner, { op: 'workflows' })
+  await api(owner, { op: 'organization_work', before: null })
   for (const token of [owner, as.maya]) { await api(token, { op: 'activity' }); await api(token, { op: 'snapshot' }) }
   await api(owner, { op: 'settings' }, { status: 200 }).catch(() => null)
 

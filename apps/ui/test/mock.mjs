@@ -254,6 +254,23 @@ const handlers = {
     if (clean) state.names[p] = clean; else delete state.names[p]
     return { name: state.names[p] ?? null, revision: 7 }
   },
+  organization_work: (p, { before }) => {
+    const all = state.checks.filter(check => before == null || check.revision < before)
+    const attention = all.slice(0, 5)
+    return { entries: [], next: null, attention, next_before: all.length > attention.length ? attention.at(-1).revision : null }
+  },
+  attention: (p, { control }) => {
+    if (!MEMBERS[p].owner) refuse('Owner required', 403)
+    const data = state.heartbeat, { op, id, revision } = control
+    if (op === 'read') return data
+    if (data.revision !== revision || data.status === 'running') refuse('The check changed. Refresh first.')
+    if (op === 'mute' && data.inbox[id]) { delete data.inbox[id]; data.muted.push(id) }
+    else if (op === 'restore' && data.muted.includes(id)) data.muted = data.muted.filter(key => key !== id)
+    else if (op === 'dismiss_finding' && data.findings[id]) delete data.findings[id]
+    else refuse('No matching item.')
+    data.revision++
+    return { ...data, work: null }
+  },
   workflows: () => ({ now_ms: Date.now(), workflows: state.workflows }),
   // As the desk's archive_task: one of the caller's private tasks, or a task of an open space they contribute to.
   archive_task: (p, { space, id, archived }) => {
