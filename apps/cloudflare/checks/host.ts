@@ -636,6 +636,48 @@ async function verify() {
     Assert.equal((await api({ op: 'space_history', space: room }, member)).sessions.length, sessions + 1)
     Assert.equal((await reply('c1'))?.answer, 'Space answer')
     Assert.equal((await api({ op: 'conversation', session: own.session })).host.model, 'claude-haiku-5-5')
+    // OpenAI connects with an API key beside the Claude plan. Its models are offered once it is connected, and a GPT
+    // chat model answers new private chats and the space's next reply, while existing chats keep their Claude model.
+    {
+      const openai = (command: object, identity = owner, status = 200) => api({ ...command, provider: 'codex' }, identity, status)
+      const chosen = (await api({ op: 'model_roles' })).roles
+      Assert.deepEqual((await api({ op: 'model_roles' })).providers, ['claude', 'codex'])
+      Assert.equal((await openai({ op: 'settings' })).account.signed_in, false)
+      await openai({ op: 'settings' }, member, 403)
+      await api({ op: 'model_roles', roles: { ...chosen, chat: 'gpt-6.2-astra' } }, owner, 400)
+      Assert.equal((await openai({ op: 'settings_sign_in', key: 'sk-not-the-fixture-key-0123' })).sign_in.error, 'OpenAI did not accept this key.')
+      const linked = await openai({ op: 'settings_sign_in', key: 'sk-fixture-openai-key-0123456789' })
+      Assert.deepEqual([linked.method, linked.account.signed_in], ['key', true])
+      Assert.doesNotMatch(JSON.stringify(linked) + JSON.stringify(await openai({ op: 'settings' })), /sk-/)
+      Assert.deepEqual((await api({ op: 'snapshot' })).models.available.filter((id: string) => id.startsWith('gpt-')), ['gpt-6.2-astra', 'gpt-5.4-mini'])
+      await api({ op: 'model_roles', roles: { ...chosen, chat: 'gpt-6.2-astra' } })
+      const gpt = await api({ op: 'session_new', role: 'executive' })
+      await api({ op: 'session_create', session: gpt.session, role: 'executive', digest: gpt.digest })
+      await api({ op: 'conversation_send', session: gpt.session, request: 'gpt', prompt: 'Answer from OpenAI' })
+      Assert.equal((await until(async () => {
+        const turn = (await api({ op: 'conversation', session: gpt.session })).conversation.turns.at(-1)?.state
+        return turn?.status === 'completed' ? turn : undefined
+      })).answer, 'OpenAI answer')
+      Assert.deepEqual([(await api({ op: 'conversation', session: gpt.session })).host.model, (await api({ op: 'conversation', session: own.session })).host.model], ['gpt-6.2-astra', 'claude-haiku-5-5'])
+      const gptRoom = (await api({ op: 'space_create', name: 'OpenAI room', goal: 'Check OpenAI replies' })).id as string
+      await api({ op: 'space_send', space: gptRoom, request: 'g1', text: '@agent answer from OpenAI' })
+      Assert.equal((await until(async () => {
+        const r = (await api({ op: 'space_messages', space: gptRoom })).messages.find((m: { request: string }) => m.request === 'g1')?.reply
+        return r?.status === 'completed' ? r : undefined
+      })).answer, 'OpenAI space answer')
+      Assert.deepEqual((await (await fetch(base + '/__fixture/metrics')).json() as { openaiModels: string[] }).openaiModels.slice(-2), ['gpt-6.2-astra', 'gpt-6.2-astra'])
+      Assert.equal((await openai({ op: 'settings_sign_out' })).account.signed_in, false)
+      Assert.equal((await api({ op: 'snapshot' })).models.available.includes('gpt-6.2-astra'), false)
+      Assert.equal((await api({ op: 'model_roles' })).roles.chat, 'gpt-6.2-astra')
+      await api({ op: 'space_send', space: gptRoom, request: 'g2', text: '@agent still there?' })
+      Assert.deepEqual(await until(async () => {
+        const r = (await api({ op: 'space_messages', space: gptRoom })).messages.at(-1)?.reply
+        return r?.status === 'unavailable' || r?.status === 'completed' ? r : undefined
+      }), { status: 'unavailable', reason: 'no_model' })
+      await api({ op: 'model_roles', roles: chosen })
+      Assert.equal((await api({ op: 'conversation', session: gpt.session })).host.backend, 'codex')
+      console.log('PASS OpenAI API key beside the Claude plan: owner-only, checked and never returned, GPT replies in a new private chat and a space, models withdrawn on disconnect')
+    }
     // A provider failure after a tool call ends the reply as failed. The next mention cancels the open native
     // turn without replaying it and answers.
     await api({ op: 'space_send', space: room, request: 'cfail', text: '@agent SPACE_TOOL_FAIL check the budget' }, member)
@@ -817,7 +859,11 @@ async function verify() {
     await api({ op: 'settings' }, owner, 503, {}, '/__fixture/unrelayed')
     await api({ op: 'settings_sign_in', provider: 'claude' }, owner, 409)
     await api({ op: 'settings_complete', code: 'unused' }, owner, 409)
+    // The owner opens the picker before device sign-in. It must see the new plan without a vault restart.
+    const offersGPT = async () => (await api({ op: 'model_roles' }, owner, 200, {}, '/__fixture/alongside')).available.includes('gpt-6.2-astra')
+    Assert.equal(await offersGPT(), false)
     await signIn()
+    Assert.equal(await offersGPT(), true)
     const note = { op: 'memory_write', id: 'shared-rule', request: 'shared-rule-v1', at_ms: 100,
       title: 'Shared rule', summary: 'Review before acting', document: 'CHECKED_ORGANIZATION_NOTE Launch on Tuesday.', kind: 'reference' }
     await api(note, owner, 409)
@@ -982,12 +1028,12 @@ async function verify() {
       await fetch(base + '/__fixture/in-flight', { method: 'POST' })
       Assert.equal((await settled('p6', 'completed')).answer, 'Space answer')
       Assert.deepEqual(await waitFor('p7', reply => reply?.status === 'completed'), { status: 'completed', answer: 'Space answer' })
-      // Only the owner picks role models, and only models the plan serves. A plan with one model uses it for every role.
+      // Only the owner picks role models, and only models the plan serves.
       await api({ op: 'model_roles' }, member, 403)
       const roles = (await api({ op: 'model_roles' })).roles
       Assert.deepEqual(roles, { chat: 'gpt-6.2-astra', decision: 'gpt-6.2-astra', hand: 'gpt-6.2-astra' })
       await api({ op: 'model_roles', roles: { ...roles, chat: 'gpt-unknown' } }, owner, 400)
-      Assert.deepEqual((await api({ op: 'snapshot' }, member)).models, { available: ['gpt-6.2-astra'], roles })
+      Assert.deepEqual((await api({ op: 'snapshot' }, member)).models, { available: ['gpt-6.2-astra', 'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna'], roles, providers: ['codex'] })
       console.log('PASS hosted first pass: every message read, addressed ones and chatter quiet, one sent during a reply passed after it, marked reply answered on the decision model, quiet space memory lifecycle, owner-only role models')
       await api({ op: 'space_stop', space: room, request: 's6' }, member, 409)
       await api({ op: 'space_messages', space: room }, token('stranger@example.test'), 403)

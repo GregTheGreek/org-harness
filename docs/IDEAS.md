@@ -1,16 +1,16 @@
 # Capability ledger
 
-All 164 transfer decisions are closed. The application uses the configured
+All 165 transfer decisions are closed. The application uses the configured
 discussion model. [B23](#model-classification) tracks the separate decision
 about automatic model selection in GitHub.
 
 | Scope | Checked | SDK | Excluded | Resolved via issue | Open | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Foundation | 114 | 3 | 13 | 1 | 0 | 131 |
+| Foundation | 115 | 3 | 13 | 1 | 0 | 132 |
 | Shared spaces | 8 | 0 | 1 | 0 | 0 | 9 |
 | Backend portability | 8 | 2 | 1 | 0 | 0 | 11 |
 | Optional CRM | 13 | 0 | 0 | 0 | 0 | 13 |
-| All capabilities | 143 | 5 | 15 | 1 | 0 | 164 |
+| All capabilities | 144 | 5 | 15 | 1 | 0 | 165 |
 
 Use the [verification map](#verification-map) to find each check. The eight
 [research findings](#non-features-to-preserve) are separate from these counts.
@@ -260,6 +260,7 @@ posts (S09). A new post cannot steer an active space reply.
 | B24 | Resume a deferred lookup without repeating the start. | [Read receipts](CATALOG.md#deferred-reads) bind scope, session, catalog, capability, arguments and ticket. | Checked | Rust adapter API only. An uncertain start needs reconciliation. The host supplies the authenticated reader and polling. |
 | B25 | Inspect the actual shape of JSON results. | [Observed paths](CATALOG.md#inspect-observed-json) distinguish array elements, scalar types and truncation. | Checked | One sample or exact saved revision. No discovery call to an external tool, inferred grant or persistent schema. |
 | B26 | Resolve a thread from exact participants. | [Roster matching](CATALOG.md#resolve-conversation-members) requires complete, account-bound evidence and reports ambiguity. | Checked | Adapters supply canonical member IDs and full rosters. No contact merging, destination approval or send. |
+| B27 | Connect OpenAI alongside Claude. | The owner [connects OpenAI](CLOUDFLARE.md#connect-openai-beside-claude) by ChatGPT device sign-in with a relay, or by a sealed API key without one. Private chats and Spaces use the provider of the selected model. | Checked | No live account or deployment tested. Disconnecting does not reroute work. |
 
 ### Model classification
 
@@ -366,6 +367,7 @@ workerd and `scripts/check-eval` for scripted model behavior.
 | S03 | [Portable checks](../checks/space-learning-contract.rs) recover a committed write without a second publication and reject a forgotten note, an archived space and the wrong reviewer. [Local HTTP](../scripts/check-team) verifies the organization copy after restart. [Worker HTTP](../apps/cloudflare/checks/host.ts) exercises the space audience, peer isolation and a refused organization grant. |
 | S09, B21 | [Worker first pass and model roles](../apps/cloudflare/checks/host.ts) on scripted Claude and Codex plans. |
 | B22 | [Portable catalog contracts](../checks/transfer-contract.rs) and [hosted cross-member import](../apps/cloudflare/checks/procedure.ts) verify collision handling, target dependencies, exact approval, restart and readback. |
+| B27 | [OpenAI controls](../apps/cloudflare/checks/host-controls.ts) and [hosted replies](../apps/cloudflare/checks/host.ts) cover key validation, redaction, destination checks, GPT replies in a private chat and a Space, and disconnect. |
 | S01–S02, S04–S06, S08 | `scripts/check-team` and `apps/cloudflare/checks/host.ts` two-member chat, author attribution, host writer grants, removal, revocation and archive. [Team API](../checks/team-contract.rs) covers task decisions, session paging and retired IDs. See `crates/remorse/tests/spaces.rs`; `checks/spaces-contract.rs` native/WASM and pre-dispatch denial; `checks/hosted-workspace-contract.rs` plus workerd workspace member/CAS/archive checks. Both hosts run mentions. [Hosted task checks](../apps/cloudflare/checks/machine.ts) exercise separate space task sessions and contributor follow-ups. |
 | F01–F02, F04–F09, B08 | [Workflow guidance](../crates/remorse/tests/workflow.rs), [artifacts](../crates/remorse/tests/artifacts.rs), [local operator](../apps/local/src/operator.rs), [hand](../apps/cloudflare/checks/hand.ts) and B04. Human usefulness and delivery remain separate. |
 | P01–P10, P14, B01–B02, B05 | [Backend refusal](../crates/remorse/tests/backend.rs), [prompt](../crates/remorse/tests/prompt.rs), [native guards](../apps/local/src/backend/guard_checks.rs), [catalog](../checks/catalog-contract.rs), [roles](../checks/roles-contract.rs) and [hosted inference](../apps/cloudflare/checks/inference.ts). |

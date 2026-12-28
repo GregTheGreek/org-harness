@@ -20,8 +20,8 @@ Start with the route you actually intend to call.
 ## Worker and adapter coverage
 
 The [host Worker](../apps/cloudflare/host/Worker.ts) authenticates Cloudflare
-Access requests to `POST /api`. The owner configures a Claude plan directly
-or a ChatGPT plan through the Codex relay. Rust makes the memory, revision,
+Access requests to `POST /api`. The owner can connect OpenAI alongside Claude
+using a key or a ChatGPT plan through the Codex relay. Rust makes the memory, revision,
 task and approval decisions. The host supplies identity and transport.
 
 | Entry point | Installed Worker commands | Verification boundary |
@@ -66,7 +66,7 @@ and model use first.
 | Private conversation polling after restart | An eligible saved handoff can resume the same request under the original limits. A duplicate does not grant a fresh turn. | [Admission and recovery](ADAPTERS.md#api-admission-and-recovery) |
 | `memory_review` with `command.op=read` | Apply pending personal changes from default review and reconcile alarm deadlines. An older pending task missing from the schedule can become due immediately. Existing retry times survive. | [Alarm adapter](../apps/cloudflare/src/Alarm.ts) and [session recovery](REVIEW.md#one-alarm-per-private-session) |
 | Owner `attention_catalog` | Calls the configured reader's `/catalog` endpoint for a preview. Treat discovery as an external read. | [Worker](../apps/cloudflare/host/Worker.ts) and [reader contract](ATTENTION.md#connected-account-reader) |
-| Owner `settings` | A provider status check may advance pending sign-in. It does not grant model or business-action approval. | [Plan control](../apps/cloudflare/host/Settings.ts) and [configuration](#configure-a-plan) |
+| Owner `settings`, or owner `snapshot` and `model_roles` with ChatGPT beside Claude | A provider status check may advance pending sign-in. It does not grant model or business-action approval. | [Plan control](../apps/cloudflare/host/Settings.ts) and [configuration](#configure-a-plan) |
 
 ## Object topology
 
@@ -349,8 +349,8 @@ Object class names are stable.
 - **Memory review** starts with default limits at each private thread's first message. The authenticated
   `memory_review` operation controls review through the shared session alarm.
   Publishing a saved copy still requires explicit approval.
-- **Model** — the owner connects one Claude or ChatGPT plan for this organization.
-  Member and task turns use that plan. The SDK vault seals it. Each discussion
+- **Model** — the owner manages the organization's connections and chooses the
+  model for each role. The SDK vault seals credentials. Each private discussion
   keeps its [configured model](#adaptive-model-routing).
   Other library backends need their own qualified host transport.
 
@@ -392,14 +392,35 @@ you control behind HTTPS. The pinned checkout includes `relay.Dockerfile` and
 `RELAY_SECRET` on the relay and in ignored `host/.secrets.json` alongside a
 different `PLAN_SECRET`. Use independent random values of at least 32 printable
 ASCII characters without spaces. Preserve an existing vault key. Keep secrets
-out of `deploy.local.json`. A missing relay, a non-HTTPS origin, a mismatched
+out of `deploy.local.json`. A ChatGPT plan without a relay, a non-HTTPS origin, a mismatched
 plan family or a stale agent receipt blocks packaging.
+
+### Connect OpenAI beside Claude
+
+Keep `modelProvider` set to `claude`. Without a relay, the owner opens **Model**,
+enters an OpenAI API key and picks a GPT model for **Chat**. No new Worker
+secret is required. The host checks the key against `api.openai.com/v1/models`,
+seals it with the existing `PLAN_SECRET` and stores it in the directory. It
+never returns the key and sends it only to `api.openai.com`.
+
+For ChatGPT device sign-in instead, configure `relayUrl` and `RELAY_SECRET`
+as above. The relay carries inference requests because chatgpt.com refuses
+direct requests from Workers. The owner chooses **Connect ChatGPT** and enters
+the one-time code on OpenAI's site.
+
+The Chat model applies to new private chats and the next Space reply. Existing
+private chats keep their model. Disconnecting removes GPT from the choices
+without changing saved roles or sending their work to another provider.
+
+### Check the connection
 
 With the `cf` CLI 1.0 or later installed, `node host/deploy.mjs --dry-run` checks the bundle
 without upload. Omitting `--dry-run` deploys it. The script creates a local
 secrets file with a vault key if absent. It never invents a shared relay secret.
 
-Use authenticated, same-origin JSON POST `/api` as the owner.
+Use authenticated, same-origin JSON POST `/api` as the owner. Commands default
+to the configured plan. For OpenAI beside Claude include `"provider":"codex"`
+in each command. For API key sign-in include `key` only on `settings_sign_in`.
 
 1. Send `{"op":"settings_sign_in"}`. With ChatGPT, visit `sign_in.verification_url`
    and enter `sign_in.user_code` there. With Claude, visit `sign_in.authorization_url`
@@ -409,11 +430,12 @@ Use authenticated, same-origin JSON POST `/api` as the owner.
    exchange. Codex refuses manual code submission. Treat the device code as
    sensitive. Responses use `no-store` and exclude tokens and account identifiers.
    Unavailable or uncertain state returns `signed_in: null`.
-3. Send `{"op":"settings_sign_out"}` to disconnect the configured plan.
-   Clients cannot select a different plan or relay in a command.
+3. Send `{"op":"settings_sign_out"}` to disconnect the selected provider.
+   Clients cannot choose a relay or supply a provider outside the host configuration.
 
 Chat and review adapters pass a current-authority callback to the host dispatch.
-The host passes it through the SDK's `Egress.send` option `beforeDispatch`.
+API key requests check it immediately before sending to OpenAI Responses.
+For subscriptions the host uses the SDK's `Egress.send` option `beforeDispatch`.
 The SDK invokes it after credential injection and before physical egress,
 reusing Rust's execution and task checks. It sends at most once per
 already-reserved native dispatch. The SDK's internal 401 refresh retry is explicitly

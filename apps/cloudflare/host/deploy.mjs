@@ -50,7 +50,8 @@ const variables = value => ({
   ...(value.attentionReader ? { ATTENTION_READER: value.attentionReader } : {}),
   ...(value.githubIssues ? { GITHUB_ISSUES: JSON.stringify(value.githubIssues) } : {}),
   ...(value.githubApp ? { GITHUB_APP: JSON.stringify(value.githubApp) } : {}),
-  ...(value.modelProvider === 'codex' ? { RELAY_URL: value.relayUrl } : {}),
+  // A Claude host connects OpenAI with an API key, or with a ChatGPT plan when it names a relay.
+  ...(value.modelProvider === 'codex' || value.relayUrl ? { RELAY_URL: value.relayUrl } : {}),
   ...(value.machine ? { BOXD_MACHINE: JSON.stringify(value.machine) } : {}),
   ACCESS_ISSUER: value.accessIssuer, ACCESS_AUDIENCE: value.accessAudience, OWNER_EMAIL: value.ownerEmail, MEMBERS: JSON.stringify(value.members ?? {}),
   ORGANIZATION: value.organization, OWNER_PROJECT: value.ownerProject, READ_ACCOUNT: value.readAccount,
@@ -113,7 +114,7 @@ if (value.githubApp && !GITHUB_APP_SECRET) throw new Error('GitHub pushes need t
 if (value.machine && !BOXD_API_KEY) throw new Error('The development machine needs its own BOXD_API_KEY secret')
 if (value.attentionReader && !ATTENTION_READER_TOKEN) throw new Error('Attention reader needs its own ATTENTION_READER_TOKEN secret')
 if (value.githubIssues && !GITHUB_ISSUES_TOKEN) throw new Error('GitHub Issues needs its own GITHUB_ISSUES_TOKEN secret')
-PlanTransport.route({ ...variables(value), PLAN_SECRET, RELAY_SECRET })
+PlanTransport.routes({ ...variables(value), PLAN_SECRET, RELAY_SECRET })
 ChildProcess.execFileSync(Path.join(harness, 'scripts/verify-cloudflare-sdk'), {
   cwd: harness,
   env: { ...process.env, NANOCODE_AGENT_WASM: Path.join(harness, 'output/cloudflare-sdk/agent.wasm') },

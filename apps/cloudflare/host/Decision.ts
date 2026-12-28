@@ -16,7 +16,7 @@ export async function run(storage: DurableObjectStorage, env: Host.Env, pass: Pa
   const signal = AbortSignal.timeout(passTimeoutMs)
   const check = async () => { signal.throwIfAborted() }
   const send = Model.dispatch(env)
-  const configuration = Model.configuration(env, { provider: env.MODEL_PROVIDER, model: pass.model }, passTokens)
+  const configuration = Model.configuration(env, { provider: Model.providerOf(pass.model), model: pass.model }, passTokens)
   try {
     return await FirstPass.run({
       module: agentModule, sql: Native.Sql.create(storage, { valueLimit: Host.sqlValueBytes }),

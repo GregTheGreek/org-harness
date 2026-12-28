@@ -17,6 +17,17 @@ const TYPES = { html: 'text/html', css: 'text/css', js: 'text/javascript' }
 const REPLY_MS = Number(process.env.REPLY_MS || 1500)
 
 let state, refusals, faults, deploys, images
+// The key the mock's OpenAI accepts, and the GPT models it offers once connected.
+export const OPENAI_KEY = 'sk-mock-openai-key-0123456789'
+const GPT = ['gpt-6.3-astra', 'gpt-6.2-astra']
+const available = () => state.openai ? [...MODELS, ...GPT] : MODELS
+function openai(p, provider, act) {
+  if (!MEMBERS[p].owner) refuse('Only the owner manages model sign-in.', 403)
+  if (provider !== 'codex') refuse('The mock signs in to OpenAI only.')
+  const sign_in = act?.() || { state: 'idle' }
+  return { backend: 'codex', provider: 'codex', method: state.relay ? 'plan' : 'key', subscription_selected: true, account: { state: state.openai ? 'authenticated' : 'signed_out', signed_in: !!state.openai },
+    sign_in, chat_waiting: !state.openai, chat_error: null }
+}
 function reset() { state = { ...scenario(Date.now()), questions: [] }; refusals = []; faults = []; deploys = 0; images = new Map() }
 // Like the Worker (Images.ts): stores a send's data URLs under `images/<chat|space>/<id>/<sha256>` and returns the IDs.
 const store = (path, urls = []) => urls.map(url => {
@@ -87,9 +98,9 @@ function snapshot(principal) {
     member: { directory_revision: 6, membership: member.membership, owner: member.owner, principal, name: state.names[principal] ?? null, email: member.email },
     people: { ...state.names },
     // The hosted Worker sets `foreground`; see Worker.ts teamApi.
-    foreground: { enabled: true, backend: 'claude', model: state.roles.chat },
+    foreground: { enabled: true, backend: state.roles.chat.startsWith('gpt-') ? 'codex' : 'claude', model: state.roles.chat },
     // The hosted Worker adds the models its plan serves and the one each role uses.
-    models: { available: MODELS, roles: { ...state.roles } },
+    models: { available: member.owner ? available() : MODELS, roles: { ...state.roles }, providers: ['claude', 'codex'] },
     model_review: { enabled: false }, reviewed_copies: state.endorsed?.[principal] || [], spaces, task_attempts: [], task_worker: { enabled: false }, tasks: [],
     visible_attention: member.owner ? Object.values(state.attention).filter(a => a.state.status === 'open').map(a => a.id) : [] }
 
@@ -190,11 +201,11 @@ const handlers = {
   conversation: (p, { session }) => {
     const chat = chatOf(p, session)
     return { conversation: { binding: binding(p, session), revision: chat.turns.length, turns: chat.turns },
-      host: { enabled: true, backend: 'claude', model: MODEL, turns_remaining: 50, active: null } }
+      host: { enabled: true, backend: chat.model?.startsWith('gpt-') ? 'codex' : 'claude', model: chat.model || MODEL, turns_remaining: 50, active: null } }
   },
   session_new: (p) => ({ session: randomUUID(), role: 'executive', previous: null, digest: 'd'.repeat(64), account: 'local-imports', attachments: [], catalog: null, preferences: [], prompt_revision: 'role2.1.executive',
     scope: { organization: 'personal', principal: p, project: MEMBERS[p].membership.project } }),
-  session_create: (p, { session, digest }) => { if (!state.chats[p].some(c => c.session === session)) state.chats[p].unshift({ session, turns: [] }); return { created: true, digest, session } },
+  session_create: (p, { session, digest }) => { if (!state.chats[p].some(c => c.session === session)) state.chats[p].unshift({ session, model: state.roles.chat, turns: [] }); return { created: true, digest, session } },
   conversation_send: (p, { session, request, prompt, images }) => {
     const chat = chatOf(p, session)
     if (!chat.turns.some(t => t.request === request)) {
@@ -287,10 +298,10 @@ const handlers = {
   model_roles: (p, { roles }) => {
     if (!MEMBERS[p].owner) refuse('Only the owner picks models.', 403)
     if (roles) {
-      if (Object.keys(roles).sort().join() !== 'chat,decision,hand' || Object.values(roles).some(m => !MODELS.includes(m))) refuse('Pick a model the plan serves for each role.', 400)
+      if (Object.keys(roles).sort().join() !== 'chat,decision,hand' || Object.values(roles).some(m => !available().includes(m))) refuse('Pick a model the plan serves for each role.', 400)
       state.roles = { ...roles }
     }
-    return { available: MODELS, roles: { ...state.roles } }
+    return { available: available(), roles: { ...state.roles }, providers: ['claude', 'codex'] }
   },
   space_stop: (p, { space, request }) => {
     const m = spaceOf(space, p).messages.find(m => m.request === request && m.reply?.status === 'running') || refuse('This reply is no longer running.')
@@ -443,7 +454,18 @@ const handlers = {
     } else refuse('Unsupported change in the mock.')
     return { ok: true, background_error: null }
   },
-  settings: (p) => MEMBERS[p].owner ? { account: { signed_in: false }, backend: 'claude', chat_error: null, chat_waiting: false, credential_file: '/home/owner/.nanocode/claude.json', provider: 'claude',
+  // Worker only (Settings.ts keyed): OpenAI by API key beside the host's plan. The key is checked and never sent back.
+  settings_sign_in: (p, { provider, key }) => openai(p, provider, () => {
+    if (state.relay) return { state: 'pending', verification_url: 'https://auth.openai.com/codex/device', user_code: 'TEST-ONLY', poll_after_ms: 1500 }
+    if (!/^sk-[!-~]{16,500}$/.test(key?.trim() || '')) return { state: 'failed', error: 'Enter an OpenAI API key.' }
+    if (key.trim() !== OPENAI_KEY) return { state: 'failed', error: 'OpenAI did not accept this key.' }
+    state.openai = true
+  }),
+  settings_sign_out: (p, { provider }) => openai(p, provider, () => { state.openai = false }),
+  // A hosted Worker's Claude plan (Settings.ts control), when a test sets state.hostedPlan.
+  settings: (p, { provider }) => provider === 'codex' ? openai(p, provider) : MEMBERS[p].owner && state.hostedPlan !== undefined ? { backend: 'claude', provider: 'claude', method: 'plan', subscription_selected: true,
+    account: { state: state.hostedPlan ? 'authenticated' : 'signed_out', signed_in: state.hostedPlan }, credential_file: 'Sealed plan vault on this host', warning: 'Anthropic may not support subscription access through third-party clients, and it can restrict the account.',
+    sign_in: { state: 'idle' }, chat_waiting: !state.hostedPlan, chat_error: null } : MEMBERS[p].owner ? { account: { signed_in: false }, backend: 'claude', chat_error: null, chat_waiting: false, credential_file: '/home/owner/.nanocode/claude.json', provider: 'claude',
     sign_in: { state: 'idle' }, subscription_selected: false, warning: 'Anthropic may not support Claude Pro or Max access through third-party clients, and it can restrict the account. Use an API key if that risk is unacceptable.' }
     : refuse('Only the owner manages model sign-in.', 403),
   // Worker only (GitHubPush.ts): the member's own GitHub connection for pushes.

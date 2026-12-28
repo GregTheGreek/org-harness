@@ -66,6 +66,10 @@ export const WORKER_FIELDS = {
   space_send: [['images', "delete (operation as { images?: unknown }).images"]],
   space_task_change: [['images', "(op === 'space_task_change' || op === 'tasks') && (operation as { images?: unknown }).images !== undefined"]],
   tasks: [['images', "(op === 'space_task_change' || op === 'tasks') && (operation as { images?: unknown }).images !== undefined"]],
+  // OpenAI beside the host's plan: the owner names the provider, and enters an API key when the host has no relay.
+  settings: [['provider', "const { provider = Model.configuration(env).provider } = operation as { provider?: unknown }"]],
+  settings_sign_out: [['provider', "const { provider = Model.configuration(env).provider } = operation as { provider?: unknown }"]],
+  settings_sign_in: [['provider', "const { provider = Model.configuration(env).provider } = operation as { provider?: unknown }"], ['key', "keys: Model.keys(env)"]],
 }
 
 export function operations() {

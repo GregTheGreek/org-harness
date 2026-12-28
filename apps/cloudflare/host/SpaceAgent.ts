@@ -27,13 +27,13 @@ export async function start(env: Env, who: Member, space: string, message: { req
   try {
     // An open reply that cannot settle yet makes the organization answer `busy`.
     await settle(env, who, space).catch(error => console.error('space reply not settled:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
-    const signedIn = await model(env)
+    const { chat } = await Host.roles(env)
+    const signedIn = await model(env, chat)
     if (signedIn) return await refuse(signedIn)
     await Host.organization(env).execute({ op: 'initialize', owner: Host.owner(env) })
     // A session keeps its model, so a new chat model starts the space's next reply in a new session.
-    const { chat } = await Host.roles(env)
     const current = ok(await agent({ op: 'session' })) as Setup['binding'] | null
-    const fresh = current !== null && (await Host.session(env, current.session).provision({ binding: current, provider: env.MODEL_PROVIDER, model: chat })).model !== chat
+    const fresh = current !== null && (await Host.session(env, current.session).provision({ binding: current, provider: Model.providerOf(chat), model: chat })).model !== chat
     const opened = ok(await agent({ op: 'start', request: message.request, seq: message.seq, ...(fresh ? { fresh } : {}) })) as { binding?: Setup['binding']; prompt?: string; text?: string }
     if (!opened.binding || opened.prompt === undefined) return
     const { stub, identity } = await session(env, opened.binding, chat)
@@ -64,14 +64,14 @@ export async function start(env: Env, who: Member, space: string, message: { req
 export async function consider(env: Env, who: Member, space: string, message: { request: string; seq: number }, url: URL): Promise<void> {
   const agent = command(env, who, space)
   try {
-    if (await model(env)) return
+    const { decision } = await Host.roles(env)
+    if (await model(env, decision)) return
     const work = ok(await agent({ op: 'consider', request: message.request, seq: message.seq })) as { prompt?: string; instructions?: string; skip?: string }
     // The log names why a message got no pass, or what its pass chose, without its text.
     if (work.prompt === undefined || work.instructions === undefined) {
       if (work.skip === 'resume') await start(env, who, space, message, url)
       return console.log('space first pass skipped:', work.skip ?? 'no prompt')
     }
-    const { decision } = await Host.roles(env)
     const answer = await Host.decisions(env).decide({ prompt: work.prompt, instructions: work.instructions, model: decision })
     const { act } = ok(await agent({ op: 'decide', request: message.request, answer })) as { act: string }
     console.log('space first pass chose:', act, answer ? '' : '(no answer)')
@@ -146,7 +146,8 @@ function ok(reply: TeamReply): unknown {
 /** The space's session object, provisioned with `model` when it is new. An existing session keeps its own model. */
 async function session(env: Env, binding: Setup['binding'], model?: string) {
   const stub = Host.session(env, binding.session)
-  await stub.provision({ binding, provider: env.MODEL_PROVIDER, model: model ?? (await Host.roles(env)).chat })
+  const chosen = model ?? (await Host.roles(env)).chat
+  await stub.provision({ binding, provider: Model.providerOf(chosen), model: chosen })
   return { stub, identity: { scope: binding.context.scope, session: binding.session } }
 }
 
@@ -155,11 +156,14 @@ async function read(stub: ReturnType<typeof Host.session>, identity: { scope: Se
   return result.conversation.turns
 }
 
-/** Null when the host's model plan is signed in, else why the agent cannot answer. */
-async function model(env: Env): Promise<Refusal | null> {
-  const provider = Model.configuration(env).provider
+/** Null when the provider of the chat model is signed in, else why the agent cannot answer. */
+async function model(env: Env, chat: string): Promise<Refusal | null> {
+  const provider = Model.providerOf(chat)
   let state: string | undefined
-  try { state = (await Model.account(env).status())[provider === 'codex' ? 'codex' : 'claude']?.state }
+  try {
+    state = Model.method(env, provider) === 'key' ? ((await Model.keys(env).models()).includes(chat) ? 'authenticated' : 'signed_out')
+      : (await Model.account(env).status())[provider]?.state
+  }
   catch { return 'model_unconfirmed' }
   if (state === 'authenticated') return null
   return state === 'signed_out' || state === 'expired' || state === 'pending' ? 'no_model' : 'model_unconfirmed'

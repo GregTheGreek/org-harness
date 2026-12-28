@@ -153,6 +153,7 @@ let keyReads = 0
 let blockedFetches = 0
 let relayed = 0, taskRequests = 0, reviewRequests = 0, externalRequests = 0
 let claudeRequests = 0
+const openaiModels: string[] = []
 // The space's provider fails once, after a tool call; later prompts may still quote the failed mention.
 let toolFailed = false
 // First passes over space messages: the model each used, in order.
@@ -281,6 +282,17 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       ...(limit === 3 ? { participants: { to: ['me-one', 'Reviewer'], cc: ['REVIEWER', 'PRIVATE_AUDIENCE'], reply_to: ['Records'], aliases: ['alias'], fold_ascii: true } } : {}),
       event: { kind: 'message', thread: 'alpha', author: 'peer' },
     }] : [{ id: messageId, reference: 'job:' + messageId, revision: changed ? 'r2' : 'r1', at_ms: 1500, summary: 'CLOSED_OTHER_REQUEST', event: { kind: 'work', status: 'resolved' } }] })
+  }
+  // OpenAI by API key, beside the Claude plan: the key arrives only here, and replies go to whoever is asking.
+  if (url === 'https://api.openai.com/v1/models' || url === 'https://api.openai.com/v1/responses') {
+    const authorized = new Headers(init?.headers).get('authorization') === 'Bearer sk-fixture-openai-key-0123456789'
+    if (url.endsWith('/models')) return Response.json({ data: [{ id: 'gpt-6.2-astra' }, { id: 'gpt-5.4-mini' }, { id: 'gpt-5-realtime' }] }, { status: authorized ? 200 : 401 })
+    if (!authorized || init?.redirect !== 'manual') throw new Error('Incorrect OpenAI API request')
+    const body = new TextDecoder().decode(init?.body as ArrayBuffer)
+    const payload = JSON.parse(body)
+    openaiModels.push(payload.model)
+    if (body.includes(passMarker)) return firstPass(body, payload, 'codex')
+    return Provider.response(null, 'codex', body.includes('@agent') ? 'OpenAI space answer' : 'OpenAI answer')
   }
   if (url === 'https://api.anthropic.com/v1/messages?beta=true') {
     if (new Headers(init?.headers).get('authorization') !== 'Bearer PRIVATE_CLAUDE_PLAN') throw new Error('Incorrect Claude plan request')
@@ -832,8 +844,9 @@ export default {
     }
     if (url.pathname === '/__fixture/passes') return Response.json({ passes, spaceModels })
     if (url.pathname === '/__fixture/codex-metrics') return Response.json({ relayed, taskRequests, reviewRequests, blockedFetches })
+    if (url.pathname === '/__fixture/alongside') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, MODEL_PROVIDER: 'claude', MODEL: 'claude-haiku-5-5' })
     if (url.pathname === '/__fixture/unrelayed') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, RELAY_SECRET: '' })
-    if (url.pathname === '/__fixture/metrics') return Response.json({ keyReads, blockedFetches, claudeRequests, planOperations: await plans.operations() })
+    if (url.pathname === '/__fixture/metrics') return Response.json({ keyReads, blockedFetches, claudeRequests, openaiModels, planOperations: await plans.operations() })
     if (url.pathname === '/__fixture/unsupported') return Worker.fetch(new Request(new URL('/api', url), request), { ...env, MODEL_PROVIDER: 'pi' })
     return Worker.fetch(request, env, ctx)
   },

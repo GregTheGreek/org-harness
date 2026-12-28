@@ -47,7 +47,7 @@ const body = new TextEncoder().encode('{"fixture":true}')
 const request: Parameters<Chat.create.Options['dispatch']>[0] = { provider: 'claude', endpoint: 'https://api.anthropic.com/v1/messages?beta=true', method: 'POST', headers: [['authorization', 'Bearer UNTRUSTED'], ['cookie', 'AMBIENT']], body, length: body.byteLength, origin: null, subagent: null }
 const timing: Parameters<Chat.create.Options['dispatch']>[2] = { runtime_id: 'fixture', dispatch_id: 1, started_ms: 0, body_read_wait_ms: 0, body_reads: 0, bytes: 0, max_chunk_gap_ms: 0 }
 let sends = 0, checks = 0, allowed = true, status = 200
-const transport = Transport.create({ account: () => account, route: { provider: 'claude' }, fetch: async (input, init) => {
+const transport = Transport.create({ account: () => account, routes: [{ provider: 'claude' }], key: async () => Assert.fail('Claude never reads the OpenAI key'), fetch: async (input, init) => {
   sends++
   Assert.equal(String(input), request.endpoint); Assert.equal(init?.redirect, 'manual')
   const headers = new Headers(init?.headers)
@@ -88,15 +88,15 @@ const codex = { ...request, provider: 'codex' as const, endpoint: 'https://chatg
 let relayed = 0
 const current = new AbortController()
 const dispatch = Transport.create({
-  account: () => account,
-  route: { provider: 'codex', relay: { async fetch(input) {
+  account: () => account, key: async () => Assert.fail('A ChatGPT plan never reads an API key'),
+  routes: [{ provider: 'codex', relay: { async fetch(input) {
     relayed++
     Assert.equal(input.url, codex.endpoint)
     Assert.equal(input.headers.get('authorization'), 'Bearer PRIVATE_TOKEN')
     Assert.equal(input.headers.get('cookie'), null)
     Assert.equal(input.redirect, 'manual')
     return new Response('fixture', { status })
-  } } },
+  } } }],
   fetch: async () => Assert.fail('Codex must never use direct fetch'),
 })
 await Assert.rejects(dispatch(request, current.signal, timing, check), /configured backend/)
@@ -110,6 +110,60 @@ onInject = () => current.abort()
 await Assert.rejects(dispatch(codex, current.signal, timing, check))
 Assert.equal(relayed, 1)
 console.log('PASS Claude and Codex controls: redaction, route validation, post-injection authority, destination restriction, cancellation and no hidden retry')
+
+// OpenAI by API key beside a Claude plan: no relay, so ChatGPT sign-in is unavailable and the owner enters a key.
+const claudeHost = { MODEL_PROVIDER: 'claude', MODEL: 'claude-haiku-5-5', PLAN_SECRET: env.PLAN_SECRET }
+Assert.deepEqual(Transport.routes(claudeHost), [{ provider: 'claude' }, { provider: 'codex', key: true }])
+Assert.equal((Transport.routes({ ...claudeHost, RELAY_URL: 'https://relay.invalid', RELAY_SECRET: env.RELAY_SECRET })[1] as { relay?: unknown }).relay !== undefined, true)
+Assert.throws(() => Transport.routes({ ...claudeHost, RELAY_URL: 'https://relay.invalid' }), /RELAY_SECRET/)
+Assert.deepEqual(Transport.routes(env).map(route => route.provider), ['codex'])
+const OPENAI_KEY = 'sk-PRIVATE_OPENAI_KEY_0123456789'
+let stored: string | null = null, checked: string[] = []
+const keys = { models: async () => stored ? ['gpt-5.4'] : [], read: async () => stored, write: async (key: string | null) => { stored = key } }
+const openai = (input: unknown) => Settings.control(account, { input, provider: 'codex', keys, fetch: async (url, init) => {
+  checked.push(String(url))
+  Assert.equal(init?.redirect, 'manual')
+  return Response.json({ data: [{ id: 'gpt-5.4' }] }, { status: new Headers(init?.headers).get('authorization') === `Bearer ${OPENAI_KEY}` ? 200 : 401 })
+} })
+const before = statusCalls
+Assert.equal((await openai({ op: 'settings', provider: 'codex' })).account.signed_in, false)
+const failure = async (key: string) => ((await openai({ op: 'settings_sign_in', key })).sign_in as { error?: string }).error
+Assert.equal(await failure('not a key'), 'Enter an OpenAI API key.')
+Assert.equal(await failure('sk-wrong-key-0123456789abc'), 'OpenAI did not accept this key.')
+Assert.equal(stored, null, 'a key OpenAI refuses is not stored')
+const connectedKey = await openai({ op: 'settings_sign_in', key: ` ${OPENAI_KEY} ` })
+Assert.equal(connectedKey.account.signed_in, true); Assert.equal(connectedKey.method, 'key'); Assert.equal(stored, OPENAI_KEY)
+Assert.doesNotMatch(JSON.stringify(connectedKey), /PRIVATE_|sk-/)
+Assert.deepEqual(checked, ['https://api.openai.com/v1/models', 'https://api.openai.com/v1/models'])
+await Assert.rejects(openai({ op: 'settings_complete', code: 'x' }))
+await Assert.rejects(openai({ op: 'settings', provider: 'claude' }))
+await Assert.rejects(claude({ op: 'settings_sign_in', key: OPENAI_KEY }), /fields/)
+Assert.equal(statusCalls, before, 'the API key never touches the plan vault')
+Assert.equal((await openai({ op: 'settings_sign_out' })).account.signed_in, false); Assert.equal(stored, null)
+
+stored = OPENAI_KEY
+const api = { ...request, provider: 'codex' as const, endpoint: 'https://api.openai.com/v1/responses' }
+let direct = 0
+const keyed = Transport.create({ account: () => Assert.fail('An API key needs no plan vault'), routes: Transport.routes(claudeHost), key: keys.read, fetch: async (input, init) => {
+  direct++
+  Assert.equal(String(input), api.endpoint); Assert.equal(init?.redirect, 'manual')
+  const headers = new Headers(init?.headers)
+  Assert.equal(headers.get('authorization'), `Bearer ${OPENAI_KEY}`); Assert.equal(headers.get('cookie'), null)
+  return direct === 1 ? new Response('fixture') : new Response(OPENAI_KEY, { status: 413 })
+} })
+checks = 0
+Assert.equal((await keyed(api, new AbortController().signal, timing, check)).status, 200)
+Assert.equal(direct, 1); Assert.equal(checks, 1)
+const oversized = await keyed(api, new AbortController().signal, timing, check)
+Assert.equal(oversized.status, 413); Assert.doesNotMatch(await oversized.text(), /sk-/)
+for (const endpoint of ['https://chatgpt.com/backend-api/codex/responses', 'https://api.openai.com.evil.invalid/v1/responses', 'https://api.openai.com/v1/files', 'http://api.openai.com/v1/responses'])
+  await Assert.rejects(keyed({ ...api, endpoint }, new AbortController().signal, timing, check), /only to api.openai.com/)
+allowed = false
+await Assert.rejects(keyed(api, new AbortController().signal, timing, check), /revoked/)
+allowed = true; stored = null
+await Assert.rejects(keyed(api, new AbortController().signal, timing, check), /not connected/)
+Assert.equal(direct, 2, 'no request leaves without a reserved dispatch, an OpenAI destination and a stored key')
+console.log('PASS OpenAI API key: checked before storing, never returned, sent only to api.openai.com after the dispatch check')
 
 const input: Turn.drive.Options = { request: 'new', prompt: 'next', session: 'private', metadata: {}, recover: null,
   signal: new AbortController().signal, check: async () => {} }

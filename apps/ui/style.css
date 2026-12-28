@@ -234,6 +234,13 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .role { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .role select { font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; max-width: 60%; }
 .plan-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.roles + .plan-state, .plan-provider { border-top: 1px solid var(--border); padding-top: 14px; }
+.plan-state .plan-actions { margin: 0 0 0 auto; }
+.plan-provider > :last-child { margin-bottom: 0; }
+.plan-provider .dialog-form { gap: 8px; align-items: center; }
+.plan-provider .primary { align-self: center; }
+.plan-code { flex-wrap: wrap; }
+.plan-code a { margin-left: auto; }
 .secondary { border: 0; border-radius: 6px; background: var(--bg); box-shadow: var(--ring); height: 28px; padding: 0 12px; font-size: 12px; font-weight: 500; } .secondary:hover:not(:disabled) { background: var(--side); } .secondary:disabled { opacity: 0.4; }
 .people { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; } .dialog-head + .people { margin: 18px 0 4px; }
 .person { display: flex; align-items: center; gap: 10px; } .person .name { flex: 1; }

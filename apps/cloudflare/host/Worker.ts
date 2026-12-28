@@ -214,7 +214,9 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
     }
     if (op.startsWith('settings')) {
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner manages model sign-in.' })
-      return json(200, await Settings.control(Model.account(env), { input: operation, provider: Model.configuration(env).provider }))
+      const { provider = Model.configuration(env).provider } = operation as { provider?: unknown }
+      if ((provider !== 'claude' && provider !== 'codex') || !Model.providers(env).includes(provider)) return json(409, { error: 'This host does not connect that provider.' })
+      return json(200, await Settings.control(Model.account(env), { input: operation, provider, ...(Model.method(env, provider) === 'key' ? { keys: Model.keys(env) } : {}) }))
     }
     if (op === 'memory_review' || op === 'conversation' || op === 'conversation_page' || op === 'conversation_question' || op === 'conversation_receipt' || op === 'conversation_queue' || op === 'conversation_steer' || op === 'conversation_promote_now' || op === 'conversation_send' || op === 'conversation_stop') return await teamChat(operation as ChatOperation, { env, team, url })
     if (op === 'development_hand') return await developmentHand(operation as { op: string }, options)
@@ -235,15 +237,15 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
     if (op === 'model_roles') {
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner picks models.' })
       const { roles } = operation as { roles?: Record<string, unknown> }
+      const available = await Model.available(env, true), current = await Host.roles(env)
       if (roles !== undefined) {
-        const available = Model.available(env)
         if (!roles || typeof roles !== 'object' || Object.keys(operation).length !== 2 ||
             Object.keys(roles).some(key => !(Model.roleNames as readonly string[]).includes(key)) ||
-            Model.roleNames.some(name => typeof roles[name] !== 'string' || !available.includes(roles[name] as string)))
+            Model.roleNames.some(name => typeof roles[name] !== 'string' || (roles[name] !== current[name] && !available.includes(roles[name] as string))))
           return json(400, { error: 'Pick a model the plan serves for each role.' })
         await Host.directory(env).setModelRoles(roles as Model.Roles)
       } else if (Object.keys(operation).length !== 1) return json(400, { error: 'Invalid operation or fields' })
-      return json(200, { available: Model.available(env), roles: await Host.roles(env) })
+      return json(200, { available, roles: roles ?? current, providers: Model.providers(env) })
     }
     if (op === 'space_question') {
       const { space, request, command } = operation as { space?: unknown; request?: unknown; command?: { op?: unknown; id?: unknown; answer?: unknown } }
@@ -391,8 +393,8 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
   if (op === 'snapshot') {
     const snapshot = reply.ok as { foreground: unknown; models?: unknown; member: Record<string, unknown>; spaces?: SpaceView[] }
     const roles = await Host.roles(env)
-    snapshot.foreground = { enabled: true, backend: env.MODEL_PROVIDER, model: roles.chat }
-    snapshot.models = { available: Model.available(env), roles }
+    snapshot.foreground = { enabled: true, backend: Model.providerOf(roles.chat), model: roles.chat }
+    snapshot.models = { available: await Model.available(env, who.principal === 'owner'), roles, providers: Model.providers(env) }
     snapshot.member.email = who.email
     await waitingTeammates(snapshot, { env, organization, policy })
   }
@@ -527,7 +529,8 @@ async function teamChat(operation: ChatOperation, options: teamChat.Options): Pr
   const binding = found.ok as Setup['binding']
   if (operation.op === 'conversation_receipt') return json(200, await stub.receipt(binding, request))
   // A new chat uses the owner's chat model; an existing one keeps the model it started with.
-  const setup = await stub.provision({ binding, provider: env.MODEL_PROVIDER, model: (await Host.roles(env)).chat })
+  const { chat } = await Host.roles(env)
+  const setup = await stub.provision({ binding, provider: Model.providerOf(chat), model: chat })
   const identity = { scope: binding.context.scope, session }
   if (operation.op === 'memory_review') return json(200, await stub.review(identity, operation.command!))
   const text = (value: unknown) => typeof value === 'string' ? value : null
@@ -545,7 +548,7 @@ async function teamChat(operation: ChatOperation, options: teamChat.Options): Pr
   if (command.op === 'send') return json(200, { request, accepted: true, replayed: false })
   if (command.op === 'stop') return json(200, { stop_requested: true, request })
   Images.label(result.conversation.turns ?? [], await stub.attachedImages())
-  return json(200, { conversation: result.conversation, host: { ...result.host, enabled: true, backend: env.MODEL_PROVIDER, model: (result.host.routing as { model: string } | undefined)?.model ?? setup.model,
+  return json(200, { conversation: result.conversation, host: { ...result.host, enabled: true, backend: setup.provider, model: (result.host.routing as { model: string } | undefined)?.model ?? setup.model,
     turns_remaining: Math.max(0, Host.chatPolicy.max_turns - (result.conversation.turns?.length ?? 0)) } })
 }
 

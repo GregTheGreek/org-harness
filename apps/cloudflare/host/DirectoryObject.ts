@@ -128,6 +128,14 @@ export class DirectoryObject extends DurableObject<Env> {
   async setModelRoles(roles: Model.Roles): Promise<void> {
     await this.ctx.storage.put('modelRoles', roles)
   }
+  /** The owner's OpenAI API key, sealed by Model.keys. */
+  async openaiKey(): Promise<{ sealed: string; models: string[] } | null> {
+    return await this.ctx.storage.get<{ sealed: string; models: string[] }>('openaiKey') ?? null
+  }
+  async setOpenaiKey(sealed: { sealed: string; models: string[] } | null): Promise<void> {
+    if (sealed) await this.ctx.storage.put('openaiKey', sealed)
+    else await this.ctx.storage.delete('openaiKey')
+  }
   /** Runs one first pass over a space message on the decision model. */
   async decide(pass: Decision.Pass): Promise<string> {
     return Decision.run(this.ctx.storage, this.env, pass)

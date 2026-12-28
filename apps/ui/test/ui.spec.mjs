@@ -1,7 +1,7 @@
 // Browser checks of the chat UI against the mock server (mock.mjs). No Rust, no Worker build.
 // Screenshots land in output/ui-test/screens. Run: scripts/check-ui.
 import { test as base, expect } from '@playwright/test'
-import { serve, control, COMMIT } from './mock.mjs'
+import { serve, control, COMMIT, OPENAI_KEY } from './mock.mjs'
 
 process.env.REPLY_MS ||= '600'
 const shots = new URL('../../../output/ui-test/screens/', import.meta.url).pathname
@@ -500,6 +500,59 @@ test('the owner picks a model for each role', async ({ page, open }) => {
   await page.click('#model')
   await expect(dialog.getByLabel('Chat')).toHaveValue('claude-opus-5-5')
   await expect(dialog.getByLabel('Hand')).toHaveValue('claude-sonnet-4-5')
+})
+
+test('the owner connects OpenAI with an API key and picks a GPT model', async ({ page, open }) => {
+  await open('/', 'owner', () => control.edit(state => { state.hostedPlan = true }))
+  await page.click('#model')
+  const dialog = page.locator('#dialog'), openai = dialog.locator('.plan-provider')
+  await expect(openai.locator('.plan-state')).toContainText('OpenAI')
+  await expect(openai.locator('.plan-state')).toContainText('Not connected')
+  await expect(dialog.getByLabel('Chat').locator('option')).not.toContainText(['gpt-6.2-astra'])
+  await shot(page, 'openai-connect')
+  const key = openai.getByLabel('OpenAI API key')
+  await expect(key).toHaveAttribute('type', 'password')
+  await key.fill('sk-wrong-key-0123456789abcdef')
+  await openai.getByRole('button', { name: 'Connect' }).click()
+  await expect(openai.locator('.status.error')).toHaveText('OpenAI did not accept this key.')
+  await expect(key).toHaveValue('')
+  await shot(page, 'openai-refused')
+  await key.fill(OPENAI_KEY)
+  await openai.getByRole('button', { name: 'Connect' }).click()
+  await expect(openai.locator('.plan-state')).toContainText('Connected')
+  await expect(openai.getByLabel('OpenAI API key')).toHaveCount(0)
+  await expect(dialog).not.toContainText(OPENAI_KEY)
+  await dialog.getByLabel('Chat').selectOption('gpt-6.2-astra')
+  await expect(page.locator('#model')).toContainText('gpt-6.2-astra')
+  await shot(page, 'openai-connected')
+  await openai.getByRole('button', { name: 'Disconnect' }).click()
+  await shot(page, 'openai-disconnect')
+  await openai.getByRole('button', { name: 'Disconnect' }).click()
+  await expect(openai.locator('.plan-state')).toContainText('Not connected')
+  await expect(dialog.getByLabel('Chat')).toHaveValue('gpt-6.2-astra')
+  await expect(dialog.getByLabel('Chat').locator('option:checked')).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await page.locator('#message').fill('Keep this draft private')
+  await expect(page.locator('#send')).toBeDisabled()
+})
+
+test('ChatGPT device sign-in enables GPT chat with Claude signed out', async ({ page, open }) => {
+  await open('/', 'owner', () => control.edit(state => { state.hostedPlan = false; state.relay = true }))
+  await page.click('#model')
+  const dialog = page.locator('#dialog'), openai = dialog.locator('.plan-provider')
+  await openai.getByRole('button', { name: 'Connect ChatGPT' }).click()
+  await expect(openai.getByRole('link')).toHaveAttribute('href', 'https://auth.openai.com/codex/device')
+  await expect(openai.locator('code')).toHaveText('TEST-ONLY')
+  await shot(page, 'openai-device')
+  control.edit(state => { state.openai = true })
+  await dialog.getByLabel('Chat').selectOption('gpt-6.3-astra')
+  await expect(page.locator('#model')).toContainText('gpt-6.3-astra')
+  await page.reload()
+  await expect(page.locator('#model')).toContainText('gpt-6.3-astra')
+  await page.locator('#message').fill('Name the connected model')
+  await page.keyboard.press('Enter')
+  await expect(thread(page)).toContainText('Done. Here is a short answer')
+  await expect(page.locator('#model')).toContainText('gpt-6.3-astra')
 })
 
 test('a tap or click on a mention row inserts it @touch', async ({ page, open, isMobile }) => {
