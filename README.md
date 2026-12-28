@@ -42,7 +42,7 @@ are simulated. For an interactive preview, run `scripts/check-ui` and
 | Member | A person in the organization. The principal ID identifies who acts. |
 | Project | A memory audience shared by members assigned to that project. It grants no access to conversations. |
 | Space | An [invite-only conversation](docs/ACCESS.md#member-scopes-and-spaces) with its own tasks and notes. Mention `@agent` to direct work. |
-| Thread | A [conversation with the agent](docs/CLIENT.md#writing-and-replying). Use its [session link](docs/CLIENT.md#activity) to return or [correct a live reply](docs/CLIENT.md#correct-a-live-reply). A Thread can track a task in private or in a Space. |
+| Thread | A [conversation with the agent](docs/CLIENT.md#writing-and-replying). Use its [session link](docs/CLIENT.md#activity) to return, [answer a question](docs/CLIENT.md#answer-a-question) or [correct a live reply](docs/CLIENT.md#correct-a-live-reply). A Thread can track a task in private or in a Space. |
 | Task | A [record of work](docs/TASKS.md#lifecycle) with progress, questions and an outcome. Its ID is local to its scope. |
 
 A session holds execution history. Internal sessions such as reviews need no

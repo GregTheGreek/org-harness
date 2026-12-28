@@ -83,6 +83,7 @@ function lock() {
   models = openai = null; openaiBusy = false; openaiProblem = null; openaiConfirm = false; clearTimeout(openaiTimer);
   window.heartbeatView?.reset();
   window.decisions?.reset();
+  answered.clear();
   window.activity?.reset();
   window.threads?.reset();
   window.memoriesView?.reset();
@@ -148,7 +149,7 @@ function markSeen() {
   if (!last || isRunning(chatOf(current)) || document.hidden || seen?.[current] === last.request) return;
   seen = {...seen, [current]: last.request}; store('chat-seen', seen);
 }
-const titleOf = chat => chat?.title || (!chat?.parent && spaceOf(chat?.space)?.name) || chat?.turns[0]?.prompt.trim().split('\n')[0].slice(0, 80) || 'New thread';
+const titleOf = chat => chat?.title || (!chat?.parent && spaceOf(chat?.space)?.name) || chat?.turns[0]?.prompt.trim().split('\n')[0].slice(0, 80) || (chat?.readError ? 'Thread unavailable' : 'New thread');
 const sortChats = () => chats.sort((a, b) => (b.turns.at(-1)?.at_ms || 0) - (a.turns.at(-1)?.at_ms || 0));
 
 async function loadChats(quiet = false) {
@@ -163,13 +164,15 @@ async function loadChats(quiet = false) {
     // One unreadable chat must not hide the others.
     const loaded = await Promise.all(page.entries.map(async ({session, archived}) => {
       const result = await api({op: 'conversation', session}).catch(() => null);
-      return {session, kind: 'private', archived, turns: result?.conversation.turns || [], model: result?.host?.model, question: chatOf(session)?.question};
+      if (!result) return {session, kind: 'private', archived, turns: [], readError: true};
+      const {turns} = result.conversation;
+      return {session, kind: 'private', archived, turns, model: result.host?.model, ...await pendingQuestion(session, turns)};
     }));
     // A space the member just lost drops out of the list instead of failing the others.
     const shared = await Promise.all((snapshot.spaces || []).map(s => spaceTurns(s.id, chatOf(spaceKey(s.id))?.turns).then(turns => ({session: spaceKey(s.id), space: s.id, kind: 'space', turns}), () => null)));
     if (!token) return;
     spacesEnabled = Array.isArray(snapshot.spaces); spaces = snapshot.spaces || []; chats = [...loaded, ...shared.filter(Boolean), ...chats.filter(c => c.kind === 'task')]; sortChats(); ready = true;
-    if (current?.startsWith('space:') && !chatOf(current)) { missing = current; current = null; } // removed from that space: say so, open nothing else
+    if (current && !chatOf(current) && !outgoing().some(job => job.sending)) { missing = current; current = null; }
     if (missing && chatOf(missing)) { current = missing; missing = null; reviewed = null; }
     if (!seen) { seen = Object.fromEntries(chats.filter(c => c.turns.length).map(c => [c.session, c.turns.at(-1).request])); store('chat-seen', seen); }
     problem = null;
@@ -181,33 +184,77 @@ async function loadChat(session) {
   if (isSpaceChat(chatOf(session))) { const chat = chatOf(session); chat.turns = await spaceTurns(chat.space, chat.turns); sortChats(); return; }
   const result = await api({op: 'conversation', session});
   host = result.host;
-  const chat = chatOf(session);
   const {turns} = result.conversation;
-  const question = turns.at(-1)?.state.status === 'running' ? await pendingQuestion(session, turns.at(-1).request) : null;
-  if (chat) Object.assign(chat, {turns, question, model: host.model}); else chats.push({session, kind: 'private', turns, question, model: host.model});
+  const update = {turns, model: host.model, readError: false, ...await pendingQuestion(session, turns)};
+  if (!token) return;
+  const chat = chatOf(session);
+  if (chat) Object.assign(chat, update); else chats.push({session, kind: 'private', ...update});
   sortChats();
 }
-// A running reply can stop to ask one question. A private thread reads it beside the reply (the hosted Worker's
-// `conversation_question`); a server without these questions refuses the read, and the reply just shows as working.
-// A space's running reply carries its question, for the member whose message started the reply.
-async function pendingQuestion(session, request) {
-  try { return (await api({op: 'conversation_question', session, command: {op: 'pending', after: null}})).pending.find(q => q.ticket.request === request) || null; }
-  catch (_) { return null; }
+const answered = new Set();
+async function pendingQuestion(session, turns) {
+  const live = turns.find(t => t.state.status === 'running');
+  if (models && live) {
+    try {
+      let after = null;
+      do {
+        const page = await api({op: 'conversation_question', session, command: {op: 'pending', after}});
+        const question = page.pending.find(q => q.ticket.request === live.request && !answered.has(draftKey(session, q.id)));
+        if (question) return {question, questionError: false};
+        after = page.next;
+      } while (after);
+    } catch {
+      const prior = chatOf(session)?.question;
+      return {question: prior?.ticket.request === live.request ? prior : null, questionError: true};
+    }
+  }
+  return {question: null, questionError: false};
 }
-let answered = []; // question IDs answered from this page, so a read that raced the answer cannot show them again
 function questionOf(chat) {
   const question = isSpaceChat(chat) ? chat.turns.find(t => isLive(t) && t.state.question)?.state.question : isRunning(chat) && chat?.question;
-  return question && !answered.includes(question.id) ? question : null;
+  return question && !answered.has(draftKey(chat.session, question.id)) ? question : null;
 }
 // Everyone sees the question; only the chat's owner, or in a space the contributor who asked the agent, answers it.
 const answersQuestion = (chat, question) => !isSpaceChat(chat) || (spaceOf(chat.space)?.role === 'contributor' && chat.turns.find(t => t.request === question.ticket.request)?.sender === member);
+function questionAction(chat) {
+  if (isArchived(chat)) return;
+  const response = outbox.find(j => j.session === chat.session && j.question);
+  if (response) return response.sending ? undefined : 'Check answer delivery';
+  const question = questionOf(chat);
+  if (question && answersQuestion(chat, question)) return 'Needs your answer';
+}
 // `answer` null cancels: the reply goes on without it.
-async function answerQuestion(question, answer) {
-  const chat = chatOf(current), command = answer === null ? {op: 'cancel', id: question.id} : {op: 'answer', id: question.id, answer};
-  answered = [...answered, question.id].slice(-50); render();
-  try { await api(isSpaceChat(chat) ? {op: 'space_question', space: chat.space, request: question.ticket.request, command} : {op: 'conversation_question', session: chat.session, command}); }
-  catch (error) { answered = answered.filter(id => id !== question.id); problem = error.message; }
-  render();
+function answerQuestion(session, question, answer) {
+  const chat = chatOf(session);
+  if (session !== current || questionOf(chat)?.id !== question.id || !answersQuestion(chat, question) || outgoing().some(j => j.question)) return;
+  post({session, space: chat.space, request: question.ticket.request, question: question.id, answer});
+}
+async function deliverAnswer(job) {
+  const {session, space, request, question: id, answer} = job;
+  let receipt;
+  if (!job.offered) {
+    job.offered = true;
+    const command = answer === null ? {op: 'cancel', id} : {op: 'answer', id, answer};
+    receipt = await api(space ? {op: 'space_question', space, request, command} : {op: 'conversation_question', session, command});
+  } else if (space) {
+    await loadChat(session);
+    if (questionOf(chatOf(session))?.id === id) return true;
+    throw new Error('The Space no longer shows this question. Check the reply before continuing.');
+  } else {
+    receipt = await api({op: 'conversation_question', session, command: {op: 'read', id}});
+  }
+  if (receipt.id !== id || receipt.ticket?.request !== request) throw new Error('The receipt did not match this question.');
+  if (receipt.state.status === 'pending') {
+    await loadChat(session);
+    return true;
+  }
+  const confirmed = answer === null ? receipt.state.status === 'cancelled' : receipt.state.status === 'answered' && receipt.state.answer === answer;
+  if (!confirmed) throw new Error('The question closed with a different outcome. Check the reply before continuing.');
+  const key = draftKey(session, id);
+  answered.add(key);
+  drafts.delete(key);
+  if (draft.key === key) { message.value = ''; grow(); }
+  return true;
 }
 async function openChat(session) {
   if (!session) blank++;
@@ -215,7 +262,7 @@ async function openChat(session) {
   current = session; missing = null; listing = null; reviewed = null; problem = null; showLink(); render(true);
   if (!phone.matches) $('#message').focus(); // a phone would raise its keyboard over the chat
   if (!session) return;
-  try { await loadChat(session); } catch (error) { problem = error.message; }
+  try { await loadChat(session); } catch (error) { if (session === current) problem = error.message; }
   render(true);
 }
 
@@ -237,6 +284,7 @@ async function deliver(job) {
   const generation = authGeneration;
   let sent = false;
   try {
+    if (job.question) { sent = await deliverAnswer(job); return; }
     if (job.correction) {
       const {session, request, after, prompt} = job;
       if (!job.offered) {
@@ -292,7 +340,7 @@ async function discard(job) {
     if (job.session) await loadChat(job.session);
     outbox = outbox.filter(j => j !== job);
     // A picked choice is not put back: its card returns. A draft in the box stays after the returned text, and its images join the returned ones.
-    if (!job.choice && !Object.hasOwn(job, 'task') && !job.correction && !chatOf(job.session)?.turns.some(t => t.request === job.request)) restoreMessage(job);
+    if (!job.question && !job.choice && !Object.hasOwn(job, 'task') && !job.correction && !chatOf(job.session)?.turns.some(t => t.request === job.request)) restoreMessage(job);
     else release(job.images);
   } catch (error) { job.problem = error.message; }
   finally { job.editing = false; }
@@ -316,7 +364,7 @@ const generatedTurn = turn => /^(org-(research|action|machine|task)-|subagent-co
 function canCorrect(chat, turn) {
   return !!models && chat?.kind === 'private' && !isArchived(chat) &&
     turn?.state.status === 'running' && !generatedTurn(turn) &&
-    !questionOf(chat) && !turn.corrections?.some(c => c.status === 'accepted' || c.status === 'uncertain') &&
+    !chat.questionError && !questionOf(chat) && !turn.corrections?.some(c => c.status === 'accepted' || c.status === 'uncertain') &&
     !outgoing().length && !draft.images.length && !draft.pending && !problem;
 }
 async function stop(turn) {
@@ -767,9 +815,11 @@ const toggled = (list, id) => list.includes(id) ? list.filter(x => x !== id) : [
 const iconButton = (name, label, action) => { const b = setIcon(button('', action), name); b.className = 'icon'; b.title = label; b.setAttribute('aria-label', label); return b; };
 const mark = (name, id) => { const e = setIcon(node('span', 'mark'), name); e.style.color = `hsl(${hueOf(id)} 55% 46%)`; return e; };
 // One line on where the chat stands.
-function latest(chat) {
+function latest(chat, action = questionAction(chat)) {
   const last = chat.turns.at(-1); if (!last) return '';
   const {status, answer} = last.state, plain = text => text.replace(/[*`#]|\[([^\]]*)\]\([^)]*\)/g, '$1').trim().split('\n')[0];
+  if (action) return action;
+  if (questionOf(chat)) return 'Waiting for an answer';
   if (isRunning(chat)) return 'Agent is working…';
   if (status === 'waiting') return plain(last.state.question);
   if (status === 'interrupted') return last.state.reason === 'cancelled' ? 'Stopped' : 'Reply failed';
@@ -777,12 +827,13 @@ function latest(chat) {
   const said = last.prompt.trim() ? named(plain(last.prompt)) : 'Image';
   return last.sender && last.sender !== member ? `${nameOf(last.sender)}: ${said}` : chat.turns.length > 1 || isSpaceChat(chat) ? `You: ${said}` : '';
 }
-function row(chat, where) {
+function row(chat, where, compact = false) {
   const unread = isUnread(chat), space = isSpaceChat(chat) && spaceOf(chat.space), failed = chat.turns.at(-1)?.state.status === 'interrupted';
   const wrap = node('div', `row${chat.session === current ? ' on' : ''}${unread ? ' new' : ''}`);
   const link = button('', () => openChat(chat.session)); link.className = 'row-link';
   if (chat.session === current) link.setAttribute('aria-current', 'true');
-  const icon = mark(space ? 'knot' : 'globe', space ? space.id : chat.session), text = node('span', 'row-text'), detail = [where, latest(chat)].filter(Boolean).join(' · ');
+  const action = questionAction(chat);
+  const icon = mark(space ? 'knot' : 'globe', space ? space.id : chat.session), text = node('span', 'row-text'), detail = [where, latest(chat, action)].filter(Boolean).join(' · ');
   if (unread) { const d = node('span', 'dot'); d.title = 'Unread'; icon.append(d); }
   text.append(node('span', 'name', titleOf(chat))); if (detail) text.append(node('span', 'detail', detail));
   link.append(icon, text); wrap.append(link);
@@ -791,9 +842,10 @@ function row(chat, where) {
     const archive = iconButton('archive', 'Archive', e => { e.stopPropagation(); setArchived(chat, true); });
     archive.classList.add('row-archive'); archive.setAttribute('aria-label', 'Archive thread'); wrap.append(archive);
   }
-  if (isRunning(chat)) { const s = node('span', 'spin'); s.title = 'Agent is working'; wrap.append(s); }
+  if (action && !unread) wrap.append(node('span', 'dot'));
+  else if (isRunning(chat) && !questionOf(chat)) { const s = node('span', 'spin'); s.title = 'Agent is working'; wrap.append(s); }
   else if (chat.parent) wrap.append(node('span', `state${failed ? ' failed' : ''}`, failed ? 'Failed' : 'Done'));
-  if (query.trim()) return [wrap];
+  if (compact || query.trim()) return [wrap];
   const tasks = window.threads?.rowsFor(chat);
   if (!tasks?.rows.length) return [wrap];
   const open = unfolded.includes(chat.session);
@@ -848,6 +900,8 @@ let needOnly = false;
 function renderAll(list) {
   if (ready && token && window.heartbeatView) list.append(window.heartbeatView.entry());
   const need = window.threads?.needing() || [];
+  for (const chat of chats) if (questionAction(chat))
+    need.push(...row(chat, window.heartbeatView?.discussion(chat) ? 'Heartbeat' : '', true));
   if (needOnly && !need.length) needOnly = false;
   if (need.length) {
     const chip = button('', () => { needOnly = !needOnly; renderSidebar(); }); chip.className = `need-chip${needOnly ? ' on' : ''}`;
@@ -1310,8 +1364,8 @@ function render(jump = false) {
     const question = status === 'running' && questionOf(chat)?.ticket.request === turn.request && questionOf(chat);
     if (question) {
       reply.push(markdown(question.ticket.prompt.question));
-      if (answersQuestion(chat, question)) {
-        const row = replyButtons(question.ticket.prompt.choices, choice => answerQuestion(question, choice)), skip = button('Skip', () => answerQuestion(question, null));
+      if (answersQuestion(chat, question) && !outgoing().some(j => j.question)) {
+        const row = replyButtons(question.ticket.prompt.choices, choice => answerQuestion(chat.session, question, choice)), skip = button('Skip', () => answerQuestion(chat.session, question, null));
         skip.className = 'plain'; row.append(skip); reply.push(row);
       }
     }
@@ -1334,7 +1388,7 @@ function render(jump = false) {
   }
   if (chat?.runNotice) row('agent', null, [node('div', 'status', chat.runNotice)]);
   // Messages still sending show like sent ones, dimmed; one the server did not confirm says so.
-  for (const job of outgoing().filter(j => !chat?.turns.some(t => t.request === j.request))) {
+  for (const job of outgoing().filter(j => !j.question && !chat?.turns.some(t => t.request === j.request))) {
     row(me, job.at, [...(job.choice ? [pickedLine(job.prompt, job.prompt.replace(/^@agent\s+/i, ''))] : said(job.prompt)), ...pictures(job.images?.map(i => i.preview)), ...(job.sending ? [] : [node('div', 'status', 'Not confirmed')])]);
     if (job.sending) thread.lastChild.classList.add('sending');
   }
@@ -1354,6 +1408,8 @@ function render(jump = false) {
     const kind = missing.startsWith('space:') ? 'space' : 'thread', lost = node('div', 'welcome', `This ${kind} is not available`);
     lost.append(node('p', 'hint', `It may have been deleted, or it is not shared with ${nameOf(member) || 'you'}. Check you are signed in with the right account, or choose a thread from the list.`));
     thread.append(lost);
+  } else if (chat?.readError) {
+    thread.append(node('div', 'welcome', 'This Thread could not be loaded.'));
   } else if (!thread.children.length && !missing) {
     const welcome = node('div', 'welcome', space ? space.name : 'What can I help with?');
     if (space) welcome.append(node('p', 'hint', space.goal)); thread.append(welcome);
@@ -1369,15 +1425,21 @@ function render(jump = false) {
   let blocked = true;
   const asking = questionOf(chat), typesAnswer = !!asking && !asking.ticket.prompt.choices.length && answersQuestion(chat, asking);
   selectDraft(typesAnswer ? asking : null);
+  const response = outgoing().find(j => j.question);
+  $('#message').readOnly = !!response && asking?.id === response.question;
   const unsent = outgoing().find(j => !j.sending), sendingHere = outgoing().some(j => j.sending);
-  if (unsent?.correction) tell(unsent.problem || 'Correction unconfirmed.', ['Check delivery', () => post(unsent)], ['Dismiss', () => discard(unsent)]);
+  if (response?.sending) tell('Waiting for confirmation…');
+  else if (response) tell('Question response unconfirmed. ' + response.problem, ['Check delivery', () => post(response)], ['Dismiss', () => discard(response)]);
+  else if (unsent?.correction) tell(unsent.problem || 'Correction unconfirmed.', ['Check delivery', () => post(unsent)], ['Dismiss', () => discard(unsent)]);
   else if (unsent) tell(unsent.problem || 'Not confirmed.', ['Retry', () => post(unsent)], [unsent.task || unsent.choice ? 'Dismiss' : 'Edit', () => discard(unsent)]);
   else if (problem) tell(problem, ...(token ? [['Reload', () => loadChats()]] : []));
   else if (missing || listing) { /* the thread says it is opening or unavailable, or lists chats; nothing can be sent */ }
+  else if (chat?.readError) tell('Reload this Thread before replying.', ['Reload', () => openChat(chat.session)]);
   else if (space?.role === 'viewer') tell('You can read this space, but not write in it.');
   else if (space && space.state !== 'open') tell('This space is archived.', ...(space.can_manage ? [['Unarchive', () => setArchived(chat, false)]] : []));
   else if (chat?.kind === 'task') { const why = window.threads.blocker(chat); if (why) tell(...why); else blocked = false; }
   else if (isArchived(chat)) tell('This thread is archived.', ['Unarchive', () => setArchived(chat, false)]);
+  else if (chat?.questionError && !asking) tell('Could not check for a question. Waiting to reconnect…');
   // An open question from the running reply takes a typed answer; a closed one takes only its buttons.
   else if (typesAnswer) blocked = false;
   else if (!ready || (running && !space) || (sendingHere && !space)) { /* the thread already shows progress */ }
@@ -1407,7 +1469,7 @@ function render(jump = false) {
   send.title = stops ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
   send.disabled = stops ? false : blocked || !typed || !!draft.pending || draft.images.length > IMAGE_LIMIT;
   // With text, or a reply to stop, Send takes the mic's place on the right; Send stays in the form, hidden, so it is never lost.
-  const micShows = !!(window.SpeechRecognition || window.webkitSpeechRecognition) && !stops && !typed;
+  const micShows = !!(window.SpeechRecognition || window.webkitSpeechRecognition) && !stops && !typed && !response;
   send.hidden = micShows;
   $('#mic').hidden = !micShows || !!listing || !!missing;
   $('#format').hidden = !typed || blocked || !!listing || !!missing;
@@ -1537,8 +1599,7 @@ $('#composer').addEventListener('submit', e => {
     return;
   }
   if (asking && !asking.ticket.prompt.choices.length && answersQuestion(chatOf(current), asking) && message.value.trim()) {
-    const text = message.value.trim();
-    message.value = ''; grow(); answerQuestion(asking, text); return;
+    answerQuestion(current, asking, message.value.trim()); return;
   }
   if (live && chatOf(current)?.kind !== 'task' && !(currentSpace() && (message.value.trim() || draft.images.length))) {
     if (e.submitter === $('#send')) stop(live);

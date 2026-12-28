@@ -43,6 +43,19 @@ exchange before replying. An ordinary post still goes to everyone.
 Thread has changed, check what it received before sending more.
 **Dismiss** closes the unconfirmed entry. It cannot undo a send.
 
+### Answer a question
+
+**Need you** lists Threads and Spaces waiting for your input. Open the
+conversation and choose an option, type an answer to an open question or
+select **Skip**. In a Space, only the contributor who asked the agent can
+answer. If the Thread cannot load, reload it before replying.
+
+If the connection drops, **Check delivery** reads the [question receipt](TASKS.md#tool-questions)
+in a private Thread. In a Space it checks whether the question is still
+open. A closed Space question alone cannot confirm which answer arrived.
+Neither check resends anything. If the question is still open, review the
+answer retained in this tab before sending it again.
+
 ### Correct a live reply
 
 While the agent is replying in a hosted private Thread, type a correction.
@@ -86,6 +99,10 @@ check, unread results or discussion replies, and a paused schedule. **History**
 groups checks by day. A check number is its recorded revision. Every member can
 read outcomes, draft counts and waiting follow-ups. The client pages backward
 through `organization_work` with `next_before`.
+
+When the owl shows **Needs your answer**, **History** marks the waiting
+private discussion. **Open waiting discussion** returns to the question
+for the selected check even if another discussion started more recently.
 
 Before the first result, the composer offers questions about setup and
 priorities. Each includes the visible Heartbeat status. If a check arrives

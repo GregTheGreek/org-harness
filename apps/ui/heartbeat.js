@@ -132,13 +132,14 @@
     const unseen = check && stored(key, null) !== check.revision;
     const mark = viewing && key && !error && unseen;
     if (mark) store(key, check.revision);
-    const unread = (unseen && !mark) || reviews().some(isUnread);
+    const sessions = reviews(), waiting = sessions.find(questionAction);
+    const unread = (unseen && !mark) || !!waiting || sessions.some(isUnread);
     const live = state?.status === 'running', paused = state?.status === 'paused';
     const mood = error ? 'error' : live ? 'running' : unread ? 'unread' : paused ? 'paused' : 'idle';
     page.dataset.state = link.dataset.state = mood;
     link.classList.toggle('on', reading || !!discussion(chatOf(current)));
     link.querySelector('.dot').hidden = !unread;
-    detail.textContent = error ? 'Could not refresh' : live ? 'Checking…' : !data ? 'Loading…' : check ? label(check) : 'No checks yet';
+    detail.textContent = error ? 'Could not refresh' : waiting ? questionAction(waiting) : live ? 'Checking…' : !data ? 'Loading…' : check ? label(check) : 'No checks yet';
     age.textContent = check ? ago(check.at_ms) : '';
     link.title = [detail.textContent, check && stamp(check.at_ms), unread && 'Unread'].filter(Boolean).join(' · ');
     link.setAttribute('aria-description', link.title);
@@ -583,8 +584,11 @@
     if (sessions.length) list.append(node('h3', undefined, 'Private discussions'));
     for (const chat of sessions) {
       const id = discussion(chat), row = appLink(node('a', 'hb-session'), linkOf(chat.session));
-      row.append(node('span', 'hint', id === '0' ? 'General' : `Check ${id}`), node('span', 'name', titleOf(chat)));
-      if (isUnread(chat)) row.append(node('span', 'dot'));
+      const action = questionAction(chat), text = node('span', 'row-text');
+      text.append(node('span', 'name', titleOf(chat)));
+      if (action) text.append(node('span', 'detail', action));
+      row.append(node('span', 'hint', id === '0' ? 'General' : `Check ${id}`), text);
+      if (action || isUnread(chat)) row.append(node('span', 'dot'));
       list.append(row);
     }
   }
@@ -795,7 +799,8 @@
     const resume = $('#hb-continue');
     resume.replaceChildren();
     if (existing.length) {
-      const link = appLink(node('a', 'hb-resume', 'Continue private discussion'), linkOf(existing[0].session));
+      const chat = existing.find(questionAction) || existing[0];
+      const link = appLink(node('a', 'hb-resume', questionAction(chat) ? 'Open waiting discussion' : 'Continue private discussion'), linkOf(chat.session));
       link.append(setIcon(node('span'), 'arrow'));
       resume.append(link);
     }
@@ -842,7 +847,7 @@
     const check = selected === null ? data.checks[0] : data.checks.find(c => c.revision === selected);
     const receipt = data.state?.last;
     const last = check && !selected && receipt?.at_ms === check.at_ms && receipt.outcome === check.outcome ? receipt : null;
-    const signature = JSON.stringify([data, selected, error, identity.enabled, targets.get(check?.revision), reviews().map(chat => [chat.session, titleOf(chat), isUnread(chat)]), ready, host, plan?.chat_waiting]);
+    const signature = JSON.stringify([data, selected, error, identity.enabled, targets.get(check?.revision), reviews().map(chat => [chat.session, titleOf(chat), isUnread(chat), questionAction(chat)]), ready, host, plan?.chat_waiting]);
     if (signature === rendered) return;
     rendered = signature;
     $('.hb-label h2').textContent = selected ? label(check) : data.state?.status === 'running' ? 'Checking for changes' : last?.briefing?.lines.length ? 'Latest briefing' : check ? label(check) : 'Heartbeat';

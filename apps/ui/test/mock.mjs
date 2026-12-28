@@ -224,6 +224,10 @@ const handlers = {
   conversation_question: (p, { session, command }) => {
     const chat = chatOf(p, session), mine = state.questions.filter(q => q.session === session)
     if (command.op === 'pending') return { pending: mine.filter(q => q.state.status === 'pending').map(({ session, ...q }) => q), next: null }
+    if (command.op === 'read') {
+      const {session: _, ...receipt} = mine.find(q => q.id === command.id) || refuse('Question unavailable.')
+      return receipt
+    }
     const q = ['answer', 'cancel'].includes(command.op) && mine.find(q => q.id === command.id) || refuse('Question unavailable or already settled. Read the receipt before retrying.')
     const t = chat.turns.find(t => t.request === q.ticket.request)
     if (command.op === 'cancel') {

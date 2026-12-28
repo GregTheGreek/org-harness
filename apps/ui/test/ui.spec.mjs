@@ -372,6 +372,140 @@ test('Enter cannot cancel a generated reply or offer a second unresolved correct
   }
 })
 
+const waitingQuestion = (request, question) => ({
+  id: 'q-' + request, ticket: { request, call_id: 'call-' + request, tool: 'request_member_input', prompt: { question, choices: [] } },
+  state: { status: 'pending' }
+})
+function waitingThreads(s) {
+  const [first, second, newer] = s.chats.owner, now = Date.now()
+  first.turns[0].request = 'hb-87-01900000-0000-7000-8000-000000000123'
+  newer.turns[0].request = 'hb-87-01900000-0000-7000-8000-000000000124'
+  newer.turns[0].at_ms = now - 1000
+  for (const [chat, request, at_ms] of [[first, 'region', now - 2000], [second, 'city', now]]) {
+    chat.turns.push({ request, at_ms, prompt: 'Check the ' + request, state: { status: 'running', stage: 'thinking', steps: [] } })
+    s.questions.push({ session: chat.session, ...waitingQuestion(request, 'Which ' + request + '?') })
+  }
+}
+
+test('Heartbeat and Need you reopen the waiting discussion even with a newer running Thread', async ({ page, open }) => {
+  await open('/?view=heartbeat', 'owner', () => control.edit(waitingThreads))
+  await expect(page.locator('#view-heartbeat')).toContainText('Needs your answer')
+  await expect(page.locator('#hb-history .hb-session').filter({ hasText: 'Needs your answer' })).toHaveAttribute('href', '/?thread=' + reviewChat)
+  await page.locator('#chats .need-chip').click()
+  await expect(page.locator('#chats .row .row-link').filter({ hasText: 'Needs your answer' })).toHaveCount(2)
+  await shot(page, 'heartbeat-waiting')
+  await page.locator('#hb-continue a').click()
+  await expect(page).toHaveURL(new RegExp(reviewChat + '$'))
+  await page.reload()
+  await expect(thread(page)).toContainText('Which region?')
+  await expect(thread(page)).not.toContainText('Which city?')
+  await expect(page.locator('#message')).toHaveAttribute('placeholder', 'Type your answer')
+  await page.locator('#message').fill('Western Europe')
+  await expect(page.locator('#correct-reply')).toBeHidden()
+})
+
+test('unreadable private history and missing question data never turn an answer into a new instruction', async ({ page, open }) => {
+  let failed = 'conversation'
+  const writes = []
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (['conversation_send', 'conversation_steer', 'conversation_stop'].includes(body.op)) writes.push(body.op)
+    if (body.session === reviewChat && body.op === failed) return route.abort()
+    await route.continue()
+  })
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(waitingThreads))
+  const input = page.locator('#message')
+  await expect(thread(page)).toContainText('could not be loaded')
+  await input.fill('Keep this separate')
+  await input.press('Enter')
+  failed = 'conversation_question'
+  await page.locator('#notice').getByText('Reload', { exact: true }).click()
+  await expect(page.locator('#notice')).toContainText('Could not check for a question')
+  await expect(page.locator('#correct-reply')).toBeHidden()
+  await input.press('Enter')
+  failed = ''
+  await expect(thread(page)).toContainText('Which region?')
+  await expect(input).toHaveValue('')
+  expect(writes).toEqual([])
+})
+
+test('a dropped question acknowledgement is checked without another answer or correction @touch', async ({ page, open }) => {
+  const commands = []
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (['conversation_send', 'conversation_steer', 'conversation_stop'].includes(body.op)) commands.push(body.op)
+    if (body.op === 'conversation_question' && body.command.op !== 'pending') {
+      commands.push([body.session, body.command])
+      if (body.command.op === 'answer') { await route.fetch(); return route.abort() }
+    }
+    await route.continue()
+  })
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(waitingThreads))
+  const input = page.locator('#message')
+  await expect(input).toHaveAttribute('placeholder', 'Type your answer')
+  await input.fill('Southern Europe')
+  await input.press('Enter')
+  const check = page.locator('#notice').getByText('Check delivery')
+  await expect(check).toBeVisible()
+  await check.click()
+  await expect(check).toHaveCount(0)
+  await expect(input).toHaveValue('')
+  await expect(thread(page)).toContainText('Using Southern Europe.')
+  expect(commands).toEqual([[reviewChat, { op: 'answer', id: 'q-region', answer: 'Southern Europe' }], [reviewChat, { op: 'read', id: 'q-region' }]])
+})
+
+test('an undelivered question answer stays with the original ticket until I choose to send', async ({ page, open }) => {
+  let attempts = 0
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (body.op === 'conversation_question' && body.command.op === 'answer' && ++attempts === 1) return route.abort()
+    await route.continue()
+  })
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(waitingThreads))
+  const input = page.locator('#message')
+  await expect(input).toHaveAttribute('placeholder', 'Type your answer')
+  await input.fill('Southern Europe')
+  await input.press('Enter')
+  await expect(page.locator('#notice')).toContainText('Check delivery')
+  await page.locator('#chats .row-link').filter({ hasText: 'Which launch date' }).first().click()
+  await expect(input).toHaveValue('')
+  await expect(page.locator('#notice')).toBeEmpty()
+  await page.click('#view-heartbeat')
+  await page.locator('#hb-continue a').click()
+  await page.locator('#notice').getByText('Check delivery').click()
+  await expect(input).toBeEditable()
+  await expect(input).toHaveValue('Southern Europe')
+  expect(attempts).toBe(1)
+  await input.fill('Central Europe')
+  await input.press('Enter')
+  await expect(thread(page)).toContainText('Using Central Europe.')
+  expect(attempts).toBe(2)
+})
+
+test('a lost Space answer checks the Space without reposting the answer', async ({ page, open }) => {
+  const commands = []
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (['space_send', 'space_question', 'conversation_question'].includes(body.op)) commands.push(body.op)
+    if (body.op === 'space_question') { await route.fetch(); return route.abort() }
+    await route.continue()
+  })
+  await open('/?space=launch-7f3a21', 'owner', () => control.edit(s => {
+    s.spaces[0].messages.push({ request: 'region', sender: 'owner', text: '@agent check region', mention: true, at_ms: Date.now(),
+      reply: { status: 'running', stage: 'thinking', steps: [], question: waitingQuestion('region', 'Which region?') } })
+  }))
+  const input = page.locator('#message')
+  await expect(input).toHaveAttribute('placeholder', 'Type your answer')
+  await input.fill('Northern Europe')
+  await input.press('Enter')
+  await page.locator('#notice').getByText('Check delivery').click()
+  await expect(page.locator('#notice')).toContainText('Space no longer shows this question')
+  await page.locator('#notice').getByText('Dismiss').click()
+  await expect(thread(page)).toContainText('Using Northern Europe.')
+  await expect(input).toHaveValue('')
+  expect(commands).toEqual(['space_question'])
+})
+
 test("the agent's question mid-reply takes a choice button or a typed answer", async ({ page, open }) => {
   await open('/?thread=01900000-0000-7000-8000-000000000001')
   const choices = thread(page).locator('.suggestions button.secondary'), question = 'conversation_question'
