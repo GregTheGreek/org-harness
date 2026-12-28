@@ -524,9 +524,13 @@ const handlers = {
     if (command.op === 'edit') proposal.publication = { status: 'editing', copy: command.copy }
     else if (command.op === 'approve') {
       const copy = proposal.publication.copy || refuse('Memory review unavailable or refused. Read the current state before retrying.')
-      handlers.memory_write(p, { audience: copy.audience, id: `review-${proposal.id}`, expected: null, request: `review-${proposal.id}`, at_ms: Date.now(), title: copy.title, summary: copy.summary,
-        document: copy.document, kind: copy.kind, review: copy.audience === 'personal' ? null : { evidence: copy.evidence, uncertainty: copy.uncertainty } })
-      review.pending = review.pending.filter(x => x !== proposal)
+      if (copy.target && memoryList(p, copy.audience).find(e => e.id === copy.target.id)?.revision !== copy.target.revision)
+        proposal.publication.conflict = true
+      else {
+        handlers.memory_write(p, { audience: copy.audience, id: copy.target?.id || `review-${proposal.id}`, expected: copy.target?.revision ?? null, request: `review-${proposal.id}`, at_ms: Date.now(), title: copy.title, summary: copy.summary,
+          document: copy.document, kind: copy.kind, review: { evidence: copy.evidence, uncertainty: copy.uncertainty } })
+        review.pending = review.pending.filter(x => x !== proposal)
+      }
     } else if (command.op === 'dismiss') review.pending = review.pending.filter(x => x !== proposal)
     else refuse('Unsupported review command in the mock.')
     review.revision++

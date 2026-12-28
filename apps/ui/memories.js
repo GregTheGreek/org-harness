@@ -17,12 +17,13 @@
   // Starter procedures a release can offer the owner (team.rs `starter`).
   const STARTERS = ['prepare-followup'];
   // Per card, by key: the member's edits and choices, the last refusal, the loaded document, and a pending forget.
-  const forms = new Map(), errors = new Map(), details = new Map(), confirming = new Set();
+  const forms = new Map(), errors = new Map(), details = new Map(), confirming = new Map();
   const page = document.getElementById('memories'), tab = document.getElementById('view-memories');
+  let refresh = 0;
 
   // Audiences this member may read, and whether they may write each.
-  function audiences() {
-    const list = [{id: 'personal', write: true}], m = membership?.status === 'active' ? membership : null;
+  function audiences(member = membership) {
+    const list = [{id: 'personal', write: true}], m = member?.status === 'active' ? member : null;
     if (m?.project_access) list.push({id: 'project', write: m.project_access === 'write'});
     if (m?.organization_access) list.push({id: 'organization', write: m.organization_access === 'write'});
     return list;
@@ -39,22 +40,22 @@
 
   // A failed page load shows at the top; a refused action shows on its own card.
   async function load() {
+    if (!token || busy) return;
+    const ticket = ++refresh;
     try {
       // Hosts without chat review or connection learning refuse those reads; they then add no suggestions.
       const [snapshot, sessions, learning] = await Promise.all([api({op: 'snapshot'}), api({op: 'sessions'}).catch(() => ({entries: []})),
         api({op: 'connection_learning', control: {op: 'read'}}).catch(() => null)]);
-      sample = learning?.status === 'review' && learning.review.proposal.observation && learning.review.memory?.status === 'editing' ? learning : null;
-      records = snapshot.records; membership = snapshot.member?.membership || null; me = snapshot.member?.principal || ''; people = snapshot.people || {};
-      followUps = (snapshot.visible_attention || []).map(id => records.attention?.[id]).filter(item => item?.origin?.kind === 'source');
+      if (ticket !== refresh) return;
+      const member = snapshot.member?.membership || null;
       // Only the owner may adopt a starter procedure. An offer the owner declined on this device stays hidden until it changes.
-      upgrades = snapshot.member?.owner !== true ? [] : (await Promise.all(STARTERS.map(id => api({op: 'guidance_preview', id}).catch(() => null))))
+      const offers = snapshot.member?.owner !== true ? [] : (await Promise.all(STARTERS.map(id => api({op: 'guidance_preview', id}).catch(() => null))))
         .filter(offer => offer?.status === 'offer' && localStorage.getItem(`declined-${offer.approval.digest}`) === null);
       // Each private thread on the hosted Worker keeps its own review. The local server has no such review, and task and space
       // sessions are refused, so those chats add nothing.
       const reviews = await Promise.all(sessions.entries.map(e =>
         api({op: 'memory_review', session: e.session, command: {op: 'read'}}).then(r => ({session: e.session, title: e.title, revision: r.revision, pending: r.pending || []}), () => null)));
-      chats = reviews.filter(Boolean);
-      const pages = await Promise.all(audiences().map(async ({id}) => {
+      const pages = await Promise.all(audiences(member).map(async ({id}) => {
         const entries = [];
         for (let after = null; ;) {
           const page = await api({op: 'memory_search', audience: id, query: '', after});
@@ -76,17 +77,22 @@
           return {id: s.id, name: s.name, revision: queue.revision, candidates: Object.values(queue.candidates || {}), notes};
         } catch { return null; }
       }));
-      spaces = queues.filter(Boolean);
+      if (ticket !== refresh) return;
+      sample = learning?.status === 'review' && learning.review.proposal.observation && learning.review.memory?.status === 'editing' ? learning : null;
+      records = snapshot.records; membership = member; me = snapshot.member?.principal || ''; people = snapshot.people || {};
+      followUps = (snapshot.visible_attention || []).map(id => records.attention?.[id]).filter(item => item?.origin?.kind === 'source');
+      upgrades = offers; chats = reviews.filter(Boolean); spaces = queues.filter(Boolean);
       saved = [...pages.flat(), ...spaces.flatMap(s => s.notes)].sort((a, b) => b.modified_at_ms - a.modified_at_ms); problem = null;
-    } catch (error) { problem = error.message; }
+    } catch (error) { if (ticket !== refresh) return; problem = error.message; }
     if (open) draw();
   }
   // One action at a time. A refusal stays on its card; reloading shows the current state, including newer revisions.
   async function act(key, action) {
     if (busy) return;
+    refresh++;
     busy = key; errors.delete(key); draw();
     try { await action(); forms.delete(key); confirming.delete(key); }
-    catch (error) { errors.set(key, error.message); }
+    catch (error) { if (token) errors.set(key, error.message); }
     busy = null; await load();
   }
   const refuse = (key, message) => { errors.set(key, message); draw(); };
@@ -135,34 +141,82 @@
   function actionButton(label, key, action, primary) {
     const b = button(busy === key && primary ? 'Saving…' : label, action); b.className = primary ? 'primary' : 'secondary'; b.disabled = !!busy; return b;
   }
+  async function readNote({audience, id, revision}) {
+    const record = await api({op: 'memory_read', audience, id});
+    if (record.id !== id || record.space.visibility !== audience || record.revision !== revision || record.state.state !== 'active')
+      throw new Error('This memory changed. Refresh Memories to see the current version.');
+    return record.state.note;
+  }
+  function compare(item, key, state, entry, save) {
+    if (!entry || !writable(entry.audience)) {
+      item.append(node('p', 'wf-detail error', 'The original memory is unavailable for editing. Refresh to check access.'));
+      return;
+    }
+    if (state.compared?.revision !== entry.revision) {
+      item.append(node('p', 'wf-detail', 'Review the current memory before replacing it. Your edits are kept here.'));
+      return actionButton('Review current memory', key, async () => {
+        try {
+          const note = await readNote(entry);
+          state.compared = {revision: entry.revision, note};
+          errors.delete(key);
+        } catch (error) { errors.set(key, error.message); }
+        draw();
+      });
+    }
+    const {note, revision} = state.compared;
+    const current = node('div', 'mem-text mem-document');
+    current.append(node('strong', '', `Saved · revision ${revision} · ${note.title}`), node('div', '', note.summary), node('div', '', note.document));
+    item.append(current);
+    return actionButton('Replace revision ' + revision, key, () => save(revision), true);
+  }
   function cardHead(title, at, ...extra) {
     const head = node('div', 'wf-head'), name = node('div', 'wf-title');
     name.append(node('h3', undefined, title), ...extra);
     head.append(name); if (at) { const when = node('span', 'mem-when', ago(at)); when.title = new Date(at).toLocaleString(); head.append(when); }
     return head;
   }
-  // Every suggestion card: the memory in a line or two, its source, who will see it, then Save and Dismiss. Edit opens
-  // the title, summary and details. Evidence and uncertainty come from the proposal itself, so saving never asks for them.
-  function proposal(key, {id, at, tags = [], quote, picker, kinds, notice, onSave, onDismiss, dataset = 'suggestion'}) {
+  function sharedCopy(state, evidence, uncertainty, excerpt) {
+    if (state.audience === 'personal') return;
+    state.copies ||= new Map();
+    if (!state.copies.has(state.audience)) {
+      const {audience, title, summary, document, kind} = state;
+      state.copies.set(audience, {audience, title, kind, evidence, uncertainty,
+        summary: excerpt && summary === firstLine(excerpt) ? '' : summary, document: document === excerpt ? '' : document});
+    }
+    return state.copies.get(state.audience);
+  }
+  function proposal(key, {id, at, tags = [], quote, picker, kinds, notice, target, shared, onSave, onDismiss, dataset = 'suggestion'}) {
     const state = forms.get(key), item = node('article', 'wf-card mem-card'); item.dataset[dataset] = id;
-    item.append(cardHead(state.title, at, ...tags));
-    if (state.editing) item.append(textFields(state), ...(kinds ? [kindPicker(state, kinds)] : []));
+    item.append(cardHead(shared ? 'Review shared copy' : state.title, at, ...tags));
+    if (shared) {
+      item.append(node('p', 'mem-quote', 'Source for your review · ' + quote), node('p', 'wf-hint', audienceHint(shared.audience)),
+        textFields(shared), ...(kinds ? [kindPicker(shared, kinds)] : []), reviewFields(shared, true));
+    } else if (state.editing) item.append(textFields(state), ...(kinds ? [kindPicker(state, kinds)] : []));
     else item.append(node('p', 'mem-text mem-clamp', state.summary || state.document));
     if (state.open) item.append(node('p', 'mem-text mem-document', state.document));
-    if (quote) item.append(node('p', 'mem-quote', quote));
+    if (quote && !shared) item.append(node('p', 'mem-quote', quote));
     if (notice) item.append(node('p', 'wf-detail error', notice));
     item.append(...errorLine(key));
     const actions = node('div', 'mem-actions');
     if (picker) actions.append(picker);
     actions.append(node('span', 'mem-grow'));
     const link = (label, toggle) => { const b = button(label, toggle); b.className = 'plain mem-link'; b.disabled = !!busy; actions.append(b); };
-    if (kinds !== false) link(state.editing ? 'Done' : 'Edit', () => { state.editing = !state.editing; draw(); });
-    else link(state.open ? 'Hide' : 'Read', () => { state.open = !state.open; draw(); });
+    if (kinds === false) link(state.open ? 'Hide' : 'Read', () => { state.open = !state.open; draw(); });
+    else if (!shared) link(state.editing ? 'Done' : 'Edit', () => { state.editing = !state.editing; draw(); });
     if (onDismiss) actions.append(actionButton(onDismiss.label || 'Dismiss', key, onDismiss.run || onDismiss));
-    actions.append(actionButton('Save', key, () => {
-      if (!state.title?.trim() || !state.summary?.trim()) { state.editing = true; return refuse(key, 'Add a title and summary.'); }
-      onSave(state);
-    }, true));
+    const save = revision => {
+      const copy = shared || state;
+      if (!copy.title?.trim() || !copy.summary?.trim()) { state.editing = true; return refuse(key, 'Add a title and summary.'); }
+      if (shared && (!shared.evidence?.trim() || !shared.uncertainty?.trim())) return refuse(key, 'Add evidence and what could be wrong.');
+      onSave(copy, revision);
+    };
+    if (target) {
+      const entry = saved.find(e => e.audience === state.audience && e.id === target.id);
+      if (!shared && entry && state.compared?.revision === entry.revision && !state.editing)
+        item.append(node('p', 'mem-text', state.document));
+      const replace = compare(item, key, state, entry, save);
+      if (replace) actions.append(replace);
+    } else actions.append(actionButton('Save', key, () => save(), true));
     item.append(actions);
     return item;
   }
@@ -174,9 +228,8 @@
     const p = node('p', 'wf-detail error', reason); p.setAttribute('role', 'alert'); item.append(cardHead(title, null), p); return item;
   };
 
-  // A suggestion from an imported document. Its excerpt is the evidence; the agent's uncertainty, or a plain default, the uncertainty.
   function recordSuggestion(candidate) {
-    const key = `d:${candidate.id}`, inference = candidate.inference, source = records.sources[candidate.source];
+    const key = JSON.stringify(['document', candidate.id, candidate.source, candidate.source_revision]), inference = candidate.inference, source = records.sources[candidate.source];
     const from = source?.origin ? 'Your thread' : source?.title || 'A removed document';
     const state = formOf(key, () => ({audience: candidate.target ? spaceAudience(candidate.target.space) : 'personal', kind: 'reference', title: candidate.title,
       summary: inference ? inference.summary : firstLine(candidate.excerpt), document: inference ? inference.document : candidate.excerpt}));
@@ -184,10 +237,11 @@
     if (candidate.state.status === 'writing') { const item = blockedCard(candidate.id, state.title, ''); item.lastChild.replaceWith(working('Saving…')); return item; }
     return proposal(key, {id: candidate.id, at: candidate.observed_at_ms, tags: [...update(candidate.target), ...(candidate.target ? [chip(state.audience)] : [])],
       quote: quoted(from, candidate.excerpt), picker: candidate.target ? null : pick(state),
+      shared: sharedCopy(state, 'Reviewed an imported suggestion.', 'Based on one source.', candidate.excerpt),
       onDismiss: () => act(key, () => change({op: 'dismiss_learning', id: candidate.id, reason: DISMISSED})),
       onSave: s => {
-        const base = {id: candidate.id, title: s.title.trim(), summary: s.summary.trim(), document: s.document};
-        const review = {evidence: quoted(`In ${from}`, candidate.excerpt), uncertainty: inference?.uncertainty || 'Taken from one imported section.'};
+        const base = {id: candidate.id, title: s.title.trim(), summary: s.summary.trim(), document: s.document || s.summary};
+        const review = {evidence: s.evidence || quoted(`In ${from}`, candidate.excerpt), uncertainty: s.uncertainty || inference?.uncertainty || 'Taken from one imported section.'};
         act(key, () => change(candidate.target ? {op: 'accept_correction', ...base, ...review}
           : s.audience !== 'personal' ? {op: 'accept_shared_learning', ...base, audience: s.audience, ...review} : {op: 'accept_learning', ...base}));
       }});
@@ -196,8 +250,10 @@
   // A suggestion the hosted reviewer drew from one of the member's private threads, saved with `edit` then a separate
   // `approve`. A private save cites the chat excerpt; a shared one never carries it.
   function chatSuggestion(chat, proposed) {
-    const key = `h:${chat.session}:${proposed.id}`, draft = proposed.draft, target = draft.correction?.target;
+    const draft = proposed.draft;
     const publication = proposed.publication || {status: 'editing'}, copy = publication.copy;
+    const target = copy ? copy.target : draft.correction?.target;
+    const key = JSON.stringify(['chat', chat.session, proposed.id, proposed.request, copy, publication.conflict]);
     const state = formOf(key, () => ({audience: copy?.audience || (target ? spaceAudience(target.space) : 'personal'), kind: copy?.kind || target?.kind || 'observation',
       title: copy?.title || draft.title, summary: copy?.summary || draft.summary, document: copy?.document || draft.document}));
     const run = command => review(chat, command);
@@ -211,16 +267,16 @@
     }
     return proposal(key, {id: proposed.id, at: proposed.at_ms, tags: [...update(target), ...(target ? [chip(state.audience)] : [])],
       quote: quoted(chat.title ? `Your thread “${chat.title}”` : 'Your thread', draft.excerpt), picker: target ? null : pick(state),
+      shared: sharedCopy(state, copy?.audience === state.audience ? copy.evidence : 'Reviewed a suggestion from a private Thread.',
+        copy?.audience === state.audience ? copy.uncertainty : 'Based on one conversation.', draft.excerpt),
       kinds: ['preference', 'procedure', 'reference', 'feedback', 'observation'],
-      notice: publication.conflict ? 'The saved memory changed since. Save again to replace it.' : null,
+      target, notice: publication.conflict ? 'The saved memory changed. Your proposal is still private.' : null,
       onDismiss: () => act(key, () => run({op: 'dismiss', revision: chat.revision, id: proposed.id})),
-      onSave: s => act(key, async () => {
-        let base = target && {id: target.id, revision: target.revision};
-        // After a conflict the save replaces the newer version.
-        if (base && publication.conflict) base.revision = (await api({op: 'memory_read', audience: s.audience, id: target.id})).revision;
-        const evidence = s.audience === 'personal' ? `In my chat: “${draft.excerpt}”` : 'Approved by the member from a suggestion in a private thread.';
+      onSave: (s, revision) => act(key, async () => {
+        const base = target && {id: target.id, revision};
+        const evidence = s.audience === 'personal' ? `In my thread: “${draft.excerpt}”` : s.evidence;
         const saved = {audience: s.audience, target: base || null, kind: s.kind, title: s.title.trim(), summary: s.summary.trim(),
-          document: (s.document || s.summary).trim(), evidence, uncertainty: draft.uncertainty || 'Stated once in a chat.'};
+          document: (s.document || s.summary).trim(), evidence, uncertainty: s.uncertainty || draft.uncertainty || 'Stated once in a thread.'};
         const edited = await run({op: 'edit', revision: chat.revision, id: proposed.id, copy: saved});
         await run({op: 'approve', revision: edited.revision, id: proposed.id});
       })});
@@ -228,8 +284,8 @@
 
   // A contributor selected a post for review. Keep the space excerpt out of an organization copy.
   function spaceSuggestion(space, candidate) {
-    const key = `p:${space.id}:${candidate.id}`, inference = candidate.inference, target = candidate.target;
-    const state = formOf(key, () => ({audience: 'project', title: candidate.title, summary: inference ? inference.summary : firstLine(candidate.excerpt),
+    const key = JSON.stringify(['space', space.id, candidate.id, candidate.source, candidate.source_revision]), inference = candidate.inference, target = candidate.target;
+    const state = formOf(key, () => ({audience: target ? spaceAudience(target.space) : 'project', title: candidate.title, summary: inference ? inference.summary : firstLine(candidate.excerpt),
       document: inference ? inference.document : candidate.excerpt}));
     const decide = decision => act(key, () => api({op: 'space_learning', space: space.id, command: {op: 'review', revision: space.revision, decision}}));
     if (candidate.state.status === 'blocked') return blockedCard(candidate.id, state.title, candidate.state.reason);
@@ -248,11 +304,12 @@
       picker.append(node('span', 'mem-hint', 'Visible to'), select);
     }
     return proposal(key, {id: candidate.id, at: candidate.observed_at_ms, tags: update(target), quote: quoted(space.name, candidate.excerpt), picker,
+      shared: state.audience === 'organization' && sharedCopy(state, 'Reviewed a Space suggestion.', 'Based on one Space discussion.'),
       onDismiss: () => decide({op: 'dismiss_learning', id: candidate.id, reason: DISMISSED}),
       onSave: s => {
         const copy = {id: candidate.id, title: s.title.trim(), summary: s.summary.trim(), document: s.document || s.summary,
-          evidence: s.audience === 'organization' ? 'Approved by a contributor from a space suggestion.' : `In ${space.name}: “${candidate.excerpt}”`,
-          uncertainty: inference?.uncertainty || 'Stated once in the space.'};
+          evidence: s.audience === 'organization' ? s.evidence : `In ${space.name}: “${candidate.excerpt}”`,
+          uncertainty: s.uncertainty || inference?.uncertainty || 'Stated once in the space.'};
         decide(target ? {op: 'accept_correction', ...copy} : {op: 'accept_shared_learning', ...copy, audience: s.audience});
       }});
   }
@@ -260,7 +317,7 @@
   // The private observation from one sample of the member's connected work. Discarding the sample would also drop its
   // guide suggestion, so the card has no Dismiss.
   function sampleSuggestion(learning) {
-    const key = 'c:sample', sample = learning.review, observation = sample.proposal.observation, memory = sample.memory;
+    const key = 'c:' + learning.revision, sample = learning.review, observation = sample.proposal.observation, memory = sample.memory;
     const state = formOf(key, () => ({audience: 'personal', kind: memory.copy?.kind || 'observation', title: memory.copy?.title || observation.title,
       summary: memory.copy?.summary || observation.summary, document: memory.copy?.document || observation.document}));
     return proposal(key, {id: 'connection', tags: [chip('personal')], quote: `Your connected work: ${sample.proposal.sources.join(', ')}`, kinds: ['observation', 'reference'],
@@ -288,7 +345,7 @@
   // A starter procedure the release offers the owner for the organization. Not now hides this exact offer on this device;
   // a later release offers again.
   function upgradeItem(offer) {
-    const key = `g:${offer.approval.id}`;
+    const key = `g:${offer.approval.id}:${offer.approval.digest}`;
     formOf(key, () => ({title: offer.proposed.title, summary: offer.proposed.summary, document: offer.proposed.document}));
     return proposal(key, {id: offer.approval.id, dataset: 'upgrade', tags: [node('span', 'wf-status', offer.current ? 'Update' : 'New'), chip('organization')],
       quote: 'Starter procedure', kinds: false,
@@ -308,39 +365,51 @@
     const origin = learned ? 'Learned from conversation' : entry.provenance?.kind === 'member_review' ? `${ORIGIN.member_review} ${entry.provenance.principal === me ? 'you' : people[entry.provenance.principal] || entry.provenance.principal}` : ORIGIN[entry.provenance?.kind] || 'Origin unknown';
     const shared = entry.audience !== 'personal';
     if (state) {
-      // Editing replaces this exact revision; a newer save by someone else makes the server refuse it.
       item.append(textFields(state));
       if (shared) item.append(reviewFields(state, true));
       item.append(...errorLine(key));
       const actions = node('div', 'mem-actions'), cancel = button('Cancel', () => { forms.delete(key); errors.delete(key); draw(); }); cancel.className = 'secondary'; cancel.disabled = !!busy;
-      const save = () => {
+      const save = expected => {
         if (!state.title.trim() || !state.summary.trim()) return refuse(key, 'Add a title and summary.');
         if (shared && (!state.evidence?.trim() || !state.uncertainty?.trim())) return refuse(key, 'Add evidence and what could be wrong.');
-        act(key, () => api({op: 'memory_write', audience: entry.audience, id: entry.id, expected: entry.revision, request: state.request, at_ms: state.at_ms,
+        if (state.revision !== expected) Object.assign(state, {revision: expected, request: fresh('edit'), at_ms: Date.now()});
+        act(key, () => api({op: 'memory_write', audience: entry.audience, id: entry.id, expected, request: state.request, at_ms: state.at_ms,
           title: state.title.trim(), summary: state.summary.trim(), document: (state.document || '').trim(), kind: entry.kind,
           review: shared ? {evidence: state.evidence.trim(), uncertainty: state.uncertainty.trim()} : null}));
       };
-      actions.append(cancel, actionButton('Save changes', key, save, true)); item.append(actions);
+      actions.append(cancel);
+      if (state.revision === entry.revision && writable(entry.audience))
+        actions.append(actionButton('Save changes', key, () => save(state.revision), true));
+      else {
+        const replace = compare(item, key, state, entry, save);
+        if (replace) actions.append(replace);
+      }
+      item.append(actions);
       return item;
     }
     item.append(node('p', 'mem-text', entry.summary), node('p', 'wf-hint', `${KIND[entry.kind] || entry.kind} · ${origin}`));
     if (entry.space) return item; // a space's notes open in the space
     if (shown) item.append(node('p', 'mem-text mem-document', shown.document || 'No details.'));
     item.append(...errorLine(key));
-    const read = async () => { const record = await api({op: 'memory_read', audience: entry.audience, id: entry.id}); return record.state.note || {document: ''}; };
     const links = node('div', 'mem-links'), link = (label, action) => { const b = button(label, action); b.className = 'plain mem-more'; b.disabled = !!busy; links.append(b); };
     link(shown ? 'Hide details' : 'Show details', async () => {
       if (shown) details.delete(`${key}:${entry.revision}`);
-      else try { details.set(`${key}:${entry.revision}`, await read()); } catch (error) { errors.set(key, error.message); }
+      else try { details.set(`${key}:${entry.revision}`, await readNote(entry)); errors.delete(key); } catch (error) { errors.set(key, error.message); }
       draw();
     });
+    if (confirming.get(key)?.revision !== entry.revision || !writable(entry.audience)) confirming.delete(key);
     if (writable(entry.audience)) {
       link('Edit', async () => {
-        try { const note = await read(); forms.set(key, {title: note.title, summary: note.summary, document: note.document, request: fresh('edit'), at_ms: Date.now()}); errors.delete(key); }
+        try {
+          const note = await readNote(entry);
+          confirming.delete(key);
+          forms.set(key, {title: note.title, summary: note.summary, document: note.document, revision: entry.revision, request: fresh('edit'), at_ms: Date.now()});
+          errors.delete(key);
+        }
         catch (error) { errors.set(key, error.message); }
         draw();
       });
-      if (!confirming.has(key)) link('Forget', () => { confirming.add(key); draw(); });
+      if (!confirming.has(key)) link('Forget', () => { confirming.set(key, {revision: entry.revision, request: fresh('forget'), at_ms: Date.now()}); draw(); });
     }
     item.append(links);
     if (confirming.has(key)) {
@@ -349,8 +418,8 @@
       ask.append(node('span', 'mem-hint mem-grow', shared ? `Forget this for everyone in ${audienceName(entry.audience)}? The original documents and conversations are kept.`
         : 'Forget this memory? The original documents and conversations are kept.'));
       const keep = button('Keep', () => { confirming.delete(key); draw(); }); keep.className = 'secondary'; keep.disabled = !!busy;
-      const request = fresh('forget');
-      ask.append(keep, actionButton('Forget', key, () => act(key, () => api({op: 'memory_forget', audience: entry.audience, id: entry.id, expected: entry.revision, request, at_ms: Date.now()})), true));
+      const {revision, request, at_ms} = confirming.get(key);
+      ask.append(keep, actionButton('Forget', key, () => act(key, () => api({op: 'memory_forget', audience: entry.audience, id: entry.id, expected: revision, request, at_ms})), true));
       item.append(ask);
     }
     return item;
@@ -410,7 +479,16 @@
     if (on) { draw(); load(); }
   }
   setIcon(tab.querySelector('[data-icon]'), 'memory');
-  tab.addEventListener('click', () => { show(true); sessionStorage.setItem('remorse-page', 'memories'); });
+  window.memoriesView = {reset() {
+    refresh++;
+    if (open) show(false);
+    records = membership = saved = writing = sample = busy = problem = null;
+    people = {}; me = ''; chats = []; spaces = []; upgrades = []; followUps = [];
+    forms.clear(); errors.clear(); details.clear(); confirming.clear();
+    page.querySelector('.wf-body').replaceChildren();
+    page.querySelector('.wf-count').textContent = '';
+  }};
+  tab.addEventListener('click', () => { if (token) { show(true); sessionStorage.setItem('remorse-page', 'memories'); } });
   document.getElementById('view-all').addEventListener('click', () => { if (open) { show(false); sessionStorage.removeItem('remorse-page'); } });
   // Workflows hides the chat itself, so leaving for it must not show the chat again.
   document.getElementById('view-workflows').addEventListener('click', () => { if (open) { open = false; page.hidden = true; tab.classList.remove('on'); tab.setAttribute('aria-pressed', 'false'); } });
@@ -421,5 +499,5 @@
   });
   page.querySelector('.wf-refresh').addEventListener('click', load);
   // Reloading the tab keeps this page open.
-  if (sessionStorage.getItem('remorse-page') === 'memories') show(true);
+  if (token && sessionStorage.getItem('remorse-page') === 'memories') show(true);
 })();

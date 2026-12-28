@@ -215,6 +215,7 @@
   }
 
   function show(options = {}) {
+    if (!app.signedIn()) return;
     // Only one page replaces the chat at a time: leave Workflows or Memories the way All threads does.
     if (document.body.dataset.page) $('#view-all').click();
     filter = options.filter || 'all'; focus = options.focus || null; selected = options.selected || null; open = true;
@@ -384,7 +385,6 @@
   // The header button shows how much work the open chat or space started.
   function renderHere() {
     if (open) $('#view-all').classList.remove('on');
-    if (!app.signedIn() && (data || open)) { data = null; selected = null; problem = null; if (open) { hide(); return; } } // signed out: drop what was read
     const where = app.where(), count = here.querySelector('.act-count');
     let n = 0, label = 'Activity';
     if (where.session && !where.space) {
@@ -406,6 +406,11 @@
     const live = open || app.chats().some(app.isRunning) || data?.places.some(p => p.tasks.some(t => !t.archived && statusOf(t)[0] === 'run'));
     if (Date.now() - loadedAt > (live ? 3000 : 10000)) load();
   }, 1000);
-  window.activity = {sync: renderHere, load, data: () => data, find, statusOf, rank, failed, canArchive, hide: () => { if (open) { open = false; view.hidden = true; render(); } }};
+  function reset() {
+    data = selected = focus = problem = null; filter = 'all';
+    view.replaceChildren(); details.replaceChildren();
+    if (open) hide();
+  }
+  window.activity = {sync: renderHere, load, reset, data: () => data, find, statusOf, rank, failed, canArchive, hide: () => { if (open) { open = false; view.hidden = true; render(); } }};
   if (app.signedIn()) load();
 })();

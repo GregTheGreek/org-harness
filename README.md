@@ -69,7 +69,9 @@ subject to [worker capacity](docs/SCHEDULING.md#hosted-execution).
 If a release interrupts a [Thread](docs/TASKS.md#a-tasks-thread), check what
 ran before sending a follow-up. The host does not replay uncertain work.
 Asking to track work for later leaves it idle. New reviewed notes default
-to the organization. Personal preferences stay private. See [audiences](docs/ACCESS.md#memory-audiences).
+to the organization. Personal preferences stay private. In [Memories](docs/CLIENT.md#memories),
+inspect the copy for each [audience](docs/ACCESS.md#memory-audiences) and compare
+an edit against the current note before replacing a newer revision.
 
 ## SDK source
 

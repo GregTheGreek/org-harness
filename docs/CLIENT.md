@@ -273,12 +273,24 @@ only audiences the member can write. A hosted member added from `MEMBERS`
 can share to their project and read organization memory. For direct API
 calls see [audience defaults](ORGANIZATION-MEMORY.md#what-crosses-a-boundary).
 Edit and Forget appear only on audiences the member can write. Preferences stay
-personal. Shared saves and edits ask for the member's own evidence and what could
-be wrong. A private copy from an explicit review starts from the thread excerpt and the agent's
-uncertainty, which the member can change under **Edit before saving**; a shared
-copy never starts from the excerpt. A connected-work observation stays private, and
-the service records the sampled items as its evidence. Its guide suggestion is a
-procedure, not a memory, so this page neither shows it nor discards the sample.
+personal.
+
+When sharing a suggestion, choose **Visible to** and inspect **Review shared copy**.
+Check the title, summary, details, evidence and uncertainty for that audience.
+The source quote appears separately for your review. The client keeps a separate
+draft for each audience and leaves private quotes out of shared evidence.
+Review the proposed wording for sensitive details before saving.
+
+If someone changes a note during an edit, **Review current memory** shows the
+saved text alongside your draft. A correction from a private Thread also asks
+you to compare the two. **Replace revision** names the exact revision you
+reviewed. A newer revision requires another comparison and cancels a pending
+Forget confirmation. Refreshing a starter procedure or connection sample
+shows the wording for the current offer.
+
+A connected-work observation stays private. The service records the sampled
+items as evidence. Its guide suggestion is managed separately.
+When access expires, the client clears unsaved drafts and cached review pages.
 
 The page has no manual button to request another pass. On the Worker,
 [loading the page can start sampling](CLOUDFLARE.md#reads-that-can-start-work).

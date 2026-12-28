@@ -959,6 +959,152 @@ test('an explicitly configured chat review and connection sample save into memor
   await expect(body.locator('.mem-saved h3')).toContainText(['Release issues need a rollback note', 'Short vendor replies'])
 })
 
+test('sharing a suggestion uses the reviewed fields for that audience without attaching private evidence @touch', async ({ page, open }, info) => {
+  await open('/', 'owner', () => control.edit(s => {
+    s.sources.handbook.title = 'Private planning'
+    s.candidates['c-handbook-1'].excerpt = 'Private price 130'
+  }))
+  await page.click('#view-memories')
+  const card = page.locator('[data-suggestion=c-handbook-1]')
+  await card.getByLabel('Visible to').selectOption('project')
+  await expect(card.getByLabel('Details')).toHaveValue('')
+  await card.getByLabel('Evidence').fill('Project only')
+  await card.getByLabel('Visible to').selectOption('organization')
+  await expect(card.getByLabel('Evidence')).not.toHaveValue('Project only')
+  await card.getByLabel('Summary').fill('Check pricing.')
+  await card.getByLabel('Details').fill('Check prices before launch.')
+  await card.getByLabel('Evidence').fill('Launch checklist')
+  await card.getByLabel('What could be wrong').fill('Revisit next quarter.')
+  await card.getByLabel('Visible to').selectOption('personal')
+  await expect(card).toContainText('Private price 130')
+  await card.getByLabel('Visible to').selectOption('organization')
+  await expect(card.getByLabel('Details')).toHaveValue('Check prices before launch.')
+  await card.scrollIntoViewIfNeeded()
+  await shot(page, 'shared-review-' + info.project.name)
+  const change = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'change')
+  await card.getByText('Save', { exact: true }).click()
+  expect((await change).postDataJSON().command).toEqual({
+    id: 'c-handbook-1', op: 'accept_shared_learning', audience: 'organization', title: 'Review procedure',
+    summary: 'Check pricing.', document: 'Check prices before launch.', evidence: 'Launch checklist', uncertainty: 'Revisit next quarter.'
+  })
+  await expect(card).toHaveCount(0)
+})
+
+test('memory edits and Forget never move to another revision on refresh @touch', async ({ page, open }, info) => {
+  await open('/')
+  await page.click('#view-memories')
+  const tone = page.locator('[data-memory="personal:tone"]'), policy = page.locator('[data-memory="organization:travel"]')
+  await tone.getByText('Edit', { exact: true }).click()
+  await tone.getByLabel('Details').fill('My change')
+  await policy.getByText('Forget', { exact: true }).click()
+  await expect(policy.getByText('Keep')).toBeVisible()
+  control.edit(s => {
+    Object.assign(s.memories['personal:owner'][0], { revision: 2, document: 'Use three short paragraphs.' })
+    Object.assign(s.memories['organization:'][0], { revision: 2, title: 'Revised travel policy' })
+  })
+  await page.click('#memories .wf-refresh')
+  await expect(policy).toContainText('Revised travel policy')
+  await expect(policy.getByText('Keep')).toHaveCount(0)
+  await expect(tone.getByText('Save changes')).toHaveCount(0)
+  await expect(tone.getByLabel('Details')).toHaveValue('My change')
+  await tone.getByText('Review current memory').click()
+  await expect(tone).toContainText('Use three short paragraphs.')
+  await tone.scrollIntoViewIfNeeded()
+  await shot(page, 'memory-compare-' + info.project.name)
+  const write = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'memory_write')
+  await tone.getByText('Replace revision 2').click()
+  expect((await write).postDataJSON()).toMatchObject({ id: 'tone', audience: 'personal', expected: 2, document: 'My change' })
+  await expect(tone.getByText('Show details')).toBeVisible()
+})
+
+test('reading a newer memory cannot mix its details with the old index', async ({ page, open }) => {
+  await open('/')
+  await page.click('#view-memories')
+  const card = page.locator('[data-memory="personal:tone"]')
+  await expect(card).toContainText('Reply tone')
+  control.edit(s => Object.assign(s.memories['personal:owner'][0], { revision: 2, document: 'New details' }))
+  await card.getByText('Show details').click()
+  await expect(card.getByRole('alert')).toContainText('Refresh Memories')
+  await expect(card).not.toContainText('New details')
+  await card.getByText('Edit', { exact: true }).click()
+  await expect(card.locator('textarea')).toHaveCount(0)
+})
+
+test('Thread corrections compare the actual target again after a conflicting save', async ({ page, open }) => {
+  await open('/', 'owner', () => control.edit(s => {
+    s.reviews[reviewChat].pending[0].draft.correction = {
+      target: { id: 'tone', revision: 1, space: { visibility: 'personal' }, kind: 'preference' }, conflict: 'Shorten replies.'
+    }
+  }))
+  await page.click('#view-memories')
+  const card = page.locator('[data-suggestion="1-1"]')
+  const targets = []
+  page.on('request', r => {
+    const body = r.method() === 'POST' && r.postDataJSON()
+    if (body.op === 'memory_review' && body.command.op === 'edit') targets.push(body.command.copy.target)
+  })
+  await card.getByText('Review current memory').click()
+  await expect(card).toContainText('No exclamation marks')
+  control.edit(s => Object.assign(s.memories['personal:owner'][0], { revision: 2, document: 'Give the reason first.' }))
+  await card.getByText('Replace revision 1').click()
+  await expect(card).toContainText('Your proposal is still private')
+  await expect(card.getByText('Replace revision 2')).toHaveCount(0)
+  await card.getByText('Review current memory').click()
+  await expect(card).toContainText('Give the reason first.')
+  expect(targets).toEqual([{ id: 'tone', revision: 1 }])
+  await card.getByText('Replace revision 2').click()
+  await expect(card).toHaveCount(0)
+  await expect(page.locator('[data-memory="personal:tone"]')).toContainText('Short vendor replies')
+  expect(targets.at(-1)).toEqual({ id: 'tone', revision: 2 })
+})
+
+test('a changed starter offer and connection sample replace the previous copy', async ({ page, open }) => {
+  await open('/')
+  await page.click('#view-memories')
+  const offer = page.locator('[data-upgrade=prepare-followup]'), sample = page.locator('[data-suggestion=connection]')
+  await offer.getByText('Read', { exact: true }).click()
+  await expect(offer).toContainText('independent readback')
+  await sample.getByText('Edit', { exact: true }).click()
+  await sample.getByLabel('Title').fill('My previous sample')
+  control.edit(s => {
+    const current = s.guidance['prepare-followup']
+    current.approval.digest = 'b'.repeat(64)
+    Object.assign(current.proposed, { title: 'Revised procedure', document: 'Check new evidence.' })
+    s.learning.revision++
+    s.learning.review.proposal.observation.title = 'Different sample'
+  })
+  await page.click('#memories .wf-refresh')
+  await expect(sample).toContainText('Different sample')
+  await expect(offer).toContainText('Revised procedure')
+  await offer.getByText('Read', { exact: true }).click()
+  await expect(offer).toContainText('Check new evidence.')
+  const approve = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'guidance_approve')
+  await offer.getByText('Save', { exact: true }).click()
+  expect((await approve).postDataJSON().approval.digest).toBe('b'.repeat(64))
+  await expect(offer).toHaveCount(0)
+})
+
+test('expired access clears open and hidden review pages, drafts and work', async ({ page, open }) => {
+  await open('/?thread=' + reviewChat)
+  await page.click('#view-activity')
+  await expect(page.locator('#activity')).toContainText('Wait for the board review')
+  await page.click('#view-workflows')
+  await expect(page.locator('#workflows .wf-card')).toHaveCount(5)
+  await page.click('#view-memories')
+  await expect(page.locator('#memories')).toContainText('Reply tone')
+  await page.click('.mem-write')
+  await page.locator('.mem-new').getByLabel('Title').fill('Private draft')
+  control.fail({ op: 'memory_search', status: 401 })
+  await page.click('#memories .wf-refresh')
+  await expect(page.locator('#notice')).toContainText('Access expired')
+  await expect(page.locator('#memories, #activity, #workflows, #overview').locator('.wf-card, .act-row, input, textarea')).toHaveCount(0)
+  await expect(page.locator('#memories')).toBeHidden()
+  await expect(page.locator('body')).not.toContainText('Wait for the board review')
+  await page.click('#view-memories')
+  await expect(page.locator('#memories')).toBeHidden()
+  expect(await page.evaluate(() => sessionStorage.getItem('remorse-page'))).toBeNull()
+})
+
 test('the owner adopts a starter procedure and clears a follow-up', async ({ page, open }) => {
   await open('/')
   await page.click('#view-memories')

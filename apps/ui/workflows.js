@@ -81,11 +81,19 @@
     if (on) { draw(); load(); timer = setInterval(() => { if (!document.hidden) load(); }, 10000); }
   }
   setIcon(tab.querySelector('[data-icon]'), 'flow');
-  tab.addEventListener('click', () => show(true));
+  window.workflowsView = {reset() {
+    if (open) show(false);
+    list = problem = null; expanded.clear();
+    page.querySelector('.wf-body').replaceChildren();
+    page.querySelector('.wf-count').textContent = '';
+  }};
+  tab.addEventListener('click', () => {
+    if (!token) return;
+    show(true); sessionStorage.setItem('remorse-page', 'workflows');
+  });
   document.getElementById('view-all').addEventListener('click', () => { if (open) show(false); });
   page.querySelector('.wf-refresh').addEventListener('click', load);
   // Reloading the tab keeps this page open.
-  tab.addEventListener('click', () => sessionStorage.setItem('remorse-page', 'workflows'));
   document.getElementById('view-all').addEventListener('click', () => sessionStorage.removeItem('remorse-page'));
-  if (sessionStorage.getItem('remorse-page') === 'workflows') show(true);
+  if (token && sessionStorage.getItem('remorse-page') === 'workflows') show(true);
 })();

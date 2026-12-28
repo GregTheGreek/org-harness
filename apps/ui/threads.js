@@ -53,6 +53,7 @@
   function go(next) { history.pushState({...(history.state || {}), threads: next}, '', location.href); show(next); }
   function back() { if (history.state?.threads) history.back(); else show(null); }
   function show(next) {
+    if (next && !app.signedIn()) return;
     page = next;
     if (next && document.body.dataset.page) $('#view-all').click(); // leave Workflows or Memories first
     if (next) act.hide();
@@ -299,6 +300,7 @@
     });
   }
   window.threads = {
+    reset() { if (page || moving) close(); overview.replaceChildren(); },
     named: (chat, answer) => namedIn(chat, answer),
     open, ensure, load, send, target, fold, actions, archive, blocker,
     pending(chat) {

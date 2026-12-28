@@ -83,6 +83,12 @@ function lock() {
   models = openai = null; openaiBusy = false; openaiProblem = null; openaiConfirm = false; clearTimeout(openaiTimer);
   window.heartbeatView?.reset();
   window.decisions?.reset();
+  window.activity?.reset();
+  window.threads?.reset();
+  window.memoriesView?.reset();
+  window.workflowsView?.reset();
+  sessionStorage.removeItem('remorse-page');
+  if (!phone.matches) showSidebar(true);
   $('#message').value = ''; $('#search').value = ''; problem = 'Access expired. Open a fresh private sign-in link.';
   render();
 }
@@ -98,6 +104,11 @@ async function api(op) {
   const result = await response.json().catch(() => ({}));
   if (generation !== authGeneration) throw new Error('Signed out.');
   if (!response.ok) throw new Error(result.error || `The server returned ${response.status}.`);
+  if (op.op === 'snapshot') {
+    const scope = JSON.stringify(result.records.scope);
+    if (sessionScope && scope !== sessionScope) { lock(); throw new Error(problem); }
+    sessionScope = scope;
+  }
   return result;
 }
 
@@ -143,9 +154,6 @@ const sortChats = () => chats.sort((a, b) => (b.turns.at(-1)?.at_ms || 0) - (a.t
 async function loadChats(quiet = false) {
   try {
     const [snapshot, page] = await Promise.all([api({op: 'snapshot'}), api({op: 'sessions'})]);
-    const scope = JSON.stringify(snapshot.records.scope);
-    if (draftScope && scope !== draftScope) { lock(); return; }
-    draftScope = scope;
     host = snapshot.foreground || {enabled: false}; member = snapshot.member?.principal || ''; owner = snapshot.member?.owner === true;
     names = snapshot.people || {}; email = snapshot.member?.email || ''; models = snapshot.models || null;
     window.heartbeatView?.identify(snapshot);
@@ -670,12 +678,12 @@ $('#dialog').addEventListener('click', e => { if (e.currentTarget.dataset.kind =
 const IMAGE_LIMIT = 4, IMAGE_BYTES = 256 * 1024, IMAGE_EDGE = 1568, IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const drafts = new Map();
 const emptyDraft = key => ({key, text: '', images: [], pending: 0, error: null});
-let draft = emptyDraft(null), draftScope = null, stopDictation = () => {};
+let draft = emptyDraft(null), sessionScope = null, stopDictation = () => {};
 const draftKey = (session, question) => JSON.stringify([session, question]);
 function clearDrafts() {
   stopDictation();
   for (const saved of drafts.values()) release(saved.images);
-  drafts.clear(); release(draft.images); draft = emptyDraft(null); draftScope = null;
+  drafts.clear(); release(draft.images); draft = emptyDraft(null); sessionScope = null;
 }
 function selectDraft(question) {
   const key = !token || listing || missing ? null : draftKey(current ?? (outgoing().length ? blank : null), question?.id);
