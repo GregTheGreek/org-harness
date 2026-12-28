@@ -238,7 +238,7 @@ Targets are an explicit allowlist of reviewed peer-to-company mappings, not an i
 `entity_id` is the positive raw peer ID returned by the reader; `peer` is `user`, `chat`, `supergroup` or `channel`.
 Rust builds the appropriate marked Telegram ID and verifies exact ID/type membership in the selected folder before and after collection.
 A title match, historical association or another folder does not authorize access.
-Exclude protected/private conversations when selecting targets; never infer inclusion from old memory.
+Exclude protected/private threads when selecting targets; never infer inclusion from old memory.
 No folder names, account details or customer mappings are baked into the code.
 
 Explicitly opt in on the host:

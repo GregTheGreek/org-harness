@@ -44,6 +44,7 @@ existing numbers stable and remove an entry when all its actions ship.
 | 32 | Chat memory review on/off and retry | Pause or resume memory suggestions from a chat, and retry after a failed review. | **Hidden by choice.** It runs by default, so the app offers no switch. | Chat menu, if people ask for it. |
 | 33 | Workflow on/off switches | Turn learning from documents and follow-ups from documents on or off. | **Hidden by choice.** Workflows shows status only, on purpose. | The existing Workflows cards already carry the switch data. |
 | 34 | Background task runner status | Whether the automatic runner is busy and how much of its usage window is left. | **Missing.** | A small status line on Activity. |
+| 35 | Live thread cards in a space | Each thread that works in a space shows as a live card, so everyone can see who is on what as it happens. | **Missing.** No live card appears in a space. The [terminology](LOCAL-DESK.md#terminology) section describes the planned behaviour. | Cards in the space chat, each linked to its thread. |
 
 Two of these only make sense once others exist: watching for a reply (21) depends on drafts (9), and recurring assignments (17) depend on procedures (16).
 

@@ -20,7 +20,7 @@ space send route. For private work, [discover drafts](PROMPTS.md#draft-awareness
 by metadata, then read the current ID before revising. Keep its destination.
 
 [Connected attention](CLOUDFLARE.md#connected-account-reader) can prepare
-pending replies across conversations. A single check saves the decisions,
+pending replies across threads. A single check saves the decisions,
 drafts and outbox events atomically. Every draft needs its own review.
 Only the counts and outcome appear in [organization work](TASKS.md#organization-work).
 The owner can edit just the wording
@@ -196,7 +196,7 @@ A readback proves no reply, business outcome or permission for another write.
 
 ## Private conversation reply watches
 
-The hosted owner's private chat can wait for a direct reply without an
+The hosted owner's private thread can wait for a direct reply without an
 attached task. Configure the
 [trusted writer route](CLOUDFLARE.md#direct-reply-observations) first.
 
@@ -207,7 +207,7 @@ a provider acceptance cannot arm a watch. Readback must match the exact
 session, action, account and connection revision.
 
 Inspect `watch.status` on the readback receipt. `waiting` includes a deadline.
-`not_applicable` means there is no eligible private conversation. `degraded`
+`not_applicable` means there is no eligible private thread. `degraded`
 means verification succeeded but enrollment is unconfirmed. Read the watch
 before intervening. Redeliver the identical readback to repair alarm delivery.
 Duplicates read the existing watch and cannot rearm a cancellation or extend

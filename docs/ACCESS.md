@@ -15,7 +15,7 @@ flowchart TD
     M -->|"Yes"| R{"Current Rust membership and scope?"}
     R -->|"Revoked or denied"| X
     R -->|"Allowed"| P["Principal and project"]
-    P --> C["Private chats, personal memory, drafts"]
+    P --> C["Private threads, personal memory, drafts"]
     P --> S["Spaces the member belongs to"]
     P --> O["Organization memory and work summaries"]
     S -->|"Contributor sends"| SA["Space session and authorized shared notes"]
@@ -40,7 +40,7 @@ flowchart TD
 | Role | Where it applies | What it allows |
 | --- | --- | --- |
 | Organization owner | The whole organization | Everything a member can do, plus team membership (`team`, `team_set`), roles, settings, the model plan, the connected-account catalog, teammate sign-in history, procedure upgrades and the development machine controls. Manages and deletes any space. Cannot be changed or revoked through the API. |
-| Member | Their own scope | Private chats, personal memory, their project memory, read access to organization memory, and creating spaces. A member the Worker admits from `members` gets project write and organization read; the owner changes grants with `team_set`. |
+| Member | Their own scope | Private threads, personal memory, their project memory, read access to organization memory, and creating spaces. A member the Worker admits from `members` gets project write and organization read; the owner changes grants with `team_set`. |
 | Space owner | One space | The member who created it, always a contributor and never removable. Adds and removes people, archives, reopens and deletes the space. |
 | Space contributor | One space | Posts, mentions `@agent`, stops a reply, approves the space's drafts, starts, follows up, answers, edits, accepts or cancels its tasks and publishes reviewed copies under their own grant. |
 | Space viewer | One space | Reads messages, sessions and documents. Cannot post, direct a reply or manage. Reading can wake work for a contributor. |
@@ -91,7 +91,7 @@ silently turned into a shared one.
 - Space work cannot use a member's private connected account to approve or
   send. Draft approval needs a host grant to the space's scope.
 - A space task runs in its own admitted session. The scheduler rechecks
-  [the contributor who directed it](TASKS.md#hosted-execution). Private chat
+  [the contributor who directed it](TASKS.md#hosted-execution). Private thread
   review and members' private source connections stay outside this session.
 
 ## Development machine

@@ -2,7 +2,7 @@
 
 The product goal is to finish useful work across people and time. A member
 should be able to resume an existing decision, correct it once, and let the
-right teammates act on the approved version without copying a private chat.
+right teammates act on the approved version without copying a private thread.
 The [organizational week](IDEAS.md#organizational-week) defines how to judge
 that outcome. No connector or industry workflow defines the foundation.
 

@@ -15,6 +15,13 @@ The desk serves JSON only. The optional preview has its own loopback process.
 The [live evaluation](SDK.md#live-codex-comparison) uses isolated temporary
 objects. It never needs a desk bearer or an existing state directory.
 
+## Terminology
+
+- **Thread**: one conversation with the agent: your prompts, its replies, every tool call it made, and the files it changed. Threads are the unit of work. You start one per task, come back to it from any device, hand it to a teammate, or point a later thread at it. A thread is backed by a session (`session` in the API). A thread doing tracked work is also backed by a [task record](TASKS.md).
+- **Space**: where a team plans and directs work, usually in a project. You chat with the agent in the space, and the agent can start threads that do the work in parallel. Each thread appears in the space as a live card so everyone can see who is on what; the card is [planned, not yet implemented](UI-GAPS.md). Threads are also listed in the right-hand panel. A space is backed by a shared space record (`space_create`, `space_send`, `space_messages`).
+
+API names such as `space_send`, `create_task`, `session_create` and `conversation_send` keep their names. Code, crate and storage names are unchanged.
+
 ## Choose a mode
 
 Start in a dedicated directory you can keep private. Reuse it after a restart.
@@ -92,7 +99,7 @@ their own authorization. The host keeps provider credentials private.
 
 Review the binding with `{"op":"session_new","role":"executive"}`. Once
 you have checked its contents, pass the returned session, role and digest
-to `session_create`. For a private chat use `conversation_send` with a
+to `session_create`. For a private thread use `conversation_send` with a
 fresh `request` ID, `session` and `prompt`. Read `conversation` to inspect
 the result or use `conversation_stop` for the running request. Progress
 exposes public assistant text, tool and compaction status and completion
@@ -106,8 +113,8 @@ Stopping cannot undo tool effects. A host restart preserves receipts and marks
 unfinished work uncertain when opened. Missing native state requires a new session.
 
 Desk receipts include only messages submitted here and their public assistant text.
-Native history still owns the full conversation and tool record, including CLI turns.
-The chat receipt alone grants no learning, publication, draft approval or
+Native history still owns the full thread and tool record, including CLI turns.
+The thread receipt alone grants no learning, publication, draft approval or
 remote hand attachment authority. Explicitly enabled history review remains a separate workflow.
 The configured workspace byte budget bounds each conversation receipt log; overflow
 fails explicitly. Use `conversation_page` for bounded reads. A `waiting` receipt
@@ -199,7 +206,7 @@ without any recovery excerpts.
 
 ### Archive and delete a chat
 
-A member archives or deletes only their own private chat; task sessions
+A member archives or deletes only their own private thread; task sessions
 belong to their task and are refused. `archive_session` marks the chat
 archived, or not, and `sessions` reports `archived` on each entry. It keeps
 the chat whole and still writable through the API; the client shows it
@@ -216,10 +223,10 @@ before continuing.
 {"op":"delete_session","session":"01900000-0000-7000-8000-000000000001"}
 ```
 
-`delete_session` removes, in one transaction, the chat's binding, start,
+`delete_session` removes, in one transaction, the thread's binding, start,
 recall entry, archive mark and any conversation log in organization SQL, and
 retires the ID so it can never be bound again. First it removes the sources
-the local desk captured from the chat's messages, with their unsaved memory
+the local desk captured from the thread's messages, with their unsaved memory
 suggestions and attention items; a source with a memory write in progress
 refuses the delete until that write finishes. It returns the session ID. The
 hosted Worker then erases that session's object: its transcript, memory
@@ -341,7 +348,7 @@ A press picks on release without waiting for a click, which phones synthesize
 late and iOS drops when focus moves mid-tap.
 Viewers and archived spaces get no list.
 
-The address follows the open chat: `?chat=ID` for a private chat or thread and
+The address follows the open chat: `?chat=ID` for a private thread or thread and
 `?space=ID` for a space's chat, with no token, title or text. Copying, reloading,
 opening in a new tab, back and forward all reopen it, and on the hosted Worker the
 link survives Access sign-in, which keeps the query but not a `#fragment`. A link
@@ -357,21 +364,21 @@ Spaces (`?view=spaces`) or Private (`?view=chats`). The two list pages show thos
 chats as link cards. A plain click navigates in place; a modified or middle click
 opens a new tab.
 
-The header's More menu archives or deletes the open private chat, and the open
+The header's More menu archives or deletes the open private thread, and the open
 space for its owner or the organization owner. Archive acts at once; archived
-items leave the sidebar and list under an Archived heading on their list page. That heading is closed by default; click it to open the list, and the choice is kept in this browser. Archived items open read-only with an Unarchive option. Hovering or focusing a private chat in the sidebar also shows an archive button at the row's top right; spaces and threads do not get one. Delete asks first in a dialog with a
+items leave the sidebar and list under an Archived heading on their list page. That heading is closed by default; click it to open the list, and the choice is kept in this browser. Archived items open read-only with an Unarchive option. Hovering or focusing a private thread in the sidebar also shows an archive button at the row's top right; spaces and threads do not get one. Delete asks first in a dialog with a
 red Delete button. See [archive and delete a chat](#archive-and-delete-a-chat)
 and [archive and reopen](#archive-and-reopen).
 
 Turns carry only reply text, so when a completed reply ends with a question and a
 numbered list of two to six options, the client shows them as a dismissible card
-above the box. In a private chat its owner answers; in a space any contributor
+above the box. In a private thread its owner answers; in a space any contributor
 can, never a viewer, and the card looks past people's chatter to the latest agent
 exchange. A pick is sent as an ordinary reply in that chat, starting with @Agent in
 a space's main chat; it never approves anything.
 
 A running reply can stop to ask one question ([tool questions](TASKS.md#tool-questions)):
-in a private chat its owner, in a space the contributor whose message started the
+in a private thread its owner, in a space the contributor whose message started the
 reply. The client shows the question inside the reply to every reader. Only that
 member sees its choices as the same plain buttons, or answers an open question
 with the next message from the box, or skips it. Stop still stops the reply.
@@ -388,7 +395,7 @@ that only acknowledges, such as "Got it" or "Sure, thanks", is not shown. A stop
 reply shows why it stopped, with its partial text folded behind a toggle. Stored
 history keeps every turn in full.
 
-Replies and people's messages, in private chats and spaces, render GitHub-flavoured
+Replies and people's messages, in private threads and spaces, render GitHub-flavoured
 Markdown: headings, emphasis, strikethrough, nested and task lists, links, inline
 code, fenced code with a copy button, quotes, rules and tables, including a table
 inside a quote. The client builds DOM nodes, so raw HTML shows as text, links open
@@ -401,7 +408,7 @@ applied again. Multi-line code becomes a fenced block, and a selected address
 becomes a link waiting for its text.
 
 The client uses `snapshot`, `sessions`, `conversation`, `session_new`,
-`session_create`, `conversation_send` and `conversation_stop` for private chats,
+`session_create`, `conversation_send` and `conversation_stop` for private threads,
 and the space operations below for shared spaces.
 For the owner, the model button in the chat header shows the configured plan and
 uses `settings`, `settings_sign_in` and `settings_sign_out` to connect, reconnect
@@ -422,7 +429,7 @@ URL it prints. `#token=owner` signs in as the owner. `maya` is a member,
 
 The mock serves the same top-level files the host Worker bundles and answers
 `POST /api` as the hosted Worker does. Chat is on, and `@agent` mentions in
-spaces get replies; a message that says "table" gets a reply in rich Markdown. Its fixtures cover private chats, spaces with members and
+spaces get replies; a message that says "table" gets a reply in rich Markdown. Its fixtures cover private threads, spaces with members and
 `@agent` replies, a viewer and an archived space, workflows, activity, memories,
 teammates, display names, and failed, refused and empty states. The browser tests in
 `apps/ui/test/ui.spec.mjs` save one screenshot per main state to
@@ -465,7 +472,7 @@ Each post records its sender and rechecks current space and organization
 membership, so removed or revoked members lose the history at once. A retry with
 the same `request` and text returns the recorded message. A refused space operation
 answers 409 without saying whether the space exists; only lost sign-in answers 401.
-Private chats, memory and drafts stay in each member's own scope. The client follows
+Private threads, memory and drafts stay in each member's own scope. The client follows
 the open space every second and other spaces every few seconds by polling.
 
 To try it with two people, the owner adds a member with `team_set` and issues
@@ -737,7 +744,7 @@ page works unchanged behind Cloudflare Access.
 | Suggestions from imported documents | `snapshot`: current `desk.candidates` that are proposed, saving or blocked |
 | Save one privately, shared or as an update | `change` with `accept_learning`, `accept_shared_learning` or `accept_correction` at `desk.revision` |
 | Dismiss one | `change` with `dismiss_learning` |
-| Suggestions from hosted chats | `memory_review` `read` for each private session from `sessions` |
+| Suggestions from hosted threads | `memory_review` `read` for each private session from `sessions` |
 | Save one | `memory_review` `edit` with the reviewed copy, then a separate `approve` |
 | Dismiss one, or check and retry an unconfirmed save | `memory_review` `dismiss`, `reconcile` or `retry_publication` |
 | Suggestions from spaces | `space_learning` `read` for each open space where the member contributes |
@@ -750,7 +757,7 @@ page works unchanged behind Cloudflare Access.
 | Procedure upgrades, owner only | `guidance_preview` for each [starter procedure](ORGANIZATION-MEMORY.md#starter-procedures); Save sends `guidance_approve` with the owner's evidence and uncertainty. Not now hides that offer on this device |
 | Follow-ups from imported documents | `snapshot`: `visible_attention` items from a source; Done and Dismiss send `change` with `attention` `resolve` or `dismiss` |
 
-Hosted private chat review starts on the first message. Loading Memories
+Hosted private thread review starts on the first message. Loading Memories
 also requests [connection learning](CLOUDFLARE.md#connection-learning).
 That read can trigger the first assignment sample. An owner snapshot can
 arm [attention](CLOUDFLARE.md#reads-that-can-start-work). The page sends
@@ -969,10 +976,10 @@ Omit it on restart to stop further imports.
 The CLI records a private `org_operator_inputs` receipt before submitting a
 foreground prompt, even when capture is off. Its digest binds the exact text
 to the session binding and request. It contains no second prompt body and
-does not enable learning. Desk chat uses its private conversation log.
+does not enable learning. Desk chat uses its private thread log.
 The importer reads nanocode gates directly and checks those receipts.
 For supported queued edits it checks the final text against the parent.
-A bound steer requires its own chat receipt. Generated events contribute no
+A bound steer requires its own thread receipt. Generated events contribute no
 source. Unverified older CLI turns, unknown inputs and changes separated
 from their parent stop that page without moving the local checkpoint.
 
@@ -1237,7 +1244,7 @@ The foreground operator can query retained native conversation history through
 `log_query`. Private recall stays within the member, project and bound account.
 [Member history](BRAIN.md#history-composition) also includes sessions of
 spaces the caller currently belongs to, under each space's own account.
-A space cannot query a member's private conversation.
+A space cannot query a member's private thread.
 
 Recalled text can reach the model under the existing workspace-data authorization.
 Recall neither enables automatic review nor stores a shared memory. Result limits

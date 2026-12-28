@@ -310,7 +310,7 @@ The import authorizes neither tool access nor scheduled execution.
    installed. A catalog is a reviewed subset of installed tools, not an allowlist
    replacing existing tool-specific grants or approvals.
 5. Use `Brain` authorization at native guards **and provider dispatch**. The local
-   operator and hosted chat do so. Custom embeddings use `authorize_requests` or
+   operator and hosted thread do so. Custom embeddings use `authorize_requests` or
    an equivalent current-authority dispatch boundary; `Session.connect` alone is
    not a complete transport authorization layer.
 6. After catalog change, review a **new session**. Old sessions and derived tasks
@@ -453,7 +453,7 @@ session binding. A connected transport alone cannot authorize computation.
    with the expected revision. No repair command changes credentials or grants.
 3. Read `host_health` again and repeat the diagnostic using the current identifiers.
    Stale pins and configurations are refused. For `review_replacement`, review
-   and create a new session. Preserve the old conversation and any pending drafts.
+   and create a new session. Preserve the old thread and any pending drafts.
    For `verify_installation`, run the host's normal tool and account checks.
 
 The response lists affected capability IDs. `live_verified` is always false.
@@ -613,7 +613,7 @@ quality. [Source checks](../checks/github-contract.rs) compare native and
 WASM requests, results and failures. [Worker checks](../apps/cloudflare/checks/host.ts)
 cover account preview, invalid inputs, unavailable tools, stale detail,
 refreshed evidence, denied reads without retry, private brief readback,
-catalog drift and approved guidance in a fresh conversation.
+catalog drift and approved guidance in a fresh thread.
 [Connection checks](../checks/learning-contract.rs) cover private review,
 independent approvals, concurrent corrections and stale procedure revisions.
 Live access and human assessment remain separate gates in [the ledger](IDEAS.md).

@@ -32,7 +32,7 @@ task and approval decisions. The host supplies identity and transport.
 | [Scheduled attention](#scheduled-attention) | Owner-only `attention` with `read`, `enable` or `pause`. | Local workerd and scripted Codex. Multiple accounts, pending reply, edited copy, dismissal, separate task start, selected chat and stale result refusal. |
 | Team `tasks` | Record, start or explicitly delegate, [wait for a signal](TASKS.md#one-shot-event-waits), [resume on readback](#verified-writer-results), [watch a direct reply](TASKS.md#direct-reply-watches), answer the exact question, inspect outcomes and accept. Hosted callers cannot run `admit` or `tick`. The owner coordinates eligible member and space work. See [scheduler admission](TASKS.md#hosted-execution). | Scripted Codex traverses the authenticated route, Rust loop and workerd alarms. The optional [`TASK_QUOTA` binding](TASKS.md#hosted-task-quota) meters that work across the organization. Source-specific webhook verification and deployed recovery remain open. |
 | [Team operations](../crates/runtime/desk/src/desk/backend.rs) | `snapshot`, `draft`, `copy_preview`, `revise`, `revise_reply`, `endorse`, `dismiss_action`, [private artifact inspection and downloads](DELIVERABLES.md#opaque-binary-delivery), `morning` planning, attributed space messages, [shared proposal review](LOCAL-DESK.md#space-learning), [space documents](DELIVERABLES.md#space-documents) and [task decisions](TASKS.md#space-task-decisions) | [Desk checks](../checks/desk-contract.rs) reject peer and stale endorsements and verify `send_authorized: false`. The [Worker HTTP check](../apps/cloudflare/checks/host.ts) edits, endorses, restarts and dismisses a draft. A member can [suppress and restore](LOCAL-DESK.md#quiet-unchanged-work) a proposal through Worker HTTP. Other planning controls have portable checks. [Space agent replies](#hosted-workspace-api) run on the host Worker. |
-| Private [session object](../apps/cloudflare/host/SessionObject.ts) | `conversation`, `conversation_page`, `conversation_receipt`, `conversation_recovery`, `conversation_send`, `conversation_stop` and `memory_review` for eligible foreground sessions, and `task_conversation` for [a task's thread](TASKS.md#a-tasks-thread) | Each private chat's review starts at its first message with the [default limits](#private-scheduled-memory-review). The host checks exercise private continuation, pending proposals and alarm recovery. Publishing a saved copy requires separate approval. |
+| Private [session object](../apps/cloudflare/host/SessionObject.ts) | `conversation`, `conversation_page`, `conversation_receipt`, `conversation_recovery`, `conversation_send`, `conversation_stop` and `memory_review` for eligible foreground sessions, and `task_conversation` for [a task's thread](TASKS.md#a-tasks-thread) | Each private thread's review starts at its first message with the [default limits](#private-scheduled-memory-review). The host checks exercise private continuation, pending proposals and alarm recovery. Publishing a saved copy requires separate approval. |
 
 For a custom host, `Workspace.create` offers `new_session`, `review_session`,
 `create_session` and `open_session` with host-configured choices and space
@@ -99,7 +99,7 @@ flowchart TD
 | `DIRECTORY` by `decision/organization` | Runs [tool-free decisions](../apps/cloudflare/host/Decision.ts) separately from chat and task scheduling. |
 | `DIRECTORY` by `standing/organization/principal/project/assignment` | One [recurring assignment](TASKS.md#standing-assignments) with an independent wake and run identity. |
 | `DIRECTORY` by `machine/organization` or `github/organization` | Separate machine lifecycle and per-member push connections. A machine assignment does not select a GitHub identity. |
-| `SESSIONS` by organization and session | [Session runtime](../apps/cloudflare/host/SessionObject.ts) for a private chat, space turn or task. Native gates, intake, receipts, eligible review and [one physical alarm](#one-alarm-per-private-session). An authorized history query reads the target's own log. |
+| `SESSIONS` by organization and session | [Session runtime](../apps/cloudflare/host/SessionObject.ts) for a private thread, space turn or task. Native gates, intake, receipts, eligible review and [one physical alarm](#one-alarm-per-private-session). An authorized history query reads the target's own log. |
 | `PLANS` for the organization | [SDK vault and transport](../apps/cloudflare/host/Model.ts) for the owner's configured plan. No model credential belongs in an organization tool result. |
 
 A transaction protects one object's storage. Across objects, reconcile by
@@ -244,9 +244,9 @@ the scripted transport. No inspection route ships in the host Worker.
 | --- | --- | --- |
 | Leadership | Reviewed account, release procedure, own private sessions, organization write access | Existing brief and draft revised. Conflicting proposals remain private through inspection and edit. |
 | Operations | Explicit organization write access | Concurrent correction adds a rollback requirement. A stale approval cannot erase it. |
-| Engineering | Organization read access, owns a release space | An old conversation and a new session retrieve the approved note. A member shares a separate checklist. |
+| Engineering | Organization read access, owns a release space | An old thread and a new session retrieve the approved note. A member shares a separate checklist. |
 | Legal | Contributor to the release space | Can update the checklist. Cannot read engineering's private artifact or the customer draft. |
-| Accounts | Viewer of that space | Reads the checklist, cannot change it. Uses a reviewed excerpt and current organization memory in a private conversation. The customer message stays pending. |
+| Accounts | Viewer of that space | Reads the checklist, cannot change it. Uses a reviewed excerpt and current organization memory in a private thread. The customer message stays pending. |
 
 Eight process stops test recovery on the same local disk. Three separate
 initial work from revision, a saved edit from approval and the legal update
@@ -472,7 +472,7 @@ reads the space. Any contributor can stop the running reply with `space_stop`.
 The reply can [ask its sender one question](TASKS.md#tool-questions), which
 only that contributor answers with `space_question`.
 When the agent cannot answer, the message records why: no signed-in or
-unconfirmed plan, a running reply, an oversized conversation, a spent reply
+unconfirmed plan, a running reply, an oversized thread, a spent reply
 budget or a start failure. Eligible posts without an agent mention can get a [first
 pass](LOCAL-DESK.md#the-agent-in-a-space) after the post returns. A busy
 space can defer that decision until a later read. Rust builds
@@ -482,14 +482,14 @@ model for each role with `model_roles {roles: {chat, decision, hand}}`, from
 the models the plan serves; the snapshot shows them as `models`. Chat defaults
 to `MODEL`, decision to the plan's cheapest model (or `MODEL`) and hand to
 `MODEL`. A session keeps the model it started with, so a new chat model applies
-to new private chats and starts a space's next reply in a new session. Tasks
+to new private threads and starts a space's next reply in a new session. Tasks
 and attention keep `MODEL`. The `hand` setting is stored. The
 [task provisioner](../apps/cloudflare/host/DirectoryObject.ts) uses the
 host model even when a machine attaches. A client cannot choose another
 member's private account.
 A new post cannot steer a running space reply. A contributor can
 [follow up on an existing space task](TASKS.md#space-task-decisions).
-Private chats support [correction and queued messages](#correct-a-running-conversation).
+Private threads support [correction and queued messages](#correct-a-running-conversation).
 `delete_session` and `delete_space` run in Rust first; the Worker then erases
 each returned session's object (transcript, memory review, hand grant and
 lease, and alarm) and
@@ -510,7 +510,7 @@ The hosted desk creates the space reply session on its first admitted
 turn, including one triggered by a first pass. Use `space_messages` even
 before a session exists. A [space task](TASKS.md#hosted-execution) uses
 a separate session and admission. Only eligible task sessions can attach
-a machine. Space replies have no private member connectors or private chat
+a machine. Space replies have no private member connectors or private thread
 review. Management controls do not
 grant organization-memory publication or access to private transcripts.
 
@@ -672,7 +672,7 @@ autonomous ability to gather new evidence from an account.
 
 ### Automatic status updates
 
-An ordinary private conversation can also [wait for a reply or its deadline](ACTIONS.md#private-conversation-reply-watches)
+An ordinary private thread can also [wait for a reply or its deadline](ACTIONS.md#private-conversation-reply-watches)
 through the same delivery path. A trusted host adapter must attest a match.
 
 A trusted [verified action readback](ACTIONS.md#private-action-updates) can
@@ -684,7 +684,7 @@ session, model and budget checks apply. A generated status turn gets no hand,
 cells or host tools. It cannot dispatch a follow-up. Task waits and spaces keep
 their own paths.
 
-Archiving a private chat blocks new automatic queue, result and machine
+Archiving a private thread blocks new automatic queue, result and machine
 wakes at admission. Already admitted work can settle. Pending messages
 remain visible to their owner. Reopening alone leaves the queue intact.
 Explicitly promote the first saved input to resume the chain.
@@ -889,11 +889,11 @@ and reply watches](#one-alarm-per-private-session). Live acceptance remains open
 
 ### Private scheduled memory review
 
-Every private chat is reviewed by default. A member's first message in a
+Every private thread is reviewed by default. A member's first message in a
 private foreground session enables review with the host's
 [`reviewPolicy`](../apps/cloudflare/host/Host.ts): a pass at most every 15
 minutes, only after new human messages and once the reply has finished, up to
-6 model requests a pass and 20 passes (120 requests) over the chat's life.
+6 model requests a pass and 20 passes (120 requests) over the thread's life.
 Review stops while 10 proposals wait for the member. A review left incomplete
 resumes at the member's next message while that budget lasts. The budget never
 renews. Proposals appear in Memories and save only after the member approves them.
@@ -1036,7 +1036,7 @@ compose these objects. Never deploy its unauthenticated setup routes.
    Shared publication must not automatically copy private source text or identifiers.
    The source conversation must be settled. Editing stamps its SQL revision.
    A new turn before approval or an older unstamped copy requires a fresh
-   edit. This check covers the originating chat only.
+   edit. This check covers the originating thread only.
 4. `approve` is a separate human command over the saved revision. Rust checks
    that conversation revision while recording publication intent and creates an
    immutable mutation and request ID; memory CAS enforces current authority. The
@@ -1164,7 +1164,7 @@ message's authoring time. Tool payloads, private reasoning, harness instructions
 and unsupported provider content are omitted explicitly, never relabeled human.
 The private review export accepts inline text and same-gate chunks decoded
 by nanocode, including plain and Zstd-framed records. The Rust controller checks nanocode IDs and
-metadata, then matches the exact request and text against private chat admission.
+metadata, then matches the exact request and text against private thread admission.
 
 | Export role | Eligible evidence |
 | --- | --- |
@@ -1391,7 +1391,7 @@ Memory injection and tool decisions still run through the same Rust `HarnessPoli
 Drafts stay pending. The chat transport cannot send business messages or
 publish memory. The Worker separately enables [private review](#private-scheduled-memory-review)
 by default on first input. A custom host must install its own schedule.
-The organization object receives authorized tool intents, never the chat receipt store.
+The organization object receives authorized tool intents, never the thread receipt store.
 
 The conversation API opens an already-provisioned private session. Workspace
 commands support reviewed creation/replacement and host-configured backend choices;
@@ -1447,7 +1447,7 @@ Object class names are stable.
 - **Images:** `conversation_send` and `space_send` take up to four PNG, JPEG,
   GIF or WebP data URLs of at most 256 KB each (`Host.imagePolicy`). The chat
   client shrinks larger pictures before it sends them. The Worker takes the type
-  from the bytes and stores each image in the chat's session object, or for a
+  from the bytes and stores each image in the thread's session object, or for a
   space in one object named for the space. Reads add the image IDs to each turn or
   message as `images`. GET `/images/chat/<session>/<id>` and
   `/images/space/<space>/<id>` return an image to a member who can read that chat.
@@ -1468,7 +1468,7 @@ Object class names are stable.
   After twenty minutes an unconfirmed reservation can only settle. The directory
   retains no new copy of the prompt. Legacy settlement records drain through
   the same exact-request acknowledgment.
-- **Memory review** starts with default limits at each private chat's first message. The authenticated
+- **Memory review** starts with default limits at each private thread's first message. The authenticated
   `memory_review` operation controls review through the shared session alarm.
   Publishing a saved copy still requires explicit approval.
 - **Model** — the owner connects one Claude or ChatGPT plan for this organization.
@@ -1658,7 +1658,7 @@ uses the actual writer review, claim and reconciliation methods.
 
 ## Direct reply observations
 
-For a private conversation without an attached task, use the
+For a private thread without an attached task, use the
 [conversation watch](ACTIONS.md#private-conversation-reply-watches) and
 its session-specific host callback.
 
@@ -1943,7 +1943,7 @@ success. The organization keeps fingerprints, compact receipts and any
 recorded tasks or drafts. Eligible changes can reach a fresh tool-free nanocode
 turn with the account map, last handoff, private task titles and statuses,
 attempt times, suppression IDs and action statuses. This private object
-can retain native gates. Private chat excerpts require separate selection.
+can retain native gates. Private thread excerpts require separate selection.
 The issue reader supplies metadata only. Treat titles as untrusted.
 An unchanged issue or one with an active proposal requires no model call.
 After completion or cancellation, a changed issue can produce a new
@@ -2111,7 +2111,7 @@ valid reference alone cannot prove the draft's wording.
 
 **Decision and recovery.** The page budget covers all selected accounts
 together per traversal. A complete pass compares current messages,
-commitments, linked work, prior receipts and optional private chats.
+commitments, linked work, prior receipts and optional private threads.
 A later direct reply across the owner's side of a conversation supersedes
 its exact parent. The reply can itself contain new work. Rust gives the
 model numbered changes, earlier messages in those threads, other selected
@@ -2312,7 +2312,7 @@ request’s `policy`, using the session ID from your private session list.
 {"recent_sessions":["01a29970-b4fd-7569-bbcb-214eb1e7e612"]}
 ```
 
-Choose up to ten distinct private chats you own under the reviewed catalog
+Choose up to ten distinct private threads you own under the reviewed catalog
 pin. Task sessions, spaces and other members’ chats are ineligible. This
 authorizes the **latest visible turns**, including future replies in those
 chats, for the duration of this series. Pause and enable a new series to
@@ -2401,7 +2401,7 @@ limit counts sessions scanned per page. Keep the words unchanged and pass
 `next` as `after` until null. Check `incomplete` even if there are no matches.
 
 The [Rust search](../crates/runtime/harness/src/history/remote/find.rs)
-reads the authorized private conversation on its owning object. It skips
+reads the authorized private thread on its owning object. It skips
 the caller, archived chats, generated turns and unsettled work. It covers
 completed human prompts, confirmed corrections and assistant answers.
 Each chat contributes at most 5,000 UTF-16 units, newest messages first.
@@ -2763,7 +2763,7 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
   the hand sends only its grant as a bearer. Access bypasses `/hand/*`. The
   route answers 404 unless the machine is attaching or attached to that exact
   session, and the one-use grant then authenticates the connection.
-- **Who:** task turns that run as the owner in their private chats, and task
+- **Who:** task turns that run as the owner in their private threads, and task
   turns that run as any contributor in any space. Viewers cannot start a
   space reply. The organization admits hand commands in a space scope only
   between turns or during an admitted contributor's turn. Every machine

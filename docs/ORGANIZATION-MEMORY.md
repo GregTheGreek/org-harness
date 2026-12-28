@@ -22,7 +22,7 @@ flowchart TD
 ```
 
 Follow the [cross-member sequence](ARCHITECTURE.md#trace-a-correction-across-members)
-for the source turn, proposal and subsequent read. A hosted private chat
+for the source turn, proposal and subsequent read. A hosted private thread
 [enables review on the first message](CLOUDFLARE.md#private-scheduled-memory-review).
 A local periodic reviewer requires [separate consent](LOCAL-DESK.md#optional-periodic-reviewer).
 
@@ -241,7 +241,7 @@ evidence before acting. These are [model judgments](IDEAS.md#scope-and-effective
 The Rust harness checks access and SQL revisions. Neither check establishes
 that two names refer to one team or that a business event occurred.
 
-For a targeted correction, the issue, import and private conversation tools
+For a targeted correction, the issue, import and private thread tools
 return `unchanged` when the replacement repeats the existing body. The
 ordinary evidence and authority checks still apply. No proposal is queued
 and the stored revision stays put. A reviewer with no other proposals can
@@ -425,7 +425,7 @@ Editing captures the settled source chat revision. If the chat advances
 before publication intent is recorded, recheck the evidence and edit again.
 That freshness check covers the source of an individual proposal.
 
-For [patterns across private chats](CLOUDFLARE.md#repeated-corrections-across-private-chats),
+For [patterns across private threads](CLOUDFLARE.md#repeated-corrections-across-private-chats),
 each source and the coordinator must also enable `patterns`. The group
 can produce a private suggestion when individual reviews found nothing.
 Approval rechecks the enrolled sources and the group. Withdrawing a link,
@@ -468,7 +468,7 @@ proposal without `source`. Rust stores that one message as a private source
 and files the proposal in the same desk save. The excerpt must quote the
 message. Paused learning refuses it, and task turns carry no message.
 
-Nothing is saved until a member approves it in Memories. A private chat's
+Nothing is saved until a member approves it in Memories. A private thread's
 suggestion joins the member's own suggestions. A space's waits in its
 [learning queue](LOCAL-DESK.md#space-learning) for any contributor, who
 saves it to the space's notes or, with their own grant, the organization.
@@ -544,7 +544,7 @@ Shared spaces are core organizational composition. The
 and archive/reopen through Rust rules. The Team API handles shared message
 review separately. For hosted replies, [sender admission](BRAIN.md#shared-space-transport-admission)
 binds a contributor to the space session. Shared posts and reviewed copies
-are separate from private chat history.
+are separate from private thread history.
 
 The [frozen recall checks](IDEAS.md#offline-evaluation-coverage) exercise
 sharing and correction separately. The [combined Worker check](CLOUDFLARE.md#release-decision-check)

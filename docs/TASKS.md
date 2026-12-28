@@ -462,7 +462,7 @@ external effect. The task tools and native hook reject terminal tasks.
 
 ## Tool questions
 
-When a private chat or a space reply needs one fact, the model can call
+When a private thread or a space reply needs one fact, the model can call
 `request_member_input` with `question` and optional `choices`. In a space,
 the question goes to the member whose message started the reply.
 The hosted session persists the question before waiting. The existing turn
@@ -942,7 +942,7 @@ case a notification was lost. Both wakes use the same reservation checks.
 1. The directory arms a retry before calling `Team::task_pass_parallel` with
    the host's limit. Without a development machine pool, two independent
    tasks can run at once. With a pool, the limit is its `max_machines`.
-   These slots are shared across private chats and spaces. Rust checks the
+   These slots are shared across private threads and spaces. Rust checks the
    configured owner and current membership. The local and hosted workers use
    the same revision check to select runnable work. The hosted pass commits the
    reservation, outbox acknowledgment and nanocode `WakeIndex` changes together
@@ -991,7 +991,7 @@ Recovery on a deployed host remains unverified.
 
 ### Standing assignments
 
-In an ordinary private chat, ask for a recurring report by name, procedure,
+In an ordinary private thread, ask for a recurring report by name, procedure,
 local time and number of runs. The model can inspect the member's schedule
 with `standing_list` and use `standing_propose` to prepare a revision-checked
 preview. Listing defaults to the policy page size. A smaller `limit` and an

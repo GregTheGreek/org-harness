@@ -16,6 +16,8 @@ and its checks. Use the [guide index](README.md#how-it-works) for other topics.
 
 ## Place the change
 
+- Use Thread and Space for user-facing concepts; keep session, task record and API names. See [Terminology](docs/LOCAL-DESK.md#terminology).
+
 - Reuse nanocode for inference, durability, hands, credentials and hosting.
   Extend the tracked SDK only for a missing generic primitive. Keep one loop.
 - Keep memory, context, learning, tasks and approvals in portable Rust.

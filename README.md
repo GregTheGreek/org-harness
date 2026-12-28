@@ -11,10 +11,12 @@
 
 **ReMORSE** — **Re**viewed **M**emory, **O**rganizational **R**ecall & **S**coped **E**xecution.
 A Rust organizational layer built on nanocode: reviewed knowledge, ongoing tasks,
-private conversations and explicit approvals. The acronym has completed its own performance review.
+private threads and explicit approvals. The acronym has completed its own performance review.
+
+[Terms](docs/LOCAL-DESK.md#terminology): a `thread` is one conversation with the agent; a `space` is where a team plans and directs work.
 
 A colleague corrects a release date. An authorized reviewer publishes the correction.
-The next person revises the existing checklist. The private conversation stays private;
+The next person revises the existing checklist. The private thread stays private;
 the customer message stays pending until someone separately authorizes it.
 
 ## Standard procedure
@@ -33,7 +35,7 @@ tracks the rollout decision.
 
 New reviewed knowledge defaults to the organization. Active members can
 see [new task summaries and attention results](docs/TASKS.md#organization-work).
-Personal preferences, private conversations and drafts stay with their owners.
+Personal preferences, private threads and drafts stay with their owners.
 
 [Contributor guide](AGENTS.md) · [Architecture diagrams](docs/ARCHITECTURE.md#diagram-index) ·
 [Capability ledger](docs/IDEAS.md) · [Why the crates still use `org-harness`](docs/BRAND.md#repository-identity)

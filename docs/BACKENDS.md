@@ -106,7 +106,7 @@ The local desk owner can also sign in through the JSON `settings_sign_in` comman
 A desk whose chat is configured for a ChatGPT subscription starts without chat when the file is absent.
 After `settings_sign_in` completes, chat can start under its configured limits
 without a restart. Reauthentication replaces the credential. The owner can
-remove it and disable this chat with `settings_sign_out`.
+remove it and disable this thread with `settings_sign_out`.
 Sign out is refused while a foreground turn runs.
 A pending sign-in must finish or expire before sign-out. Stop or finish
 the running foreground turn before changing credentials. The settings
