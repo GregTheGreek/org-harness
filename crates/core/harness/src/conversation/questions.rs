@@ -65,7 +65,7 @@ pub enum Command {
 /// A member's private chat or a space's reply may ask; a task session never does.
 /// In a space the host lets only the member whose message started the reply answer.
 fn check_session(binding: &SessionBinding) -> Result<(), Error> {
-    if binding.session().as_str() != binding.context().task().as_str() {
+    if !binding.is_standalone() {
         return Err(Error::AccessDenied);
     }
     Ok(())

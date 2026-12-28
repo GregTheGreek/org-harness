@@ -7,7 +7,7 @@ pub fn fingerprint(scope: &Scope, records: &[MemoryRecord]) -> Result<String, Er
     }
     for record in records {
         record.validate()?;
-        if record.space != MemorySpace::personal(scope)
+        if record.space != MemoryScope::personal(scope)
             || record.note()?.kind != MemoryKind::Preference
         {
             return Err(Error::AccessDenied);

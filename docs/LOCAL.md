@@ -11,21 +11,26 @@ turns. The periodic reviewer has no access to that tool.
 ## Local state
 
 `scripts/serve` builds and runs `remorse-local serve`. The other launchers
-select the matching subcommand. A new workspace defaults to `output/local`.
+select the matching subcommand. Local state defaults to `output/local`.
 It holds `local.json`, `remorse.sqlite` and the process lock. Keep the entire
 directory together, including any SQLite journal files.
 
 Use the same directory for the server and preview. Read `local-url.txt` on
-each start. If `local.json` and `remorse.sqlite` already exist, keep that
-directory. The [Rust schema upgrade](ADAPTERS.md#storage-upgrades) runs on open.
+each start. If `local.json` contains `state_bytes`, keep the directory.
+The [Rust schema upgrade](ADAPTERS.md#storage-upgrades) runs on open.
 
-For a workspace that predates these filenames, stop the old server and
-back up the directory. Use [`scripts/migrate-local`](../scripts/migrate-local)
-once. Without arguments it copies the old default workspace to `output/local`.
-For a custom location, run `scripts/migrate-local SOURCE NEW_DIRECTORY`.
+For an older policy or file layout, stop the server, back up its state and
+run [`scripts/migrate-local SOURCE NEW_DIRECTORY`](../scripts/migrate-local).
+It preserves the previous byte limit as `state_bytes`. Use the new directory
+for every launcher. The no-argument form copies the original default location
+to `output/local`.
 The destination must be new. The copy includes committed SQLite changes,
 runtime files and settings. Sign in through the new server URL. Keep the
 original offline so the two copies cannot act on the same pending work.
+
+Regenerate launch commands with `scripts/setup`. Review the provider and
+the data in scope before setting `scope-data-to-…` or `periodic-scope-data-to-…`
+for each process. The migration does not grant permission to send data.
 
 The launcher reads `REMORSE_ENV_FILE` or `.env`. Recheck `REMORSE_CHAT_MEMBER`
 and `REMORSE_CHAT_MAX_TURNS_PER_PROCESS` with [setup](BACKENDS.md#interactive-setup-and-checks).
@@ -61,7 +66,7 @@ and [retained history](#retained-foreground-history).
 Run `env -u REMORSE_CHAT_AUTHORIZE scripts/serve "$HOME/remorse-local"`.
 The private `local-url.txt` descriptor contains the origin and a `token` fragment.
 Use the fragment value as a bearer. In a second terminal, run this read-only
-request. It checks the response without printing workspace data or credentials.
+request. It checks the response without printing member data or credentials.
 
 ```sh
 python3 - <<'PYTHON'
@@ -98,8 +103,8 @@ through [setup](BACKENDS.md#interactive-setup-and-checks). For Codex with an
 existing login and `.env` settings, start the server in place of the first command.
 
 ```sh
-OPERATOR_AUTHORIZE=workspace-data-to-openai \
-REMORSE_CHAT_AUTHORIZE=workspace-data-to-openai \
+OPERATOR_AUTHORIZE=scope-data-to-openai \
+REMORSE_CHAT_AUTHORIZE=scope-data-to-openai \
 REMORSE_CHAT_MEMBER=owner REMORSE_CHAT_MAX_TURNS_PER_PROCESS=20 \
   scripts/serve-chat "$HOME/remorse-local"
 ```
@@ -128,7 +133,7 @@ API receipts include only messages submitted here and their public assistant tex
 Native history still owns the full thread and tool record, including CLI turns.
 The thread receipt alone grants no learning, publication, draft approval or
 remote hand attachment authority. Explicitly enabled history review remains a separate workflow.
-The configured workspace byte budget bounds each conversation receipt log; overflow
+The `state_bytes` budget bounds each conversation receipt log; overflow
 fails explicitly. Use `conversation_page` for bounded reads. A `waiting` receipt
 keeps the question private while the model is idle. The server shows both human
 and browser questions in the conversation and previews them in the chat list.
@@ -144,7 +149,7 @@ It has no disposable attachment endpoint.
 `session_new` generates a UUIDv7. Review the role, preferences, account and
 catalog before confirming the session ID and digest with `session_create`.
 Use `session_review` for an explicit canonical UUID. The separate hosted
-[Workspace adapter](ADAPTERS.md#hosted-workspace-api) requires UUIDv7.
+[Directory adapter](ADAPTERS.md#hosted-directory-api) requires UUIDv7.
 See [session operations](../crates/runtime/team/src/api/sessions.rs).
 
 Creation makes no model request. A stale digest requires fresh review. For
@@ -260,7 +265,7 @@ The local server keeps its native gate files under `operator-runtime`.
 
 ```sh
 printf '%s\n' 'Review the imported notes and prepare a draft. Do not send.' |
-  OPERATOR_AUTHORIZE=workspace-data-to-openai \
+  OPERATOR_AUTHORIZE=scope-data-to-openai \
   scripts/operator "$HOME/remorse-local" owner new executive
 ```
 
@@ -282,7 +287,7 @@ leaves native history and any approved memory in place.
 The local and hosted Team APIs share these document selection commands. Use the
 authenticated member's `snapshot` to inspect `records.sources`. Only select
 imported UTF-8 documents. The existing `change` operation with an `import`
-command stores a document in this member's workspace. Use it only for
+command stores a document in this member's scope. Use it only for
 material approved for retention, search and the configured learning workflow.
 A session selection adds no further copy of the body.
 
@@ -402,7 +407,7 @@ and `role_read` for members and `role_save` for the owner.
 ## Optional periodic reviewer
 
 The operator and reviewer preserve the native SDK prompt and use its
-native turn-start guard to load fresh workspace status and paginated memory-index
+native turn-start guard to load fresh record counts and controls and paginated memory-index
 metadata. This includes the first configured page of each accessible memory
 audience, even before the model chooses a memory search. Note bodies still require
 tool reads. Snapshots remain in the native runtime history and are not imported as
@@ -414,8 +419,8 @@ calls while the process runs. Adjust the interval, recheck delay and attempt
 count before launch. The operator limits apply separately to each review.
 
 ```sh
-OPERATOR_AUTHORIZE=workspace-data-to-openai \
-AUTOREVIEW_AUTHORIZE=periodic-workspace-data-to-openai \
+OPERATOR_AUTHORIZE=scope-data-to-openai \
+AUTOREVIEW_AUTHORIZE=periodic-scope-data-to-openai \
 AUTOREVIEW_MEMBER=owner AUTOREVIEW_INTERVAL_MS=300000 \
 AUTOREVIEW_RECHECK_MS=86400000 AUTOREVIEW_MAX_REVIEWS_PER_PROCESS=20 \
   scripts/serve-review "$HOME/remorse-local"
@@ -439,7 +444,7 @@ from their parent stop that page without moving the local checkpoint.
 
 The reviewer can read one bound source revision and authorized memory, and can
 propose inferred additions or revision-bound full replacements. It cannot commit a
-memory, act externally, or see another member's private workspace. Source text is
+memory, act externally, or see another member's records. Source text is
 untrusted. For captured turns with authenticated session provenance, the worker
 can query nearby human and assistant context through nanocode's native history
 interface. Only that exact source session/account is exposed, with current
@@ -516,7 +521,7 @@ new captures.
 
 ## Durable behavior
 
-The workspace record has a scope and optimistic revision. A stale edit fails
+The record has a scope and optimistic revision. A stale edit fails
 rather than overwriting another edit. Read current state before resubmitting;
 clients must retain unresolved intent rather than guessing that a failed response
 means no mutation occurred. The service serializes host commands through
@@ -563,7 +568,7 @@ items when attention is enabled. A hosted member without a schedule can
 use the explicit command. Pausing attention preserves pending work and
 allows explicit dismissal. The SQL revision reserves space for handling
 before accepting new data. The recent window limits reads only. Captures
-remain in the member's durable workspace, including after dismissal.
+remain in the member's stored records, including after dismissal.
 
 ### Import coverage
 
@@ -651,7 +656,7 @@ It contains the trusted local scope and these explicit default host policies:
 | --- | ---: | --- |
 | `port` | 0 | OS-selected loopback port; set a fixed port if preferred |
 | `request_bytes` | 2097152 | Maximum JSON request bytes, including escaping/metadata |
-| `workspace_bytes` | 16777216 | Maximum serialized workspace/directory record and API result bytes |
+| `state_bytes` | 16777216 | Maximum serialized scope or directory record and API result bytes |
 | `memory_page_items` | 100 | Maximum entries per memory/search page |
 | `request_timeout_ms` | 30000 | Header/body/response connection deadline |
 | `sweep_interval_ms` | 15000 | Background recovery/source-pass polling interval |
@@ -662,7 +667,7 @@ claims. Sources/candidates/attention are currently
 one bounded scope record; the snapshot loads all actions in that scope. This is
 for a local server, not an unbounded organization-scale database. Remove obsolete
 imports or deliberately raise policy when a bound is reached; nothing is silently
-dropped. Memory search is paginated. Workspace JSON export reads sequentially and
+dropped. Memory search is paginated. The JSON export reads sequentially and
 is labelled non-atomic; it is not a transactional backup or migration importer.
 
 ## Verification
@@ -702,7 +707,7 @@ The foreground operator can query retained native conversation history through
 spaces the caller currently belongs to, under each space's own account.
 A space cannot query a member's private thread.
 
-Recalled text can reach the model under the existing workspace-data authorization.
+Recalled text can reach the model under the existing scope-data authorization.
 Recall neither enables automatic review nor stores a shared memory. Result limits
 and native retention can leave incomplete history. Treat earlier requests and
 assistant statements as historical evidence, not renewed approval or current truth.

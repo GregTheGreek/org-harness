@@ -19,6 +19,13 @@ pub enum Membership {
     Revoked,
 }
 
+impl Membership {
+    fn valid_for(&self, principal: &PrincipalId) -> bool {
+        principal.is_member()
+            && !matches!(self, Self::Active { project, .. } if project.is_reserved())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Organization {
@@ -166,9 +173,10 @@ impl Organization {
 
     /// The space a scope belongs to, if the scope is a space's.
     pub fn space_of(&self, scope: &Scope) -> Option<(&SpaceId, &Space)> {
-        self.spaces
-            .iter()
-            .find(|(id, _)| Scope::space(self.organization.clone(), id) == *scope)
+        if scope.organization() != &self.organization {
+            return None;
+        }
+        self.spaces.get_key_value(scope.space_id()?)
     }
 
     /// A member's role in the space that owns `scope`. Archived spaces keep their
@@ -344,16 +352,14 @@ impl Organization {
         if actor != &self.owner || principal == self.owner {
             return Err(Error::AccessDenied);
         }
-        if principal.as_str().starts_with("space:")
-            || matches!(&membership, Membership::Active { project, .. } if project.as_str().starts_with("space:"))
-        {
+        if !membership.valid_for(&principal) {
             return Err(Error::InvalidInput(
                 "space namespace cannot identify a member or private project".into(),
             ));
         }
         if self.spaces.keys().any(|id| {
-            id.principal() == principal || id.as_str() == principal.as_str()
-                || matches!(&membership, Membership::Active { project, .. } if project == &id.project() || project.as_str() == id.as_str())
+            id.as_str() == principal.as_str()
+                || matches!(&membership, Membership::Active { project, .. } if project.as_str() == id.as_str())
         }) {
             return Err(Error::InvalidInput("principal or project ID names a space".into()));
         }

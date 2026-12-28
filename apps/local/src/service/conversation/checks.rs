@@ -363,12 +363,9 @@ fn foreground_revocation_and_timeout_prevent_late_tool_effects() -> Result<()> {
                     &root.join("remorse.sqlite"),
                     nanocode_store_sqlite::Synchronous::Full,
                 )?);
-                let directory = OrganizationStore::open(
-                    sql.clone(),
-                    policy.scope.clone(),
-                    policy.workspace_bytes,
-                )
-                .await?;
+                let directory =
+                    OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes)
+                        .await?;
                 let member = PrincipalId::new("peer")?;
                 let mut org = directory.load().await?;
                 org.set_member(
@@ -388,7 +385,7 @@ fn foreground_revocation_and_timeout_prevent_late_tool_effects() -> Result<()> {
                     .scoped(memory::MemoryAccess::personal(scope.clone()));
                 memory
                     .commit(&memory::MemoryMutation {
-                        space: memory::MemorySpace::personal(&scope),
+                        space: memory::MemoryScope::personal(&scope),
                         id: MemoryId::new("style")?,
                         expected: None,
                         request: RequestId::new("style")?,
@@ -465,8 +462,7 @@ fn foreground_revocation_and_timeout_prevent_late_tool_effects() -> Result<()> {
                 })
                 .await?;
                 release.store(true, Ordering::SeqCst);
-                let log =
-                    ConversationLog::open(sql.clone(), binding, policy.workspace_bytes).await?;
+                let log = ConversationLog::open(sql.clone(), binding, policy.state_bytes).await?;
                 assert!(matches!(
                     log.load().await?.turns[0].state,
                     TurnState::Interrupted { .. }
@@ -475,7 +471,7 @@ fn foreground_revocation_and_timeout_prevent_late_tool_effects() -> Result<()> {
                     actions::ActionStore::open(sql.clone())
                         .await?
                         .scoped(scope)
-                        .list(policy.workspace_bytes)
+                        .list(policy.state_bytes)
                         .await?
                         .is_empty()
                 );
@@ -534,7 +530,7 @@ fn foreground_unconfirmed_admission_is_uncertain_not_replayed() -> Result<()> {
                 .await?
                 .load(&policy.scope, &session)
                 .await?;
-            let log = ConversationLog::open(sql.clone(), binding, policy.workspace_bytes).await?;
+            let log = ConversationLog::open(sql.clone(), binding, policy.state_bytes).await?;
             log.admit(
                 RequestId::new("lost")?,
                 "Durable input; worker never acknowledged".into(),

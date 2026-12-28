@@ -28,7 +28,7 @@ struct Import {
 pub fn run(root: &Path, member: &str, manifest: &Path) -> Result<()> {
     let policy: crate::service::Policy =
         serde_json::from_slice(&std::fs::read(root.join(crate::service::CONFIG))?)?;
-    let bytes = policy.workspace_bytes.get();
+    let bytes = policy.state_bytes.get();
     let import: Import = serde_json::from_str(&read(manifest, bytes)?)?;
     let sources = import
         .sources
@@ -51,10 +51,10 @@ pub fn run(root: &Path, member: &str, manifest: &Path) -> Result<()> {
     let member = PrincipalId::new(member)?;
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
         let sql=Arc::new(Sqlite::open(&root.join(crate::service::DATABASE),Synchronous::Full)?);
-        let directory=OrganizationStore::open(sql.clone(),policy.scope,policy.workspace_bytes).await?;
+        let directory=OrganizationStore::open(sql.clone(),policy.scope,policy.state_bytes).await?;
         let access=directory.load().await?.access(&member)?;
         let scope=access.scope().clone();
-        let records=RecordStore::open(sql.clone(),scope.clone(),AccountId::new("local-imports")?,policy.workspace_bytes).await?;
+        let records=RecordStore::open(sql.clone(),scope.clone(),AccountId::new("local-imports")?,policy.state_bytes).await?;
         let memory=MemoryStore::open(sql.clone()).await?.scoped(access);
         for (file,body) in &sources {
             let mut state=records.load().await?;
@@ -67,7 +67,7 @@ pub fn run(root: &Path, member: &str, manifest: &Path) -> Result<()> {
         }
         for (file,body) in &memories {
             let id=MemoryId::new(&file.id)?;
-            let space=MemorySpace::personal(&scope);
+            let space=MemoryScope::personal(&scope);
             match memory.read(&space,&id).await {
                 Ok(old) if old.note()?.document==*body && old.note()?.title==file.title=>continue,
                 Ok(_)=>return Err("an imported memory ID already differs; review a correction in Memory, not a blind overwrite".into()),
@@ -91,7 +91,7 @@ fn read(path: &Path, bytes: usize) -> Result<String> {
         )
         .read_to_string(&mut content)?;
     if content.len() > bytes {
-        return Err("import exceeds the workspace byte policy".into());
+        return Err("import exceeds the state byte limit".into());
     }
     Ok(content)
 }

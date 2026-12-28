@@ -360,7 +360,7 @@ impl Review {
                 })
                 .collect::<Result<Vec<_>>>()?;
             let mutation = MemoryMutation {
-                space: MemorySpace::personal(scope),
+                space: MemoryScope::personal(scope),
                 request: RequestId::new(format!("sample-{key}"))?,
                 id: MemoryId::new(format!("sample-{key}"))?,
                 expected: None,
@@ -426,7 +426,7 @@ impl Review {
                 }
                 if let Some(target) = &copy.target {
                     let note = memory
-                        .read(&MemorySpace::personal(scope), &target.id)
+                        .read(&MemoryScope::personal(scope), &target.id)
                         .await?;
                     if note.revision != target.revision || note.note()?.kind != copy.kind {
                         return Err(Error::RevisionConflict.into());
@@ -456,7 +456,7 @@ impl Review {
                 };
                 let limits = MemoryLimits {
                     page_items: team.policy.memory_page_items,
-                    result_bytes: team.policy.workspace_bytes,
+                    result_bytes: team.policy.state_bytes,
                 };
                 let result = publication::execute(
                     &memory,

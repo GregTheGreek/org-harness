@@ -239,14 +239,7 @@ impl ConversationLog {
             return Err(Error::InvalidRecord);
         }
         let session = self.binding.session();
-        if self
-            .binding
-            .context()
-            .scope()
-            .principal()
-            .as_str()
-            .starts_with("space:")
-        {
+        if !self.binding.context().scope().is_member() {
             return Err(Error::AccessDenied);
         }
         let mut queue = self.read_queue().await?;

@@ -358,12 +358,12 @@ impl Web {
         }
         match result.await {
             Ok(Ok(value)) => match serde_json::to_vec(&value) {
-                Ok(bytes) if bytes.len() <= self.policy.workspace_bytes.get() => {
+                Ok(bytes) if bytes.len() <= self.policy.state_bytes.get() => {
                     reply(StatusCode::OK, "application/json", bytes)
                 }
                 _ => problem(
                     StatusCode::PAYLOAD_TOO_LARGE,
-                    "Result exceeds configured workspace_bytes; narrow the query or raise the local policy",
+                    "Result exceeds configured state_bytes; narrow the query or raise the local policy",
                 ),
             },
             Ok(Err((status, error))) => problem(status, &error),

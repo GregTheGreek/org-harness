@@ -166,14 +166,7 @@ impl TaskTools {
                 let args: Read = serde_json::from_value(input)?;
                 let mut value = task_result(&task);
                 self.budget(&value)?;
-                if !args.current_only
-                    && !self
-                        .tasks
-                        .scope()
-                        .principal()
-                        .as_str()
-                        .starts_with("space:")
-                {
+                if !args.current_only && self.tasks.scope().is_member() {
                     self.add_prior_updates(&task, &mut value).await?;
                 }
                 return Ok(value);

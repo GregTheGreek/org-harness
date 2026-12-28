@@ -15,6 +15,7 @@ Cargo hyphens become underscores in imports. Follow a request through these name
 | --- | --- |
 | `service` | [Local server](../apps/local/src/service) started by `remorse-local serve`. The Worker uses its own [HTTP entry point](../apps/cloudflare/host/Worker.ts). |
 | `team` | Both hosts dispatch member commands to [`remorse_team::Team`](runtime/team/src/api/team.rs). It resolves the caller and scope before invoking the backend. |
+| `directory` | [Hosted directory](runtime/harness/src/records/hosted.rs) reviews session choices and manages Spaces. The [organization](core/harness/src/organization) stores grants and membership. |
 | `records` | [`ScopeRecords` and `RecordStore`](core/harness/src/records) hold imported sources, learning candidates, attention and endorsements for one scope. [Memory](core/harness/src/memory), sessions and tasks have separate stores. |
 
 ## Workspace dependencies
@@ -90,7 +91,7 @@ The [system map](../docs/ARCHITECTURE.md#decision-map) traces calls between them
 | Source root | Responsibility | Modules |
 | --- | --- | --- |
 | [core](core/harness/src) | Contracts, errors and immutable identity | `lib` `error` `identity` `context` `session` `migration` |
-| [core](core/harness/src) | Audience, grants, shared posts and workspace records | `organization` `spaces` `records` |
+| [core](core/harness/src) | Audience, grants, shared posts and scoped records | `organization` `spaces` `records` |
 | [core](core/harness/src) | Recall, reusable instructions and model context | `memory` `preferences` `procedures` `roles` `catalog` `prompt` `routing` |
 | [core](core/harness/src) | Turns, evidence and work state | `conversation` `evidence` `tasks` `actions` `artifacts` `planning` `work_history` |
 | [runtime](runtime/harness/src) | Tool assembly, guard policy and capability checks | `lib` `brain` `prompt` `catalog` `tools` |
@@ -110,7 +111,7 @@ The [system map](../docs/ARCHITECTURE.md#decision-map) traces calls between them
 | [local](../apps/local/src) | Demos, fixtures and workbench checks | `fixture` `continuation_demo` `history_demo` `memory_demo` `operator_demo` `workbench_checks` `run` |
 | [bridge](../apps/cloudflare/bridge/src) | WASM exports, command decoding and service calls | `lib` `wasm` `service` `team` |
 | [bridge](../apps/cloudflare/bridge/src) | Typed session, history and hand controls | `chat` `history` `hand` |
-| [adapters](../apps/cloudflare/src) | Composable transport, SQL and RPC | `Engine` `Organization` `Body` `Workspace` `Api` |
+| [adapters](../apps/cloudflare/src) | Composable transport, SQL and RPC | `Engine` `Organization` `Body` `Directory` `Api` |
 | [adapters](../apps/cloudflare/src) | Session orchestration and bounded calls | `Session` `Chat` `Turn` `ToolQuestions` `FirstPass` |
 | [adapters](../apps/cloudflare/src) | Recovery, review and optional adapters | `Alarm` `History` `Review` `Hand` `HandControl` |
 | [host](../apps/cloudflare/host) | Installed routes, identity, settings and client bundle | `Worker` `Host` `Access` `Settings` `Images` `ui` `deploy` |

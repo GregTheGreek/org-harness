@@ -194,10 +194,10 @@ fn valid_format(state: &ScopeRecords) -> bool {
                         && candidate.target.is_none()
                         && match &candidate.state {
                             LearningState::Writing { mutation } => {
-                                mutation.space == crate::memory::MemorySpace::personal(&state.scope)
+                                mutation.space == crate::memory::MemoryScope::personal(&state.scope)
                             }
                             LearningState::Saved { receipt } => {
-                                receipt.space == crate::memory::MemorySpace::personal(&state.scope)
+                                receipt.space == crate::memory::MemoryScope::personal(&state.scope)
                             }
                             _ => true,
                         }

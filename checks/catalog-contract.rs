@@ -4,7 +4,7 @@ mod action_page_contract;
 mod action_resolution_contract;
 #[path = "foreground-contract.rs"]
 mod foreground_contract;
-#[path = "hosted-workspace-contract.rs"]
+#[path = "hosted-directory-contract.rs"]
 mod hosted_team_contract;
 #[path = "observations-contract.rs"]
 mod observations;
@@ -546,12 +546,12 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         .scoped(organization.load().await?.authorize_scope(&scope)?);
     assert!(
         memory
-            .search(&MemorySpace::organization(&scope), "", None, limits.memory)
+            .search(&MemoryScope::organization(&scope), "", None, limits.memory)
             .await?
             .entries
             .is_empty()
     );
-    let personal = MemorySpace::personal(&scope);
+    let personal = MemoryScope::personal(&scope);
     memory
         .commit(&MemoryMutation {
             space: personal.clone(),
@@ -694,7 +694,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert!(catalog.selected_procedures().is_err());
     assert!(
         memory
-            .search(&MemorySpace::organization(&scope), "", None, limits.memory)
+            .search(&MemoryScope::organization(&scope), "", None, limits.memory)
             .await?
             .entries
             .is_empty()

@@ -113,7 +113,7 @@ impl Settings {
             .memory
             .scoped(team.directory.load().await?.authorize_scope(scope)?);
         for pin in self.commitments.iter().flat_map(|c| &c.memory) {
-            pin.read(&memory, &MemorySpace::organization(scope)).await?;
+            pin.read(&memory, &MemoryScope::organization(scope)).await?;
         }
         Ok(())
     }
@@ -225,7 +225,7 @@ impl Proof {
             .scoped(team.directory.load().await?.authorize_scope(scope)?);
         let mut notes = vec![];
         for pin in &self.memory {
-            let current = pin.read(&memory, &MemorySpace::organization(scope)).await?;
+            let current = pin.read(&memory, &MemoryScope::organization(scope)).await?;
             let note = current.note()?;
             let Provenance::MemberReview { uncertainty, .. } = &note.provenance else {
                 return Err(Error::AccessDenied.into());
@@ -240,7 +240,7 @@ impl Proof {
 
     pub(super) fn guard(&self, scope: &Scope, writes: &mut source::Writes) -> Result<()> {
         for pin in &self.memory {
-            pin.guard(&MemorySpace::organization(scope), writes)?;
+            pin.guard(&MemoryScope::organization(scope), writes)?;
         }
         Ok(())
     }

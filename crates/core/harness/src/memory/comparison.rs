@@ -1,4 +1,4 @@
-use super::{MemoryKind, MemoryRecord, MemorySpace, Note, NoteRevision};
+use super::{MemoryKind, MemoryRecord, MemoryScope, Note, NoteRevision};
 use crate::{Error, MemoryId};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -132,7 +132,7 @@ pub struct PeerFindings<'a> {
 
 #[derive(Default)]
 pub struct ComparisonIndex<'a> {
-    peers: BTreeMap<(&'a MemorySpace, &'a MemoryKind), Peers<'a>>,
+    peers: BTreeMap<(&'a MemoryScope, &'a MemoryKind), Peers<'a>>,
 }
 
 impl<'a> ComparisonIndex<'a> {

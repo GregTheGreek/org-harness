@@ -77,13 +77,8 @@ impl Target {
     ) -> std::result::Result<Value, Error> {
         let binding = &conversation.binding;
         if self.session != *binding.session()
-            || binding.context().task().as_str() != self.session.as_str()
-            || binding
-                .context()
-                .scope()
-                .principal()
-                .as_str()
-                .starts_with("space:")
+            || !binding.is_standalone()
+            || !binding.context().scope().is_member()
             || binding.context().catalog().is_none()
             || self.binding != binding.context_digest()?
         {

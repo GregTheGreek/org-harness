@@ -134,7 +134,7 @@ impl ScopedMemory {
         &self,
         guidance: &Guidance,
     ) -> Result<Option<(MemoryRecord, Origin)>, Error> {
-        let space = MemorySpace::organization(self.access.scope());
+        let space = MemoryScope::organization(self.access.scope());
         self.access.check(&space, true)?;
         let key = serde_json::to_string(&space)?;
         let rows = self
@@ -227,7 +227,7 @@ impl ScopedMemory {
         review: SharedReview,
     ) -> Result<MemoryReceipt, Error> {
         let scope = self.access.scope();
-        let space = MemorySpace::organization(scope);
+        let space = MemoryScope::organization(scope);
         self.access.check(&space, true)?;
         if guidance.approval(self, approval.change)? != *approval {
             return Err(Error::RevisionConflict);

@@ -74,7 +74,7 @@
 
   function show(on) {
     open = on; page.hidden = !on; document.body.dataset.page = on ? 'workflows' : '';
-    if (on) document.getElementById('sidebar').hidden = true; // Leaving goes through All chats, which shows the sidebar again.
+    if (on) document.getElementById('sidebar').hidden = true; // Leaving goes through All threads, which shows the sidebar again.
     document.querySelector('.chat').hidden = on;
     tab.classList.toggle('on', on); tab.setAttribute('aria-pressed', String(on));
     clearInterval(timer);

@@ -1,24 +1,6 @@
 use crate::{Error, MemoryId, RequestId, Scope, memory::*};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Audience {
-    Personal,
-    Project,
-    Organization,
-}
-
-impl Audience {
-    pub fn space(self, scope: &Scope) -> MemorySpace {
-        match self {
-            Self::Personal => MemorySpace::personal(scope),
-            Self::Project => MemorySpace::project(scope),
-            Self::Organization => MemorySpace::organization(scope),
-        }
-    }
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
@@ -67,7 +49,7 @@ impl ReviewedCopy {
         }
         note.validate()?;
         Ok(MemoryMutation {
-            space: self.audience.space(scope),
+            space: self.audience.resolve(scope),
             id: self
                 .target
                 .as_ref()
@@ -113,11 +95,11 @@ impl Default for Publication {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
     Inspect {
-        space: MemorySpace,
+        space: MemoryScope,
         id: MemoryId,
     },
     Search {
-        space: MemorySpace,
+        space: MemoryScope,
         query: String,
         after: Option<MemoryId>,
     },

@@ -47,7 +47,7 @@ pub struct ReadbackRoute {
 impl ReadbackRoute {
     pub fn matches(&self, binding: &SessionBinding) -> bool {
         binding.context().scope() == &self.scope
-            && !self.scope.principal().as_str().starts_with("space:")
+            && self.scope.is_member()
             && binding.context().read_account() == &self.account
     }
 }
@@ -75,12 +75,7 @@ impl TaskInputKind {
     const BROWSER_REPLY: &str = "\n\nUse your own browser. Reply only done or blocked. Never share a password, code or screenshot.";
 
     pub fn browser_available(binding: &SessionBinding) -> bool {
-        !binding
-            .context()
-            .scope()
-            .principal()
-            .as_str()
-            .starts_with("space:")
+        binding.context().scope().is_member()
     }
 
     fn is_question(&self) -> bool {
@@ -328,12 +323,7 @@ impl Task {
     pub const AGENT_MESSAGE_MAX_UTF16: usize = 4_000;
 
     fn recorded(binding: SessionBinding, details: TaskDetails) -> Self {
-        let space = binding
-            .context()
-            .scope()
-            .principal()
-            .as_str()
-            .starts_with("space:");
+        let space = !binding.context().scope().is_member();
         Self {
             format: 1,
             listing: (!space).then_some(Listing::Organization),

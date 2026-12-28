@@ -54,11 +54,11 @@ integration API. New shared behavior belongs in the generic path.
 
 `Brain::open` checks current membership and registers the immutable binding.
 Conflicting session reuse fails rather than replacing the stored policy.
-The prompt reloads authorized workspace context on admitted user turns.
+The prompt reloads authorized records for the current scope on admitted user turns.
 It checks membership before model-visible tool dispatch too.
 Memory and catalog tools also check current membership on their own calls.
 
-`WorkspaceContextSource` supplies the same portable context without the complete
+`ScopeContextSource` supplies the same portable context without the complete
 brain composition. Review-only callers use it without action metadata or execution tools.
 
 The host still bounds model requests and checks authorization at provider egress.
@@ -187,7 +187,7 @@ the returned `FunctionTool` to the normal manifest. Session visibility, current
 membership, binding checks and result-release checks stay in Rust.
 
 The local operator supplies its existing `operator-runtime` gate store.
-For a private workspace conversation, `Brain::discovery_tool()` adds
+For a private Thread, `Brain::discovery_tool()` adds
 [`history_find`](CLOUDFLARE.md#find-a-conversation) to identify candidates
 from completed SQL conversations before querying the native gate log.
 Standalone runs with only gate logs do not install this locator.
@@ -219,7 +219,7 @@ brain for a replacement turn. Private-session behavior is unchanged.
 The local server admits one agent turn for an authorized contributor's mention
 through [space conversation handling](../apps/local/src/service/conversation.rs).
 It rechecks the sender before provider dispatch. Ordinary messages run no model.
-The [host Worker](ADAPTERS.md#hosted-workspace-api) also screens ordinary
+The [host Worker](ADAPTERS.md#hosted-directory-api) also screens ordinary
 posts in a tool-free first pass. A reply requires a separate space admission.
 [Space tasks](TASKS.md#space-task-decisions) have their own session and sender.
 The hosted API cannot steer a running space reply. The [comparison](EVALUATION.md#live-codex-comparison)

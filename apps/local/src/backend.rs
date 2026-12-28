@@ -42,11 +42,11 @@ pub(crate) fn authorize(variable: &str, periodic: bool) -> Result<()> {
         _ => "openai",
     };
     let expected = format!(
-        "{}workspace-data-to-{provider}",
+        "{}scope-data-to-{provider}",
         if periodic { "periodic-" } else { "" }
     );
     if std::env::var(variable).as_deref() != Ok(expected.as_str()) {
-        return Err(format!("set {variable}={expected} to authorize {}model requests and disclosure of selected workspace data through {backend}; authorization never enables external actions", if periodic { "recurring " } else { "" }).into());
+        return Err(format!("set {variable}={expected} to authorize {}model requests and disclosure of data from the authorized scope through {backend}; authorization never enables external actions", if periodic { "recurring " } else { "" }).into());
     }
     Ok(())
 }

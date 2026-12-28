@@ -542,13 +542,7 @@ impl ConversationLog {
         let log = self.load().await?;
         let session = self.binding.session().as_str();
         if self.binding.context().task().as_str() != session
-            || self
-                .binding
-                .context()
-                .scope()
-                .principal()
-                .as_str()
-                .starts_with("space:")
+            || !self.binding.context().scope().is_member()
             || log
                 .turns
                 .last()

@@ -201,7 +201,7 @@ async fn groups(sql: Arc<dyn Sql + Send + Sync>, stale: bool) -> Result<()> {
     let store = remorse::tasks::ScopedTasks::open(
         sql.clone(),
         policy.scope.clone(),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     for invalid in [
@@ -253,7 +253,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let store = remorse::tasks::ScopedTasks::open(
         sql.clone(),
         policy.scope.clone(),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     for (key, val) in [

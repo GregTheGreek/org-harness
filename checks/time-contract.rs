@@ -9,11 +9,11 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         sql.clone(),
         scope.clone(),
         AccountId::new("local-imports")?,
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let directory =
-        OrganizationStore::open(sql.clone(), scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), scope.clone(), policy.state_bytes).await?;
     let reader = MemoryStore::open(sql)
         .await?
         .scoped(directory.load().await?.authorize_scope(&scope)?);
@@ -37,7 +37,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             &reader,
             MemoryLimits {
                 page_items: policy.memory_page_items,
-                result_bytes: policy.workspace_bytes,
+                result_bytes: policy.state_bytes,
             },
         )
     };
@@ -84,7 +84,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         (1_730_615_400_000, "Sunday", "2024-11-03T01:30:00", -18000),
     ] {
         let snapshot = context(at).await?;
-        assert!(snapshot.render(policy.workspace_bytes)?.contains(zone));
+        assert!(snapshot.render(policy.state_bytes)?.contains(zone));
         let value = serde_json::to_value(snapshot)?;
         assert_eq!(value["observed_at_ms"], at);
         assert_eq!(
@@ -137,7 +137,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(removed, json!({"revision":2,"zone":null}));
     assert!(call(&mut f.team, &owner, confirm(0, zone)).await.is_err());
     let after = context(at + 2).await?;
-    let rendered = after.render(policy.workspace_bytes)?;
+    let rendered = after.render(policy.state_bytes)?;
     assert!(!rendered.contains(zone));
     assert!(rendered.contains("Disregard earlier local clocks"));
     assert_eq!(

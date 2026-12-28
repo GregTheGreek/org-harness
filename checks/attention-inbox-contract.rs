@@ -32,7 +32,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         .team
         .foreground_binding(&f.owner, &SessionId::new(session)?)
         .await?;
-    let log = ConversationLog::open(sql.clone(), binding, policy.workspace_bytes).await?;
+    let log = ConversationLog::open(sql.clone(), binding, policy.state_bytes).await?;
     let id = RequestId::new("request")?;
     log.admit(id.clone(),"PRIVATE_CHOICE I need to choose a time for the review. I will follow up with the team personally. Please hold off on sending anything.".into(),None,None,"host",4).await?;
     let correction = RequestId::new("changed")?;
@@ -42,7 +42,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         "The review is now on Friday.".into(),
         policy.memory_page_items,
         true,
-        policy.workspace_bytes.get(),
+        policy.state_bytes.get(),
     )
     .await?;
     log.record_correction(
@@ -58,7 +58,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         "UNDELIVERED".into(),
         policy.memory_page_items,
         true,
-        policy.workspace_bytes.get(),
+        policy.state_bytes.get(),
     )
     .await?;
     log.record_correction(
@@ -360,7 +360,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         .team
         .foreground_binding(&f.owner, &SessionId::new(resolution)?)
         .await?;
-    let done = ConversationLog::open(sql, binding, policy.workspace_bytes).await?;
+    let done = ConversationLog::open(sql, binding, policy.state_bytes).await?;
     let done_id = RequestId::new("resolved")?;
     done.admit(done_id.clone(),"PRIVATE_COMPLETE I chose and confirmed the delivery window personally. There is no remaining question about that delivery.".into(),None,None,"host",37).await?;
     done.finish(&done_id, Ok("Understood.".into())).await?;

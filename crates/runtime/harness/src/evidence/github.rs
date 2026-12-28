@@ -40,8 +40,7 @@ pub struct Source {
 impl Source {
     pub fn catalog(&self, scope: &Scope, execution: ExecutionProfile) -> Result<Catalog, Error> {
         if scope != &self.scope
-            || scope.principal().as_str().starts_with("space:")
-            || scope.project().as_str().starts_with("space:")
+            || !scope.is_member()
             || [
                 &self.login,
                 &self.viewer_id,

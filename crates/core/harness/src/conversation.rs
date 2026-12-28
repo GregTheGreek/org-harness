@@ -176,13 +176,7 @@ impl Conversation {
             || current.programmatic()
             || previous.programmatic()
             || !matches!(current.state, TurnState::Running { .. })
-            || self
-                .binding
-                .context()
-                .scope()
-                .principal()
-                .as_str()
-                .starts_with("space:")
+            || !self.binding.context().scope().is_member()
         {
             return None;
         }

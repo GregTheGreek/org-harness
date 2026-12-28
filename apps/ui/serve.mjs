@@ -17,7 +17,7 @@ const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/ja
 const origin = `http://127.0.0.1:${port}`
 
 http.createServer(async (request, response) => {
-  // A chat link (/?chat=ID or /?space=ID) loads the same page; the client reads the query.
+  // A chat link (/?thread=ID or /?space=ID) loads the same page; the client reads the query.
   const path = new URL(request.url, origin).pathname
   if (request.method === 'POST' && path === '/api') {
     // Same check the server makes, applied to this origin, then the request goes out as the server's own origin.

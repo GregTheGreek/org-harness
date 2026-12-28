@@ -6,7 +6,7 @@ mod store;
 pub use store::Store;
 
 use remorse_core::{
-    AccountId, Error, MemoryId, PrincipalId, RequestId, Revision, Scope, memory::MemorySpace,
+    AccountId, Error, MemoryId, PrincipalId, RequestId, Revision, Scope, memory::MemoryScope,
 };
 use serde::{Deserialize, Serialize};
 use std::num::{NonZeroU32, NonZeroU64};
@@ -14,7 +14,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryReference {
-    pub space: MemorySpace,
+    pub space: MemoryScope,
     pub id: MemoryId,
 }
 

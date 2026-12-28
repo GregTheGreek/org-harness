@@ -12,10 +12,10 @@ fn analysis() -> Value {
 
 pub(super) fn tools(binding: &SessionBinding) -> Value {
     let c = binding.context();
-    if c.task().as_str() != binding.session().as_str() {
+    if !binding.is_standalone() {
         return json!([]);
     }
-    let space = c.scope().principal().as_str().starts_with("space:");
+    let space = !c.scope().is_member();
     let ask = if space {
         "Ask the member whose message started this reply one blocking factual question and wait for their answer. Everyone in the space sees the question; only that member can answer."
     } else {
@@ -80,15 +80,9 @@ pub(super) async fn invoke(
     call: Call,
 ) -> Result<Value, Error> {
     let run = active(state, log, &process, &request, true).await?;
-    let space = state
-        .binding
-        .context()
-        .scope()
-        .principal()
-        .as_str()
-        .starts_with("space:");
+    let space = !state.binding.context().scope().is_member();
     if (space && !matches!(call.name.as_str(), ASK | READ))
-        || state.binding.context().task().as_str() != state.binding.session().as_str()
+        || !state.binding.is_standalone()
         || request.as_str().starts_with(research::PREFIX)
         || request.as_str().starts_with("org-action-")
         || run.event.is_some()

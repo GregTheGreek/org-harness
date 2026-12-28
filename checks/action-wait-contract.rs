@@ -29,7 +29,7 @@ async fn scenario(sql: Arc<dyn Sql + Send + Sync>, case: &str) -> Result<()> {
         owner.clone(),
         ProjectId::new("personal")?,
     );
-    let limit = policy.workspace_bytes;
+    let limit = policy.state_bytes;
     let mut team = Team::open(sql.clone(), policy.clone(), "owner".into()).await?;
     let directory = OrganizationStore::open(sql.clone(), policy.scope.clone(), limit).await?;
     team.handle(

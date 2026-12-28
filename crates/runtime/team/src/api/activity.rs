@@ -17,7 +17,7 @@ pub async fn read(
     policy: &Policy,
     principal: &PrincipalId,
 ) -> Result<Value> {
-    let org = OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
+    let org = OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes)
         .await?
         .load()
         .await?;
@@ -36,10 +36,10 @@ pub async fn read(
     }
     let value = json!({"places":places});
     let required = serde_json::to_vec(&value)?.len();
-    if required > policy.workspace_bytes.get() {
+    if required > policy.state_bytes.get() {
         return Err(Error::BudgetExceeded {
             required,
-            allowed: policy.workspace_bytes.get(),
+            allowed: policy.state_bytes.get(),
         }
         .into());
     }
@@ -51,10 +51,10 @@ async fn tasks(
     policy: &Policy,
     scope: &Scope,
 ) -> Result<Vec<Value>> {
-    let store = ScopedTasks::open(sql.clone(), scope.clone(), policy.workspace_bytes).await?;
+    let store = ScopedTasks::open(sql.clone(), scope.clone(), policy.state_bytes).await?;
     let origins = store.origins().await?;
     let archived = store.archived().await?;
-    let attempts = TaskAttempts::open(sql.clone(), scope.clone(), policy.workspace_bytes)
+    let attempts = TaskAttempts::open(sql.clone(), scope.clone(), policy.state_bytes)
         .await?
         .list()
         .await?;

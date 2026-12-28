@@ -44,7 +44,7 @@ impl From<Limits> for BrainLimits {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
-    Workspace {
+    Directory {
         scope: Scope,
         choices: Vec<remorse::records::hosted::Choice>,
         command: remorse::records::hosted::Command,
@@ -239,7 +239,7 @@ pub async fn execute(
         Command::AttentionCatalog { scope, .. }
         | Command::GithubCatalog { scope, .. }
         | Command::CatalogRead { scope, .. }
-        | Command::Workspace { scope, .. }
+        | Command::Directory { scope, .. }
         | Command::CatalogReplace { scope, .. }
         | Command::ContextReview { scope, .. }
         | Command::MemoryCorrection { scope, .. }
@@ -254,8 +254,7 @@ pub async fn execute(
     // the member who started the task, pass the task permit like any task turn. The two hand commands pass here for the development machine;
     // the session check below admits them only during a contributor's turn or
     // between turns.
-    if (requested_scope.principal().as_str().starts_with("space:")
-        || requested_scope.project().as_str().starts_with("space:"))
+    if !requested_scope.is_member()
         && !matches!(&command, Command::AttachTask { .. })
         && !matches!(&command, Command::Session {
             command,
@@ -300,7 +299,7 @@ pub async fn execute(
     let owner = load_owner(&*sql).await?;
     let directory = OrganizationStore::open(sql.clone(), owner.clone(), limits.state_bytes).await?;
     match command {
-        Command::Workspace {
+        Command::Directory {
             scope,
             choices,
             command,
@@ -310,7 +309,7 @@ pub async fn execute(
                     &choice.execution,
                 )?)?;
             }
-            remorse::records::hosted::Workspace::new(
+            remorse::records::hosted::Directory::new(
                 sql,
                 directory,
                 scope,
@@ -512,9 +511,9 @@ pub async fn execute(
             let mut policy = HarnessPolicy::from_brain(brain.clone())?;
             let factory = Arc::new(Factory(binding.clone()));
             let mut tools = if memory_only {
-                let mut tools = brain.tools_with_default_space(
+                let mut tools = brain.tools_with_default_memory_scope(
                     factory,
-                    remorse::memory::MemorySpace::project(&scope),
+                    remorse::memory::MemoryScope::project(&scope),
                 )?;
                 tools.retain(|tool| {
                     matches!(
@@ -607,7 +606,7 @@ pub async fn execute(
                     }
                     brain.authorize().await?;
                     let state = brain.records().load().await?;
-                    let personal = remorse::memory::MemorySpace::personal(&scope);
+                    let personal = remorse::memory::MemoryScope::personal(&scope);
                     if !state.learning_enabled
                         || change.target.as_ref().is_some_and(|t| t.space != personal)
                     {

@@ -2,6 +2,7 @@ mod adjacent;
 mod consolidation;
 mod patterns;
 pub mod publication;
+use crate::memory::Audience;
 use crate::{
     Error, Scope, SessionBinding, SessionId,
     conversation::{ConversationLog, TurnState},
@@ -15,7 +16,7 @@ use crate::{
 use nanocode_agent_core::loop_guard::{GuardEvent, GuardInvocation};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use nanocode_gatelog::SqlGates;
-use publication::{Audience, Operation, Outcome, Publication, ReviewedCopy};
+use publication::{Operation, Outcome, Publication, ReviewedCopy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -887,7 +888,7 @@ pub async fn execute(
                     memory_request = Some(publication_request(
                         state,
                         Operation::Inspect {
-                            space: audience.space(state.binding.context().scope()),
+                            space: audience.resolve(state.binding.context().scope()),
                             id,
                         },
                     ));
@@ -900,7 +901,7 @@ pub async fn execute(
                     memory_request = Some(publication_request(
                         state,
                         Operation::Search {
-                            space: audience.space(state.binding.context().scope()),
+                            space: audience.resolve(state.binding.context().scope()),
                             query,
                             after,
                         },
@@ -1378,7 +1379,7 @@ pub async fn execute(
                     if let Some(correction) = &draft.correction {
                         if run.automatic
                             && correction.target.space
-                                != crate::memory::MemorySpace::personal(binding.context().scope())
+                                != crate::memory::MemoryScope::personal(binding.context().scope())
                         {
                             return Err(Error::AccessDenied);
                         }

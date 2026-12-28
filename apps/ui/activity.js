@@ -30,7 +30,7 @@
   function runOf(task) {
     const receipt = task.attempt?.revision === task.revision && task.attempt.state.status;
     if (task.state.status !== 'running' || receipt === 'finished' || receipt === 'failed') return receipt;
-    const chat = app.chats().find(c => c.taskSession === task.session && c.turnRevision === task.revision);
+    const chat = app.chats().find(c => c.kind === 'task' && c.session === task.session && c.turnRevision === task.revision);
     const status = chat?.turns.at(-1)?.state.status;
     if (status === 'interrupted') return 'failed';
     if (status === 'completed') return 'finished';
@@ -117,14 +117,14 @@
     return b;
   }
   const chatTitle = session => { const chat = app.chats().find(c => c.session === session); return chat ? app.titleOf(chat) : null; };
-  // Where an origin session opens: a private chat by its own session; in a space, the agent's session is not
+  // Where an origin session opens: a private thread by its own session; in a space, the agent's session is not
   // a chat of its own, so it opens the space's chat.
   function originOf(place, session) {
     const key = place.kind === 'space' ? `space:${place.space}` : session, chat = app.chats().find(c => c.session === key);
     const title = place.kind === 'space' ? `${place.name} chat` : chat && app.titleOf(chat);
-    return {title: title || 'A chat not in your list', open: chat ? () => goChat(key) : null};
+    return {title: title || 'A thread not in your list', open: chat ? () => goChat(key) : null};
   }
-  const find = id => { for (const place of data?.places || []) { const task = place.tasks.find(t => t.id === id); if (task) return {place, task}; } return null; };
+  const find = session => { for (const place of data?.places || []) { const task = place.tasks.find(t => t.session === session); if (task) return {place, task}; } return null; };
   // Every task under a task, by recorded origin, for counts and focus.
   function descendants(place, task, tree = treeOf(place)) { const kids = tree.children.get(task.id) || []; return kids.flatMap(k => [k, ...descendants(place, k, tree)]); }
 
@@ -140,10 +140,11 @@
     loadedAt = Date.now();
     // Redraw only on change, so focus, hover and scrolling survive the refresh.
     if (JSON.stringify([data, problem]) === before) return;
+    if (!problem) app.retainTasks(new Set(data.places.flatMap(p => p.tasks.map(t => t.session))));
     if (selected && !find(selected)) selected = null; // access ended or the task was removed
     if (filter !== 'all' && !(data?.places || []).some(p => placeKey(p) === filter)) { filter = 'all'; focus = null; }
     render();
-    if (app.current()?.startsWith('task:')) app.render(); else app.renderSidebar();
+    if (app.missing() || app.chats().some(c => c.kind === 'task' && c.session === app.current())) app.render(); else app.renderSidebar();
   }
 
   // The view sits in place of the chat; the sidebar stays, so choosing a chat there leaves this view.
@@ -156,7 +157,7 @@
   $('#pin').before(here);
   for (const selector of ['#chats', '#new-chat']) $(selector).addEventListener('click', e => { if (open && e.target.closest('.row-link, #new-chat')) hide(); }, true);
 
-  // Beside the chat, as in Amp's right rail: the work this chat or space started, by state. It shows titles and
+  // Beside the chat, as in Amp's right rail: the work this thread or space started, by state. It shows titles and
   // states only and opens a task in Activity. Hidden below 1100px and whenever another page replaces the chat.
   const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; } };
   const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* display state only */ } };
@@ -199,7 +200,7 @@
       if (opened) for (const task of items) {
         const [tone, label] = statusOf(task), text = node('span', 'act-task-text');
         text.append(node('span', 'name', task.details.title), node('span', `detail ${tone}`, failed(task) ? 'Run failed' : label));
-        const item = button('details-item', () => window.threads.open(task.id));
+        const item = button('details-item', () => window.threads.open(task.session));
         item.append(node('span', `ring ${failed(task) ? 'failed' : tone}`), text);
         const row = node('div', 'details-row'), actions = node('span', 'details-actions'); row.append(item);
         if (canStart(work.place, task)) actions.append(startButton(work.place, task));
@@ -214,7 +215,7 @@
   }
 
   function show(options = {}) {
-    // Only one page replaces the chat at a time: leave Workflows or Memories the way All chats does.
+    // Only one page replaces the chat at a time: leave Workflows or Memories the way All threads does.
     if (document.body.dataset.page) $('#view-all').click();
     filter = options.filter || 'all'; focus = options.focus || null; selected = options.selected || null; open = true;
     $('main.chat').hidden = true; view.hidden = false; render(); load();
@@ -235,14 +236,14 @@
     const head = node('header', 'chat-head act-head');
     if ($('#sidebar').hidden) { const side = button('icon', () => { $('#show-side').click(); render(); }, icon('panel', '')); side.title = 'Show sidebar'; side.setAttribute('aria-label', side.title); head.append(side); }
     head.append(node('h1', undefined, 'Activity'));
-    const close = button('icon', hide, icon('close', '')); close.title = 'Back to chat'; close.setAttribute('aria-label', 'Back to chat'); head.append(close);
+    const close = button('icon', hide, icon('close', '')); close.title = 'Back to conversation'; close.setAttribute('aria-label', 'Back to conversation'); head.append(close);
     const chips = node('div', 'act-chips'), chip = (key, label, extra = {}) => {
       const on = filter === key && (extra.focus || null) === focus, b = button(`act-chip${on ? ' on' : ''}`, () => { filter = key; focus = extra.focus || null; selected = null; render(); });
       if (extra.icon) b.append(icon(extra.icon)); b.append(document.createTextNode(label)); b.setAttribute('aria-pressed', String(on)); chips.append(b);
     };
     chip('all', 'Everything');
     for (const place of data?.places || []) chip(placeKey(place), placeName(place), {icon: place.kind === 'private' ? 'lock' : 'knot'});
-    if (focus) chip('private', `From “${chatTitle(focus) || 'this chat'}”`, {icon: 'chat', focus});
+    if (focus) chip('private', `From “${chatTitle(focus) || 'this thread'}”`, {icon: 'chat', focus});
     const body = node('div', 'act-body'), list = node('div', 'act-list'), detail = node('aside', 'act-detail');
     list.append(chips);
     if (problem) list.append(node('div', 'status error', problem));
@@ -301,7 +302,7 @@
         origin.append(icon('person'), node('span', 'act-origin-name', 'No recorded origin'));
         g.append(origin, renderTasks(place, tree, loose)); section.append(g);
       }
-      if (!groups.length && !loose.length) section.append(node('div', 'none', focus ? 'No work from this chat yet' : 'No work yet'));
+      if (!groups.length && !loose.length) section.append(node('div', 'none', focus ? 'No work from this thread yet' : 'No work yet'));
       if (tree.archived.length && !focus) {
         const key = placeKey(place), open = archivedPlaces.includes(key), g = node('div', `act-group act-archived${open ? '' : ' closed'}`);
         const toggle = button('act-origin muted act-archived-toggle', () => { archivedPlaces = open ? archivedPlaces.filter(k => k !== key) : [...archivedPlaces, key]; store('activity-archived-open', archivedPlaces); render(); });
@@ -320,18 +321,18 @@
     const g = node('div', 'act-group'), target = originOf(place, group.session);
     const origin = target.open ? button('act-origin', target.open) : node('div', 'act-origin');
     origin.append(icon('chat'), node('span', 'act-origin-name', target.title), node('span', 'hint', `started ${group.tasks.length} thread${group.tasks.length === 1 ? '' : 's'}`));
-    if (target.open) { origin.title = 'Open this chat'; origin.append(icon('arrow', 'act-icon go')); }
+    if (target.open) { origin.title = 'Open this thread'; origin.append(icon('arrow', 'act-icon go')); }
     g.append(origin, renderTasks(place, tree, group.tasks));
     return g;
   }
   function renderTasks(place, tree, tasks) {
     const list = node('div', 'act-tree');
     for (const task of tasks) {
-      const branch = node('div', 'act-branch'), row = button(`act-task${selected === task.id ? ' on' : ''}`, () => { selected = selected === task.id ? null : task.id; render(); });
+      const branch = node('div', 'act-branch'), row = button(`act-task${selected === task.session ? ' on' : ''}`, () => { selected = selected === task.session ? null : task.session; render(); });
       const text = node('span', 'act-task-text'), kids = tree.children.get(task.id) || [];
       const detail = [lastRun(task), kids.length ? `${kids.length} sub-thread${kids.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
       text.append(node('span', 'name', task.details.title)); if (detail) text.append(node('span', 'detail', detail));
-      row.append(text, pill(task)); row.setAttribute('aria-expanded', String(selected === task.id));
+      row.append(text, pill(task)); row.setAttribute('aria-expanded', String(selected === task.session));
       if (failed(task)) row.classList.add('failed');
       branch.append(row);
       if (kids.length) branch.append(renderTasks(place, tree, kids));
@@ -345,11 +346,11 @@
     const head = node('div', 'act-detail-head'), crumbs = node('div', 'act-crumbs');
     crumbs.append(icon(place.kind === 'private' ? 'lock' : 'knot'), node('span', undefined, placeName(place)));
     const add = (label, action) => { crumbs.append(node('span', 'slash', '/')); crumbs.append(action ? button('act-crumb', action, document.createTextNode(label)) : node('span', undefined, label)); };
-    if (parent) add(parent.details.title, () => { selected = parent.id; render(); });
+    if (parent) add(parent.details.title, () => { selected = parent.session; render(); });
     else if (task.origin) { const target = originOf(place, task.origin); add(target.title, target.open); }
     const close = button('icon', () => { selected = null; render(); }, icon('close', '')); close.title = 'Close'; close.setAttribute('aria-label', 'Close details');
     head.append(crumbs);
-    const thread = button('secondary act-open', () => window.threads.open(task.id), document.createTextNode('Open'));
+    const thread = button('secondary act-open', () => window.threads.open(task.session), document.createTextNode('Open'));
     head.append(thread);
     if (canStart(place, task)) head.append(startButton(place, task));
     if (canArchive(place)) head.append(archiveButton(place, task));
@@ -375,7 +376,7 @@
     const kids = tree.children.get(task.id) || [];
     if (kids.length) {
       const subs = node('div', 'act-subs');
-      for (const kid of kids) { const b = button('act-sub', () => { selected = kid.id; render(); }, node('span', 'name', kid.details.title), pill(kid)); subs.append(b); }
+      for (const kid of kids) { const b = button('act-sub', () => { selected = kid.session; render(); }, node('span', 'name', kid.details.title), pill(kid)); subs.append(b); }
       block(`Started ${kids.length} sub-thread${kids.length === 1 ? '' : 's'}`, subs);
     }
   }
@@ -389,7 +390,7 @@
     if (where.session && !where.space) {
       const place = data?.places.find(p => p.kind === 'private');
       if (place) { const tree = treeOf(place); n = (tree.groups.find(g => g.session === where.session)?.tasks || []).reduce((sum, t) => sum + 1 + descendants(place, t, tree).length, 0); }
-      label = 'Work this chat started';
+      label = 'Work this thread started';
     }
     // A space's top bar has no Activity button; its work shows in the panel beside the chat.
     here.hidden = !app.signedIn() || open || !where.session || !!where.space;

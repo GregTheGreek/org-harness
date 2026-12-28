@@ -52,13 +52,7 @@ impl Conversation {
         if &current.request != request
             || current.programmatic()
             || !matches!(current.state, TurnState::Running { .. })
-            || self
-                .binding
-                .context()
-                .scope()
-                .principal()
-                .as_str()
-                .starts_with("space:")
+            || !self.binding.context().scope().is_member()
         {
             return None;
         }
@@ -73,14 +67,7 @@ impl Conversation {
     }
 
     pub fn receipt(&self, request: &RequestId, max_bytes: NonZeroUsize) -> Result<Value, Error> {
-        if self
-            .binding
-            .context()
-            .scope()
-            .principal()
-            .as_str()
-            .starts_with("space:")
-        {
+        if !self.binding.context().scope().is_member() {
             return Err(Error::AccessDenied);
         }
         let turn = self

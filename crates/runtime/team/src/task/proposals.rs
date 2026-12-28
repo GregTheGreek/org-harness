@@ -8,12 +8,12 @@ async fn authorized(
     scope: &Scope,
 ) -> Result<(memory::MemoryAccess, ScopedTasks)> {
     let directory =
-        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let access = directory.load().await?.access(scope.principal())?;
     if access.scope() != scope {
         return Err(Error::AccessDenied.into());
     }
-    let tasks = ScopedTasks::open(sql, scope.clone(), policy.workspace_bytes).await?;
+    let tasks = ScopedTasks::open(sql, scope.clone(), policy.state_bytes).await?;
     Ok((access, tasks))
 }
 

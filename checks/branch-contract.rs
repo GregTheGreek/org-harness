@@ -11,7 +11,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     let owner = scope.principal();
     let mut policy = Policy::local()?;
     policy.scope = scope.clone();
-    let limit = policy.workspace_bytes;
+    let limit = policy.state_bytes;
     let mut team = Team::open(sql.clone(), policy, "test".into()).await?;
     let session = "019eef00-4049-74cb-b5eb-6e81b2afda09";
     let destination = "019eef00-4049-74cb-b5eb-6e81b2afda08";

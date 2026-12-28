@@ -1,6 +1,6 @@
 use super::{super::backend::SpaceLearning, *};
 use remorse_runtime::{
-    memory::{MemoryLimits, MemorySpace, MemoryStore},
+    memory::{MemoryLimits, MemoryScope, MemoryStore},
     records::{LearningState, RecordStore, automatic},
     spaces::SpaceMember,
 };
@@ -19,7 +19,7 @@ pub(super) async fn settle_pending(
         sql.clone(),
         scope.clone(),
         account.clone(),
-        policy.workspace_bytes.min(policy.request_bytes),
+        policy.state_bytes.min(policy.request_bytes),
     )
     .await?;
     let memory = MemoryStore::open(sql.clone()).await?.scoped(access);
@@ -125,7 +125,7 @@ pub async fn learning(
                 .await?
                 .scoped(access)
                 .search(
-                    &MemorySpace::project(&scope),
+                    &MemoryScope::project(&scope),
                     "",
                     after.as_ref(),
                     MemoryLimits {

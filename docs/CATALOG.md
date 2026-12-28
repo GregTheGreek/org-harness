@@ -188,7 +188,7 @@ rehearsal before starting over.
 The [portable check](../checks/procedure-contract.rs) covers correction
 evidence, negative examples, stale tests and catalog admission. The
 [hosted check](../apps/cloudflare/checks/procedure.ts) exercises the private
-review across restart and invokes the result in a new chat.
+review across restart and invokes the result in a new Thread.
 
 ## Revise a procedure after repeated use
 
@@ -368,7 +368,7 @@ their own receipts.
 
 ## Invoking a procedure
 
-Start a private workspace message with `/procedure-id` and optional arguments.
+Start a message in a private Thread with `/procedure-id` and optional arguments.
 For example, `/weekly-review Check this week's handoffs` uses the reviewed
 `weekly-review` procedure for this turn. The ID must be the whole leading
 token. Matching ignores ASCII case. A collision requires a catalog correction.
@@ -585,7 +585,7 @@ and the ordinary [action approvals](ACTIONS.md).
 ## Checking what the model sees
 
 The [procedure-context task](../evals/procedure-context) installs two procedure
-records and selects one through the reviewed workspace flow. Its verifier
+records and selects one through the reviewed session flow. Its verifier
 checks the first provider request for the selected body and account identity,
 and for absence of the unrelated body. The synthetic recall cases store a
 reference note instead. A missing catalog and an empty memory search are

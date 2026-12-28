@@ -95,7 +95,7 @@ impl ScopedTasks {
         account: &AccountId,
         include_archived: bool,
     ) -> Result<Vec<TaskGroup>, Error> {
-        if self.scope.principal().as_str().starts_with("space:") {
+        if !self.scope.is_member() {
             return Err(Error::AccessDenied);
         }
         let scope = serde_json::to_string(&self.scope)?;
@@ -140,7 +140,7 @@ impl ScopedTasks {
         command: GroupCommand,
         result_bytes: NonZeroUsize,
     ) -> Result<Value, Error> {
-        if self.scope.principal().as_str().starts_with("space:") {
+        if !self.scope.is_member() {
             return Err(Error::AccessDenied);
         }
         let key = serde_json::to_string(&self.scope)?;

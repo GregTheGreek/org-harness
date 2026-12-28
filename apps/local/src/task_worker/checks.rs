@@ -46,7 +46,7 @@ async fn fixture() -> Result<(PathBuf, Policy, Arc<Sqlite>, Worker)> {
         nanocode_store_sqlite::Synchronous::Full,
     )?);
     let directory =
-        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     directory.save(&directory.load().await?).await?;
     let worker = Worker::open(&root, policy.clone(), sql.clone(), config(&policy)).await?;
     Ok((root, policy, sql, worker))
@@ -69,7 +69,7 @@ async fn create(policy: &Policy, sql: Arc<Sqlite>, id: &str) -> Result<()> {
         service::now()?,
     )
     .await?;
-    let tasks = ScopedTasks::open(sql, policy.scope.clone(), policy.workspace_bytes).await?;
+    let tasks = ScopedTasks::open(sql, policy.scope.clone(), policy.state_bytes).await?;
     let task = tasks.read(&TaskId::new(id)?).await?;
     tasks
         .change(
@@ -266,7 +266,7 @@ fn verified_action_resumes_the_same_local_worker_task_once() -> Result<()> {
         assert!(matches!(done.state(),TaskState::Reviewable{summary} if summary.contains("No reply confirmed")));
         assert!(!restarted.step(||panic!("readback replay")).await?);
         assert_eq!(calls.load(Ordering::SeqCst),4);
-        assert_eq!(actions.list(policy.workspace_bytes).await?.len(),1);
+        assert_eq!(actions.list(policy.state_bytes).await?.len(),1);
         sql.close().await?;
         Ok(())
     }))
@@ -454,7 +454,7 @@ fn membership_change_cancellation_and_new_event_invalidate_permit_and_foreign_sc
                 PrincipalId::new("foreign")?,
                 policy.scope.project().clone(),
             ),
-            policy.workspace_bytes,
+            policy.state_bytes,
         )
         .await?;
         assert!(foreign.list().await?.is_empty());

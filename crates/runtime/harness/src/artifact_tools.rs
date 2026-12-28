@@ -72,13 +72,7 @@ impl ArtifactTools {
         tools
     }
     fn member(&self) -> bool {
-        !self
-            .binding
-            .context()
-            .scope()
-            .principal()
-            .as_str()
-            .starts_with("space:")
+        self.binding.context().scope().is_member()
     }
     async fn authorize(&self) -> Result<(), Error> {
         self.directory

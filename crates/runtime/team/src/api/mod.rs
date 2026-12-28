@@ -22,7 +22,7 @@ pub struct Policy {
     pub scope: Scope,
     pub port: u16,
     pub request_bytes: NonZeroUsize,
-    pub workspace_bytes: NonZeroUsize,
+    pub state_bytes: NonZeroUsize,
     pub memory_page_items: NonZeroU32,
     pub request_timeout_ms: NonZeroU64,
     pub sweep_interval_ms: NonZeroU64,
@@ -36,7 +36,7 @@ impl Policy {
             result_bytes: self.request_bytes,
             file_bytes: NonZeroU64::new(self.request_bytes.get().try_into()?)
                 .ok_or("invalid byte limit")?,
-            workspace_bytes: NonZeroU64::new(self.workspace_bytes.get().try_into()?)
+            workspace_bytes: NonZeroU64::new(self.state_bytes.get().try_into()?)
                 .ok_or("invalid workspace limit")?,
             paths: NonZeroUsize::new(self.memory_page_items.get().try_into()?)
                 .ok_or("invalid path limit")?,
@@ -45,7 +45,7 @@ impl Policy {
             operations: NonZeroU64::new(10_000).ok_or("invalid operation limit")?,
             depth: NonZeroU32::new(64).ok_or("invalid nesting limit")?,
             memory_bytes: NonZeroU64::new(
-                u64::try_from(self.workspace_bytes.get())?
+                u64::try_from(self.state_bytes.get())?
                     .checked_mul(4)
                     .ok_or("memory limit overflow")?,
             )
@@ -64,7 +64,7 @@ impl Policy {
             ),
             port: 0,
             request_bytes: NonZeroUsize::new(2 * 1024 * 1024).ok_or("invalid policy")?,
-            workspace_bytes: NonZeroUsize::new(16 * 1024 * 1024).ok_or("invalid policy")?,
+            state_bytes: NonZeroUsize::new(16 * 1024 * 1024).ok_or("invalid policy")?,
             memory_page_items: NonZeroU32::new(100).ok_or("invalid policy")?,
             request_timeout_ms: NonZeroU64::new(30_000).ok_or("invalid policy")?,
             sweep_interval_ms: NonZeroU64::new(15_000).ok_or("invalid policy")?,

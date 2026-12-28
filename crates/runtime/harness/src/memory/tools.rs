@@ -42,7 +42,7 @@ pub struct MemoryTools {
     binding: SessionBinding,
     memory: ScopedMemory,
     limits: MemoryLimits,
-    default_space: MemorySpace,
+    default_memory_scope: MemoryScope,
     correction: Option<CorrectionGrant>,
     recall_context: bool,
     directory: Option<crate::organization::OrganizationStore>,
@@ -55,20 +55,20 @@ impl MemoryTools {
         limits: MemoryLimits,
     ) -> Result<Self, Error> {
         binding.authorize(memory.access().scope())?;
-        let default_space = MemorySpace::personal(binding.context().scope());
+        let default_memory_scope = MemoryScope::personal(binding.context().scope());
         Ok(Self {
             binding,
             memory,
             limits,
-            default_space,
+            default_memory_scope,
             correction: None,
             recall_context: false,
             directory: None,
         })
     }
-    pub fn with_default_space(mut self, space: MemorySpace) -> Result<Self, Error> {
+    pub fn with_default_memory_scope(mut self, space: MemoryScope) -> Result<Self, Error> {
         self.memory.access().check(&space, false)?;
-        self.default_space = space;
+        self.default_memory_scope = space;
         Ok(self)
     }
     pub fn with_membership(mut self, directory: crate::organization::OrganizationStore) -> Self {
@@ -88,12 +88,12 @@ impl MemoryTools {
         let this = Arc::new(self);
         let space = space_schema();
         let scope = this.binding.context().scope();
-        let personal = MemorySpace::personal(scope);
+        let personal = MemoryScope::personal(scope);
         let audiences = format!(
             "Omit space for {}. Search other relevant authorized audiences explicitly: organization {}, project {}{}. Pass the returned page.space to memory_read. Recheck current information before consequential use.",
-            json!(this.default_space),
-            json!(MemorySpace::organization(scope)),
-            json!(MemorySpace::project(scope)),
+            json!(this.default_memory_scope),
+            json!(MemoryScope::organization(scope)),
+            json!(MemoryScope::project(scope)),
             if this.memory.access().check(&personal, false).is_ok() {
                 format!(", personal {}", json!(personal))
             } else {
@@ -132,7 +132,7 @@ impl MemoryTools {
 #[serde(deny_unknown_fields)]
 struct Search {
     #[serde(default)]
-    space: Option<MemorySpace>,
+    space: Option<MemoryScope>,
     query: String,
     #[serde(default)]
     after: Option<String>,
@@ -143,7 +143,7 @@ struct Search {
 #[serde(deny_unknown_fields)]
 struct Read {
     #[serde(default)]
-    space: Option<MemorySpace>,
+    space: Option<MemoryScope>,
     id: MemoryId,
     compare: Option<Peer>,
 }
@@ -193,7 +193,9 @@ impl MemoryTools {
         let value = match name {
             "memory_search" => {
                 let args: Search = serde_json::from_value(input)?;
-                let space = args.space.unwrap_or_else(|| self.default_space.clone());
+                let space = args
+                    .space
+                    .unwrap_or_else(|| self.default_memory_scope.clone());
                 if args.preview == Some(true) && args.query.is_empty() && args.related != Some(true)
                 {
                     self.binding.check_call(context.root_session_id())?;
@@ -241,7 +243,9 @@ impl MemoryTools {
             }
             "memory_read" => {
                 let args: Read = serde_json::from_value(input)?;
-                let space = args.space.unwrap_or_else(|| self.default_space.clone());
+                let space = args
+                    .space
+                    .unwrap_or_else(|| self.default_memory_scope.clone());
                 let record = memory.read(&space, &args.id).await?;
                 let mut value = serde_json::to_value(&record)?;
                 if let Some(peer) = args.compare {

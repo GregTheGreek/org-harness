@@ -34,13 +34,18 @@ are simulated. For an interactive preview, run `scripts/check-ui` and
 
 ## Terminology
 
-- A **Thread** is one conversation with the agent. A nanocode session holds
-  its execution history. A Thread doing tracked work also has a [task record](docs/TASKS.md#lifecycle)
-  for progress, follow-ups and acceptance. See [writing and replying](docs/CLIENT.md#writing-and-replying)
-  and [correcting a live reply](docs/CLIENT.md#correct-a-live-reply).
-- A **Space** is where members plan and direct work together. Direct the agent
-  with `@agent`. Follow [Threads in the side panel](docs/CLIENT.md#activity).
-  [Membership](docs/ACCESS.md) determines who can participate.
+| Concept | Meaning |
+| --- | --- |
+| Organization | The team, its members and shared memory. The directory records membership and grants. |
+| Member | A person in the organization. The principal ID identifies who acts. |
+| Project | A memory audience shared by members assigned to that project. It grants no access to conversations. |
+| Space | An [invite-only conversation](docs/ACCESS.md#member-scopes-and-spaces) with its own tasks and notes. Mention `@agent` to direct work. |
+| Thread | A [conversation with the agent](docs/CLIENT.md#writing-and-replying). Use its [session link](docs/CLIENT.md#activity) to return or [correct a live reply](docs/CLIENT.md#correct-a-live-reply). A Thread can track a task in private or in a Space. |
+| Task | A [record of work](docs/TASKS.md#lifecycle) with progress, questions and an outcome. Its ID is local to its scope. |
+
+A session holds execution history. Internal sessions such as reviews need no
+visible Thread. A [scope](docs/ACCESS.md#member-scopes-and-spaces) identifies
+whose records an operation may use. A workspace is a filesystem for computation.
 
 ```mermaid
 flowchart TD
@@ -83,7 +88,7 @@ Use `remorse` for Rust integrations and `remorse-local` for the command line.
 | Where you are working | Start here |
 | --- | --- |
 | Hosted application | The [Cloudflare Worker](docs/CLOUDFLARE.md#host-worker) serves the [client](docs/CLIENT.md) and authenticated `POST /api`. Check [reads that can start work](docs/CLOUDFLARE.md#reads-that-can-start-work) before inspecting a live installation. See [client coverage](docs/UI-GAPS.md) for missing controls. |
-| Model connections | The owner can [connect OpenAI alongside Claude](docs/CLOUDFLARE.md#connect-openai-beside-claude) and choose a model for new private chats and the next Space reply. |
+| Model connections | The owner can [connect OpenAI alongside Claude](docs/CLOUDFLARE.md#connect-openai-beside-claude) and choose a model for new private Threads and the next Space reply. |
 | Local development | `scripts/serve` starts the [local server](docs/LOCAL.md#choose-a-mode) on loopback. [Upgrade existing state](docs/LOCAL.md#local-state) before switching versions. Model execution needs separate consent. See [backend setup](docs/BACKENDS.md#local-setup). |
 | Custom integration | [Adapters](docs/ADAPTERS.md) expose narrower contracts. Use the [route matrix](docs/CLOUDFLARE.md#worker-and-adapter-coverage) to distinguish them from installed endpoints. |
 

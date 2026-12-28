@@ -3,7 +3,7 @@ use crate::{
 };
 use crate::{
     CapabilityId, MemoryId,
-    memory::{MemoryRecord, MemorySpace, NoteRevision, ScopedMemory},
+    memory::{MemoryRecord, MemoryScope, NoteRevision, ScopedMemory},
     procedures::Procedure,
 };
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,17 @@ impl Scope {
             principal: space.principal(),
             project: space.project(),
         }
+    }
+
+    pub fn is_member(&self) -> bool {
+        self.principal.is_member() && !self.project.is_reserved()
+    }
+
+    pub fn space_id(&self) -> Option<&str> {
+        if self.principal.as_str() != self.project.as_str() {
+            return None;
+        }
+        self.principal.as_str().strip_prefix("space:")
     }
 
     pub fn organization(&self) -> &OrganizationId {
@@ -121,13 +132,7 @@ impl ContextSnapshot {
         preferences: Vec<String>,
         operating_policy: String,
     ) -> Result<Self, Error> {
-        if preferences.iter().any(|value| value.trim().is_empty()) {
-            return Err(Error::EmptyPreference);
-        }
-        if operating_policy.trim().is_empty() {
-            return Err(Error::EmptyPolicy);
-        }
-        Ok(Self {
+        let snapshot = Self {
             scope,
             task,
             read_account,
@@ -139,7 +144,9 @@ impl ContextSnapshot {
             memories: Vec::new(),
             procedures: Vec::new(),
             attachments: Vec::new(),
-        })
+        };
+        snapshot.validate()?;
+        Ok(snapshot)
     }
 
     pub fn attachments(&self) -> &[crate::records::Attachment] {
@@ -288,6 +295,9 @@ impl ContextSnapshot {
     }
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
+        if !self.scope.is_member() && self.scope.space_id().is_none() {
+            return Err(Error::AccessDenied);
+        }
         if self.catalog.as_ref().is_some_and(|c| {
             c.revision == 0
                 || c.digest.len() != 64
@@ -310,17 +320,14 @@ impl ContextSnapshot {
         for record in &self.memories {
             record.validate()?;
             record.note()?;
-            let valid = record.space == MemorySpace::personal(&self.scope)
-                || record.space == MemorySpace::project(&self.scope)
-                || record.space == MemorySpace::organization(&self.scope);
+            let valid = record.space == MemoryScope::personal(&self.scope)
+                || record.space == MemoryScope::project(&self.scope)
+                || record.space == MemoryScope::organization(&self.scope);
             if !valid {
                 return Err(Error::AccessDenied);
             }
         }
-        if !self.attachments.is_empty()
-            && (self.scope.principal().as_str().starts_with("space:")
-                || self.scope.project().as_str().starts_with("space:"))
-        {
+        if !self.attachments.is_empty() && !self.scope.is_member() {
             return Err(Error::AccessDenied);
         }
         if self
@@ -343,7 +350,7 @@ impl ContextSnapshot {
 }
 
 pub struct MemorySelection {
-    pub space: MemorySpace,
+    pub space: MemoryScope,
     pub id: MemoryId,
     pub revision: NoteRevision,
 }
@@ -418,6 +425,12 @@ impl SessionBinding {
     }
     pub fn context(&self) -> &ContextSnapshot {
         &self.context
+    }
+
+    /// A standalone conversation uses the session ID as its binding key.
+    /// A task has its own key and still requires a live task lookup.
+    pub fn is_standalone(&self) -> bool {
+        self.context.task().as_str() == self.session.as_str()
     }
 
     pub fn context_digest(&self) -> Result<String, Error> {

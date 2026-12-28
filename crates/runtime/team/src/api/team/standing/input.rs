@@ -102,7 +102,7 @@ impl<'a> Context<'a> {
         let mut notes = Vec::new();
         for pin in &assignment.memory {
             let current = pin
-                .read(&memory, &MemorySpace::organization(self.scope))
+                .read(&memory, &MemoryScope::organization(self.scope))
                 .await?;
             let note = current.note()?;
             let Provenance::MemberReview { uncertainty, .. } = &note.provenance else {

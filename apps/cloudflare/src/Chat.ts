@@ -210,7 +210,7 @@ export async function create(options: create.Options) {
       const hostToolsOnly = job.automatic || connection.memoryOnly
       const tools = job.automatic ? [] : connection.configuration.tools ?? []
       // A resumed turn already recorded its inputs before the restart.
-      if (!input.resume && !input.event && !job.automatic && !identity.scope.principal.startsWith('space:'))
+      if (!input.resume && !input.event && !job.automatic && !Session.spaceId(identity.scope))
         inputs = { tools: tools.map(tool => tool.name), context: [] }
       const drive = (native: { request: string; recover: string | null; recoverSteers: readonly string[]; resume: boolean }) => Native.run({
         steering(steer) { if (!input.event && !job.automatic) job.steer = steer },

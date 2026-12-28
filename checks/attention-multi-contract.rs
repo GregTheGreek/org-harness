@@ -305,7 +305,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let actions = actions::ActionStore::open(sql.clone())
         .await?
         .scoped(policy.scope.clone());
-    assert!(actions.list(policy.workspace_bytes).await?.is_empty());
+    assert!(actions.list(policy.state_bytes).await?.is_empty());
     let prior = actions
         .prepare(
             ActionId::new("manual")?,

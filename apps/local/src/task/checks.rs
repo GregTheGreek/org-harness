@@ -37,7 +37,7 @@ fn create() -> Command {
     }
 }
 async fn tasks(policy: &Policy, sql: Arc<Sqlite>) -> Result<ScopedTasks> {
-    Ok(ScopedTasks::open(sql, policy.scope.clone(), policy.workspace_bytes).await?)
+    Ok(ScopedTasks::open(sql, policy.scope.clone(), policy.state_bytes).await?)
 }
 
 struct Scripted {
@@ -183,7 +183,7 @@ async fn execute_portable(root: &Path, policy: &Policy, phase: u64, due: i64) ->
             policy.scope.clone(),
             binding.clone(),
             remorse::brain::BrainLimits {
-                state_bytes: policy.workspace_bytes,
+                state_bytes: policy.state_bytes,
                 memory: remorse::memory::MemoryLimits {
                     page_items: policy.memory_page_items,
                     result_bytes: policy.request_bytes,
@@ -215,7 +215,7 @@ async fn execute_portable(root: &Path, policy: &Policy, phase: u64, due: i64) ->
     let directory = OrganizationStore::open(
         organization.clone(),
         policy.scope.clone(),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let membership = directory
@@ -570,7 +570,7 @@ fn task_admission_budgets_authentication_and_foreign_events_fail_closed() -> Res
                 .is_err()
             );
             let directory =
-                OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
+                OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes)
                     .await?;
             let mut snapshot = directory.load().await?;
             snapshot.set_member(

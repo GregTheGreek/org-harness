@@ -29,7 +29,7 @@ Only the authenticated host can authorize an operation.
 
 ## Writing and replying
 
-Switch between private chats, Spaces and tracked Threads without moving a
+Switch between Threads and Spaces without moving a
 draft. Text and image previews stay in the tab with the conversation where
 you started them. A typed answer to a live agent question has its own draft.
 Leaving the conversation ends dictation. Reloading clears unsent drafts.
@@ -45,7 +45,7 @@ Thread has changed, check what it received before sending more.
 
 ### Correct a live reply
 
-While the agent is replying in a hosted private chat, type a correction.
+While the agent is replying in a hosted private Thread, type a correction.
 When **Correct reply** appears, select it or press Enter to update that
 reply. **Stop** cancels the reply. If the agent is asking you a question,
 answer it first. A Space post, a background task and an automatic update
@@ -61,17 +61,17 @@ See [correction receipts](CLOUDFLARE.md#correct-a-running-conversation).
 
 ## Drafts and schedules
 
-Select **Review draft** in the originating chat or Thread. Inspect the exact
+Select **Review draft** in the Thread or Space where it was drafted. Inspect the exact
 account, recipients, body and revision. **Edit** saves a fresh revision.
 **Approve wording** records a private endorsement and leaves sending off.
 **Dismiss draft** ends review. Settings → **Drafts and schedules** includes
-pending private drafts even when the original chat is unavailable.
+pending private drafts even when the original Thread is unavailable.
 
 Contributors to an open Space can review its drafts in that Space. Only a
 current writer grant offers **Authorize message**. Check the connection and
 expiry. This records permission for one payload. Delivery is separate.
 
-In a hosted private chat ask for a recurring report. **Review schedule**
+In a hosted private Thread ask for a recurring report. **Review schedule**
 shows the procedure, accounts, model, time zone, upcoming dates and limits.
 **Approve schedule** grants those runs. Decline to retire a preview. In
 Settings → **Drafts and schedules**, pause active schedules or retire them.
@@ -81,7 +81,7 @@ it. Existing choices and deliberate clears survive a new sign-in.
 
 ## Heartbeat
 
-Select the owl in All chats or open `?view=heartbeat`. The owl marks a running
+Select the owl in All threads or open `?view=heartbeat`. The owl marks a running
 check, unread results or discussion replies, and a paused schedule. **History**
 groups checks by day. A check number is its recorded revision. Every member can
 read outcomes, draft counts and waiting follow-ups. The client pages backward
@@ -154,7 +154,11 @@ can reopen it after a reload. Open **Heartbeat context** in the Thread to see th
 original attachment. The Thread uses [private conversation memory](ORGANIZATION-MEMORY.md#remember-requests).
 Suggestions leave the schedule and pinned rules unchanged.
 
-Agent replies name threads by title. When a reply names a thread its chat or space started, the reply shows a card that opens that thread. The card lists only the threads the reader can see in that chat or space, so a link never opens a thread the reader cannot read. The sessions list sends no parent or origin, so the chat cannot find its threads from that list alone.
+Use `?thread=<session ID>` for any Thread, `?space=<space ID>` for a Space
+and `?view=threads` for the private list. `activity` supplies the task's
+session, origin and scope. Cards in replies link only to accessible
+Threads started there. Actions use the task ID inside that scope and the
+current revision. Losing the task on refresh clears the cached Thread.
 
 ## Test the UI without Rust
 
@@ -202,7 +206,7 @@ which reads each trigger's own store and schedules nothing itself.
 | Operation | Who | Result |
 | --- | --- | --- |
 | `{"op":"workflows"}` | any member | `workflows` for this member, and `now_ms` |
-| `{"op":"workflow_set","id":"source-learning","enabled":false,"revision":1}` | any member, own workspace | the `change` reply; `revision` is the toggle's `control.revision` |
+| `{"op":"workflow_set","id":"source-learning","enabled":false,"revision":1}` | any member, own scope | the `change` reply; `revision` is the toggle's `control.revision` |
 
 Each workflow has a `status` of `on`, `paused` (switched off), `off` (the server
 started without it), `failing` or `template`, and a `control`. The page labels
@@ -273,7 +277,7 @@ personal. Shared saves and edits ask for the member's own evidence and what coul
 be wrong. A private copy from an explicit review starts from the thread excerpt and the agent's
 uncertainty, which the member can change under **Edit before saving**; a shared
 copy never starts from the excerpt. A connected-work observation stays private, and
-the workspace records the sampled items as its evidence. Its guide suggestion is a
+the service records the sampled items as its evidence. Its guide suggestion is a
 procedure, not a memory, so this page neither shows it nor discards the sample.
 
 The page has no manual button to request another pass. On the Worker,
@@ -294,10 +298,10 @@ read, so a member removed from a space stops seeing its tasks and a revoked memb
 gets nothing. Each entry has the task's details, lifecycle state, latest run
 receipt and `origin`: the session that recorded it with `create_task`, or null for
 tasks recorded by hand, delegated by a host or recorded before origins were kept.
-The view nests a task under its origin chat, or under the task whose own session
+The view nests a task under its originating Thread, or under the task whose own session
 recorded it, and draws no other parent. It shows no transcripts or model reasoning.
-Open it from the rail, or from a chat or space header, which filters it to that
-chat or space. A Space task's origin opens the Space chat. The side panel
+Open Activity from the rail. A private Thread also has a shortcut to
+the work it started. A Space task's origin opens its Space. The side panel
 groups work under Running, Waiting, Done, Cancelled and Archived. A cancelled
 task appears only under Cancelled, with the reason in its details. Cancelled
 and Archived start collapsed.
@@ -307,7 +311,7 @@ while chats or tasks are active. Queued work already has a start event and
 waits for a worker. Only recorded work needs Start. The panel reads receipts
 and never starts tasks by polling.
 
-A thread shows the panel of its root chat or space, so its work stays with
+A task Thread shows the panel of its parent Thread or Space, so its work stays with
 that conversation. The panel toggle remembers the member's choice. Below
 1100px the rail and sidebar drawer take its place.
 

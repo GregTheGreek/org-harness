@@ -1,4 +1,4 @@
-pub(crate) use remorse::prompt::WorkspaceContextSource as ContextSource;
+pub(crate) use remorse::prompt::ScopeContextSource as ContextSource;
 
 #[cfg(test)]
 mod checks {
@@ -14,7 +14,7 @@ mod checks {
     use remorse::{
         AccountId, ContextSnapshot, MemoryId, RequestId, Revision, SessionId, TaskId,
         memory::{
-            MemoryKind, MemoryLimits, MemoryMutation, MemorySpace, MemoryStore, Note, NoteState,
+            MemoryKind, MemoryLimits, MemoryMutation, MemoryScope, MemoryStore, Note, NoteState,
             Provenance,
         },
         records::{Command, RecordStore},
@@ -95,7 +95,7 @@ mod checks {
                     || contexts.len() != expected_contexts
                     || current["memory"][0]["entries"][0]["summary"] != summary
                     || current["memory"][0]["entries"][0]["revision"] != revision
-                    || current["workspace"]["learning_enabled"] != learning
+                    || current["records"]["learning_enabled"] != learning
                     || request.body.contains("NOTE_BODY_REQUIRES_A_TOOL_READ")
                     || (count == 1 && !request.body.contains("first native answer"))
                     || (count == 2 && body["compaction"]["type"] != "summarize")
@@ -157,13 +157,12 @@ mod checks {
                 let scope = policy.scope.clone();
                 let sql = Arc::new(Sqlite::open(&root.join("state.sqlite"), Synchronous::Full)?);
                 let directory =
-                    OrganizationStore::open(sql.clone(), scope.clone(), policy.workspace_bytes)
-                        .await?;
+                    OrganizationStore::open(sql.clone(), scope.clone(), policy.state_bytes).await?;
                 let memory = MemoryStore::open(sql.clone())
                     .await?
                     .scoped(directory.load().await?.authorize_scope(&scope)?);
                 let mutation = MemoryMutation {
-                    space: MemorySpace::organization(&scope),
+                    space: MemoryScope::organization(&scope),
                     id: MemoryId::new("rule")?,
                     expected: None,
                     request: RequestId::new("initial")?,
@@ -183,11 +182,11 @@ mod checks {
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?;
                 let pin_mutation = MemoryMutation {
-                    space: MemorySpace::personal(&scope),
+                    space: MemoryScope::personal(&scope),
                     id: MemoryId::new("preference")?,
                     request: RequestId::new("pin-initial")?,
                     replacement: NoteState::Active {

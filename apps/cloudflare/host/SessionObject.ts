@@ -5,7 +5,7 @@ import * as Alarm from '../src/Alarm.ts'
 import * as Review from '../src/Review.ts'
 import * as History from '../src/History.ts'
 import * as Chat from '../src/Chat.ts'
-import { vfsRoot } from '../src/Session.ts'
+import { spaceId, vfsRoot } from '../src/Session.ts'
 import * as Engine from '../src/Engine.ts'
 import * as Hand from '../src/Hand.ts'
 import type * as HandControl from '../src/HandControl.ts'
@@ -204,6 +204,7 @@ export class SessionObject extends DurableObject<Env> {
    * model selection: `setup`'s provider and model apply only to a new session, and an existing one keeps the ones it started with.
    */
   async provision(setup: Setup): Promise<Setup> {
+    spaceId(setup.binding.context.scope)
     Model.configuration(this.env, setup)
     return await this.ctx.storage.transaction(async transaction => {
       const current = await transaction.get<Setup>('hostSetup')
@@ -304,7 +305,7 @@ export class SessionObject extends DurableObject<Env> {
         standingPlan: plan => Standing.plan(this.env, setup.binding, plan),
         takeImages: (request, ids) => this.#takeImages(request, ids),
         // A space's agent never uses a member's connectors.
-        ...this.#handOptions({ ...(setup.binding.context.scope.principal.startsWith('space:') ? {} : GitHub.connection(this.env, this.ctx.storage)), history: {
+        ...this.#handOptions({ ...(spaceId(setup.binding.context.scope) ? {} : GitHub.connection(this.env, this.ctx.storage)), history: {
           bind: local.bind,
           read: async ({ target_session, read }, signal) => {
             signal.throwIfAborted()
@@ -335,9 +336,8 @@ export class SessionObject extends DurableObject<Env> {
             if (this.#busy === 1) await this.#markTurn(null).catch(error => console.error('chat turn marker not cleared:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
             this.#busy--
             await this.#drainConversation()
-            const principal = setup.binding.context.scope.principal
-            if (principal.startsWith('space:'))
-              this.ctx.waitUntil(Host.spaceQueue(this.env, principal.slice('space:'.length)).drainPosts())
+            const space = spaceId(setup.binding.context.scope)
+            if (space) this.ctx.waitUntil(Host.spaceQueue(this.env, space).drainPosts())
             // Cover a lost tool reply or wake after the organization committed the task.
             await Host.directory(this.env).wake(this.#origin).catch(() => {})
           }))
@@ -391,7 +391,7 @@ export class SessionObject extends DurableObject<Env> {
     const account = (b: Setup['binding']) => (b.context as { read_account?: string }).read_account
     const from = source.context.scope
     if (scope.organization !== from.organization || scope.project !== from.project ||
-        scope.principal !== from.principal || scope.principal.startsWith('space:') ||
+        scope.principal !== from.principal || spaceId(scope) ||
         !account(binding) || account(binding) !== account(source) || binding.session === source.session) return null
     return (await this.#reviewer()).related({ scope, session: binding.session })
   }
@@ -476,7 +476,7 @@ export class SessionObject extends DurableObject<Env> {
   async #reviewByDefault(identity: Chat.Identity) {
     const { binding } = await this.#setup()
     // A space's agent shares this method; task turns never send through it, and the review refuses task sessions anyway.
-    if (binding.context.scope.principal.startsWith('space:')) return
+    if (spaceId(binding.context.scope)) return
     const mode = await this.ctx.storage.get<'on' | 'explicit' | 'paused'>('reviewDefault')
     if (mode === 'explicit' || mode === 'paused') return
     const reviewer = await this.#reviewer(), policy = Host.reviewPolicy
@@ -701,7 +701,7 @@ export class SessionObject extends DurableObject<Env> {
         const work: Promise<unknown>[] = []
         // A task runs as its sender, the member who started or last followed it up, on its own development machine: in a space
         // any contributor's task gets one, in a private chat only the owner's. A space's agent never uses a member's connectors.
-        const space = identity.scope.principal.startsWith('space:'), sender = task.sender
+        const space = spaceId(identity.scope), sender = task.sender
         const origin = await this.ctx.storage.get<string>('taskOrigin')
         this.#sender = sender
         this.#senderGithub = sender && GitHubPush.app(this.env) ? (await Host.github(this.env).githubAccount(sender).catch(() => null))?.login ?? null : null

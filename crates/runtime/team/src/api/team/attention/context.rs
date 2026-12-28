@@ -100,7 +100,7 @@ impl Team {
                 tasks::ScopedTasks::open(
                     self.sql.clone(),
                     pass.scope.clone(),
-                    self.policy.workspace_bytes,
+                    self.policy.state_bytes,
                 )
                 .await?,
             )

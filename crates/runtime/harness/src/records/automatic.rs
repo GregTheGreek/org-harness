@@ -2,7 +2,7 @@ use super::{LearningState, RecordStore, ScopeRecords, SourceOrigin};
 use crate::{
     AccountId, Error, MemoryId, PrincipalId, RequestId, SessionId,
     memory::{
-        MemoryKind, MemoryMutation, MemoryReceipt, MemorySpace, Note, NoteRevision, NoteState,
+        MemoryKind, MemoryMutation, MemoryReceipt, MemoryScope, Note, NoteRevision, NoteState,
         Provenance, ScopedMemory, SourceReference,
     },
     organization::Organization,
@@ -15,7 +15,7 @@ use std::num::NonZeroUsize;
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Target {
-    pub space: MemorySpace,
+    pub space: MemoryScope,
     pub id: MemoryId,
     pub revision: NoteRevision,
 }
@@ -51,7 +51,7 @@ impl ConversationChange {
     pub async fn apply(
         &self,
         memory: &ScopedMemory,
-        space: MemorySpace,
+        space: MemoryScope,
         evidence: Evidence<'_>,
         max_bytes: NonZeroUsize,
     ) -> Result<Value, Error> {
@@ -64,7 +64,7 @@ impl ConversationChange {
     async fn commit(
         &self,
         memory: &ScopedMemory,
-        space: MemorySpace,
+        space: MemoryScope,
         evidence: Evidence<'_>,
         max_bytes: NonZeroUsize,
     ) -> Result<Option<MemoryReceipt>, Error> {
@@ -119,7 +119,7 @@ impl ConversationChange {
             }
             None => (
                 MemoryId::new(key(json!([source, self.excerpt]))?)?,
-                if self.preference && space == MemorySpace::personal(memory.access().scope()) {
+                if self.preference && space == MemoryScope::personal(memory.access().scope()) {
                     MemoryKind::Preference
                 } else {
                     MemoryKind::Observation
@@ -224,9 +224,9 @@ pub async fn settle_pending(
         return Err(Error::AccessDenied);
     }
     let space = if space_post.is_some() {
-        MemorySpace::project(&state.scope)
+        MemoryScope::project(&state.scope)
     } else {
-        MemorySpace::personal(&state.scope)
+        MemoryScope::personal(&state.scope)
     };
     let mut changed = false;
     for candidate in state.candidates.values_mut() {

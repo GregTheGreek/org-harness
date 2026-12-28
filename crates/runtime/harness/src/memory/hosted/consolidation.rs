@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     AccountId,
-    memory::{ComparisonIndex, MemoryRecord, MemorySpace},
+    memory::{ComparisonIndex, MemoryRecord, MemoryScope},
 };
 use nanocode_gatelog::{GateStore, Session};
 use std::collections::{BTreeMap, BTreeSet};
@@ -79,7 +79,7 @@ pub struct Comparison {
 
 #[derive(Serialize)]
 struct Concept {
-    space: MemorySpace,
+    space: MemoryScope,
     id: crate::MemoryId,
     candidates: Vec<Candidate>,
 }

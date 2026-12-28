@@ -50,7 +50,7 @@ pub(super) async fn load<T: serde::de::DeserializeOwned + Default>(
                 .first()
                 .and_then(Option::as_deref)
                 .ok_or(Error::InvalidRecord)?;
-            if encoded.len() > team.policy.workspace_bytes.get() {
+            if encoded.len() > team.policy.state_bytes.get() {
                 return Err(Error::InvalidRecord.into());
             }
             Ok(serde_json::from_str(encoded)?)
@@ -79,7 +79,7 @@ impl Pin {
     pub(super) async fn read(
         &self,
         memory: &ScopedMemory,
-        space: &MemorySpace,
+        space: &MemoryScope,
     ) -> Result<MemoryRecord> {
         let record = memory.read(space, &self.id).await?;
         if record.revision != self.revision {
@@ -91,7 +91,7 @@ impl Pin {
         Ok(record)
     }
 
-    pub(super) fn guard(&self, space: &MemorySpace, writes: &mut Writes) -> Result<()> {
+    pub(super) fn guard(&self, space: &MemoryScope, writes: &mut Writes) -> Result<()> {
         writes.notes.insert(
             (serde_json::to_string(space)?, self.id.clone()),
             self.revision.get().to_string(),
@@ -124,7 +124,7 @@ pub(super) async fn save_review(
         .to_string();
     let revision = version.to_string();
     let record = serde_json::to_string(state)?;
-    let allowed = team.policy.workspace_bytes.get();
+    let allowed = team.policy.state_bytes.get();
     if record.len() > allowed {
         return Err(Error::BudgetExceeded {
             required: record.len(),
@@ -241,7 +241,7 @@ impl Team {
             self.sql.clone(),
             scope.clone(),
             record.account.clone(),
-            self.policy.workspace_bytes,
+            self.policy.state_bytes,
         )
         .await?
         .load()

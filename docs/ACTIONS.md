@@ -165,7 +165,7 @@ originating session and task. It survives a change of session within that scope.
 
 ## Private action updates
 
-A private workspace chat receives a bounded `resolved_events` block. Paging
+A private Thread receives a bounded `resolved_events` block. Paging
 selects verified results first, followed by [reply or expiry](#private-conversation-reply-watches)
 and then dismissals. A dismissal
 stays quiet until the next turn. In the Worker, the trusted readback

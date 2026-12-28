@@ -14,7 +14,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     catalog.capabilities.clear();
     f.pin = json!(store.replace(Some(1), catalog).await?.pin()?);
     let bytes = NonZeroUsize::new(8192).unwrap();
-    policy.workspace_bytes = bytes;
+    policy.state_bytes = bytes;
     let scope = policy.scope.clone();
     let tasks = ScopedTasks::open(sql.clone(), scope.clone(), bytes).await?;
     let attempts = TaskAttempts::open(sql.clone(), scope.clone(), bytes).await?;

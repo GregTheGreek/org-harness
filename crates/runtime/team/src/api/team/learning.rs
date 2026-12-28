@@ -9,7 +9,10 @@ use remorse_runtime::{
     catalog::{Account, Catalog, CatalogPin, CatalogRecord, Guide, Health},
     evidence::feeds,
     evidence::github::{Sample, Source, Sweep},
-    memory::hosted::publication::{self, Audience, ReviewedCopy},
+    memory::{
+        Audience,
+        hosted::publication::{self, ReviewedCopy},
+    },
     procedures::Procedure,
 };
 use review::Review;

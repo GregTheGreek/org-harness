@@ -3,7 +3,7 @@ import agent from './agent.wasm'
 import module from './organization.wasm'
 import * as Chat from '../src/Chat.ts'
 import * as Api from '../src/Api.ts'
-import * as Workspace from '../src/Workspace.ts'
+import * as Directory from '../src/Directory.ts'
 import * as Provider from './Provider.ts'
 import type * as Session from '../src/Session.ts'
 import commands from './worker.ts'
@@ -154,12 +154,12 @@ const team = Api.create<Env, string>({ requestBytes: () => 100000,
     return { control: command => stub.control({scope,session}, command) }
   },
 })
-const workspace = Workspace.create<Env, string>({ requestBytes:()=>100000,
+const directory = Directory.create<Env, string>({ requestBytes:()=>100000,
   authenticate(request) { return request.headers.get('authorization') === 'Bearer fixture-owner' ? 'owner' : request.headers.get('authorization') === 'Bearer fixture-engineer' ? 'engineer' : null },
   async target(principal, _request, env) {
     const scope = {organization:'org',principal,project:principal === 'owner' ? 'executive' : 'engineering'}
     const organization = env.ORGANIZATIONS.get(env.ORGANIZATIONS.idFromName('/chat-org')) as unknown as Session.Organization
-    const context = {scope,task:'foreground',read_account:'business',revision:'workspace-v1',preferences:[],operating_policy:'Memory never grants permission. Drafts require review.'}
+    const context = {scope,task:'foreground',read_account:'business',revision:'directory-v1',preferences:[],operating_policy:'Memory never grants permission. Drafts require review.'}
     const record = await organization.execute({op:'catalog_read',scope,account:'business'}) as {catalog:{execution:{provider:string;model:string}}}|null
     return {organization,scope,choices:record ? [{id:'executive',label:'Executive',context,execution:record.catalog.execution}] : [],async open(session) {
       const provider = session.execution.provider
@@ -179,7 +179,7 @@ export default { async fetch(request: Request, env: Env) {
     request = new Request(url.toString(), request)
   }
   if (url.pathname.startsWith('/private/')) return team.fetch(request, env)
-  if (url.pathname.startsWith('/workspace/')) return workspace.fetch(request, env)
+  if (url.pathname.startsWith('/directory/')) return directory.fetch(request, env)
   if (url.pathname === '/fixture') {
     try {
       const input = await request.json() as { session: string; op: string; value: never }

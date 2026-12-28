@@ -127,7 +127,7 @@ impl ScopedMemory {
         &self,
         max_bytes: std::num::NonZeroUsize,
     ) -> Result<Vec<MemoryRecord>, Error> {
-        let space = MemorySpace::personal(self.access.scope());
+        let space = MemoryScope::personal(self.access.scope());
         self.access.check(&space, false)?;
         let key = serde_json::to_string(&space)?;
         let rows = self
@@ -320,7 +320,7 @@ impl ScopedMemory {
                 ],
             });
         } else if matches!(mutation.replacement, NoteState::Forgotten)
-            && matches!(mutation.space, MemorySpace::Organization { .. })
+            && matches!(mutation.space, MemoryScope::Organization { .. })
         {
             statements.push(SqlStatement {
                 sql: guidance::WITHDRAW,
@@ -367,7 +367,7 @@ impl ScopedMemory {
 
     pub async fn receipt_for(
         &self,
-        audience: &MemorySpace,
+        audience: &MemoryScope,
         request: &crate::RequestId,
     ) -> Result<Option<MemoryReceipt>, Error> {
         self.access.check(audience, false)?;
@@ -396,13 +396,13 @@ impl ScopedMemory {
         }))
     }
 
-    pub async fn read(&self, space: &MemorySpace, id: &MemoryId) -> Result<MemoryRecord, Error> {
+    pub async fn read(&self, space: &MemoryScope, id: &MemoryId) -> Result<MemoryRecord, Error> {
         let record = self.inspect(space, id).await?;
         record.note()?;
         Ok(record)
     }
 
-    pub async fn inspect(&self, space: &MemorySpace, id: &MemoryId) -> Result<MemoryRecord, Error> {
+    pub async fn inspect(&self, space: &MemoryScope, id: &MemoryId) -> Result<MemoryRecord, Error> {
         self.access.check(space, false)?;
         let key = serde_json::to_string(space)?;
         let rows = self
@@ -430,7 +430,7 @@ impl ScopedMemory {
 
     pub async fn search(
         &self,
-        space: &MemorySpace,
+        space: &MemoryScope,
         query: &str,
         after: Option<&MemoryId>,
         limits: MemoryLimits,
@@ -478,7 +478,7 @@ impl ScopedMemory {
 
     pub(crate) async fn latest_edit_after(
         &self,
-        space: &MemorySpace,
+        space: &MemoryScope,
         after: &MemoryId,
     ) -> Result<Option<MemoryEntry>, Error> {
         self.access.check(space, false)?;
@@ -511,7 +511,7 @@ impl ScopedMemory {
 
 fn entry(
     row: &SqlRow,
-    space: &MemorySpace,
+    space: &MemoryScope,
     after: Option<&MemoryId>,
 ) -> Result<MemoryEntry, Error> {
     let record = decode(text(row, 2)?, space)?;
@@ -542,7 +542,7 @@ fn text(row: &SqlRow, index: usize) -> Result<&str, Error> {
         .ok_or(Error::InvalidRecord)
 }
 
-fn decode(encoded: &str, space: &MemorySpace) -> Result<MemoryRecord, Error> {
+fn decode(encoded: &str, space: &MemoryScope) -> Result<MemoryRecord, Error> {
     let record: MemoryRecord = serde_json::from_str(encoded)?;
     record.validate()?;
     if &record.space != space {

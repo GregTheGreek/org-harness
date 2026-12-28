@@ -78,8 +78,7 @@ fn coverage(after: u64, head: Head) -> Result<Option<(u64, Option<u64>)>> {
 }
 
 async fn access(policy: &Policy, sql: Arc<Sqlite>, member: &PrincipalId) -> Result<remorse::Scope> {
-    let directory =
-        OrganizationStore::open(sql, policy.scope.clone(), policy.workspace_bytes).await?;
+    let directory = OrganizationStore::open(sql, policy.scope.clone(), policy.state_bytes).await?;
     Ok(directory.load().await?.access(member)?.scope().clone())
 }
 
@@ -95,7 +94,7 @@ pub(crate) async fn sessions(
     let scope = access(policy, sql.clone(), member).await?;
     let roles = crate::roles::open(sql.clone(), policy).await?;
     let registry = SessionRegistry::open(sql).await?;
-    let ids = registry.sessions(&scope, policy.workspace_bytes).await?;
+    let ids = registry.sessions(&scope, policy.state_bytes).await?;
     let mut result = Vec::new();
     for id in ids {
         let binding = registry.load(&scope, &id).await?;
@@ -127,7 +126,7 @@ pub(crate) async fn scan(
         sql.clone(),
         scope.clone(),
         AccountId::new("local-imports")?,
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let state = records.load().await?;
@@ -252,7 +251,7 @@ async fn read_page(
         );
     }
     let through = page.through;
-    OperatorInputs::open(sql, binding.clone(), policy.workspace_bytes)
+    OperatorInputs::open(sql, binding.clone(), policy.state_bytes)
         .await?
         .verify(&mut page)
         .await?;
@@ -305,7 +304,7 @@ pub fn run(root: &Path, member: &str, session: Option<&str>) -> Result<()> {
                     Some(result) => println!("{}", serde_json::to_string_pretty(&result)?),
                     None => {
                         let scope = access(&policy, sql.clone(), &member).await?;
-                        let records = RecordStore::open(sql.clone(), scope, AccountId::new("local-imports")?, policy.workspace_bytes).await?;
+                        let records = RecordStore::open(sql.clone(), scope, AccountId::new("local-imports")?, policy.state_bytes).await?;
                         if records.load().await?.learning_enabled {
                             println!("No new available history was copied; existing checkpoints remain unchanged.");
                         } else {

@@ -3,7 +3,7 @@ use crate::{
     AccountId, Error, MemoryId, Revision, Scope, SessionBinding, SessionId, TaskId,
     actions::{AccountActions, Action},
     memory::{
-        Access, MemoryHint, MemoryLimits, MemoryPage, MemoryRecord, MemorySpace, NoteRevision,
+        Access, MemoryHint, MemoryLimits, MemoryPage, MemoryRecord, MemoryScope, NoteRevision,
         NoteState, ScopedMemory,
     },
 };
@@ -34,7 +34,7 @@ impl ForegroundTools {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct MemoryIndex {
-    space: MemorySpace,
+    space: MemoryScope,
     access: Access,
     entries: Vec<MemoryHint>,
     next: Option<MemoryId>,
@@ -45,7 +45,7 @@ pub struct MemoryIndex {
 impl MemoryIndex {
     pub async fn load(
         memory: &ScopedMemory,
-        space: &MemorySpace,
+        space: &MemoryScope,
         access: Access,
         limits: MemoryLimits,
     ) -> Result<Self, Error> {
@@ -85,14 +85,11 @@ impl MemoryIndex {
 }
 
 #[derive(Clone, Debug, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum WorkspaceContext {
-    LocalImports {
-        revision: u64,
-        source_count: usize,
-        learning_enabled: bool,
-        attention_enabled: bool,
-    },
+pub struct RecordContext {
+    pub revision: u64,
+    pub source_count: usize,
+    pub learning_enabled: bool,
+    pub attention_enabled: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -106,7 +103,7 @@ enum MemoryPinState {
 
 #[derive(Clone, Debug, Serialize)]
 struct MemoryPin {
-    space: MemorySpace,
+    space: MemoryScope,
     id: MemoryId,
     pinned_revision: NoteRevision,
     state: MemoryPinState,
@@ -121,7 +118,7 @@ pub struct TurnContext {
     pinned_digest: String,
     read_account: AccountId,
     membership_revision: u64,
-    workspace: WorkspaceContext,
+    records: RecordContext,
     memory: Vec<MemoryIndex>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pinned_memory: Option<Vec<MemoryPin>>,
@@ -199,7 +196,7 @@ impl TurnContext {
         binding: &SessionBinding,
         observed_at_ms: i64,
         membership_revision: u64,
-        workspace: WorkspaceContext,
+        records: RecordContext,
         memory: Vec<MemoryIndex>,
     ) -> Result<Self, Error> {
         let millis = u64::try_from(observed_at_ms)
@@ -212,9 +209,9 @@ impl TurnContext {
         binding.authorize(context.scope())?;
         for (index, page) in memory.iter().enumerate() {
             if ![
-                MemorySpace::organization(context.scope()),
-                MemorySpace::project(context.scope()),
-                MemorySpace::personal(context.scope()),
+                MemoryScope::organization(context.scope()),
+                MemoryScope::project(context.scope()),
+                MemoryScope::personal(context.scope()),
             ]
             .contains(&page.space)
             {
@@ -238,7 +235,7 @@ impl TurnContext {
             observed_at_gmt,
             observed_at_ms,
             membership_revision,
-            workspace,
+            records,
             memory,
             pinned_memory: None,
             preference_drift: None,
@@ -510,16 +507,11 @@ impl TurnContext {
                 }
             }
         }
-        match self.workspace {
-            WorkspaceContext::LocalImports {
-                source_count: 0, ..
-            } => notes.push(
-                "No local sources were imported. Skip import discovery. Live coverage unknown.",
-            ),
-            WorkspaceContext::LocalImports { .. } => {
-                notes.push("Local imports are retained documents, not live accounts.")
-            }
-        }
+        notes.push(if self.records.source_count == 0 {
+            "No local sources were imported. Skip import discovery. Live coverage unknown."
+        } else {
+            "Local imports are retained documents, not live accounts."
+        });
         match &self.pinned_memory {
             Some(pins) if !pins.is_empty() => notes.push("Pins track revisions. Reread changes. Never reuse or recreate forgotten or missing pins."),
             None => notes.push("No pin review supplied. Verify selected notes before relying on them."),
@@ -573,15 +565,7 @@ impl TurnContext {
             if tools.tasks {
                 notes.push("No task is attached. The snapshot task field is a binding key. Use only observed task IDs with read_task. For an external wait, verify a scheduled check before promising one. Otherwise give the condition and what to do for either outcome.");
             }
-            if tools.learning
-                && matches!(
-                    self.workspace,
-                    WorkspaceContext::LocalImports {
-                        learning_enabled: true,
-                        ..
-                    }
-                )
-            {
+            if tools.learning && self.records.learning_enabled {
                 notes.push("Maintain durable guidance quietly with org_learning_propose. Revisit existing notes as decisions change. Skip duplicates and one-off requests.");
             }
         }

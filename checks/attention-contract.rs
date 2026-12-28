@@ -106,7 +106,7 @@ async fn fixture(
         sql.clone(),
         scope.clone(),
         account.clone(),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let catalog = source.catalog(&scope, execution.clone())?;
@@ -297,7 +297,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         sql.clone(),
         policy.scope.clone(),
         AccountId::new("local-imports")?,
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     for enabled in [false, true] {

@@ -221,3 +221,20 @@ test('the mock refuses what the server refuses', async () => {
   assert.equal(control.refusals().length, 3)
   control.reset()
 })
+
+test('memory defaults and shared review match the team API', async () => {
+  control.reset()
+  try {
+    const note = { op: 'memory_write', id: 'scope-check', expected: null, request: 'note', at_ms: 1, title: 'T', summary: 'S', document: 'D', kind: 'reference' }
+    assert.equal((await answer('owner', { ...note, audience: null }))[0], 400)
+    assert.equal((await answer('owner', note))[0], 409)
+    const reviewed = { ...note, review: { evidence: 'Reviewed', uncertainty: 'Recheck' } }
+    assert.equal((await answer('maya', reviewed))[0], 409)
+    assert.equal((await answer('owner', reviewed))[1].space.visibility, 'organization')
+    assert.equal((await answer('owner', { ...reviewed, expected: 1, request: 'edit' }))[0], 409)
+    assert.equal((await answer('owner', { ...note, request: 'preference', kind: 'preference' }))[1].space.visibility, 'personal')
+    assert.equal((await answer('maya', { op: 'memory_read', id: note.id }))[1].space.visibility, 'organization')
+  } finally {
+    control.reset()
+  }
+})

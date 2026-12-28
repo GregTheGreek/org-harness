@@ -28,7 +28,7 @@ hand before releasing data.
 | --- | --- |
 | Local operator or task worker | A loopback hand runs [structured requests](#tool-contract) on all four guarded backends. |
 | Custom hosted adapter | [Attach a reviewed lease](ADAPTERS.md#authenticated-computation-hand) for Claude, Codex or Antigravity. Pi fails setup on this route. |
-| Host Worker | A thread (task session) works in its own [virtual filesystem](MACHINES.md#development-machine) with the SDK's native shell, or attaches its dedicated machine, whose hand offers `workbench_run`. A chat or space reply delegates shell work to a thread. |
+| Host Worker | A task Thread works in its own [virtual filesystem](MACHINES.md#development-machine) with the SDK's native shell, or attaches its dedicated machine, whose hand offers `workbench_run`. A chat or space reply delegates shell work to a thread. |
 | Periodic reviewer | Receives no computation or artifact tools. |
 | Remote development machine | A grant that names `development` adds a [real shell](#development-shell) next to `workbench_run`. |
 
@@ -166,8 +166,8 @@ There is no Office or PDF rendering, content verification or malware scan.
 
 The reusable integration requires explicit positive limits. It has no unlimited default.
 The local host derives request, result and file bytes from `local.json`'s `request_bytes`.
-It derives scratch bytes from `workspace_bytes`, paths from `memory_page_items`, and timeout from `request_timeout_ms`.
-Shell memory uses four times `workspace_bytes`.
+It derives scratch bytes from `state_bytes`, paths from `memory_page_items`, and timeout from `request_timeout_ms`.
+Shell memory uses four times `state_bytes`.
 
 The local host caps each path at 1024 UTF-8 bytes.
 It additionally chooses one million fuel units, ten thousand filesystem operations, nesting depth 64 and execution slices of 1024 steps.

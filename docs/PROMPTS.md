@@ -245,7 +245,7 @@ For a single question about one external file, configure the same provider,
 model, time, request-byte and output-token limits as the local operator.
 Set `OPERATOR_AUTHORIZE` and `ATTACHMENT_AUTHORIZE` for this invocation only.
 Both use the selected provider's disclosure value, for example
-`workspace-data-to-openai` for Codex. This sends the attachment and question
+`scope-data-to-openai` for Codex. This sends the attachment and question
 to that provider. Its retention rules apply.
 
 Pipe one JSON request to `target/debug/remorse-local inspect-attachment`.
@@ -318,7 +318,7 @@ Every tool still passes the live checks. A repeated prefix grants no approval.
 | Native backend | SDK revision and native session rules | Authentic upstream instructions and actual tool-mode guidance |
 | Bound application context | Session binding | Department operating policy, explicit preferences, selected procedures and explicitly selected memory snapshots |
 | Installed workflow | Host composition | Guidance selected from registered tool names and the bound catalog pin |
-| Organizational turn context | Admitted user turn | Host observation time, exact binding, membership revision, workspace status, current memory-index pages, selected-memory revision review and optional bound-account action metadata |
+| Organizational turn context | Admitted user turn | Host observation time, exact binding, membership revision, `TurnContext.records`, current memory-index pages, selected-memory revision review and optional bound-account action metadata |
 | Tool observations | Individual authorized call | Current source/note bodies, revisions, provenance and canonical action state |
 
 The application policy is supplied through each backend's supplemental instruction API:
@@ -404,7 +404,7 @@ local server, then one index page per allowed organization, project and personal
 audience. Access is the intersection of the originally supplied memory grant and
 current membership; an expanded directory grant does not silently expand an
 existing source. The host must supply the `ScopedMemory`, never a model-selected
-principal. Directory and workspace revisions are rechecked after assembly. A detected
+principal. Directory and scope record revisions are rechecked after assembly. A detected
 change fails; no stale fallback is injected.
 
 Each page carries its exact audience, note revisions, titles, summaries,
@@ -551,7 +551,7 @@ session and turn identity when citing earlier work.
 Recall does not capture review sources, save memory, publish shared knowledge or
 grant approval. Learning review retains its separate authorization and provenance
 requirements. Reading history can disclose the selected text to the model under
-the operator's workspace-data authorization.
+the operator's scope-data authorization.
 
 ## Draft awareness
 
@@ -599,7 +599,7 @@ in session history. A full read can disclose the body to the authorized model.
 
 Hosts supplying a complete list can still use `TurnContext::with_account_actions`.
 The model’s `actions_list`, `actions_read` and pages use the pinned account.
-Host workspace snapshots can span authorized accounts. Full reads have their
+Host snapshots can span authorized accounts. Full reads have their
 own byte budgets.
 
 `actions_dismiss` exposes the existing canonical withdrawal operation to the
@@ -617,7 +617,7 @@ deterministic approval mechanism. A dismissal does not schedule a continuation.
 For a new host, follow [backend-generic composition](BRAIN.md#compose).
 The [operator](../apps/local/src/operator.rs) gets its policy and fresh context
 from `Brain`. The [local reviewer](../apps/local/src/review.rs) can use
-[`WorkspaceContextSource`](../crates/runtime/harness/src/prompt/workspace.rs)
+[`ScopeContextSource`](../crates/runtime/harness/src/prompt/scope.rs)
 without the operator's full tool surface. `assemble_turn_context` lives in
 the runtime. The facade preserves existing import paths.
 

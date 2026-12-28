@@ -100,7 +100,7 @@ async fn call(
         },
     ))
 }
-fn mutation(space: MemorySpace, id: &str) -> MemoryMutation {
+fn mutation(space: MemoryScope, id: &str) -> MemoryMutation {
     MemoryMutation {
         space,
         id: MemoryId::new(id).unwrap(),
@@ -142,13 +142,13 @@ fn portable_brain_reopens_shared_organization_memory_without_sharing_private_sta
             .scoped(directory.load().await?.authorize_scope(&owner)?);
         memory
             .commit(&mutation(
-                MemorySpace::organization(&owner),
+                MemoryScope::organization(&owner),
                 "shared-operating-rule",
             ))
             .await?;
         memory
             .commit(&mutation(
-                MemorySpace::personal(&owner),
+                MemoryScope::personal(&owner),
                 "private-owner-note",
             ))
             .await?;
@@ -175,7 +175,7 @@ fn portable_brain_reopens_shared_organization_memory_without_sharing_private_sta
             !call(
                 &tools,
                 "memory_read",
-                json!({"space":MemorySpace::personal(&owner),"id":"private-owner-note"}),
+                json!({"space":MemoryScope::personal(&owner),"id":"private-owner-note"}),
                 binding.session().as_str()
             )
             .await?

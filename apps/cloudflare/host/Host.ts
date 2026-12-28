@@ -112,7 +112,7 @@ export function devMachine(env: Env): DevMachine | null {
 }
 
 export const owner = (env: Env): Session.Scope => ({ organization: env.ORGANIZATION, principal: 'owner', project: env.OWNER_PROJECT })
-export const teamPolicy = (env: Env) => ({ scope: owner(env), port: 0, request_bytes: apiBytes, workspace_bytes: apiBytes,
+export const teamPolicy = (env: Env) => ({ scope: owner(env), port: 0, request_bytes: apiBytes, state_bytes: apiBytes,
   memory_page_items: 100, request_timeout_ms: 30_000, sweep_interval_ms: 15_000, connections: 32 })
 
 export function organization(env: Env) {

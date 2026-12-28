@@ -27,7 +27,7 @@ one for a session. Routed children inherit the guard and remain subject to its r
 | Local evaluation | Scripted Codex and Claude by default. A separate live command uses a local ChatGPT plan. | [Nanoeval](EVALUATION.md#offline-nanoeval) |
 
 An adapter check establishes which hooks run. Credentials, model availability
-and permission to disclose a particular workspace are separate decisions.
+and permission to disclose a scope’s data are separate decisions.
 [The Rust composer](../crates/integrations/nanocode/src/lib.rs) checks the
 installed tools, model family and loop guards before returning a runtime.
 
@@ -49,7 +49,7 @@ execution, tool dispatch and the next model round, including after tools return.
 This table covers adapters. The [host Worker](CLOUDFLARE.md#worker-and-adapter-coverage)
 enables Claude and Codex, with [private history](CLOUDFLARE.md#private-history)
 in foreground chat. The Worker restart check uses scripted Codex. Eligible tasks can use an optional
-[development machine](MACHINES.md#development-machine). Chat and space
+[development machine](MACHINES.md#development-machine). Foreground turns in private Threads and Spaces
 replies hand shell work to a task.
 
 | Backend | Native Rust loop | Local WASM/workerd with scripted provider |
@@ -130,7 +130,7 @@ under the same model, byte, token and request limits. `scripts/setup` offers bot
 ### Codex operator example
 
 The following example assumes the local binary has been built and the server
-stopped. The final command sends workspace data to the provider. Use a
+stopped. The final command sends scoped data to the provider. Use a
 dedicated authentication file if you want to isolate other clients. Direct
 binary calls read the process environment. Only the launcher scripts load
 `.env`. Use a subshell to limit consent to these commands.
@@ -141,7 +141,7 @@ export OPERATOR_BACKEND=codex
 export OPERATOR_AUTH=chatgpt
 export OPERATOR_AUTH_FILE="$HOME/.codex/auth.json"
 export OPERATOR_MODEL='your-enabled-codex-model'
-export OPERATOR_AUTHORIZE=workspace-data-to-openai
+export OPERATOR_AUTHORIZE=scope-data-to-openai
 export OPERATOR_MAX_REQUESTS=12
 export OPERATOR_MAX_OUTPUT_TOKENS=4096
 export OPERATOR_MAX_REQUEST_BYTES=2097152
@@ -154,7 +154,7 @@ printf '%s\n' 'Inspect the imported notes and prepare a draft. Do not send.' |
 ```
 
 Preflight validates configuration without a model request. It does not prove remote credential validity.
-Task workers and reviewers also require their separate `periodic-workspace-data-to-PROVIDER` opt-ins and existing budgets.
+Task workers and reviewers also require their separate `periodic-scope-data-to-PROVIDER` opt-ins and existing budgets.
 Selecting a backend does not enable autonomous work, sending, acceptance or shared-memory publication.
 
 Every model attempt, including failures and retries, consumes its configured request budget.
@@ -173,7 +173,7 @@ of [`.env.example`](../.env.example) at `.env`. The [loader](../scripts/load-env
 reads literal values. Exported variables win. Keep authorizations and retention
 choices out of the file. The loader rejects them even when their value is empty.
 
-For each model process, set `OPERATOR_AUTHORIZE=workspace-data-to-PROVIDER`
+For each model process, set `OPERATOR_AUTHORIZE=scope-data-to-PROVIDER`
 using the suffix in [local setup](#local-setup). Set the model and positive
 request, output, byte and timeout limits. Each additional feature requires
 its own choice for that process.
@@ -181,9 +181,9 @@ its own choice for that process.
 | Process or feature | Additional environment for that invocation |
 | --- | --- |
 | [Standalone operator](LOCAL.md#standalone-operator) or [one task turn](TASKS.md#local-task-api) | No further model consent. Stop the server to release its lock. |
-| [Foreground chat](LOCAL.md#foreground-conversation-api) | `REMORSE_CHAT_AUTHORIZE=workspace-data-to-PROVIDER`, member and turn budget |
-| [Task worker](TASKS.md#local-task-api) | `TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-PROVIDER`, member, turn and request budgets |
-| [Periodic review](LOCAL.md#optional-periodic-reviewer) | `AUTOREVIEW_AUTHORIZE=periodic-workspace-data-to-PROVIDER`, member, cadence, recheck and attempt budget |
+| [Foreground chat](LOCAL.md#foreground-conversation-api) | `REMORSE_CHAT_AUTHORIZE=scope-data-to-PROVIDER`, member and turn budget |
+| [Task worker](TASKS.md#local-task-api) | `TASK_WORKER_AUTHORIZE=periodic-scope-data-to-PROVIDER`, member, turn and request budgets |
+| [Periodic review](LOCAL.md#optional-periodic-reviewer) | `AUTOREVIEW_AUTHORIZE=periodic-scope-data-to-PROVIDER`, member, cadence, recheck and attempt budget |
 | Capture new CLI prompts for review | `OPERATOR_RECORD_USER_TURNS=review-explicit-user-prompts` |
 | [Copy a retained page](LOCAL.md#retained-foreground-history) without inference | `HISTORY_IMPORT_AUTHORIZE=copy-retained-user-prompts-for-review` alone |
 | Copy retained pages during authorized review | `AUTOREVIEW_IMPORT_HISTORY=retained-member-operator-prompts` |

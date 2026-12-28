@@ -61,6 +61,24 @@ identifier!(ActionId, "action ID");
 identifier!(ArtifactId, "artifact ID");
 identifier!(RoleId, "role ID");
 
+impl PrincipalId {
+    pub fn is_member(&self) -> bool {
+        !self.as_str().starts_with("space:")
+    }
+}
+
+impl ProjectId {
+    pub fn is_reserved(&self) -> bool {
+        self.as_str().starts_with("space:")
+    }
+}
+
+impl std::borrow::Borrow<str> for SpaceId {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
 impl SpaceId {
     /// The ID a space occupies in a scope's principal slot.
     pub fn principal(&self) -> PrincipalId {

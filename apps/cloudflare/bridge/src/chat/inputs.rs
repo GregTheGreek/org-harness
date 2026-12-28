@@ -22,15 +22,7 @@ pub(super) async fn observe(
         .last()
         .filter(|t| &t.request == request)
         .ok_or(Error::RevisionConflict)?;
-    if turn.programmatic()
-        || state
-            .binding
-            .context()
-            .scope()
-            .principal()
-            .as_str()
-            .starts_with("space:")
-    {
+    if turn.programmatic() || !state.binding.context().scope().is_member() {
         return Ok(json!({"recorded":false}));
     }
     let Some(mut data) = (match input {

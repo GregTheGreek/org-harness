@@ -6,7 +6,7 @@ use remorse::{
     Revision, Scope, SessionBinding, SessionId, TaskId, assemble_turn_context,
     memory::*,
     organization::{Membership, OrganizationStore},
-    prompt::{MemoryIndex, TurnContext, WorkspaceContext},
+    prompt::{MemoryIndex, RecordContext, TurnContext},
     records::{Command, RecordStore},
 };
 use std::{
@@ -55,8 +55,8 @@ fn binding(scope: Scope, session: &str) -> Result<SessionBinding> {
     ))
 }
 
-fn workspace() -> WorkspaceContext {
-    WorkspaceContext::LocalImports {
+fn record_context() -> RecordContext {
+    RecordContext {
         revision: 1,
         source_count: 0,
         learning_enabled: true,
@@ -76,7 +76,7 @@ fn native_hook_is_bound_and_uses_only_explicit_context_before_inference() -> Res
         .block_on(async {
             let bound = binding(scope("member", "project")?, "session")?;
             let source = Arc::new(FixedContext {
-                value: TurnContext::new(&bound, 1, 0, workspace(), vec![])?,
+                value: TurnContext::new(&bound, 1, 0, record_context(), vec![])?,
                 loads: std::sync::atomic::AtomicU64::new(0),
             });
             let hook = remorse::ClaudePrompt::new(&bound)?
@@ -116,7 +116,7 @@ fn native_hook_is_bound_and_uses_only_explicit_context_before_inference() -> Res
             let foreign = binding(scope("other", "project")?, "session")?;
             let wrong = remorse::ClaudePrompt::new(&bound)?.turn_context(
                 Arc::new(FixedContext {
-                    value: TurnContext::new(&foreign, 1, 0, workspace(), vec![])?,
+                    value: TurnContext::new(&foreign, 1, 0, record_context(), vec![])?,
                     loads: std::sync::atomic::AtomicU64::new(0),
                 }),
                 limits().result_bytes,
@@ -157,7 +157,7 @@ fn limits() -> MemoryLimits {
 fn context_is_bound_bounded_and_keeps_index_data_separate_from_authority() -> Result {
     let binding = binding(scope("member", "project")?, "session")?;
     let page = || MemoryPage {
-        space: MemorySpace::organization(binding.context().scope()),
+        space: MemoryScope::organization(binding.context().scope()),
         entries: vec![MemoryEntry {
             id: MemoryId::new("note").unwrap(),
             revision: NoteRevision::new(1).unwrap(),
@@ -176,7 +176,7 @@ fn context_is_bound_bounded_and_keeps_index_data_separate_from_authority() -> Re
         &binding,
         2,
         3,
-        workspace(),
+        record_context(),
         vec![MemoryIndex::new(page(), Access::Read)?],
     )?;
     context.authorize(&binding)?;
@@ -215,13 +215,13 @@ fn context_is_bound_bounded_and_keeps_index_data_separate_from_authority() -> Re
         context.authorize(&serde_json::from_value(wrong_policy)?),
         Err(Error::BindingConflict)
     ));
-    assert!(TurnContext::new(&binding, -1, 0, workspace(), vec![]).is_err());
+    assert!(TurnContext::new(&binding, -1, 0, record_context(), vec![]).is_err());
     assert!(
         TurnContext::new(
             &binding,
             0,
             0,
-            workspace(),
+            record_context(),
             vec![
                 MemoryIndex::new(page(), Access::Read)?,
                 MemoryIndex::new(page(), Access::Read)?
@@ -230,13 +230,13 @@ fn context_is_bound_bounded_and_keeps_index_data_separate_from_authority() -> Re
         .is_err()
     );
     let mut foreign = page();
-    foreign.space = MemorySpace::personal(&scope("other", "project")?);
+    foreign.space = MemoryScope::personal(&scope("other", "project")?);
     assert!(matches!(
         TurnContext::new(
             &binding,
             0,
             0,
-            workspace(),
+            record_context(),
             vec![MemoryIndex::new(foreign, Access::Read)?],
         ),
         Err(Error::AccessDenied)
@@ -284,9 +284,9 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
                     .with_organization(Access::Write),
             );
             let spaces = [
-                MemorySpace::organization(&member_scope),
-                MemorySpace::project(&member_scope),
-                MemorySpace::personal(&member_scope),
+                MemoryScope::organization(&member_scope),
+                MemoryScope::project(&member_scope),
+                MemoryScope::personal(&member_scope),
             ];
             for space in &spaces {
                 for id in ["first", "second"] {
@@ -370,9 +370,9 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
             assert_eq!(data["memory"][0]["entries"][0]["revision"], 2);
             assert_eq!(data["memory"][0]["entries"][0]["summary"], "revised hint");
             assert_eq!(data["memory"][0]["access"], "read");
-            assert_eq!(data["workspace"]["learning_enabled"], false);
-            assert_eq!(data["workspace"]["attention_enabled"], true);
-            assert_eq!(data["workspace"]["revision"], 1);
+            assert_eq!(data["records"]["learning_enabled"], false);
+            assert_eq!(data["records"]["attention_enabled"], true);
+            assert_eq!(data["records"]["revision"], 1);
             let personal = store.scoped(MemoryAccess::personal(member_scope.clone()));
             let narrow =
                 assemble_turn_context(&binding, 13, &directory, &records, &personal, limits())
@@ -417,7 +417,7 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
                     .is_err()
             );
             let mut foreign = pin.clone();
-            foreign.space = MemorySpace::personal(&scope("other", "project")?);
+            foreign.space = MemoryScope::personal(&scope("other", "project")?);
             assert!(
                 review
                     .clone()
@@ -492,7 +492,7 @@ fn assembly_refreshes_scoped_indices_and_status_without_bodies_or_grant_escalati
                 value["context"]["memories"][0]["revision"] = 4.into();
                 value
             })?;
-            let mut rollback = TurnContext::new(&pinned_newer, 15, 1, workspace(), vec![])?;
+            let mut rollback = TurnContext::new(&pinned_newer, 15, 1, record_context(), vec![])?;
             assert!(
                 rollback
                     .clone()
@@ -554,7 +554,7 @@ fn portable_guard_refreshes_memory_without_replaying_it_at_resume() -> Result {
         .block_on(async {
             let bound = binding(scope("member", "project")?, "session")?;
             let source = Arc::new(FixedContext {
-                value: TurnContext::new(&bound, 1, 0, workspace(), vec![])?,
+                value: TurnContext::new(&bound, 1, 0, record_context(), vec![])?,
                 loads: std::sync::atomic::AtomicU64::new(0),
             });
             let policy = remorse::prompt::HarnessPolicy::new(&bound)?

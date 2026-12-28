@@ -21,7 +21,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             .team
             .foreground_binding(&f.owner, &SessionId::new(session)?)
             .await?;
-        logs.push(ConversationLog::open(sql.clone(), binding, policy.workspace_bytes).await?);
+        logs.push(ConversationLog::open(sql.clone(), binding, policy.state_bytes).await?);
     }
     let grant = json!({"op":"control","control":{"op":"enable","revision":f.read().await?["revision"],"pin":f.pin,
         "policy":{"attempts":1,"pages":1,"interval_ms":2000,"timeout_ms":5000,"page_items":1,"request_bytes":4200,"recent_sessions":ids}}});
@@ -94,7 +94,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             "Time changed".into(),
             policy.memory_page_items,
             true,
-            policy.workspace_bytes.get(),
+            policy.state_bytes.get(),
         )
         .await?;
     first
@@ -111,7 +111,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             "do not disclose".into(),
             policy.memory_page_items,
             false,
-            policy.workspace_bytes.get(),
+            policy.state_bytes.get(),
         )
         .await?;
     first

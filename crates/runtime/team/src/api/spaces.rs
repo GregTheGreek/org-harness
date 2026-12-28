@@ -163,7 +163,7 @@ pub async fn history(
             &space,
             after.as_ref().map(|c| &c.last),
             limit,
-            policy.workspace_bytes,
+            policy.state_bytes,
         )
         .await?;
     let reply = match page {
@@ -286,7 +286,7 @@ pub async fn writer(
     let grant = || writer_authority(writers, &scope, &space, account, now);
     let value = match command {
         SpaceWriter::List {} => {
-            let drafts = actions.list(policy.workspace_bytes).await?;
+            let drafts = actions.list(policy.state_bytes).await?;
             if drafts.iter().any(|a| &a.message.account != account) {
                 return Err(Error::BindingConflict.into());
             }
@@ -420,7 +420,7 @@ impl TaskDecision {
             )
             .into());
         }
-        let tasks = ScopedTasks::open(sql, scope.clone(), policy.workspace_bytes).await?;
+        let tasks = ScopedTasks::open(sql, scope.clone(), policy.state_bytes).await?;
         let current = tasks.read(&self.id).await.map_err(refused)?;
         let binding = current.binding();
         if &org.space_of(&scope).ok_or(Error::InvalidRecord)?.1.account
@@ -479,7 +479,7 @@ pub async fn artifact(
         sql,
         scope.clone(),
         account.clone(),
-        policy.workspace_bytes.min(policy.request_bytes),
+        policy.state_bytes.min(policy.request_bytes),
     )
     .await?;
     let value = match command {
@@ -728,14 +728,14 @@ async fn replies(
 ) -> Result<std::collections::BTreeMap<RequestId, (remorse_runtime::SessionId, TurnState)>> {
     let registry = SessionRegistry::open(sql.clone()).await?;
     let mut replies = std::collections::BTreeMap::new();
-    for session in registry.sessions(scope, policy.workspace_bytes).await? {
+    for session in registry.sessions(scope, policy.state_bytes).await? {
         let binding = registry.load(scope, &session).await?;
         if binding.context().read_account() != account
             || registry.start_state(scope, &session).await?.is_none()
         {
             continue;
         }
-        let log = ConversationLog::open(sql.clone(), binding, policy.workspace_bytes).await?;
+        let log = ConversationLog::open(sql.clone(), binding, policy.state_bytes).await?;
         for turn in log.load().await?.turns {
             if replies
                 .insert(turn.request, (session.clone(), turn.state))
@@ -1154,8 +1154,7 @@ async fn refuse(
         .refuse(&scope, request, reason)
         .await?;
     if let Some(binding) = agent_session(sql.clone(), policy, &scope).await? {
-        let log =
-            ConversationLog::open(sql.clone(), binding.clone(), policy.workspace_bytes).await?;
+        let log = ConversationLog::open(sql.clone(), binding.clone(), policy.state_bytes).await?;
         if log.load().await?.turns.last().is_some_and(|turn| {
             &turn.request == request && matches!(turn.state, TurnState::Running { .. })
         }) {
@@ -1185,13 +1184,13 @@ async fn agent_session(
     let registry = SessionRegistry::open(sql).await?;
     // The agent's sessions bind their own ID as their task; a space task's session binds its task.
     for session in registry
-        .sessions(scope, policy.workspace_bytes)
+        .sessions(scope, policy.state_bytes)
         .await?
         .into_iter()
         .rev()
     {
         let binding = registry.load(scope, &session).await?;
-        if binding.context().task().as_str() == session.as_str() {
+        if binding.is_standalone() {
             return Ok(Some(binding));
         }
     }
@@ -1258,8 +1257,7 @@ async fn hosted_start(
     };
     let (_, record) = org.space_of(&scope).ok_or(Error::NotFound)?;
     let mut binding = agent_binding(sql.clone(), policy, &scope, &record.account).await?;
-    let mut log =
-        ConversationLog::open(sql.clone(), binding.clone(), policy.workspace_bytes).await?;
+    let mut log = ConversationLog::open(sql.clone(), binding.clone(), policy.state_bytes).await?;
     let mut current = log.load().await?;
     // A new session starts only between replies, and an earlier session's replies stay visible.
     if fresh
@@ -1279,7 +1277,7 @@ async fn hosted_start(
                 .await?;
         }
         binding = new_binding(sql.clone(), policy, &scope, &record.account).await?;
-        log = ConversationLog::open(sql.clone(), binding.clone(), policy.workspace_bytes).await?;
+        log = ConversationLog::open(sql.clone(), binding.clone(), policy.state_bytes).await?;
         current = log.load().await?;
     }
     if current.turns.iter().any(|turn| turn.request == request) {
@@ -1390,7 +1388,7 @@ async fn hosted_settle(
     let binding = agent_session(sql.clone(), policy, &scope)
         .await?
         .ok_or(Error::NotFound)?;
-    let log = ConversationLog::open(sql.clone(), binding.clone(), policy.workspace_bytes).await?;
+    let log = ConversationLog::open(sql.clone(), binding.clone(), policy.state_bytes).await?;
     let running = log.load().await?.turns.last().is_some_and(|turn| {
         &turn.request == request && matches!(turn.state, TurnState::Running { .. })
     });

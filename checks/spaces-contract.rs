@@ -111,7 +111,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert_ne!(scope.project(), &ProjectId::new("retired")?);
     assert!(
         org.authorize_scope(&scope)?
-            .check(&MemorySpace::personal(&owner), false)
+            .check(&MemoryScope::personal(&owner), false)
             .is_err()
     );
     org.set_member(

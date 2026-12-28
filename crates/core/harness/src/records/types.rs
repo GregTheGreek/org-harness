@@ -1,6 +1,6 @@
 use crate::{
     AccountId, MemoryId, RequestId, Scope, SessionId,
-    memory::{MemoryKind, MemoryMutation, MemoryReceipt, MemorySpace, NoteRevision},
+    memory::{MemoryKind, MemoryMutation, MemoryReceipt, MemoryScope, NoteRevision},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -117,7 +117,7 @@ pub struct LearningCandidate {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LearningTarget {
-    pub space: MemorySpace,
+    pub space: MemoryScope,
     pub id: MemoryId,
     pub revision: NoteRevision,
     pub kind: MemoryKind,
@@ -172,10 +172,10 @@ pub enum SharedAudience {
 }
 
 impl SharedAudience {
-    pub fn space(self, scope: &Scope) -> crate::memory::MemorySpace {
+    pub fn space(self, scope: &Scope) -> crate::memory::MemoryScope {
         match self {
-            Self::Project => crate::memory::MemorySpace::project(scope),
-            Self::Organization => crate::memory::MemorySpace::organization(scope),
+            Self::Project => crate::memory::MemoryScope::project(scope),
+            Self::Organization => crate::memory::MemoryScope::organization(scope),
         }
     }
 }

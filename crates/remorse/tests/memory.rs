@@ -51,7 +51,7 @@ fn mutation(
     document: &str,
 ) -> MemoryMutation {
     MemoryMutation {
-        space: MemorySpace::personal(&scope("alice")),
+        space: MemoryScope::personal(&scope("alice")),
         id: MemoryId::new(id).unwrap(),
         request: RequestId::new(request).unwrap(),
         expected,
@@ -186,7 +186,7 @@ fn shared_notes_require_explicit_host_grants() -> Result {
     runtime()?.block_on(async {
         let store = MemoryStore::open(sql).await?;
         let mut change = mutation("procedure", "shared", None, "Shared procedure");
-        change.space = MemorySpace::project(&scope("alice"));
+        change.space = MemoryScope::project(&scope("alice"));
         assert!(matches!(
             store
                 .scoped(MemoryAccess::personal(scope("alice")))
@@ -307,7 +307,7 @@ fn search_is_literal_paged_and_never_silently_truncated() -> Result {
         for id in ["a", "b", "c"] {
             memory.commit(&mutation(id, id, None, "Document")).await?;
         }
-        let space = MemorySpace::personal(&scope("alice"));
+        let space = MemoryScope::personal(&scope("alice"));
         let first = memory.search(&space, "%_", None, limits(2, 10_000)).await?;
         assert_eq!(first.entries.len(), 2);
         let second = memory
@@ -329,7 +329,7 @@ fn latest_edit_is_a_scoped_hint_without_changing_the_search_cursor() -> Result {
         let sql = sql()?;
         let store = MemoryStore::open(sql.clone()).await?;
         let memory = store.scoped(MemoryAccess::personal(scope("alice")));
-        let space = MemorySpace::personal(&scope("alice"));
+        let space = MemoryScope::personal(&scope("alice"));
         let page = || async {
             let index =
                 prompt::MemoryIndex::load(&memory, &space, Access::Read, limits(1, 4096)).await?;
@@ -391,7 +391,7 @@ fn latest_edit_is_a_scoped_hint_without_changing_the_search_cursor() -> Result {
         assert!(
             prompt::MemoryIndex::load(
                 &memory,
-                &MemorySpace::personal(&scope("bob")),
+                &MemoryScope::personal(&scope("bob")),
                 Access::Read,
                 limits(1, 4096)
             )
@@ -461,7 +461,7 @@ fn concurrent_reviewers_only_publish_an_identical_addition_once() -> Result {
         for reviewer in ["alice", "bob"] {
             let scope = scope(reviewer);
             let mut addition = mutation(reviewer, reviewer, None, "State the decision first.");
-            addition.space = MemorySpace::organization(&scope);
+            addition.space = MemoryScope::organization(&scope);
             let NoteState::Active { note } = &mut addition.replacement else {
                 unreachable!()
             };
@@ -704,7 +704,7 @@ fn related_lookup_merges_legacy_rows_without_rewriting_or_resurrecting_them() ->
         let store = MemoryStore::open(sql.clone()).await?;
         let access = MemoryAccess::personal(scope("alice"));
         let memory = store.scoped(access.clone());
-        let space = MemorySpace::personal(access.scope());
+        let space = MemoryScope::personal(access.scope());
         let seed = |id: &str, summary: &str| {
             let mut m = mutation(id, id, None, "Body is never a term");
             if let NoteState::Active { note } = &mut m.replacement {
@@ -777,7 +777,7 @@ fn related_lookup_merges_legacy_rows_without_rewriting_or_resurrecting_them() ->
         ));
         assert!(matches!(
             current
-                .related(&MemorySpace::personal(&scope("bob")), query, None, page)
+                .related(&MemoryScope::personal(&scope("bob")), query, None, page)
                 .await,
             Err(Error::NotFound)
         ));
@@ -923,7 +923,7 @@ fn opening_words_are_scoped_bounded_and_removed_with_the_revision() -> Result {
         assert_eq!(result.entries[0].matched, ["écho"]);
         assert!(
             memory
-                .related_with_preview(&MemorySpace::personal(&scope("bob")), "Écho", None, page)
+                .related_with_preview(&MemoryScope::personal(&scope("bob")), "Écho", None, page)
                 .await
                 .is_err()
         );

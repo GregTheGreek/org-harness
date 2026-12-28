@@ -143,16 +143,16 @@ async function exercise(host: Host, provider: string, name: string, prompt: stri
         ],
       }
       await admin({ op: 'catalog_replace', scope: owner, account: 'business', expected: null, catalog })
-      async function workspace(command: unknown) {
-        const response = await fetch(host.base + '/workspace/api', { method: 'POST', body: JSON.stringify(command),
+      async function directory(command: unknown) {
+        const response = await fetch(host.base + '/directory/api', { method: 'POST', body: JSON.stringify(command),
           headers: { 'content-type': 'application/json', authorization: 'Bearer fixture-owner' } })
         if (!response.ok) throw new Error(await response.text())
         return await response.json() as any
       }
       const choice = { choice: 'executive', previous: null }
-      const { session, digest } = await workspace({ op: 'new_session', ...choice })
-      await workspace({ op: 'create_session', session, digest, ...choice })
-      await workspace({ op: 'open_session', session, digest })
+      const { session, digest } = await directory({ op: 'session_new', ...choice })
+      await directory({ op: 'session_create', session, digest, ...choice })
+      await directory({ op: 'session_open', session, digest })
       return { current: await turn(session, prompt, []) }
     }
     default: throw new Error('Unknown scenario ' + name)

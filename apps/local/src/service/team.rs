@@ -66,7 +66,7 @@ impl Host for Native {
                             context.sql.clone(),
                             context.policy.scope.clone(),
                             scope,
-                            context.policy.workspace_bytes,
+                            context.policy.state_bytes,
                         )
                         .await?
                         .ok_or(Error::AccessDenied)?;

@@ -279,7 +279,7 @@ impl ScopedTasks {
         }
         if let Some(plans) = search.plans {
             self.budget(&plans)?;
-            let groups = if !self.scope.principal().as_str().starts_with("space:")
+            let groups = if self.scope.is_member()
                 && plans.iter().any(|plan| {
                     plan["ops"]
                         .as_array()

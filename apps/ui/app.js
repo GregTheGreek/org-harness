@@ -11,7 +11,6 @@ const ICONS = {
   knot: '<ellipse cx="12" cy="8.5" rx="3.4" ry="5.5"/><ellipse cx="12" cy="8.5" rx="3.4" ry="5.5" transform="rotate(120 12 12)"/><ellipse cx="12" cy="8.5" rx="3.4" ry="5.5" transform="rotate(240 12 12)"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><ellipse cx="12" cy="12" rx="3.8" ry="8.5" transform="rotate(25 12 12)"/><ellipse cx="12" cy="12" rx="8.5" ry="3.6" transform="rotate(-20 12 12)"/>',
   down: '<path d="m7 10 5 5 5-5"/>',
-  hand: '<path d="M8 12V6.5a1.5 1.5 0 0 1 3 0V11V5a1.5 1.5 0 0 1 3 0v6V6.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6c-2.5 0-3.7-1-5-3l-2-3.5a1.4 1.4 0 0 1 2.3-1.5z"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -42,9 +41,9 @@ token = token || sessionStorage.getItem('remorse-token');
 // Edge session: a host that signs the browser in at its edge (for example Cloudflare Access) marks the page. No local token exists then.
 if (document.documentElement?.dataset.session === 'edge') token = 'edge';
 
-let chats = [];           // {session, space, parent, origin, kind, title, archived, turns}, most recent first. A space's chat has kind 'space' and holds people's messages; a chat with a parent is a thread its agent started.
+let chats = [];           // {session, space, parent, kind, title, archived, turns}, most recent first. A space's chat has kind 'space' and holds people's messages; a chat with a parent is a thread its agent started.
 let spaces = [];          // {id, name, goal, state, role, can_manage, members} for spaces this member belongs to
-let current = null;       // selected session ID; null is an unsaved new chat
+let current = null;       // session ID or Space key; null starts a private Thread
 let host = {enabled: false};
 let outbox = [];          // messages in flight or unconfirmed, oldest first; a retry reuses each one's IDs
 let member = '', query = '', spacesEnabled = false, owner = false;
@@ -53,21 +52,15 @@ let plan = null;          // the owner's last `settings` reply: the model plan t
 let models = null;        // the hosted Worker's {available, roles}: the models its plan serves and the one each role uses
 let blank = 0, ready = false, reviewed = null, problem = null, authGeneration = 0;
 
-// Links: the address names the open chat (?chat=ID) or space (?space=ID), so it can be shared, reloaded, opened in
-// another tab and walked with back and forward. Access sign-in keeps the path and query, not a #fragment.
-// An ID grants nothing: a link opens only a chat or space already in this member's own lists, and anything else
-// shows as unavailable without asking the server about it, so a link never reveals or opens someone else's chat.
-// The breadcrumb's parents have addresses too: ?view=spaces lists the spaces, ?view=chats the private chats.
-// A thread a chat or space started (a task, threads.js) has its own address: ?thread=<task ID>.
-const linkOf = session => location.pathname + (!session ? '' : session.startsWith('space:') ? `?space=${encodeURIComponent(session.slice(6))}`
-  : session.startsWith('task:') ? `?thread=${encodeURIComponent(session.slice(5))}` : `?chat=${encodeURIComponent(session)}`);
-const LISTS = {spaces: 'Spaces', chats: 'Private chats', heartbeat: 'Heartbeat'};
+// Thread URLs name a session. A task ID is only unique inside its scope.
+const linkOf = session => location.pathname + (!session ? '' : session.startsWith('space:') ? `?space=${encodeURIComponent(session.slice(6))}` : `?thread=${encodeURIComponent(session)}`);
+const LISTS = {spaces: 'Spaces', threads: 'Private threads', heartbeat: 'Heartbeat'};
 // On a phone the rail and the sidebar form one drawer over the open page; choosing anything in it closes it.
 const phone = matchMedia('(max-width: 640px)');
 const listLink = name => `${location.pathname}?view=${name}`;
 function linked() {
-  const params = new URLSearchParams(location.search), space = params.get('space'), chat = params.get('chat'), task = params.get('thread');
-  return space ? `space:${space}` : task ? `task:${task}` : chat && !/^(space|task):/.test(chat) ? chat : null;
+  const params = new URLSearchParams(location.search), space = params.get('space'), session = params.get('thread');
+  return space ? `space:${space}` : session && !session.includes(':') ? session : null;
 }
 function listed() { const name = new URLSearchParams(location.search).get('view'); return !linked() && Object.hasOwn(LISTS, name || '') ? name : null; }
 const showLink = (replace = false) => { const href = listing ? listLink(listing) : linkOf(current); if (location.pathname + location.search !== href) history[replace ? 'replaceState' : 'pushState'](null, '', href); };
@@ -77,7 +70,7 @@ let listing = listed();   // the list page shown in place of a chat, if any
 // Pins and read markers are display state for this browser. They hold IDs only, never message text.
 const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; } };
 const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* display state only */ } };
-let folded = stored('chat-folded', []), unfolded = stored('chat-unfolded', []), closedSections = stored('sections-closed', []);
+let unfolded = stored('chat-unfolded', []), closedSections = stored('sections-closed', []);
 let pins = stored('chat-pins', []), seen = stored('chat-seen', null);
 let archivedOpen = stored('archived-open', false) === true; // a list page's Archived section; closed until a member opens it
 // Which side the signed-in member's own messages sit on, per member in this browser: left like everyone else's (default) or right.
@@ -115,12 +108,9 @@ const outgoing = () => listing || missing ? [] : outbox.filter(job => job.sessio
 // A space reply is live while its host starts it and while it runs.
 const isLive = turn => turn.state.status === 'running' || turn.state.status === 'starting';
 const isRunning = chat => !!chat?.turns.some(isLive);
-// A chat's own threads. Threads that run as tasks list from threads.js, under the chat that started them.
-const threadsOf = chat => chats.filter(c => c.parent === chat.session && c.kind !== 'task').reverse();
-const hasLiveThreads = chat => threadsOf(chat).some(isRunning);
 const rootOf = chat => chat && (chatOf(chat.parent) || chat);
 const spaceOf = id => spaces.find(s => s.id === id);
-const currentSpace = () => spaceOf(chatOf(current)?.space);
+const currentSpace = () => isSpaceChat(chatOf(current)) ? spaceOf(chatOf(current).space) : undefined;
 // A space's chat is people talking to each other. Only a message that mentions @agent asks the agent; its reply rides on that message.
 const spaceKey = id => `space:${id}`;
 const isSpaceChat = chat => chat?.kind === 'space';
@@ -141,13 +131,13 @@ async function spaceTurns(id, known = []) {
     after = page.next;
   }
 }
-const isUnread = chat => !chat.parent && chat.session !== current && chat.turns.length > 0 && !isRunning(chat) && seen?.[chat.session] !== chat.turns.at(-1).request;
+const isUnread = chat => chat.kind !== 'task' && chat.session !== current && chat.turns.length > 0 && !isRunning(chat) && seen?.[chat.session] !== chat.turns.at(-1).request;
 function markSeen() {
   const last = lastTurn();
   if (!last || isRunning(chatOf(current)) || document.hidden || seen?.[current] === last.request) return;
   seen = {...seen, [current]: last.request}; store('chat-seen', seen);
 }
-const titleOf = chat => chat?.title || (!chat?.parent && spaceOf(chat?.space)?.name) || chat?.turns[0]?.prompt.trim().split('\n')[0].slice(0, 80) || 'New chat';
+const titleOf = chat => chat?.title || (!chat?.parent && spaceOf(chat?.space)?.name) || chat?.turns[0]?.prompt.trim().split('\n')[0].slice(0, 80) || 'New thread';
 const sortChats = () => chats.sort((a, b) => (b.turns.at(-1)?.at_ms || 0) - (a.turns.at(-1)?.at_ms || 0));
 
 async function loadChats(quiet = false) {
@@ -163,9 +153,9 @@ async function loadChats(quiet = false) {
     // Only the owner may read or change the model plan; other members never send `settings`.
     if (owner && !plan) await loadPlan();
     // One unreadable chat must not hide the others.
-    const loaded = await Promise.all(page.entries.map(async ({session, space, parent, origin, kind, title, archived}) => {
+    const loaded = await Promise.all(page.entries.map(async ({session, archived}) => {
       const result = await api({op: 'conversation', session}).catch(() => null);
-      return {session, space, parent, origin, kind, title, archived, turns: result?.conversation.turns || [], model: result?.host?.model, question: chatOf(session)?.question};
+      return {session, kind: 'private', archived, turns: result?.conversation.turns || [], model: result?.host?.model, question: chatOf(session)?.question};
     }));
     // A space the member just lost drops out of the list instead of failing the others.
     const shared = await Promise.all((snapshot.spaces || []).map(s => spaceTurns(s.id, chatOf(spaceKey(s.id))?.turns).then(turns => ({session: spaceKey(s.id), space: s.id, kind: 'space', turns}), () => null)));
@@ -178,7 +168,7 @@ async function loadChats(quiet = false) {
   } catch (error) { if (token) problem = error.message; }
   if (!quiet) render(true);
 }
-async function loadChat(session, space) {
+async function loadChat(session) {
   if (chatOf(session)?.kind === 'task') { await window.threads.load(chatOf(session)); return; }
   if (isSpaceChat(chatOf(session))) { const chat = chatOf(session); chat.turns = await spaceTurns(chat.space, chat.turns); sortChats(); return; }
   const result = await api({op: 'conversation', session});
@@ -186,10 +176,10 @@ async function loadChat(session, space) {
   const chat = chatOf(session);
   const {turns} = result.conversation;
   const question = turns.at(-1)?.state.status === 'running' ? await pendingQuestion(session, turns.at(-1).request) : null;
-  if (chat) Object.assign(chat, {turns, question, model: host.model}); else chats.push({session, space, turns, question, model: host.model});
+  if (chat) Object.assign(chat, {turns, question, model: host.model}); else chats.push({session, kind: 'private', turns, question, model: host.model});
   sortChats();
 }
-// A running reply can stop to ask one question. A private chat reads it beside the reply (the hosted Worker's
+// A running reply can stop to ask one question. A private thread reads it beside the reply (the hosted Worker's
 // `conversation_question`); a server without these questions refuses the read, and the reply just shows as working.
 // A space's running reply carries its question, for the member whose message started the reply.
 async function pendingQuestion(session, request) {
@@ -251,7 +241,7 @@ async function deliver(job) {
       if (!sent) job.problem = 'No matching correction receipt yet. Check the reply before sending anything else.';
       return;
     }
-    if (job.session?.startsWith('task:')) await window.threads.send(chatOf(job.session), job);
+    if (Object.hasOwn(job, 'task')) await window.threads.send(chatOf(job.session), job);
     else if (job.space) {
       if (job.choice && !job.sequence) throw new Error('This reply is missing its original message. Refresh the Space.');
       await api({op: 'space_send', space: job.space, request: job.request, text: job.prompt, ...(job.choice ? {after: job.sequence} : {}), ...sentImages(job)});
@@ -275,7 +265,7 @@ async function deliver(job) {
     }
     sent = true; release(job.images);
     if (job.session === current && !job.space) reviewed = null;
-    await loadChat(job.session, job.space);
+    await loadChat(job.session);
     if (!isRunning(chatOf(job.session))) window.activity?.load(true);
   } catch (error) { if (generation === authGeneration) { if (sent) problem = error.message; else job.problem = error.message; } }
   finally {
@@ -291,10 +281,10 @@ async function discard(job) {
   if (job.sending || job.editing) return;
   job.editing = true;
   try {
-    if (job.session) await loadChat(job.session, job.space);
+    if (job.session) await loadChat(job.session);
     outbox = outbox.filter(j => j !== job);
     // A picked choice is not put back: its card returns. A draft in the box stays after the returned text, and its images join the returned ones.
-    if (!job.choice && !job.task && !job.correction && !chatOf(job.session)?.turns.some(t => t.request === job.request)) restoreMessage(job);
+    if (!job.choice && !Object.hasOwn(job, 'task') && !job.correction && !chatOf(job.session)?.turns.some(t => t.request === job.request)) restoreMessage(job);
     else release(job.images);
   } catch (error) { job.problem = error.message; }
   finally { job.editing = false; }
@@ -316,7 +306,7 @@ function hasCorrection(job) {
 }
 const generatedTurn = turn => /^(org-(research|action|machine|task)-|subagent-completion:)/.test(turn.request);
 function canCorrect(chat, turn) {
-  return !!models && !!chat && !chat.space && !chat.parent && chat.kind !== 'task' && !isArchived(chat) &&
+  return !!models && chat?.kind === 'private' && !isArchived(chat) &&
     turn?.state.status === 'running' && !generatedTurn(turn) &&
     !questionOf(chat) && !turn.corrections?.some(c => c.status === 'accepted' || c.status === 'uncertain') &&
     !outgoing().length && !draft.images.length && !draft.pending && !problem;
@@ -352,15 +342,15 @@ function choicesOf(text, asking = false) {
   return options.every(o => o.label) ? {question: asked, options} : null;
 }
 const mentionsAgent = text => /(^|\s)@agent\b/i.test(text);
-// A space's main chat reaches the agent only through @Agent, so a pick there says it the way a person would.
-const addressed = () => currentSpace() && !chatOf(current)?.parent;
+// A space's parent thread reaches the agent only through @Agent, so a pick there says it the way a person would.
+const addressed = () => isSpaceChat(chatOf(current));
 // The turn a reply would answer: the last one, or in a space the latest agent exchange, past people's chatter.
 function askingTurn() {
   const turns = chatOf(current)?.turns || [];
   if (!addressed()) return turns.at(-1);
   return turns.findLast(t => t.state.answer || t.state.status !== 'completed' || mentionsAgent(t.prompt));
 }
-// The open chat's offer. A private chat's owner answers it; in a space anyone who may write there can, never a viewer.
+// The open chat's offer. A private thread's owner answers it; in a space anyone who may write there can, never a viewer.
 function offerOf(blocked) {
   const turn = askingTurn(), space = currentSpace();
   if (blocked || outgoing().length || !turn || turn.state.status !== 'completed' || dismissed.includes(`${current}/${turn.request}`)) return null;
@@ -667,7 +657,7 @@ function pictures(urls) {
   }
   return [strip];
 }
-const imageUrls = (chat, ids) => ids?.map(id => isSpaceChat(chat) ? `/images/space/${encodeURIComponent(chat.space)}/${id}` : chat.kind === 'task' ? `/images/thread/${encodeURIComponent(chat.taskSession)}/${id}` : `/images/chat/${encodeURIComponent(chat.session)}/${id}`);
+const imageUrls = (chat, ids) => ids?.map(id => isSpaceChat(chat) ? `/images/space/${encodeURIComponent(chat.space)}/${id}` : chat.kind === 'task' ? `/images/thread/${encodeURIComponent(chat.session)}/${id}` : `/images/chat/${encodeURIComponent(chat.session)}/${id}`);
 function viewImage(url) {
   const dialog = $('#dialog'), img = node('img'); img.src = url; img.alt = '';
   dialog.dataset.kind = 'image'; dialog.replaceChildren(img); if (!dialog.open) dialog.showModal();
@@ -681,14 +671,14 @@ const IMAGE_LIMIT = 4, IMAGE_BYTES = 256 * 1024, IMAGE_EDGE = 1568, IMAGE_TYPES 
 const drafts = new Map();
 const emptyDraft = key => ({key, text: '', images: [], pending: 0, error: null});
 let draft = emptyDraft(null), draftScope = null, stopDictation = () => {};
-const draftKey = (session, task, question) => JSON.stringify([session, task, question]);
+const draftKey = (session, question) => JSON.stringify([session, question]);
 function clearDrafts() {
   stopDictation();
   for (const saved of drafts.values()) release(saved.images);
   drafts.clear(); release(draft.images); draft = emptyDraft(null); draftScope = null;
 }
-function selectDraft(chat, question) {
-  const key = !token || listing || missing ? null : draftKey(current ?? (outgoing().length ? blank : null), chat?.taskSession, question?.id);
+function selectDraft(question) {
+  const key = !token || listing || missing ? null : draftKey(current ?? (outgoing().length ? blank : null), question?.id);
   if (key === draft.key) return;
   stopDictation();
   draft.text = message.value;
@@ -780,45 +770,42 @@ function latest(chat) {
   return last.sender && last.sender !== member ? `${nameOf(last.sender)}: ${said}` : chat.turns.length > 1 || isSpaceChat(chat) ? `You: ${said}` : '';
 }
 function row(chat, where) {
-  const unread = isUnread(chat), space = !chat.parent && spaceOf(chat.space), threads = threadsOf(chat), failed = chat.turns.at(-1)?.state.status === 'interrupted';
+  const unread = isUnread(chat), space = isSpaceChat(chat) && spaceOf(chat.space), failed = chat.turns.at(-1)?.state.status === 'interrupted';
   const wrap = node('div', `row${chat.session === current ? ' on' : ''}${unread ? ' new' : ''}`);
   const link = button('', () => openChat(chat.session)); link.className = 'row-link';
   if (chat.session === current) link.setAttribute('aria-current', 'true');
-  const icon = mark(space ? 'knot' : chat.kind === 'hand' ? 'hand' : 'globe', space ? space.id : chat.session), text = node('span', 'row-text'), detail = [where, latest(chat)].filter(Boolean).join(' · ');
+  const icon = mark(space ? 'knot' : 'globe', space ? space.id : chat.session), text = node('span', 'row-text'), detail = [where, latest(chat)].filter(Boolean).join(' · ');
   if (unread) { const d = node('span', 'dot'); d.title = 'Unread'; icon.append(d); }
   text.append(node('span', 'name', titleOf(chat))); if (detail) text.append(node('span', 'detail', detail));
   link.append(icon, text); wrap.append(link);
-  // A private main chat shows an archive button at its top right on hover or keyboard focus; the More menu still has it too.
-  if (!chat.parent && !space && !isArchived(chat) && manageable(chat)) {
+  // A private parent thread shows an archive button at its top right on hover or keyboard focus; the More menu still has it too.
+  if (!space && !isArchived(chat) && manageable(chat)) {
     const archive = iconButton('archive', 'Archive', e => { e.stopPropagation(); setArchived(chat, true); });
-    archive.classList.add('row-archive'); archive.setAttribute('aria-label', 'Archive chat'); wrap.append(archive);
+    archive.classList.add('row-archive'); archive.setAttribute('aria-label', 'Archive thread'); wrap.append(archive);
   }
   if (isRunning(chat)) { const s = node('span', 'spin'); s.title = 'Agent is working'; wrap.append(s); }
   else if (chat.parent) wrap.append(node('span', `state${failed ? ' failed' : ''}`, failed ? 'Failed' : 'Done'));
-  // Under it, the tasks it started (threads.js), each its own thread, as Amp nests a space's threads.
-  const tasks = query.trim() ? {rows: [], live: false} : window.threads?.rowsFor(chat) || {rows: [], live: false};
-  if (!threads.length && !tasks.rows.length) return [wrap];
-  // Chat threads start open in the list and closed in search; tasks start closed, as in Amp.
-  const tree = !query.trim() && threads.length > 0, open = tree ? !folded.includes(chat.session) : unfolded.includes(chat.session);
+  if (query.trim()) return [wrap];
+  const tasks = window.threads?.rowsFor(chat);
+  if (!tasks?.rows.length) return [wrap];
+  const open = unfolded.includes(chat.session);
   const toggle = button('', () => {
-    if (tree) { folded = toggled(folded, chat.session); store('chat-folded', folded); } else { unfolded = toggled(unfolded, chat.session); store('chat-unfolded', unfolded); }
+    unfolded = toggled(unfolded, chat.session);
+    store('chat-unfolded', unfolded);
     renderSidebar();
   });
   toggle.className = `threads-toggle${open ? ' open' : ''}`; toggle.title = `${open ? 'Hide' : 'Show'} threads`;
   toggle.setAttribute('aria-expanded', String(open)); toggle.setAttribute('aria-label', `${toggle.title} for ${titleOf(chat)}`);
-  toggle.append(node('span', hasLiveThreads(chat) || tasks.live ? 'live' : undefined, String(threads.length + tasks.rows.length)), setIcon(node('span'), 'down')); wrap.append(toggle);
+  toggle.append(node('span', tasks.live ? 'live' : undefined, String(tasks.rows.length)), setIcon(node('span'), 'down')); wrap.append(toggle);
   if (!open) return [wrap];
   const list = node('div', 'tree');
-  for (const thread of threads) { const branch = node('div', 'branch'); branch.append(...row(thread)); list.append(branch); }
   for (const task of tasks.rows) { const branch = node('div', 'branch'); branch.append(task); list.append(branch); }
   return [wrap, list];
 }
-// Where the main chat started a thread, show it as a card that opens the thread.
-// It is a link, so it also opens in a new tab. The list pages use the same card for spaces and private chats.
 function threadCard(thread) {
   const card = appLink(node('a', 'thread-card'), linkOf(thread.session)), text = node('span', 'row-text');
   text.append(node('span', 'name', titleOf(thread)), node('span', 'detail', latest(thread)));
-  card.append(isSpaceChat(thread) ? mark('knot', thread.space) : mark(thread.kind === 'hand' ? 'hand' : 'globe', thread.session), text, isRunning(thread) ? node('span', 'spin') : node('span', 'state', 'Open'));
+  card.append(isSpaceChat(thread) ? mark('knot', thread.space) : mark('globe', thread.session), text, isRunning(thread) ? node('span', 'spin') : node('span', 'state', 'Open'));
   return card;
 }
 // A plain click on an app link navigates in place; a modified or middle click, or the context menu, opens it the browser's way.
@@ -833,7 +820,7 @@ function sideSection(title, items, action) {
   const open = !closedSections.includes(title), head = node('div', `section${open ? '' : ' closed'}`);
   const toggle = button('', () => { closedSections = toggled(closedSections, title); store('sections-closed', closedSections); renderSidebar(); });
   toggle.className = 'section-toggle'; toggle.setAttribute('aria-expanded', String(open)); toggle.append(node('span', undefined, title));
-  if (!open && items.some(c => isRunning(c) || threadsOf(c).some(isRunning))) { const d = node('span', 'sum-dot running'); d.title = 'Agent is working'; toggle.append(d); }
+  if (!open && items.some(c => isRunning(c) || window.threads?.live(c))) { const d = node('span', 'sum-dot running'); d.title = 'Agent is working'; toggle.append(d); }
   if (!open && items.some(isUnread)) { const d = node('span', 'sum-dot unread'); d.title = 'Unread'; toggle.append(d); }
   head.append(toggle, node('span', 'line'));
   if (!open && items.length) head.append(node('span', 'count', String(items.length)));
@@ -848,7 +835,7 @@ function addSection(list, title, items, action, empty) {
   if (empty && !items.length) list.append(node('div', 'none', empty));
 }
 
-// "Need you" lists the threads waiting on the reader's answer or review, as Amp's filter does.
+// "Need you" lists the threads waiting on the reader's answer or review, for quick access.
 let needOnly = false;
 function renderAll(list) {
   if (ready && token && window.heartbeatView) list.append(window.heartbeatView.entry());
@@ -860,15 +847,15 @@ function renderAll(list) {
     list.append(chip);
     if (needOnly) { list.append(...need); return; }
   }
-  const roots = chats.filter(c => !c.parent && !isArchived(c) && c.kind !== 'task' && (!window.heartbeatView?.discussion(c) || pins.includes(c.session))), pinned = roots.filter(c => pins.includes(c.session)), rest = roots.filter(c => !pins.includes(c.session));
+  const roots = chats.filter(c => !isArchived(c) && c.kind !== 'task' && (!window.heartbeatView?.discussion(c) || pins.includes(c.session))), pinned = roots.filter(c => pins.includes(c.session)), rest = roots.filter(c => !pins.includes(c.session));
   const alone = rest.filter(c => !spaceOf(c.space)), open = spaces.filter(s => s.state !== 'archived');
   if (pinned.length) addSection(list, 'Pinned', pinned);
   if (spacesEnabled) {
     const mains = open.map(space => roots.find(c => c.space === space.id)).filter(main => main && !pinned.includes(main));
     addSection(list, 'Spaces', mains, iconButton('plus', 'New space', newSpace), open.length ? '' : 'No spaces yet');
   }
-  const start = iconButton('plus', 'New chat', () => openChat(null)); start.disabled = !token;
-  addSection(list, spacesEnabled ? 'Independent chats' : 'Chats', alone, start, ready ? 'No chats yet' : '');
+  const start = iconButton('plus', 'New thread', () => openChat(null)); start.disabled = !token;
+  addSection(list, spacesEnabled ? 'Private threads' : 'Threads', alone, start, ready ? 'No threads yet' : '');
 }
 function renderSidebar() {
   const list = $('#chats'), needle = query.trim().toLowerCase(); list.replaceChildren();
@@ -1003,9 +990,9 @@ function archivedHead(count, list) {
   toggle.append(chev, node('span', undefined, 'Archived'), node('span', 'archived-count', String(count)));
   head.classList.toggle('closed', !archivedOpen); head.append(toggle); return head;
 }
-// Archive and delete: a member's own private chat, or a space its owner or the organization owner manages.
+// Archive and delete: a member's own private thread, or a space its owner or the organization owner manages.
 // Archiving is undone from the same menu or the chat's notice; delete asks first.
-const manageable = chat => !!chat && !chat.parent && (isSpaceChat(chat) ? !!spaceOf(chat.space)?.can_manage : !spaceOf(chat.space));
+const manageable = chat => !!chat && chat.kind !== 'task' && (isSpaceChat(chat) ? !!spaceOf(chat.space)?.can_manage : !spaceOf(chat.space));
 const chatMenu = $('#chat-menu');
 function showMenu(open) {
   if (chatMenu.hidden === !open) return;
@@ -1038,11 +1025,11 @@ function confirmDelete(chat) {
       const shown = current === chat.session;
       pins = pins.filter(id => id !== chat.session); store('chat-pins', pins);
       $('#dialog').close(); await loadChats(true);
-      if (shown) navigate(listLink(space ? 'spaces' : 'chats')); else render();
+      if (shown) navigate(listLink(space ? 'spaces' : 'threads')); else render();
     } catch (failure) { error.textContent = failure.message; remove.disabled = false; }
   });
   error.setAttribute('role', 'alert'); cancel.className = 'secondary'; remove.className = 'danger'; actions.append(cancel, remove);
-  openDialog(space ? 'Delete space?' : 'Delete chat?', node('p', undefined, `“${space ? space.name : titleOf(chat)}” will be deleted ${space ? 'for everyone' : 'for good'}.`), error, actions);
+  openDialog(space ? 'Delete space?' : 'Delete thread?', node('p', undefined, `“${space ? space.name : titleOf(chat)}” will be deleted ${space ? 'for everyone' : 'for good'}.`), error, actions);
   cancel.focus();
 }
 
@@ -1240,11 +1227,11 @@ function render(jump = false) {
   outbox = outbox.filter(job => !job.correction || job.sending || !hasCorrection(job));
   markSeen(); renderSidebar(); window.activity?.sync();
 
-  const parent = chat?.parent && rootOf(chat), crumb = $('#crumb'), inSpaces = !!space || !!missing?.startsWith('space:');
-  $('#title').textContent = listing ? LISTS[listing] : chat ? titleOf(chat) : missing ? (ready && !(missing.startsWith('task:') && !window.activity?.data()) ? 'Unavailable' : 'Opening…') : 'New chat';
+  const parent = chatOf(chat?.parent), crumb = $('#crumb'), inSpaces = !!chat?.space || !!missing?.startsWith('space:');
+  $('#title').textContent = listing ? LISTS[listing] : chat ? titleOf(chat) : missing ? (ready && (missing.startsWith('space:') || window.activity?.data()) ? 'Unavailable' : 'Opening…') : 'New thread';
   // Each crumb above the current page is a link to that page; a list page is the top, so it has none.
-  crumb.textContent = parent ? titleOf(parent) : inSpaces ? 'Spaces' : 'Private'; crumb.href = parent ? linkOf(parent.session) : listLink(inSpaces ? 'spaces' : 'chats');
-  crumb.title = parent ? 'Back to the main chat' : inSpaces ? 'All spaces' : 'All private chats';
+  crumb.textContent = parent ? titleOf(parent) : inSpaces ? 'Spaces' : 'Private'; crumb.href = parent ? linkOf(parent.session) : listLink(inSpaces ? 'spaces' : 'threads');
+  crumb.title = parent ? (isSpaceChat(parent) ? 'Back to the space' : 'Back to the parent thread') : inSpaces ? 'All spaces' : 'All private threads';
   crumb.hidden = $('.chat-head .slash').hidden = !!listing;
   $('#share').hidden = !(space?.can_manage && space.state === 'open') || chat?.kind === 'task';
   // The owner's model button opens the plan; others see only the model name.
@@ -1257,7 +1244,7 @@ function render(jump = false) {
   else model.textContent = host.enabled && !space ? activeModel || '' : '';
   $('#new-chat').disabled = !token;
   const pin = $('#pin'), isPinned = pins.includes(current);
-  pin.hidden = !chat || !!parent || isArchived(chat); pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
+  pin.hidden = !chat || chat.kind === 'task' || isArchived(chat); pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin thread' : 'Pin thread'; pin.setAttribute('aria-pressed', String(isPinned));
   $('#more').hidden = chat?.kind === 'task' ? !window.threads.actions(chat).length : !space && !manageable(chat); if ($('#more').hidden) showMenu(false);
 
   const heartbeat = listing === 'heartbeat', discussion = window.heartbeatView?.discussion(chat);
@@ -1333,8 +1320,6 @@ function render(jump = false) {
       if (partial) { const more = node('details', 'partial'); more.append(node('summary', undefined, 'Show what it wrote before stopping'), markdown(partial)); reply.push(more); }
     }
     if (status === 'unavailable') reply.push(node('div', 'status error', unavailable(reason)));
-    const started = chat ? threadsOf(chat).filter(c => c.origin === turn.request) : [];
-    if (started.length) { const cards = node('div', 'thread-cards'); cards.append(...started.map(threadCard)); reply.push(cards); }
     const namedThreads = shown && chat && window.threads ? window.threads.named(chat, answer) : [];
     if (namedThreads.length) { const links = node('div', 'thread-cards'); links.append(...namedThreads); reply.push(links); }
     if (reply.length) row('agent', null, reply, shown ? answer : null);
@@ -1348,18 +1333,18 @@ function render(jump = false) {
   if (heartbeat) {
     if (!ready || !token) $('#hb-status').textContent = problem || 'Opening…';
   } else if (listing) {
-    const spaced = listing === 'spaces', items = spaced ? spaces.map(s => chatOf(spaceKey(s.id))).filter(Boolean) : chats.filter(c => !c.parent && !spaceOf(c.space));
-    const top = node('div', 'list-top'), add = button(spaced ? 'New space' : 'New chat', () => spaced ? newSpace() : openChat(null)); add.className = 'secondary';
-    top.append(node('p', 'hint', spaced ? 'Shared chats with colleagues. Members see the whole history.' : 'Your own chats with the agent. Only you see them.'));
+    const spaced = listing === 'spaces', items = spaced ? spaces.map(s => chatOf(spaceKey(s.id))).filter(Boolean) : chats.filter(c => c.kind === 'private');
+    const top = node('div', 'list-top'), add = button(spaced ? 'New space' : 'New thread', () => spaced ? newSpace() : openChat(null)); add.className = 'secondary';
+    top.append(node('p', 'hint', spaced ? 'Everyone in a space can read its history.' : 'Only you can read these threads.'));
     if (!spaced || spacesEnabled) top.append(add);
     const active = items.filter(c => !isArchived(c)), archived = items.filter(isArchived);
     const cards = node('div', 'thread-cards'); cards.append(...active.map(threadCard));
-    if (ready) thread.append(top, active.length ? cards : node('div', 'none', spaced ? (spacesEnabled ? 'No spaces yet' : 'This server has no spaces.') : 'No private chats yet'));
+    if (ready) thread.append(top, active.length ? cards : node('div', 'none', spaced ? (spacesEnabled ? 'No spaces yet' : 'This server has no spaces.') : 'No private threads yet'));
     if (ready && archived.length) { const old = node('div', 'thread-cards'); old.id = 'archived-list'; old.hidden = !archivedOpen; old.append(...archived.map(threadCard)); thread.append(archivedHead(archived.length, old), old); }
   } else if (missing && ready) {
     // One message whether the chat was deleted or is someone else's, so a link reveals nothing about it.
-    const kind = missing.startsWith('space:') ? 'space' : 'chat', lost = node('div', 'welcome', `This ${kind} is not available`);
-    lost.append(node('p', 'hint', `It may have been deleted, or it is not shared with ${nameOf(member) || 'you'}. Check you are signed in with the right account, or choose a chat from the list.`));
+    const kind = missing.startsWith('space:') ? 'space' : 'thread', lost = node('div', 'welcome', `This ${kind} is not available`);
+    lost.append(node('p', 'hint', `It may have been deleted, or it is not shared with ${nameOf(member) || 'you'}. Check you are signed in with the right account, or choose a thread from the list.`));
     thread.append(lost);
   } else if (!thread.children.length && !missing) {
     const welcome = node('div', 'welcome', space ? space.name : 'What can I help with?');
@@ -1375,7 +1360,7 @@ function render(jump = false) {
   };
   let blocked = true;
   const asking = questionOf(chat), typesAnswer = !!asking && !asking.ticket.prompt.choices.length && answersQuestion(chat, asking);
-  selectDraft(chat, typesAnswer ? asking : null);
+  selectDraft(typesAnswer ? asking : null);
   const unsent = outgoing().find(j => !j.sending), sendingHere = outgoing().some(j => j.sending);
   if (unsent?.correction) tell(unsent.problem || 'Correction unconfirmed.', ['Check delivery', () => post(unsent)], ['Dismiss', () => discard(unsent)]);
   else if (unsent) tell(unsent.problem || 'Not confirmed.', ['Retry', () => post(unsent)], [unsent.task || unsent.choice ? 'Dismiss' : 'Edit', () => discard(unsent)]);
@@ -1384,13 +1369,13 @@ function render(jump = false) {
   else if (space?.role === 'viewer') tell('You can read this space, but not write in it.');
   else if (space && space.state !== 'open') tell('This space is archived.', ...(space.can_manage ? [['Unarchive', () => setArchived(chat, false)]] : []));
   else if (chat?.kind === 'task') { const why = window.threads.blocker(chat); if (why) tell(...why); else blocked = false; }
-  else if (isArchived(chat)) tell('This chat is archived.', ['Unarchive', () => setArchived(chat, false)]);
+  else if (isArchived(chat)) tell('This thread is archived.', ['Unarchive', () => setArchived(chat, false)]);
   // An open question from the running reply takes a typed answer; a closed one takes only its buttons.
   else if (typesAnswer) blocked = false;
   else if (!ready || (running && !space) || (sendingHere && !space)) { /* the thread already shows progress */ }
   else if (space) blocked = false;
   else if (!host.enabled || (owner && waiting)) tell('No model is connected, so messages cannot be sent yet.', ...(owner ? [['Connect model', showPlan]] : []));
-  else if (host.active && !space) tell('Another chat is still replying.');
+  else if (host.active && !space) tell('Another thread is still replying.');
   // The hosted Worker sets no per-process message limit, so only a reported 0 blocks sending.
   else if (host.turns_remaining === 0) tell('The message limit is used up. Restart the server to continue.');
   else if (needsReview) tell('The last reply stopped early, but some work may have been done. Check it before you continue.', ['Continue', () => { reviewed = last.request; render(); }]);
@@ -1448,7 +1433,7 @@ function drawInk() {
   ink.style.paddingRight = `${14 + message.offsetWidth - message.clientWidth}px`; ink.scrollTop = message.scrollTop;
 }
 message.addEventListener('scroll', () => { ink.scrollTop = message.scrollTop; });
-// Typing @ offers whom the message can mention: the agent, and in a space's main chat its other members.
+// Typing @ offers whom the message can mention: the agent, and in a space's parent thread its other members.
 // Members come from the snapshot, which lists only spaces this member belongs to, so no one else is offered.
 const mentions = $('#mentions');
 let mentionKey = '', mentionActive = 0, mentionClosed = null, mentionPress = null;
@@ -1621,13 +1606,13 @@ function route() {
   if (document.body.dataset.page) $('#view-all').click(); // leave Workflows or Memories for the chat
   const target = linked(), list = listed();
   if (list) { current = null; missing = null; listing = list; query = $('#search').value = ''; $('#search').hidden = true; if (list !== 'heartbeat') showSidebar(true); else if (phone.matches) showSidebar(false); render(true); return; }
-  if (target?.startsWith('task:')) window.threads?.ensure(target.slice(5)); // a thread's chat exists once its task has loaded
+  if (target && !chatOf(target)) window.threads?.ensure(target);
   if (target && !chatOf(target)) { current = null; listing = null; missing = target; render(true); return; }
   openChat(target);
 }
 function navigate(href) { history.pushState(null, '', href); route(); }
 addEventListener('popstate', route);
-appLink($('#crumb'), listLink('chats'));
+appLink($('#crumb'), listLink('threads'));
 $('#view-all').addEventListener('click', () => { if (listing === 'heartbeat' && !document.body.dataset.page) openChat(null); query = $('#search').value = ''; $('#search').hidden = true; if (!phone.matches) showSidebar(true); renderSidebar(); });
 $('#model').addEventListener('click', showPlan);
 $('#share').addEventListener('click', () => { const space = currentSpace(); if (space) showSpace(space); });
@@ -1664,7 +1649,7 @@ const showSidebar = show => {
     setTimeout(done, 320);
   }
 };
-// Amp's shortcuts: Ctrl+B (⌘B on a Mac) shows or hides the sidebar, Ctrl+Shift+K searches chats and Alt+Enter starts a new chat.
+// Shortcuts: Ctrl+B (⌘B on a Mac) shows or hides the sidebar, Ctrl+Shift+K searches threads and Alt+Enter starts a new thread.
 addEventListener('keydown', e => {
   if (e.isComposing || e.repeat || $('#dialog').open) return;
   const mod = (e.ctrlKey || e.metaKey) && !e.altKey, key = e.key.toLowerCase();
@@ -1795,6 +1780,10 @@ $('#me').addEventListener('click', showSettings);
 // The activity view (activity.js) is separate; it reads through this API and opens chats here.
 window.chatApp = {api, markdown, titleOf, isRunning, chats: () => chats, signedIn: () => !!token, open: openChat, spaces: () => spaces, showSpace, renderSidebar, showSidebar,
   navigate, linkOf, render, sentImages, member: () => member, current: () => current, missing: () => missing, ready: () => ready, addChat: chat => { if (!chatOf(chat.session)) chats.push(chat); return chatOf(chat.session); },
+  retainTasks(sessions) {
+    chats = chats.filter(c => c.kind !== 'task' || sessions.has(c.session));
+    if (current && !chatOf(current)) { missing = current; current = null; }
+  },
   where: () => ({session: rootOf(chatOf(current))?.session || current, space: rootOf(chatOf(current))?.space || null})};
 if (!token) problem = 'Open a private sign-in link to sign in.';
 if (phone.matches && (linked() || listed())) showSidebar(false);

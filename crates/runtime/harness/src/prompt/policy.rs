@@ -223,13 +223,7 @@ impl HarnessPolicy {
     pub fn project_instructions(&self) -> String {
         use remorse_core::conversation::{HANDOFF_GUIDANCE, REPLIES_GUIDANCE};
         // People read private and space replies in the app, which offers suggested replies.
-        let space = self
-            .binding
-            .context()
-            .scope()
-            .principal()
-            .as_str()
-            .starts_with("space:");
+        let space = !self.binding.context().scope().is_member();
         let (task, handoff, replies) = match self.mode {
             Mode::Standard if space => ("", "", REPLIES_GUIDANCE),
             Mode::Standard => ("", "", ""),

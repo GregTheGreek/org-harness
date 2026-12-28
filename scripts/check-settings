@@ -77,11 +77,11 @@ def check(provider, provider_env, authorize, authorize_url, forged_status, crede
 
 auth = output / (Path(tempfile.mkdtemp(prefix='settings-auth-', dir=output)).name + '.json')
 env, state = check('chatgpt', dict(OPERATOR_BACKEND='codex', OPERATOR_AUTH='chatgpt', OPERATOR_AUTH_FILE=str(auth),
-                   OPERATOR_MODEL='gpt-5.4'), 'workspace-data-to-openai',
+                   OPERATOR_MODEL='gpt-5.4'), 'scope-data-to-openai',
                    'https://auth.openai.com/oauth/authorize?', 400, auth)
 home = Path(tempfile.mkdtemp(prefix='settings-nanocode-home-', dir=output))
 check('claude', dict(OPERATOR_BACKEND='claude', OPERATOR_AUTH='subscription', NANOCODE_HOME=str(home),
-      OPERATOR_MODEL='claude-opus-5-5'), 'workspace-data-to-anthropic',
+      OPERATOR_MODEL='claude-opus-5-5'), 'scope-data-to-anthropic',
       'https://claude.com/cai/oauth/authorize?', 200)
 
 for index, (key, value) in enumerate([
@@ -114,7 +114,7 @@ def diagnostic(kind, contents, expected, code=None):
         credential.write_text(contents)
     environment = {k:v for k,v in os.environ.items() if not k.startswith(('REMORSE_CHAT_', 'OPERATOR_', 'AUTOREVIEW_', 'TASK_WORKER_'))}
     environment.update(OPERATOR_BACKEND='codex', OPERATOR_AUTH='chatgpt', OPERATOR_AUTH_FILE=str(credential),
-                       OPERATOR_MODEL='gpt-5.4', OPERATOR_AUTHORIZE='workspace-data-to-openai',
+                       OPERATOR_MODEL='gpt-5.4', OPERATOR_AUTHORIZE='scope-data-to-openai',
                        OPERATOR_MAX_REQUESTS='1', OPERATOR_MAX_OUTPUT_TOKENS='1',
                        OPERATOR_MAX_REQUEST_BYTES='1048576', OPERATOR_TIMEOUT_MS='1000')
     preflight = subprocess.run([str(root/'target/debug/remorse-local'), '--setup-preflight'], env=environment, capture_output=True, timeout=10)

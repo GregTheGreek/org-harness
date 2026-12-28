@@ -3,7 +3,7 @@ use nanocode::loop_guard::{self, GuardEvent, GuardInvocation};
 use remorse::{
     actions::{ActionStore, Destination, MessageDraft},
     conversation::{ConversationLog, QueueCommand, QueueReply, Stage, StopReason},
-    prompt::{TurnContext, WorkspaceContext},
+    prompt::{RecordContext, TurnContext},
     tasks::{TaskChange, TaskDetails},
 };
 
@@ -39,7 +39,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>, limits: BrainLimits) -> Res
             &binding,
             millis,
             1,
-            WorkspaceContext::LocalImports {
+            RecordContext {
                 revision: 1,
                 source_count: 0,
                 learning_enabled: false,

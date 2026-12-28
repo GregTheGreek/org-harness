@@ -64,7 +64,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         })
         };
     let records = |scope: &Scope| {
-        Workspace::new(
+        Directory::new(
             sql.clone(),
             directory.clone(),
             scope.clone(),
@@ -95,17 +95,17 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let a = "01a29970-b4fd-7569-bbcb-214eb1e7e5bc";
     let b = "01a29970-b4fd-7569-bbcb-214f9d2f130c";
     let review =
-        || command(json!({"op":"review_session","session":a,"choice":"executive","previous":null}));
+        || command(json!({"op":"session_review","session":a,"choice":"executive","previous":null}));
     assert!(
         records(&owner).execute(review()).await.is_err(),
         "unconfigured is not available"
     );
     store.replace(None, catalog.clone()).await?;
     let first = records(&owner).execute(review()).await?;
-    assert!(records(&owner).execute(command(json!({"op":"review_session","session":"not-uuid","choice":"executive","previous":null}))).await.is_err());
-    assert!(serde_json::from_value::<Command>(json!({"op":"create_space","revision":1,"id":"research","name":"Research","goal":"Plan","account":"private-account"})).is_err());
+    assert!(records(&owner).execute(command(json!({"op":"session_review","session":"not-uuid","choice":"executive","previous":null}))).await.is_err());
+    assert!(serde_json::from_value::<Command>(json!({"op":"space_create","revision":1,"id":"research","name":"Research","goal":"Plan","account":"private-account"})).is_err());
     assert!(
-        Workspace::new(
+        Directory::new(
             sql.clone(),
             directory.clone(),
             owner.clone(),
@@ -117,11 +117,11 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     );
     let created = || {
         command(
-            json!({"op":"create_session","session":a,"choice":"executive","previous":null,"digest":first["digest"]}),
+            json!({"op":"session_create","session":a,"choice":"executive","previous":null,"digest":first["digest"]}),
         )
     };
     records(&owner).execute(created()).await?;
-    assert!(records(&owner).execute(command(json!({"op":"create_session","session":a,"choice":"unknown","previous":null,"digest":first["digest"]}))).await.is_err());
+    assert!(records(&owner).execute(command(json!({"op":"session_create","session":a,"choice":"unknown","previous":null,"digest":first["digest"]}))).await.is_err());
     assert_eq!(
         records(&owner).execute(created()).await?["session"],
         a,
@@ -140,18 +140,18 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert!(
         records(&peer)
             .execute(command(
-                json!({"op":"open_session","session":a,"digest":first["digest"]})
+                json!({"op":"session_open","session":a,"digest":first["digest"]})
             ))
             .await
             .is_err()
     );
     let opened = records(&owner)
         .execute(command(
-            json!({"op":"open_session","session":a,"digest":first["digest"]}),
+            json!({"op":"session_open","session":a,"digest":first["digest"]}),
         ))
         .await?;
     assert_eq!(opened["open"]["execution"]["provider"], "codex");
-    let disabled = Workspace::new(
+    let disabled = Directory::new(
         sql.clone(),
         directory.clone(),
         owner.clone(),
@@ -162,7 +162,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert!(
         disabled
             .execute(command(
-                json!({"op":"open_session","session":a,"digest":first["digest"]})
+                json!({"op":"session_open","session":a,"digest":first["digest"]})
             ))
             .await
             .is_err(),
@@ -170,7 +170,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     );
     let second = records(&owner)
         .execute(command(
-            json!({"op":"review_session","session":b,"choice":"executive","previous":a}),
+            json!({"op":"session_review","session":b,"choice":"executive","previous":a}),
         ))
         .await?;
     let memory = MemoryStore::open(sql.clone())
@@ -178,7 +178,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         .scoped(directory.load().await?.authorize_scope(&owner)?);
     memory
         .commit(&MemoryMutation {
-            space: MemorySpace::personal(&owner),
+            space: MemoryScope::personal(&owner),
             id: MemoryId::new("voice")?,
             expected: None,
             request: RequestId::new("voice")?,
@@ -194,11 +194,11 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
             },
         })
         .await?;
-    assert!(records(&owner).execute(command(json!({"op":"create_session","session":b,"choice":"executive","previous":a,"digest":second["digest"]}))).await.is_err(),"stale preference review");
+    assert!(records(&owner).execute(command(json!({"op":"session_create","session":b,"choice":"executive","previous":a,"digest":second["digest"]}))).await.is_err(),"stale preference review");
     assert!(
         records(&owner)
             .execute(command(
-                json!({"op":"open_session","session":a,"digest":first["digest"]})
+                json!({"op":"session_open","session":a,"digest":first["digest"]})
             ))
             .await
             .is_err(),
@@ -214,7 +214,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     );
     let fresh = records(&owner)
         .execute(command(
-            json!({"op":"review_session","session":b,"choice":"executive","previous":a}),
+            json!({"op":"session_review","session":b,"choice":"executive","previous":a}),
         ))
         .await?;
     assert!(serde_json::to_string(&fresh)?.contains("PRIVATE_OWNER_PREFERENCE"));
@@ -228,13 +228,13 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         health: Health::Available,
     });
     store.replace(Some(1), changed).await?;
-    assert!(records(&owner).execute(command(json!({"op":"create_session","session":b,"choice":"executive","previous":a,"digest":fresh["digest"]}))).await.is_err(),"stale catalog review");
+    assert!(records(&owner).execute(command(json!({"op":"session_create","session":b,"choice":"executive","previous":a,"digest":fresh["digest"]}))).await.is_err(),"stale catalog review");
     let replacement = records(&owner)
         .execute(command(
-            json!({"op":"review_session","session":b,"choice":"executive","previous":a}),
+            json!({"op":"session_review","session":b,"choice":"executive","previous":a}),
         ))
         .await?;
-    records(&owner).execute(command(json!({"op":"create_session","session":b,"choice":"executive","previous":a,"digest":replacement["digest"]}))).await?;
+    records(&owner).execute(command(json!({"op":"session_create","session":b,"choice":"executive","previous":a,"digest":replacement["digest"]}))).await?;
     assert_eq!(
         registry.load(&owner, &SessionId::new(a)?).await?,
         binding,
@@ -242,7 +242,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     );
     let generated = records(&owner)
         .execute(command(
-            json!({"op":"new_session","choice":"executive","previous":null}),
+            json!({"op":"session_new","choice":"executive","previous":null}),
         ))
         .await?;
     assert_eq!(
@@ -251,7 +251,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         7
     );
     let revision = directory.load().await?.revision;
-    records(&peer).execute(command(json!({"op":"create_space","revision":revision,"id":"research","name":"Research","goal":"Shared evidence"}))).await?;
+    records(&peer).execute(command(json!({"op":"space_create","revision":revision,"id":"research","name":"Research","goal":"Shared evidence"}))).await?;
     assert_eq!(
         records(&owner).execute(Command::Read {}).await?["spaces"],
         json!([]),
@@ -280,7 +280,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     directory.save(&org).await?;
     assert!(records(&peer).execute(Command::Read {}).await.is_err());
     assert!(
-        Workspace::new(
+        Directory::new(
             sql.clone(),
             directory.clone(),
             Scope::space(owner.organization().clone(), &SpaceId::new("research")?),
@@ -292,7 +292,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         .await
         .is_err()
     );
-    let small = Workspace::new(
+    let small = Directory::new(
         sql,
         directory,
         owner.clone(),

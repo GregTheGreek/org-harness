@@ -11,7 +11,7 @@ use nanocode_durability_core::Sql;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, num::NonZeroUsize, sync::Arc};
 
-pub struct Workspace {
+pub struct Directory {
     sql: Arc<dyn Sql + Send + Sync>,
     directory: OrganizationStore,
     scope: Scope,
@@ -20,7 +20,7 @@ pub struct Workspace {
     memory: MemoryLimits,
 }
 
-impl Workspace {
+impl Directory {
     pub fn new(
         sql: Arc<dyn Sql + Send + Sync>,
         directory: OrganizationStore,
@@ -57,9 +57,7 @@ impl Workspace {
     }
 
     async fn organization(&self) -> Result<Organization, Error> {
-        if self.scope.principal().as_str().starts_with("space:")
-            || self.scope.project().as_str().starts_with("space:")
-        {
+        if !self.scope.is_member() {
             return Err(Error::AccessDenied);
         }
         let organization = self.directory.load().await?;
@@ -113,9 +111,7 @@ impl Workspace {
     async fn foreground(&self, session: &SessionId) -> Result<SessionBinding, Error> {
         let registry = SessionRegistry::open(self.sql.clone()).await?;
         let binding = registry.load(&self.scope, session).await?;
-        if registry.start_state(&self.scope, session).await?.is_none()
-            || binding.context().task().as_str() != session.as_str()
-        {
+        if registry.start_state(&self.scope, session).await?.is_none() || !binding.is_standalone() {
             return Err(Error::InvalidInput(
                 "not a prepared foreground session".into(),
             ));
@@ -171,22 +167,22 @@ impl Workspace {
                 let spaces = organization.member_spaces(self.scope.principal()).into_iter().map(|(scope,space)| json!({"scope":scope,"space":space,"can_manage":space.owner==*self.scope.principal() || organization.owner==*self.scope.principal(),"execution_available":false})).collect::<Vec<_>>();
                 json!({"scope":self.scope,"revision":organization.revision,"choices":choices,"sessions":entries,"spaces":spaces})
             }
-            Command::NewSession { choice, previous } => {
+            Command::SessionNew { choice, previous } => {
                 let session = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
                 self.review(session, choice, previous, None).await?
             }
-            Command::ReviewSession {
+            Command::SessionReview {
                 session,
                 choice,
                 previous,
             } => self.review(session, choice, previous, None).await?,
-            Command::CreateSession {
+            Command::SessionCreate {
                 session,
                 choice,
                 previous,
                 digest,
             } => self.review(session, choice, previous, Some(digest)).await?,
-            Command::OpenSession { session, digest } => {
+            Command::SessionOpen { session, digest } => {
                 let binding = self.foreground(&session).await?;
                 if binding.context_digest()? != digest {
                     return Err(Error::BindingConflict);
@@ -214,7 +210,7 @@ impl Workspace {
             }
             command => {
                 let revision = match &command {
-                    Command::CreateSpace { revision, .. }
+                    Command::SpaceCreate { revision, .. }
                     | Command::SpaceMember { revision, .. }
                     | Command::ArchiveSpace { revision, .. } => *revision,
                     _ => unreachable!(),
@@ -223,7 +219,7 @@ impl Workspace {
                     return Err(Error::RevisionConflict);
                 }
                 match command {
-                    Command::CreateSpace { id, name, goal, .. } => {
+                    Command::SpaceCreate { id, name, goal, .. } => {
                         let account = AccountId::new(format!("space-{}", id.as_str()))?;
                         organization.create_space(
                             self.scope.principal(),

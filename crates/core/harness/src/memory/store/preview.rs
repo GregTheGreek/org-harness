@@ -37,7 +37,7 @@ const BROWSE: [&str; 2] = [
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PreviewCursor {
-    space: MemorySpace,
+    space: MemoryScope,
     id: MemoryId,
     revision: NoteRevision,
 }
@@ -45,12 +45,12 @@ struct PreviewCursor {
 impl ScopedMemory {
     pub async fn organization_previews(
         &self,
-        space: &MemorySpace,
+        space: &MemoryScope,
         after: Option<&str>,
         limits: MemoryLimits,
     ) -> Result<PreviewPage, Error> {
         self.access.check(space, false)?;
-        if !matches!(space, MemorySpace::Organization { .. }) {
+        if !matches!(space, MemoryScope::Organization { .. }) {
             return Err(Error::AccessDenied);
         }
         let cursor = after

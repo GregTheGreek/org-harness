@@ -179,7 +179,7 @@ impl PlanningStore {
         scope: &Scope,
         max_bytes: NonZeroUsize,
     ) -> Result<Self, Error> {
-        if scope.principal().as_str().starts_with("space:") {
+        if !scope.is_member() {
             return Err(Error::InvalidInput(
                 "planning requires a person, not a shared space".into(),
             ));

@@ -63,9 +63,7 @@ pub(crate) fn run_with_chat(
     if root.exists() && !config.exists() {
         for entry in std::fs::read_dir(root)? {
             if entry?.file_name() != LOCK {
-                return Err(
-                    "use an empty dedicated state directory, or an existing local workspace".into(),
-                );
+                return Err("use an empty directory or an existing local state directory".into());
             }
         }
     }
@@ -83,9 +81,11 @@ pub(crate) fn run_with_chat(
         .open(root.join(LOCK))?;
     ownership
         .try_lock()
-        .map_err(|error| format!("local workspace is already open or cannot be locked: {error}"))?;
+        .map_err(|error| format!("local state is already open or cannot be locked: {error}"))?;
     let policy: Policy = if config.exists() {
-        serde_json::from_slice(&std::fs::read(&config)?)?
+        serde_json::from_slice(&std::fs::read(&config)?).map_err(|error| {
+            format!("invalid local.json ({error}). For older installations run scripts/migrate-local SOURCE NEW_DIRECTORY")
+        })?
     } else {
         let policy = Policy::local()?;
         std::fs::write(&config, serde_json::to_vec_pretty(&policy)?)?;

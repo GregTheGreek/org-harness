@@ -111,7 +111,7 @@ HTTPS is mandatory; redirects and embedded credentials are rejected.
 
 ```sh
 export CRM_CONFIG=/private/path/crm.json
-export CRM_AUTHORIZE=selected-workspace-data-to-reviewed-crm-adapter
+export CRM_AUTHORIZE=selected-scope-data-to-reviewed-crm-adapter
 # Supply CRM_TOKEN through the approved host credential mechanism, never this file.
 scripts/serve /path/to/state
 ```

@@ -65,15 +65,14 @@ pub async fn open(sql: Arc<dyn Sql + Send + Sync>, policy: &Policy) -> Result<Ro
     let store = RoleStore::open(
         sql.clone(),
         policy.scope.organization().clone(),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     {
-        let organization =
-            OrganizationStore::open(sql, policy.scope.clone(), policy.workspace_bytes)
-                .await?
-                .load()
-                .await?;
+        let organization = OrganizationStore::open(sql, policy.scope.clone(), policy.state_bytes)
+            .await?
+            .load()
+            .await?;
         for (id, name, instructions) in SEEDS {
             let id = RoleId::new(id)?;
             match store.read(&id, None).await {
@@ -140,7 +139,7 @@ pub async fn for_binding(store: &RoleStore, binding: &SessionBinding) -> Result<
         }
     };
     // A space's session reads only that space's own account.
-    let account = match context.scope().principal().as_str().strip_prefix("space:") {
+    let account = match context.scope().space_id() {
         Some(space) => format!("space-{space}"),
         None => "local-imports".into(),
     };
@@ -169,7 +168,7 @@ pub async fn for_tasks(store: &RoleStore, binding: &SessionBinding) -> Result<Bo
 /// Whether a binding is a foreground operator session (not a task session).
 pub async fn is_operator_binding(store: &RoleStore, binding: &SessionBinding) -> Result<bool> {
     let context = binding.context();
-    if context.task().as_str() != binding.session().as_str()
+    if !binding.is_standalone()
         || context.read_account().as_str() != "local-imports"
         || (parse_pin(context.revision()).is_none()
             && PromptVersion::parse(context.revision()).is_none())

@@ -60,7 +60,7 @@ pub async fn verify(
     admitted: &Value,
 ) -> Result<Value> {
     let tasks =
-        ScopedTasks::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        ScopedTasks::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let binding: SessionBinding = serde_json::from_value(admitted["binding"].clone())?;
     let event: TaskEvent = serde_json::from_value(admitted["event"].clone())?;
     let request: RequestId = serde_json::from_value(admitted["request"].clone())?;
@@ -82,7 +82,7 @@ pub async fn verify(
             PrincipalId::new("peer")?,
             policy.scope.project().clone(),
         ),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     assert!(
@@ -118,7 +118,7 @@ pub async fn verify(
             .await?,
         ModelInput::Unconfirmed
     );
-    let reopened = ScopedTasks::open(sql, policy.scope.clone(), policy.workspace_bytes).await?;
+    let reopened = ScopedTasks::open(sql, policy.scope.clone(), policy.state_bytes).await?;
     let success = reopened
         .model_input(&binding, event.revision, &request)
         .await?;

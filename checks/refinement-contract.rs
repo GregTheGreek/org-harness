@@ -3,7 +3,7 @@ use remorse::{
     catalog::{Catalog, CatalogRecord, ExecutionProfile},
     conversation::{ConversationLog, CorrectionStatus},
     procedures::Procedure,
-    prompt::{TurnContext, WorkspaceContext},
+    prompt::{TurnContext, RecordContext},
     *,
 };
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ impl Fixture {
             &binding,
             1,
             1,
-            WorkspaceContext::LocalImports {
+            RecordContext {
                 revision: 1,
                 source_count: 0,
                 learning_enabled: false,

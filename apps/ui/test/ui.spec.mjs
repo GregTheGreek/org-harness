@@ -30,7 +30,7 @@ test('account retention binds the selected configuration and leaves other accoun
   await open('/', 'maya', () => control.edit(s => { s.grants = { maya: [{ account: 'one', configuration: 'r1' }, { account: 'two', configuration: 'r2' }] } }))
   await page.click('#me')
   await clickDecision(page, 'Account access')
-  await expect(page.locator('#dialog')).toContainText('retains a private session')
+  await expect(page.locator('#dialog')).toContainText('retains a private thread')
   const grant = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().control?.op === 'sample')
   await clickDecision(page, 'Allow and retain · two')
   expect((await grant).postDataJSON().control).toEqual({ op: 'sample', account: 'two', configuration: 'r2', command: { op: 'retain' } })
@@ -41,7 +41,7 @@ test('account retention binds the selected configuration and leaves other accoun
 })
 
 test('private draft approval is for the exact wording and a revision needs a fresh review', async ({ page, open }) => {
-  await open('/?chat=' + reviewChat, 'owner', () => control.edit(s => { s.drafts = { owner: [newDraft()] } }))
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(s => { s.drafts = { owner: [newDraft()] } }))
   const review = thread(page).getByRole('button', { name: /Review draft/ })
   const dialog = page.locator('#dialog')
   await review.click()
@@ -101,7 +101,7 @@ test('viewers never request Space drafts and private decisions stay out of Space
 
 test('a new member can approve a recurring report and manage it from Settings', async ({ page, open }) => {
   const confirmed = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'member_clock' && r.postDataJSON().command.op === 'confirm')
-  await open('/?chat=' + reviewChat, 'owner', () => control.edit(s => {
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(s => {
     s.plans = { owner: { brief: { revision: 1, status: 'preview', runs: 0, review: {
       assignment: { procedure: 'brief', expected: 'v1', instruction: 'Compare the approved reporting periods.', accounts: ['inbox'], memory: [],
         schedule: { revision: 1, zone: 'UTC', cron: '0 9 * * 1', gap: 'skip', fold: 'earlier' },
@@ -137,8 +137,8 @@ test('a new member can approve a recurring report and manage it from Settings', 
   await expect(thread(page).getByRole('button', { name: /Review schedule/ })).toHaveCount(0)
 })
 
-test('owner reads a private chat and gets a reply', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+test('owner reads a private thread and gets a reply', async ({ page, open }) => {
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   await expect(page.locator('#title')).toHaveText('Draft a reply to the vendor about the March invoice')
   await expect(thread(page).locator('.reply strong').first()).toHaveText('Subject:')
   await page.locator('#message').fill('Add a thank-you line')
@@ -150,11 +150,11 @@ test('owner reads a private chat and gets a reply', async ({ page, open }) => {
 })
 
 test('a reply that names a thread links to it', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000002')
+  await open('/?thread=01900000-0000-7000-8000-000000000002')
   const card = thread(page).locator('.thread-card', { hasText: 'Wait for the board review' })
   await expect(card).toBeVisible()
   await card.click()
-  await expect(page).toHaveURL(/thread=board-review$/)
+  await expect(page).toHaveURL(/thread=01900000-0000-7000-8000-0000000000c1$/)
   await expect(page.locator('#title')).toHaveText('Wait for the board review')
   await shot(page, 'thread-link')
 })
@@ -163,7 +163,7 @@ test('a new chat is created and answered', async ({ page, open }) => {
   await open('/')
   await page.locator('#message').fill('Plan my week')
   await page.keyboard.press('Enter')
-  await expect(page).toHaveURL(/\?chat=/)
+  await expect(page).toHaveURL(/\?thread=/)
   await expect(page.locator('#title')).toHaveText('Plan my week')
   await expect(thread(page)).toContainText('Done. Here is a short answer')
   await page.click('#view-all')
@@ -171,7 +171,7 @@ test('a new chat is created and answered', async ({ page, open }) => {
 })
 
 test('a numbered question offers choices and a pick replies', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000002')
+  await open('/?thread=01900000-0000-7000-8000-000000000002')
   const card = page.locator('#choices')
   await expect(card).toContainText('Which date should we announce?')
   await expect(card.locator('.rec')).toHaveText('Recommended')
@@ -196,7 +196,7 @@ for (const [kind, question, after, prompt] of [
 })
 
 test('suggested replies send as a message and go once someone replies', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000007')
+  await open('/?thread=01900000-0000-7000-8000-000000000007')
   const suggestions = thread(page).locator('.suggestions button')
   await expect(suggestions).toHaveText(['Push', 'Keep it local'])
   await expect(page.locator('#choices')).toBeHidden()
@@ -208,7 +208,7 @@ test('suggested replies send as a message and go once someone replies', async ({
   await expect(thread(page)).toContainText('Done. Here is a short answer to “Push”.')
   await expect(suggestions).toHaveCount(0)
 
-  // In a space's main chat a suggestion asks the agent with @Agent; a viewer gets no buttons.
+  // In a space's parent thread a suggestion asks the agent with @Agent; a viewer gets no buttons.
   await open('/?space=board-2c9e04', 'maya')
   await expect(thread(page)).toContainText('The one-pager is ready')
   await expect(suggestions).toHaveCount(0)
@@ -247,7 +247,7 @@ test('private text and an image still being prepared stay with their chat across
       return original(file)
     }
   })
-  await open('/?chat=' + reviewChat)
+  await open('/?thread=' + reviewChat)
   const box = page.locator('#message')
   await box.fill('Private invoice details')
   await page.locator('#picker').setInputFiles({ name: 'invoice.png', mimeType: 'image/png', buffer: await page.screenshot() })
@@ -272,7 +272,7 @@ test('private text and an image still being prepared stay with their chat across
 })
 
 test('editing an unconfirmed send cannot restore private text into a Space', async ({ page, open }) => {
-  await open('/?chat=' + reviewChat)
+  await open('/?thread=' + reviewChat)
   control.fail({ op: 'conversation_send' })
   const box = page.locator('#message')
   await box.fill('Only in this chat')
@@ -309,7 +309,7 @@ test('correct a running reply on the same turn and read the receipt after reload
     const body = r.postDataJSON()
     if (['conversation_stop', 'conversation_send', 'conversation_steer'].includes(body.op)) writes.push(body)
   })
-  await open('/?chat=' + reviewChat, 'owner', () => control.edit(runningReply))
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(runningReply))
   const box = page.locator('#message'), correct = page.getByRole('button', { name: 'Correct reply' })
   await expect(box).toHaveAttribute('placeholder', 'Correct this reply…')
   const prompt = 'Use the revised deadline for the March invoice'
@@ -334,7 +334,7 @@ test('correct a running reply on the same turn and read the receipt after reload
 })
 
 test('checking a lost correction response only reads the original conversation', async ({ page, open }) => {
-  await open('/?chat=' + reviewChat, 'owner', () => control.edit(runningReply))
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(runningReply))
   let posts = 0
   await page.route('**/api', async route => {
     const body = route.request().postDataJSON()
@@ -357,7 +357,7 @@ test('Enter cannot cancel a generated reply or offer a second unresolved correct
   const writes = []
   page.on('request', r => { if (r.url().endsWith('/api') && /conversation_(stop|steer|send)/.test(r.postDataJSON().op)) writes.push(r.postDataJSON()) })
   for (const generated of [true, false]) {
-    await open('/?chat=' + reviewChat, 'owner', () => control.edit(state => {
+    await open('/?thread=' + reviewChat, 'owner', () => control.edit(state => {
       runningReply(state, generated ? 'org-task-done' : 'ordinary')
       const last = state.chats.owner.find(c => c.session === reviewChat).turns.at(-1)
       if (!generated) last.corrections = [{ request: 'change', prompt: 'Use June', token: 'unused', status: 'uncertain' }]
@@ -373,7 +373,7 @@ test('Enter cannot cancel a generated reply or offer a second unresolved correct
 })
 
 test("the agent's question mid-reply takes a choice button or a typed answer", async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   const choices = thread(page).locator('.suggestions button.secondary'), question = 'conversation_question'
   await page.locator('#message').fill('Ask me which city to book')
   await page.keyboard.press('Enter')
@@ -537,7 +537,7 @@ test('a sent message shows at once and the app stays usable while it sends', asy
 })
 
 test('a private message the server refused stays in the chat with Retry', async ({ page, open, serverUrl }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   await fetch(`${serverUrl}/__mock/fail`, { method: 'POST', body: JSON.stringify({ op: 'conversation_send', error: 'The server is busy.' }) })
   await page.locator('#message').fill('Add a thank-you line')
   await page.keyboard.press('Enter')
@@ -576,7 +576,7 @@ const handOver = (page, type, selector, files) => page.evaluate(({ type, selecto
 }, { type, selector, files })
 
 test('images attach from the picker, a paste or a drop, and show in the sent message', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   // A full-page screenshot is a real, large PNG: the client shrinks it under the host's 256 KB limit.
   const screen = await page.screenshot({ fullPage: true })
   await page.locator('#picker').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: screen })
@@ -612,7 +612,7 @@ test('images attach from the picker, a paste or a drop, and show in the sent mes
 })
 
 test('a message can be only an image', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   await expect(page.locator('#send')).toBeDisabled()
   await page.locator('#picker').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: await page.screenshot() })
   await expect(page.locator('#send')).toBeEnabled()
@@ -755,8 +755,8 @@ test('a member reads a space they only view, and archived spaces are read-only',
   await expect(page.locator('#notice')).toHaveText(/^This space is archived\./)
 })
 
-test('hovering a private chat shows an archive button at its top right', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+test('hovering a private thread shows an archive button at its top right', async ({ page, open }) => {
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   const row = page.locator('#chats .row').filter({ hasText: 'Draft a reply to the vendor' })
   const archive = row.locator('.row-archive')
   await expect(archive).toHaveCSS('opacity', '0')
@@ -768,12 +768,12 @@ test('hovering a private chat shows an archive button at its top right', async (
   await shot(page, 'row-archive')
   await archive.click()
   await expect(page.locator('#chats')).not.toContainText('Draft a reply to the vendor')
-  await expect(page.locator('#notice')).toContainText('This chat is archived.')
+  await expect(page.locator('#notice')).toContainText('This thread is archived.')
   await expect(page.locator('#chats .row').filter({ has: page.locator('.name', { hasText: /^Launch$/ }) }).locator('.row-archive')).toHaveCount(0)
 })
 
 test('archiving moves a chat under Archived and back, without asking', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   const sidebar = page.locator('#chats'), menu = page.locator('#chat-menu')
   await expect(sidebar).not.toContainText('Plan the team offsite')
   await page.click('#more')
@@ -781,10 +781,10 @@ test('archiving moves a chat under Archived and back, without asking', async ({ 
   await shot(page, 'chat-menu')
   await menu.getByRole('menuitem', { name: 'Archive' }).click()
   await expect(page.locator('#dialog')).not.toBeVisible()
-  await expect(page.locator('#notice')).toContainText('This chat is archived.')
+  await expect(page.locator('#notice')).toContainText('This thread is archived.')
   await expect(page.locator('#send')).toBeDisabled()
   await expect(sidebar).not.toContainText('Draft a reply to the vendor')
-  await page.goto(page.url().replace(/\?chat=[^#]*/, '?view=chats'))
+  await page.goto(page.url().replace(/\?thread=[^#]*/, '?view=threads'))
   const archived = page.locator('.list-head + .thread-cards')
   await expect(page.locator('.archived-toggle')).toHaveAttribute('aria-expanded', 'false')
   await expect(archived).toBeHidden()
@@ -799,7 +799,7 @@ test('archiving moves a chat under Archived and back, without asking', async ({ 
 })
 
 test('the Archived list opens and closes from its heading and keeps the choice in this browser', async ({ page, open }) => {
-  await open('/?view=chats')
+  await open('/?view=threads')
   const toggle = page.locator('.archived-toggle'), list = page.locator('.list-head + .thread-cards')
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(toggle).toContainText('Archived')
@@ -823,11 +823,11 @@ test('the Archived list opens and closes from its heading and keeps the choice i
 })
 
 test('deleting a chat asks first and then removes it', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000002')
+  await open('/?thread=01900000-0000-7000-8000-000000000002')
   const dialog = page.locator('#dialog')
   await page.click('#more')
   await page.getByRole('menuitem', { name: 'Delete' }).click()
-  await expect(dialog.locator('h2')).toHaveText('Delete chat?')
+  await expect(dialog.locator('h2')).toHaveText('Delete thread?')
   await expect(dialog.locator('p')).toHaveText('“Which launch date should we pick?” will be deleted for good.')
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
   await shot(page, 'delete-chat')
@@ -836,7 +836,7 @@ test('deleting a chat asks first and then removes it', async ({ page, open }) =>
   await page.click('#more')
   await page.getByRole('menuitem', { name: 'Delete' }).click()
   await dialog.getByRole('button', { name: 'Delete' }).click()
-  await expect(page).toHaveURL(/\?view=chats/)
+  await expect(page).toHaveURL(/\?view=threads/)
   await expect(page.locator('#chats')).not.toContainText('Which launch date should we pick?')
   await expect(thread(page)).not.toContainText('Which launch date should we pick?')
 })
@@ -872,8 +872,8 @@ test('a space owner archives and deletes a space; other members get only its set
 })
 
 test('a link to a chat that is not yours says it is unavailable', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001', 'maya')
-  await expect(thread(page)).toContainText('This chat is not available')
+  await open('/?thread=01900000-0000-7000-8000-000000000001', 'maya')
+  await expect(thread(page)).toContainText('This thread is not available')
   await expect(page.locator('.foot')).toBeHidden()
 })
 
@@ -947,7 +947,7 @@ test('an explicitly configured chat review and connection sample save into memor
   await page.click('#view-memories')
   const body = page.locator('#memories .wf-body'), chat = body.locator('[data-suggestion="1-1"]'), sample = body.locator('[data-suggestion=connection]')
   await expect(chat).toContainText('Short vendor replies')
-  await expect(chat).toContainText('Your chat: “Make it shorter”')
+  await expect(chat).toContainText('Your thread: “Make it shorter”')
   await expect(sample).toContainText('Release issues need a rollback note')
   await expect(sample).toContainText('Your connected work: I_one, I_two')
   await chat.scrollIntoViewIfNeeded()
@@ -1086,7 +1086,7 @@ test('a space task archives from the panel row and unarchives from its Archived 
 test('a chat shows new background work without opening Activity or pressing Start', async ({ page, open }) => {
   const session = '01900000-0000-7000-8000-000000000001'
   await page.setViewportSize({ width: 1440, height: 900 })
-  await open('/?chat=' + session, 'owner', () => control.edit(state => { state.tasks.owner.find(t => t.id === 'faq').origin = session }))
+  await open('/?thread=' + session, 'owner', () => control.edit(state => { state.tasks.owner.find(t => t.id === 'faq').origin = session }))
   const panel = page.locator('#details')
   await expect(panel.locator('.act-start')).toHaveCount(1)
   await page.locator('#message').fill('Prepare the launch notes and review the budget')
@@ -1115,7 +1115,7 @@ test('a chat shows new background work without opening Activity or pressing Star
 
 test('the owner starts a recorded task from the panel row and from Activity', async ({ page, open }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
-  await open('/?chat=01900000-0000-7000-8000-000000000001', 'owner', () => control.edit(state => { state.tasks.owner.find(t => t.id === 'faq').origin = '01900000-0000-7000-8000-000000000001' }))
+  await open('/?thread=01900000-0000-7000-8000-000000000001', 'owner', () => control.edit(state => { state.tasks.owner.find(t => t.id === 'faq').origin = '01900000-0000-7000-8000-000000000001' }))
   const panel = page.locator('#details'), faq = panel.locator('.details-row', { hasText: 'Write the launch FAQ' })
   await expect(panel.locator('.act-start')).toHaveCount(1)
   await faq.hover()
@@ -1222,7 +1222,7 @@ test('each member chooses which side their own messages sit on', async ({ page, 
   const own = thread(page).locator('.msg.own'), dialog = page.locator('#dialog')
   const side = name => dialog.getByRole('group', { name: 'Your messages' }).getByRole('button', { name })
   // Left is the default: your own messages sit with everyone else's.
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   await expect(thread(page).locator('.msg-name', { hasText: 'Owner' }).first()).toBeVisible()
   await expect(own).toHaveCount(0)
   await page.click('#me')
@@ -1252,7 +1252,7 @@ test('a newcomer sees empty states', async ({ page, open }) => {
   await open('/', 'newcomer')
   await page.click('#view-all')
   await expect(page.locator('#chats')).toContainText('No spaces yet')
-  await expect(page.locator('#chats')).toContainText('No chats yet')
+  await expect(page.locator('#chats')).toContainText('No threads yet')
   await expect(thread(page)).toContainText('What can I help with?')
   await shot(page, 'empty')
   await page.click('#view-memories')
@@ -1314,7 +1314,7 @@ test('messages and replies render Markdown, and a plain message stays plain @tou
 })
 
 test('the format buttons write Markdown that toggles off and renders when sent @touch', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   const box = page.locator('#message'), format = name => page.locator('#format').getByRole('button', { name, exact: true })
   const select = (from, to) => box.evaluate((e, [a, b]) => e.setSelectionRange(a, b), [from, to])
   const caret = () => box.evaluate(e => [e.selectionStart, e.selectionEnd])
@@ -1430,7 +1430,7 @@ test.describe('on a phone', () => {
 })
 
 test('the corner shows the built commit and links to it', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   const commit = page.locator('#commit'), [a, b] = [await commit.boundingBox(), await page.locator('.foot .card').boundingBox()]
   await expect(commit).toHaveText(COMMIT.slice(0, 7))
   await expect(commit).toHaveAttribute('href', `https://github.com/odyslam/remorse/commit/${COMMIT}`)
@@ -1440,7 +1440,7 @@ test('the corner shows the built commit and links to it', async ({ page, open })
 
 test('a new version offers an update that reloads into it', async ({ page, open }) => {
   await page.clock.install()
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   await page.waitForLoadState('networkidle')
   const update = page.locator('#update'), clear = async () => {
     const [a, b] = [await update.boundingBox(), await page.locator('.foot .card').boundingBox()]
@@ -1485,7 +1485,7 @@ test('sidebar sections open and close and Ctrl+B hides the sidebar, as in Amp', 
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(launch).toBeHidden()
   await expect(spaces.locator('.count')).toHaveText(/^[1-9]\d*$/)
-  await expect(page.locator('#chats')).toContainText('Independent chats')
+  await expect(page.locator('#chats')).toContainText('Private threads')
   await page.reload()
   await expect(page.locator('#me')).not.toBeEmpty()
   await expect(launch).toBeHidden()
@@ -1549,7 +1549,7 @@ test('a space overview lists threads by state, and a thread opens as a chat with
   await expect(overview.locator('.ov-row', { hasText: 'Draft the press kit outline' }).locator('.detail')).toHaveText('Folded into the press list')
   await shot(page, 'space-overview')
   await overview.getByRole('button', { name: /Draft the support macros/ }).click()
-  await expect(page).toHaveURL(/\?thread=support-macros$/)
+  await expect(page).toHaveURL(/\?thread=01900000-0000-7000-8000-0000000000b1$/)
   await expect(page.locator('#title')).toHaveText('Draft the support macros')
   await expect(page.locator('#crumb')).toHaveText('Launch')
   // The person's words read as chat messages; each settled turn folds the tools it called, in order with repeats counted.
@@ -1574,10 +1574,28 @@ test('a space overview lists threads by state, and a thread opens as a chat with
   await expect(overview).toBeHidden()
 })
 
+test('a Thread link and its answer stay in the right Space when a private task has the same ID', async ({ page, open }) => {
+  const session = '01900000-0000-7000-8000-0000000000b2'
+  await open('/?thread=' + session, 'owner', () => control.edit(s => {
+    s.tasks.owner[0].id = 'press-list'
+  }))
+  await expect(page.locator('#title')).toHaveText('Check the press list with Maya')
+  await page.reload()
+  await expect(page.locator('#title')).toHaveText('Check the press list with Maya')
+  const sent = page.waitForRequest(r => r.url().endsWith('/api') && r.postDataJSON()?.op === 'space_task_change')
+  await page.locator('#message').fill('Use the embargo')
+  await page.locator('#answer-thread').click()
+  expect((await sent).postDataJSON()).toMatchObject({ space: 'launch-7f3a21', id: 'press-list', change: { command: 'answer', request: 'q2' } })
+  await control.edit(s => { s.spaceTasks['launch-7f3a21'] = [] })
+  await page.evaluate(() => window.activity.load(true))
+  await expect(page.getByText(/^This thread is not available/)).toBeVisible()
+  await expect(page.locator('#message')).toBeHidden()
+})
+
 for (const place of ['private', 'space']) test(`a ${place} thread stops showing tools on settlement and follows the new run`, async ({ page, open }) => {
   const taskOf = s => place === 'space' ? s.spaceTasks['launch-7f3a21'][0] : s.tasks.owner[1]
-  const id = place === 'space' ? 'support-macros' : 'pricing-brief'
-  await open('/?thread=' + id, 'owner', () => control.edit(s => {
+  const session = '01900000-0000-7000-8000-0000000000' + (place === 'space' ? 'b1' : 'a2')
+  await open('/?thread=' + session, 'owner', () => control.edit(s => {
     const task = taskOf(s)
     if (place === 'private') task.origin = '01900000-0000-7000-8000-000000000001'
     task.state = { status: 'running', cause: { kind: 'start' } }
@@ -1649,7 +1667,7 @@ test('a thread that asked takes the answer, and its menu archives it', async ({ 
 })
 
 test('a Thread retry cannot repeat an accepted follow-up at a new revision', async ({ page, open }) => {
-  await open('/?thread=support-macros')
+  await open('/?thread=01900000-0000-7000-8000-0000000000b1')
   await expect(page.locator('#title')).toHaveText('Draft the support macros')
   const writes = []
   await page.route('**/api', async route => {
@@ -1671,7 +1689,7 @@ test('a Thread retry cannot repeat an accepted follow-up at a new revision', asy
 })
 
 test('a thread takes images, with or without words, and shows them without the stand-in text', async ({ page, open }) => {
-  await open('/?thread=support-macros')
+  await open('/?thread=01900000-0000-7000-8000-0000000000b1')
   await expect(page.locator('#title')).toHaveText('Draft the support macros')
   const screen = await page.screenshot()
   await page.locator('#picker').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: screen })
@@ -1689,7 +1707,7 @@ test('a thread takes images, with or without words, and shows them without the s
 })
 
 test("a thread's numbered question offers its options as choices, and a pick answers it", async ({ page, open }) => {
-  await open('/?thread=press-list', 'owner', () => control.edit(state => {
+  await open('/?thread=01900000-0000-7000-8000-0000000000b2', 'owner', () => control.edit(state => {
     state.spaceTasks['launch-7f3a21'].find(t => t.id === 'press-list').state.question = 'Your call:\n\n1. **Embargo** – trade press gets it under embargo\n2. **Hold** – trade press waits for launch day'
   }))
   await expect(page.locator('#title')).toHaveText('Check the press list with Maya')
@@ -1728,7 +1746,7 @@ test('New space opens with the name field focused and creates from the keyboard'
 })
 
 test('the composer: + sits left of the pill, the mic gives way to Send on text, the format bar shows only while typing', async ({ page, open }) => {
-  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  await open('/?thread=01900000-0000-7000-8000-000000000001')
   const plus = await page.locator('#attach').boundingBox(), field = await page.locator('.field').boundingBox()
   expect(plus.x + plus.width <= field.x, 'the + sits left of the pill').toBe(true)
   await expect(page.locator('#format')).toBeHidden()
@@ -1959,7 +1977,7 @@ test('heartbeat keeps the last proposed work distinct from the current check and
   await expect(page.locator('#dialog')).not.toContainText('faq-draft')
   await page.locator('#dialog').getByText('Close').click()
   await page.locator('#hb-review').getByRole('link', { name: 'Write the launch FAQ' }).click()
-  await expect(page).toHaveURL(/\?thread=faq/)
+  await expect(page).toHaveURL(/\?thread=01900000-0000-7000-8000-0000000000a4/)
   await expect(page.locator('#title')).toContainText('Write the launch FAQ')
 })
 
@@ -2088,7 +2106,7 @@ test('heartbeat offers a way back from a legacy question with no attached result
     noChecks(s)
     Object.assign(s.chats.owner[1].turns[0], { request: 'hb-0-01900000-0000-7000-8000-000000000123', prompt: 'What did this check flag, and what can we verify?' })
   })
-  await open('/?chat=01900000-0000-7000-8000-000000000002')
+  await open('/?thread=01900000-0000-7000-8000-000000000002')
   await thread(page).getByRole('link', { name: 'No result was attached. Open Heartbeat' }).click()
   await expect(page.locator('#hb-review')).toContainText('No checks recorded')
   await expect(page.locator('#hb-prompts')).not.toContainText('Explain this check')

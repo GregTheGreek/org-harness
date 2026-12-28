@@ -403,7 +403,7 @@ combined evidence and note payloads by `result_bytes`. Each source
 rechecks the link, binding, authority and cursor before release and again
 before settlement. Only the authenticated member receives the comparison.
 
-## Repeated corrections across private chats
+## Repeated corrections across private Threads
 
 To discover a pattern even when individual queues are empty, include
 `"patterns":true` in **each** source’s `link` and the coordinator’s

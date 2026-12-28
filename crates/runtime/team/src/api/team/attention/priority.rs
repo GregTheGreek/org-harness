@@ -10,7 +10,7 @@ pub(super) struct Priorities {
 pub(super) struct Selected {
     pub receipt: Value,
     pub guidance: Value,
-    space: MemorySpace,
+    space: MemoryScope,
     pin: Pin,
 }
 
@@ -29,9 +29,9 @@ impl Policy {
             return Ok(None);
         }
         let (audience, space, pin) = if let Some(pin) = &settings.project {
-            ("project", MemorySpace::project(scope), pin)
+            ("project", MemoryScope::project(scope), pin)
         } else if let Some(pin) = &settings.organization {
-            ("organization", MemorySpace::organization(scope), pin)
+            ("organization", MemoryScope::organization(scope), pin)
         } else {
             return Err(Error::InvalidInput("Select a reviewed interruption rule".into()).into());
         };

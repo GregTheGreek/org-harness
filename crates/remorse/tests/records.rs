@@ -38,7 +38,7 @@ fn inference(revision: u64, evidence: &str) -> Command {
 
 #[test]
 fn shared_learning_preserves_audience_review_and_inference_without_private_source_ids() -> Result {
-    use remorse::memory::{MemoryKind, MemorySpace, NoteState, Provenance};
+    use remorse::memory::{MemoryKind, MemoryScope, NoteState, Provenance};
     let mut state = state();
     import(
         &mut state,
@@ -64,7 +64,7 @@ fn shared_learning_preserves_audience_review_and_inference_without_private_sourc
     let LearningState::Writing { mutation } = &state.candidates[&id].state else {
         panic!("expected reviewed shared mutation");
     };
-    assert_eq!(mutation.space, MemorySpace::organization(&state.scope));
+    assert_eq!(mutation.space, MemoryScope::organization(&state.scope));
     let NoteState::Active { note } = &mutation.replacement else {
         panic!("expected active note");
     };
@@ -181,7 +181,7 @@ fn inferred_learning_requires_current_evidence_and_reviewed_inference_provenance
     assert!(uncertainty.contains("not independently checked"));
     assert_eq!(
         mutation.space,
-        remorse::memory::MemorySpace::personal(&state.scope)
+        remorse::memory::MemoryScope::personal(&state.scope)
     );
     Ok(())
 }
@@ -315,7 +315,7 @@ fn learning_tool_enforces_session_scope_evidence_pause_and_budget_before_writing
             };
             let valid = json!({"source":"notes","source_revision":1,"excerpt":"Client requested follow-up.","title":"Follow-up","summary":"Possible expectation","document":"Client may expect a follow-up.","uncertainty":"One note; unverified."});
             let memory=memory::MemoryStore::open(sql.clone()).await?.scoped(memory::MemoryAccess::personal(scope("owner")));
-            let space=memory::MemorySpace::personal(&scope("owner"));
+            let space=memory::MemoryScope::personal(&scope("owner"));
             let original=serde_json::from_value(json!({"id":"expectation","space":space,"request":"initial","at_ms":1,"replacement":{"state":"active","note":{"title":"Initial","summary":"Follow-up","kind":"reference","provenance":{"kind":"unknown"},"document":valid["document"]}}}))?;
             memory.commit(&original).await?;
             let directory=organization::OrganizationStore::open(sql,scope("owner"),budget).await?;
@@ -386,7 +386,7 @@ fn learning_tool_enforces_session_scope_evidence_pause_and_budget_before_writing
             let later = chat("remember-2", "Actually include the details now.")?;
             let edit = json!({"excerpt":"include the details","title":"Reply length","summary":"Include details","document":"Give detailed replies.","uncertainty":"Stated once.","target":target});
             let mut other = edit.clone();
-            other["target"]["space"] = json!(memory::MemorySpace::organization(&scope("owner")));
+            other["target"]["space"] = json!(memory::MemoryScope::organization(&scope("owner")));
             assert!(invoke(&later[0], other).await.is_none());
             let revised = invoke(&later[0], edit.clone()).await.unwrap();
             assert_eq!(revised["receipt"]["revision"], 2);
@@ -730,14 +730,14 @@ fn indented_code_and_nonclosing_fences_do_not_create_tasks() -> Result {
 
 #[test]
 fn targeted_inferences_require_review_and_preserve_canonical_identity() -> Result {
-    use remorse::memory::{MemoryKind, MemorySpace, NoteRevision, NoteState, Provenance};
+    use remorse::memory::{MemoryKind, MemoryScope, NoteRevision, NoteState, Provenance};
     let mut state = state();
     import(
         &mut state,
         "Client requested follow-up. Private source detail.",
     )?;
     let target = LearningTarget {
-        space: MemorySpace::organization(&state.scope),
+        space: MemoryScope::organization(&state.scope),
         id: MemoryId::new("client-followup")?,
         revision: NoteRevision::new(4)?,
         kind: MemoryKind::Procedure,
@@ -825,7 +825,7 @@ fn targeted_inferences_require_review_and_preserve_canonical_identity() -> Resul
 
 #[test]
 fn targeted_proposal_requires_current_exact_evidence_and_rejects_legacy_format() -> Result {
-    use remorse::memory::{MemoryKind, MemorySpace, NoteRevision};
+    use remorse::memory::{MemoryKind, MemoryScope, NoteRevision};
     let mut state = state();
     import(&mut state, "A current observation.")?;
     let command = Command::ProposeCorrection {
@@ -837,7 +837,7 @@ fn targeted_proposal_requires_current_exact_evidence_and_rejects_legacy_format()
         document: "Revised".into(),
         uncertainty: "One source".into(),
         target: LearningTarget {
-            space: MemorySpace::personal(&state.scope),
+            space: MemoryScope::personal(&state.scope),
             id: MemoryId::new("existing")?,
             revision: NoteRevision::new(1)?,
             kind: MemoryKind::Preference,

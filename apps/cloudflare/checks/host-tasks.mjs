@@ -230,6 +230,8 @@ console.log('pass denied charge and withdrawal at both dispatch awaits prevent e
   assert.equal((await session.review(identity,{op:'read'})).phase.status,'paused')
   const space=new SessionObject({storage:new Storage(),waitUntil(promise){pending.push(promise)}},env)
   const room={...binding,session:'space-session',context:{...binding.context,task:'space-session',scope:{...binding.context.scope,principal:'space:room'}}}
+  await assert.rejects(space.provision({binding:room,provider:'claude',model:'model'}),/Invalid Space scope/)
+  room.context.scope.project='space:room'
   await space.provision({binding:room,provider:'claude',model:'model'})
   await space.converse({scope:room.context.scope,session:room.session},{op:'send',request:'s',prompt:'hi',after:null,acknowledge:null});await Promise.all(pending.splice(0))
   assert.equal((await space.review({scope:room.context.scope,session:room.session},{op:'read'})).phase.status,'paused')

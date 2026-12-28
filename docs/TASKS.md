@@ -182,8 +182,8 @@ This example uses an existing Codex configuration. Replace the suffix in
 both consent values for a different [provider](BACKENDS.md#per-run-consent).
 
 ```sh
-OPERATOR_AUTHORIZE=workspace-data-to-openai \
-TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-openai \
+OPERATOR_AUTHORIZE=scope-data-to-openai \
+TASK_WORKER_AUTHORIZE=periodic-scope-data-to-openai \
 TASK_WORKER_MEMBER=owner TASK_WORKER_MAX_TURNS_PER_PROCESS=10 \
 TASK_WORKER_MAX_REQUESTS_PER_PROCESS=60 \
   scripts/serve-tasks "$HOME/remorse-local"
@@ -209,7 +209,7 @@ automatic worker.
 
 The separate foreground `scripts/task-run STATE_DIR MEMBER TASK_ID` remains
 available with explicit operator authorization and limits. Stop the server first:
-this separate process requires the same exclusive workspace lock. It runs one
+this separate process requires the same exclusive state directory lock. It runs one
 queued continuation and exits. No automatic worker runs after the local server process ends.
 
 ## Tracking work from an operator turn
@@ -865,8 +865,9 @@ be empty. `task_conversation` lists each turn's image IDs under `images`, and
 `GET /images/thread/<task session>/<id>` serves each one to a member whose
 `activity` lists the thread. Images on any other change get 400.
 
-The thread opens as a chat at `?thread=<task ID>`, under the chat or space that
-started it, and reads, answers, opens and closes as that chat does. The
+A tracked Thread opens at `?thread=<session ID>` under the private Thread or
+Space that started it. Use the session from `activity` to find the task in
+its scope. A different Space can have a task with the same task ID. The
 numbered options of a pending question show as choices. A turn nobody wrote
 shows only the agent's side, except the first, which shows the task's
 description. Tool calls fold into one line per turn. Its box attaches images
@@ -905,11 +906,11 @@ execution reads shared organizational memory through existing membership permiss
 No task answer automatically becomes an organizational memory or user approval.
 The local executor also installs scoped native history recall. It can retrieve
 this member/project/account's retained earlier turns, not other members' transcripts.
-Task execution authorization covers retrieved history as accessed workspace data;
+Task execution authorization covers retrieved history as data from the authorized scope;
 it does not enable periodic learning or shared publication.
 
 The native history retains task data and answers. Explicit task-run or recurring
-task-worker authorization permits their disclosure, plus accessed workspace data,
+task-worker authorization permits their disclosure, plus data from the authorized scope,
 to the explicitly selected provider. An enabled worker can transmit an answer as soon as it is saved.
 Current membership, pinned scope/grants, event identity, execution deadline and nonterminal task state
 are checked before each model request and native top-level tool/lifecycle hook.

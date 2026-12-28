@@ -24,7 +24,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         owner.clone(),
         project.clone(),
     );
-    let space = MemorySpace::organization(&policy.scope);
+    let space = MemoryScope::organization(&policy.scope);
     let memory = MemoryStore::open(sql.clone()).await?;
     let access = MemoryAccess::personal(policy.scope.clone()).with_organization(Access::Write);
     let scoped = memory.scoped(access);

@@ -54,9 +54,7 @@ pub struct CleanHandoff {
 
 pub(super) fn check_private(binding: &SessionBinding) -> Result<(), Error> {
     let context = binding.context();
-    if context.scope().principal().as_str().starts_with("space:")
-        || binding.session().as_str() != context.task().as_str()
-    {
+    if !context.scope().is_member() || !binding.is_standalone() {
         return Err(Error::AccessDenied);
     }
     Ok(())

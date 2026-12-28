@@ -94,7 +94,7 @@ async fn bind_task(
         sql.clone(),
         scope.clone(),
         AccountId::new("local-imports")?,
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let session = SessionId::new(nanocode_platform::uuid_v7().to_string())?;
@@ -132,10 +132,9 @@ pub async fn apply(
     now: i64,
 ) -> Result<Value> {
     let directory =
-        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let access = directory.load().await?.access(member)?;
-    let tasks =
-        ScopedTasks::open(sql.clone(), access.scope().clone(), policy.workspace_bytes).await?;
+    let tasks = ScopedTasks::open(sql.clone(), access.scope().clone(), policy.state_bytes).await?;
     let delegate = matches!(&command, Command::Delegate { .. });
     let receipt = matches!(
         &command,
@@ -149,7 +148,7 @@ pub async fn apply(
             };
             if delegate && let Some(task) = tasks.delegated(&id, &intent).await? {
                 let value = serde_json::to_value(task)?;
-                budget(&value, policy.workspace_bytes)?;
+                budget(&value, policy.state_bytes)?;
                 return Ok(value);
             }
             let binding = bind_task(policy, sql, &access, id, &role).await?;
@@ -204,7 +203,7 @@ pub async fn apply(
                 return Err(Error::RequestConflict.into());
             }
             let mut receipt =
-                event_receipt(&tasks, binding, delivery, sql, policy.workspace_bytes).await?;
+                event_receipt(&tasks, binding, delivery, sql, policy.state_bytes).await?;
             receipt["duplicate"] = repeated.into();
             receipt
         }
@@ -215,7 +214,7 @@ pub async fn apply(
                 current.binding(),
                 tasks.event_delivery(current.binding(), revision).await?,
                 sql,
-                policy.workspace_bytes,
+                policy.state_bytes,
             )
             .await?
         }
@@ -223,7 +222,7 @@ pub async fn apply(
             Box::pin(tasks.group_command(
                 &AccountId::new("local-imports")?,
                 request,
-                policy.workspace_bytes,
+                policy.state_bytes,
             ))
             .await?
         }
@@ -263,7 +262,7 @@ pub async fn apply(
     if receipt && directory.load().await?.access(member)?.scope() != access.scope() {
         return Err(Error::AccessDenied.into());
     }
-    budget(&value, policy.workspace_bytes)?;
+    budget(&value, policy.state_bytes)?;
     Ok(value)
 }
 

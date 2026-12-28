@@ -54,7 +54,7 @@ settings = ('OPERATOR_BACKEND=claude\nANTHROPIC_API_KEY=synthetic-not-a-key\n'
 command = [str(root/'target/debug/remorse-local'), '--operator-preflight']
 result = run(settings, command=command)
 assert result.returncode != 0 and 'OPERATOR_AUTHORIZE' in result.stderr
-result = run(settings, {'OPERATOR_AUTHORIZE':'workspace-data-to-anthropic'}, command)
+result = run(settings, {'OPERATOR_AUTHORIZE':'scope-data-to-anthropic'}, command)
 assert result.returncode == 0, result.stderr
 assert json.loads(result.stdout)['model_requests_sent'] == 0
 assert not (state/'unused.json').exists()
@@ -62,8 +62,8 @@ print('PASS local env: literal values, shell precedence, invalid syntax, per-run
 
 inspect = [command[0], 'inspect-attachment']
 payload = json.dumps({'prompt':'Do not log PRIVATE_FILE_TEXT', 'attachment':{'mime':'image/jpeg','bytes':4,'data':'bad'}})
-consent = {'OPERATOR_AUTHORIZE':'workspace-data-to-anthropic'}
-for expected, extra in [('ATTACHMENT_AUTHORIZE', {}), ('ephemeral evidence', {'ATTACHMENT_AUTHORIZE':'workspace-data-to-anthropic'})]:
+consent = {'OPERATOR_AUTHORIZE':'scope-data-to-anthropic'}
+for expected, extra in [('ATTACHMENT_AUTHORIZE', {}), ('ephemeral evidence', {'ATTACHMENT_AUTHORIZE':'scope-data-to-anthropic'})]:
     result = subprocess.run(['/bin/sh','-eu','-c','. "$1"; shift; exec "$@"','check-attachment',str(loader),*inspect],
         cwd=state,env={**base,**consent,**extra},input=payload,capture_output=True,text=True,timeout=30)
     assert result.returncode != 0 and expected in result.stderr, result.stderr

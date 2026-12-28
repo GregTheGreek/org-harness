@@ -102,9 +102,7 @@ impl Resolutions {
 
     pub fn check(&self, binding: &SessionBinding) -> Result<(), Error> {
         binding.authorize(&self.scope)?;
-        if &self.account != binding.context().read_account()
-            || self.scope.principal().as_str().starts_with("space:")
-        {
+        if &self.account != binding.context().read_account() || !self.scope.is_member() {
             return Err(Error::AccessDenied);
         }
         if self
@@ -147,7 +145,7 @@ impl ScopedActions {
         bytes: NonZeroUsize,
     ) -> Result<Option<Resolutions>, Error> {
         binding.authorize(&self.scope)?;
-        if self.scope.principal().as_str().starts_with("space:") {
+        if !self.scope.is_member() {
             return Err(Error::AccessDenied);
         }
         let scope = serde_json::to_string(&self.scope)?;

@@ -14,26 +14,26 @@ pub struct Choice {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Read {},
-    NewSession {
+    SessionNew {
         choice: String,
         previous: Option<SessionId>,
     },
-    ReviewSession {
+    SessionReview {
         session: SessionId,
         choice: String,
         previous: Option<SessionId>,
     },
-    CreateSession {
+    SessionCreate {
         session: SessionId,
         choice: String,
         previous: Option<SessionId>,
         digest: String,
     },
-    OpenSession {
+    SessionOpen {
         session: SessionId,
         digest: String,
     },
-    CreateSpace {
+    SpaceCreate {
         revision: u64,
         id: SpaceId,
         name: String,

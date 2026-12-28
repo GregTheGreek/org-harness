@@ -107,7 +107,7 @@ impl Profile {
 }
 
 async fn read(sql: &dyn Sql, scope: &Scope) -> Result<Profile, Error> {
-    if scope.principal().as_str().starts_with("space:") {
+    if !scope.is_member() {
         return Ok(Profile::default());
     }
     let key = serde_json::to_string(scope)?;
@@ -139,7 +139,7 @@ async fn read(sql: &dyn Sql, scope: &Scope) -> Result<Profile, Error> {
 
 impl RecordStore {
     pub async fn member_clock(&self, command: Command) -> Result<Value, Error> {
-        if self.scope.principal().as_str().starts_with("space:") {
+        if !self.scope.is_member() {
             return Err(Error::AccessDenied);
         }
         let (expected, name) = match command {

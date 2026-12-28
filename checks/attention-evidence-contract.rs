@@ -56,7 +56,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     newer["revision"] = json!("v2");
     let changed = verify_again(&f, &ready["work"], vec![msg.clone()], vec![newer]).await?;
     assert_eq!(changed["last"]["reason"], "source_changed_during_review");
-    assert!(actions.list(policy.workspace_bytes).await?.is_empty());
+    assert!(actions.list(policy.state_bytes).await?.is_empty());
     for id in ["one", "two", "three", "four", "withdrawn", "settings"] {
         let ready = read(&f, id).await?;
         let input = prompt(&ready)?;
@@ -205,7 +205,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(private["inbox"].as_object().unwrap().len(), 1);
     assert!(!private.to_string().contains("PRIVATE_OBSERVATION"));
     assert!(
-        remorse::tasks::ScopedTasks::open(sql, policy.scope.clone(), policy.workspace_bytes)
+        remorse::tasks::ScopedTasks::open(sql, policy.scope.clone(), policy.state_bytes)
             .await?
             .list()
             .await?

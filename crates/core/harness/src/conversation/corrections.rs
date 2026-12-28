@@ -96,13 +96,7 @@ impl ConversationLog {
         allowed: usize,
     ) -> Result<Correction, Error> {
         let old = self.load().await?;
-        if self
-            .binding
-            .context()
-            .scope()
-            .principal()
-            .as_str()
-            .starts_with("space:")
+        if !self.binding.context().scope().is_member()
             || Turn::generated_request(after)
             || Turn::generated_request(&request)
         {

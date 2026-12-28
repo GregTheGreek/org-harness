@@ -181,7 +181,7 @@ impl Catalog {
             for id in &writing.preferences {
                 if !context.memories().iter().any(|m| {
                     &m.id == id
-                        && m.space == crate::memory::MemorySpace::personal(context.scope())
+                        && m.space == crate::memory::MemoryScope::personal(context.scope())
                         && m.note()
                             .is_ok_and(|n| n.kind == crate::memory::MemoryKind::Preference)
                 }) {

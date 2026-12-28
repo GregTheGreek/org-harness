@@ -6,7 +6,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         sql.clone(),
         policy.scope.clone(),
         AccountId::new("local-imports")?,
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let owner = &f.owner;

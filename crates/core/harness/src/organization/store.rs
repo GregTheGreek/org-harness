@@ -117,15 +117,14 @@ impl OrganizationStore {
             project_access: Access::Write,
             organization_access: Access::Write,
         };
-        if state.members.iter().any(|(principal, member)| principal.as_str().starts_with("space:")
-            || matches!(member, Membership::Active { project, .. } if project.as_str().starts_with("space:")))
+        if state
+            .members
+            .iter()
+            .any(|(principal, member)| !member.valid_for(principal))
             || state.members.get(self.owner.principal()) != Some(&expected)
-            || state.spaces.iter().any(|(id, space)| {
-                state.members.iter().any(|(principal, membership)| {
-                    principal == &id.principal()
-                        || matches!(membership, Membership::Active { project, .. } if project == &id.project())
-                }) || (space.state != SpaceState::Deleted
-                    && space.members.get(&space.owner) != Some(&SpaceRole::Contributor))
+            || state.spaces.values().any(|space| {
+                space.state != SpaceState::Deleted
+                    && space.members.get(&space.owner) != Some(&SpaceRole::Contributor)
             })
         {
             return Err(Error::InvalidRecord);

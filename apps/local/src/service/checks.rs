@@ -18,7 +18,7 @@ fn sql() -> Result<Arc<Sqlite>> {
 }
 async fn backend(sql: Arc<Sqlite>) -> Result<Backend> {
     let p = Policy::local()?;
-    Backend::open(sql, p.scope, p.workspace_bytes, p.memory_page_items).await
+    Backend::open(sql, p.scope, p.state_bytes, p.memory_page_items).await
 }
 fn runtime() -> Result<nanocode_executor::Runtime> {
     Ok(nanocode_executor::Builder::new_current_thread()
@@ -181,7 +181,7 @@ fn human_edit_retains_uncertainty_and_cannot_overwrite_preferences() -> Result<(
         let id = MemoryId::new(format!("learn-{}", c.id))?;
         let record = b
             .memory
-            .read(&MemorySpace::personal(b.actions.scope()), &id)
+            .read(&MemoryScope::personal(b.actions.scope()), &id)
             .await?;
         let note = record.note()?;
         assert_eq!(note.kind, MemoryKind::Reference);
@@ -343,7 +343,7 @@ fn targeted_correction_updates_the_exact_shared_revision_and_conflicts_are_not_o
             let memory = MemoryStore::open(sql).await?;
             b.memory = memory
                 .scoped(MemoryAccess::personal(scope.clone()).with_organization(Access::Write));
-            let space = MemorySpace::organization(&scope);
+            let space = MemoryScope::organization(&scope);
             let id = MemoryId::new("operating-guidance")?;
             let note = |document: &str| Note {
                 title: "Operating guidance".into(),
@@ -491,7 +491,7 @@ fn team_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
         let owner = policy.scope.principal();
         let write = |id: &str, expected, document: &str| Operation::MemoryWrite {
             review: None,
-            audience: backend::Audience::Personal,
+            audience: Some(remorse::memory::Audience::Personal),
             id: MemoryId::new(id).unwrap(),
             expected,
             request: RequestId::new(nanocode_platform::uuid_v4().to_string()).unwrap(),
@@ -596,14 +596,14 @@ fn team_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
             ActionStore::open(sql.clone())
                 .await?
                 .scoped(policy.scope.clone())
-                .list(policy.workspace_bytes)
+                .list(policy.state_bytes)
                 .await?
                 .is_empty()
         );
         team.handle(
             owner,
             Operation::MemoryForget {
-                audience: backend::Audience::Personal,
+                audience: remorse::memory::Audience::Personal,
                 id: MemoryId::new("style")?,
                 expected: NoteRevision::new(2)?,
                 request: RequestId::new("forget")?,
@@ -625,7 +625,7 @@ fn team_preference_review_rebinds_only_new_private_sessions() -> Result<()> {
                 revision: remorse::organization::OrganizationStore::open(
                     sql.clone(),
                     policy.scope.clone(),
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?
                 .load()
@@ -847,8 +847,7 @@ fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publicatio
         assert_eq!(legacy_child.context().catalog(), legacy.context().catalog());
         assert!(!crate::roles::is_operator_binding(&role_store, &legacy_child).await?);
         let tasks =
-            remorse::tasks::ScopedTasks::open(sql.clone(), p.scope.clone(), p.workspace_bytes)
-                .await?;
+            remorse::tasks::ScopedTasks::open(sql.clone(), p.scope.clone(), p.state_bytes).await?;
         crate::task::apply(
             &p,
             sql.clone(),
@@ -904,7 +903,7 @@ fn role_seeding_recovers_partial_initialization_without_rewriting_edits() -> Res
         let org = remorse::organization::OrganizationStore::open(
             sql.clone(),
             policy.scope.clone(),
-            policy.workspace_bytes,
+            policy.state_bytes,
         )
         .await?
         .load()
@@ -912,7 +911,7 @@ fn role_seeding_recovers_partial_initialization_without_rewriting_edits() -> Res
         let store = RoleStore::open(
             sql.clone(),
             policy.scope.organization().clone(),
-            policy.workspace_bytes,
+            policy.state_bytes,
         )
         .await?;
         let saved = store
@@ -1040,8 +1039,7 @@ fn activity_shows_recorded_origins_and_only_work_the_member_may_see_now() -> Res
         let owner = policy.scope.principal().clone();
         let bob = PrincipalId::new("bob")?;
         let directory =
-            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
-                .await?;
+            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
         let mut org = directory.load().await?;
         let active = Membership::Active {
             project: ProjectId::new("bob-project")?,
@@ -1079,7 +1077,7 @@ fn activity_shows_recorded_origins_and_only_work_the_member_may_see_now() -> Res
         };
         // Bob's own private task sits in his scope and must never reach the owner.
         let bob_scope = org.access(&bob)?.scope().clone();
-        ScopedTasks::open(sql.clone(), bob_scope.clone(), policy.workspace_bytes)
+        ScopedTasks::open(sql.clone(), bob_scope.clone(), policy.state_bytes)
             .await?
             .create_from(
                 bind(&bob_scope, "bob-private", "bob-task")?,
@@ -1087,8 +1085,7 @@ fn activity_shows_recorded_origins_and_only_work_the_member_may_see_now() -> Res
                 &bind(&bob_scope, "foreground", "bob-chat")?,
             )
             .await?;
-        let mine =
-            ScopedTasks::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        let mine = ScopedTasks::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
         mine.create_from(
             bind(&policy.scope, "from-chat", "child-session")?,
             details("From chat"),
@@ -1110,7 +1107,7 @@ fn activity_shows_recorded_origins_and_only_work_the_member_may_see_now() -> Res
             details("By hand"),
         )
         .await?;
-        ScopedTasks::open(sql.clone(), space.clone(), policy.workspace_bytes)
+        ScopedTasks::open(sql.clone(), space.clone(), policy.state_bytes)
             .await?
             .create_from(
                 bind(&space, "space-task", "space-task-session")?,

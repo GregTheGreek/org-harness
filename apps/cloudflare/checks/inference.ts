@@ -411,7 +411,7 @@ try {
   {
     const compactWindow = provider === 'antigravity' ? 512_000 : 200_000
     const team = async (operation: object, principal = owner.principal) => send({
-      policy: { scope: owner, port: 0, request_bytes: 100000, workspace_bytes: 1000000, memory_page_items: 10,
+      policy: { scope: owner, port: 0, request_bytes: 100000, state_bytes: 1000000, memory_page_items: 10,
         request_timeout_ms: 30000, sweep_interval_ms: 15000, connections: 32 },
       principal, request: { kind: 'operation', operation },
     }, '/inference-org?team')

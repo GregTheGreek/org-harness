@@ -63,7 +63,7 @@ pub struct Proof {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct NoteRead {
-    space: MemorySpace,
+    space: MemoryScope,
     id: MemoryId,
     revision: NoteRevision,
     session: SessionId,
@@ -134,7 +134,7 @@ impl Pending {
             || !proof.authorized(access)
             || note.session != proof.session
             || note.membership != proof.membership
-            || draft.visibility.space(&access.record.scope) != note.space
+            || draft.visibility.resolve(&access.record.scope) != note.space
             || note.id != draft.note_id
             || note.revision != draft.note_revision
             || !proof.observation.matches(
@@ -318,7 +318,7 @@ impl Team {
                     self.policy.request_bytes,
                 )?;
                 if let Some(copy) = copy {
-                    if copy.audience.space(scope) != current.space
+                    if copy.audience.resolve(scope) != current.space
                         || copy.kind != current.note()?.kind
                         || copy.target.as_ref().is_none_or(|target| {
                             target.id != current.id || target.revision != current.revision
@@ -341,7 +341,7 @@ impl Team {
                         &memory,
                         MemoryLimits {
                             page_items: self.policy.memory_page_items,
-                            result_bytes: self.policy.workspace_bytes,
+                            result_bytes: self.policy.state_bytes,
                         },
                         publication::Operation::Commit {
                             mutation: Box::new(mutation),

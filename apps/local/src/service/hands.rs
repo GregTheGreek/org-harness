@@ -50,7 +50,7 @@ impl Attachment {
         hand_attach::validate(&url, &grant)?;
         limits(policy, grant.workbench)?;
         let authority = Arc::new(Authority {
-            directory: OrganizationStore::open(sql, policy.scope.clone(), policy.workspace_bytes)
+            directory: OrganizationStore::open(sql, policy.scope.clone(), policy.state_bytes)
                 .await?,
             scope,
         });

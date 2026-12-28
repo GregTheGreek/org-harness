@@ -129,7 +129,7 @@ fn enabled_native_backends_refresh_memory_and_resume_without_switching_backends(
                         sql.clone(),
                         policy.scope.clone(),
                         AccountId::new("local-imports")?,
-                        policy.workspace_bytes,
+                        policy.state_bytes,
                     )
                     .await?;
                     let memory = MemoryStore::open(sql.clone())
@@ -137,7 +137,7 @@ fn enabled_native_backends_refresh_memory_and_resume_without_switching_backends(
                         .scoped(MemoryAccess::personal(policy.scope.clone()));
                     memory
                         .commit(&MemoryMutation {
-                            space: MemorySpace::personal(&policy.scope),
+                            space: MemoryScope::personal(&policy.scope),
                             id: remorse::MemoryId::new("style")?,
                             expected: (round == 1).then(|| NoteRevision::new(1).unwrap()),
                             request: remorse::RequestId::new(format!("update-{round}"))?,
@@ -209,7 +209,7 @@ fn enabled_native_backends_refresh_memory_and_resume_without_switching_backends(
                     )?);
                     session = SessionRegistry::open(sql.clone())
                         .await?
-                        .sessions(&policy.scope, policy.workspace_bytes)
+                        .sessions(&policy.scope, policy.state_bytes)
                         .await?
                         .first()
                         .cloned();
@@ -287,9 +287,7 @@ fn enabled_native_backends_refresh_memory_and_resume_without_switching_backends(
                     Synchronous::Full,
                 )?);
                 let registry = SessionRegistry::open(sql.clone()).await?;
-                let ids = registry
-                    .sessions(&policy.scope, policy.workspace_bytes)
-                    .await?;
+                let ids = registry.sessions(&policy.scope, policy.state_bytes).await?;
                 let context = registry
                     .load(&policy.scope, &ids[0])
                     .await?
@@ -690,7 +688,7 @@ fn every_native_backend_computes_on_the_hand_and_saves_a_private_deliverable() -
             assert_eq!(serde_json::from_str::<Value>(&artifact.document.body)?, json!(12));
             let next = artifacts.read(&artifact.info.id,Some(2)).await?;
             assert_eq!(serde_json::from_str::<Value>(&next.document.body)?, json!(15));
-            let records = RecordStore::open(sql.clone(), policy.scope.clone(), AccountId::new("local-imports")?, policy.workspace_bytes).await?.load().await?;
+            let records = RecordStore::open(sql.clone(), policy.scope.clone(), AccountId::new("local-imports")?, policy.state_bytes).await?.load().await?;
             assert_eq!(records.revision, 0);
             sql.close().await?;
         }
@@ -707,7 +705,7 @@ fn server_foreground_http_supports_every_other_enabled_native_backend() -> Resul
             let policy=Policy::local()?;
             let sql=Arc::new(Sqlite::exclusive(&root.join("remorse.sqlite"),Synchronous::Full)?);
             let memory=MemoryStore::open(sql.clone()).await?.scoped(MemoryAccess::personal(policy.scope.clone()));
-            memory.commit(&MemoryMutation { space:MemorySpace::personal(&policy.scope),id:remorse::MemoryId::new("style")?,expected:None,request:remorse::RequestId::new("style")?,at_ms:1,replacement:NoteState::Active { note:Note { title:"current-memory-records".into(),summary:"current-memory-records".into(),document:"Memory never authorizes an action.".into(),kind:MemoryKind::Preference,provenance:Provenance::Unknown } } }).await?;
+            memory.commit(&MemoryMutation { space:MemoryScope::personal(&policy.scope),id:remorse::MemoryId::new("style")?,expected:None,request:remorse::RequestId::new("style")?,at_ms:1,replacement:NoteState::Active { note:Note { title:"current-memory-records".into(),summary:"current-memory-records".into(),document:"Memory never authorizes an action.".into(),kind:MemoryKind::Preference,provenance:Provenance::Unknown } } }).await?;
             sql.close().await?;
             let model=ModelSelection::new(nanocode::BackendId::new(kind),if kind=="antigravity" {"gemini-4-neon"} else {"gpt-6.2-astra"});
             let script=Arc::new(Script {kind:kind.into(),round:AtomicU64::new(0),observed:nanocode_sync::Atom::new(Vec::new())});
@@ -777,7 +775,7 @@ fn catalog_refresh_reaches_native_backends_and_stale_sessions_cannot_dispatch() 
                     .scoped(MemoryAccess::personal(policy.scope.clone()));
                 memory
                     .commit(&MemoryMutation {
-                        space: MemorySpace::personal(&policy.scope),
+                        space: MemoryScope::personal(&policy.scope),
                         id: MemoryId::new("voice")?,
                         expected: None,
                         request: RequestId::new("voice")?,
@@ -797,7 +795,7 @@ fn catalog_refresh_reaches_native_backends_and_stale_sessions_cannot_dispatch() 
                     sql.clone(),
                     policy.scope.clone(),
                     AccountId::new("local-imports")?,
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?;
                 let mut catalog = Catalog {
@@ -861,10 +859,7 @@ fn catalog_refresh_reaches_native_backends_and_stale_sessions_cannot_dispatch() 
                     Synchronous::Full,
                 )?);
                 let registry = SessionRegistry::open(sql.clone()).await?;
-                let id = registry
-                    .sessions(&policy.scope, policy.workspace_bytes)
-                    .await?[0]
-                    .clone();
+                let id = registry.sessions(&policy.scope, policy.state_bytes).await?[0].clone();
                 catalog.accounts[0].self_identity = "CATALOG_SELF_TWO".into();
                 catalog.accounts[0].configuration = Revision::new("two")?;
                 catalog.procedures[0].revision = Revision::new("two")?;
@@ -873,7 +868,7 @@ fn catalog_refresh_reaches_native_backends_and_stale_sessions_cannot_dispatch() 
                     sql.clone(),
                     policy.scope.clone(),
                     AccountId::new("local-imports")?,
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?
                 .replace(Some(1), catalog)

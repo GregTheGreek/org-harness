@@ -80,14 +80,7 @@ impl ConversationLog {
         prompt: &str,
         has_images: bool,
     ) -> Result<(), Error> {
-        if !self
-            .binding
-            .context()
-            .scope()
-            .principal()
-            .as_str()
-            .starts_with("space:")
-        {
+        if self.binding.context().scope().is_member() {
             self.mark(request, "admitted", "").await?;
             if !Turn::generated_request(request) {
                 if candidate(prompt) {

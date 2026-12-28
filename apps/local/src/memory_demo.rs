@@ -59,7 +59,7 @@ async fn configured_phase(
     )?);
     let store = MemoryStore::open(sql.clone()).await?;
     let scope = fixture::scope("demo-user")?;
-    let space = MemorySpace::personal(&scope);
+    let space = MemoryScope::personal(&scope);
     let memory = store.scoped(MemoryAccess::personal(scope.clone()));
     let id = MemoryId::new("writing-style")?;
     let limits = MemoryLimits {

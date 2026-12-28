@@ -78,7 +78,7 @@ impl Host for Probe {
                 let store = OrganizationStore::open(
                     context.sql,
                     context.policy.scope.clone(),
-                    context.policy.workspace_bytes,
+                    context.policy.state_bytes,
                 )
                 .await?;
                 let mut org = store.load().await?;
@@ -118,7 +118,7 @@ async fn import_coverage(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         ProjectId::new("private")?,
     );
     let account = AccountId::new("imports")?;
-    let bytes = Policy::local()?.workspace_bytes;
+    let bytes = Policy::local()?.state_bytes;
     let store = records::RecordStore::open(sql.clone(), scope.clone(), account.clone(), bytes).await?;
     let mut records = store.load().await?;
     let import = |id: &str, content: &str| Command::Import {
@@ -489,7 +489,7 @@ async fn task_host_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let peer = PrincipalId::new("peer")?;
     let unknown = PrincipalId::new("unknown")?;
     let directory =
-        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let mut team = Team::open_hosted(sql.clone(), policy.clone(), "task-token".into()).await?;
     assert!(team.task_admit(&unknown).await.is_err());
     let create = json!({"op":"tasks","command":{"command":"create","id":"task","role":"executive","details":{"title":"Inspect admission","rationale":"Only explicit starts execute","description":"Credential-free receipt check"}}});
@@ -871,7 +871,7 @@ async fn task_decision_contract(
     peer: &PrincipalId,
 ) -> Result<()> {
     use remorse::tasks::{ScopedTasks, TaskChange, TaskDetails};
-    let tasks = ScopedTasks::open(sql, scope.clone(), Policy::local()?.workspace_bytes).await?;
+    let tasks = ScopedTasks::open(sql, scope.clone(), Policy::local()?.state_bytes).await?;
     let binding = SessionBinding::new(
         SessionId::new("space-task")?,
         ContextSnapshot::new(scope, TaskId::new("plan")?, AccountId::new("shared-source")?,
@@ -1063,7 +1063,7 @@ async fn document_contract(
     assert_eq!(call(team,owner,delete).await?["sessions"],deleted["sessions"]);
     let org=directory.load().await?;
     let scope=Scope::space(org.organization.clone(),&space);
-    let max=Policy::local()?.workspace_bytes;
+    let max=Policy::local()?.state_bytes;
     let reopened=SessionRegistry::open(sql).await?;
     assert_eq!(json!(reopened.retired_space_sessions(&org,&scope,max).await?),deleted["sessions"]);
     assert!(reopened.sessions(&scope,max).await?.is_empty());
@@ -1176,7 +1176,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     );
     assert_eq!(calls.dispatch.load(Ordering::SeqCst), 0);
     let directory =
-        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let membership = || Membership::Active {
         project: policy.scope.project().clone(),
         project_access: Access::Read,

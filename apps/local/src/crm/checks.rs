@@ -136,7 +136,7 @@ fn policy() -> crm::Policy {
         writer: scope().principal().clone(),
         procedure: "procedure".into(),
         memories: vec![crm::MemoryReference {
-            space: MemorySpace::personal(&scope()),
+            space: MemoryScope::personal(&scope()),
             id: MemoryId::new("procedure-correction").unwrap(),
         }],
         page_items: 1.try_into().unwrap(),
@@ -189,7 +189,7 @@ async fn setup() -> Result<(Arc<Sqlite>, crm::Service, Arc<Provider>)> {
     let memory = MemoryStore::open(sql.clone())
         .await?
         .scoped(MemoryAccess::personal(scope()));
-    memory.commit(&MemoryMutation {space:MemorySpace::personal(&scope()),id:MemoryId::new("procedure-correction")?,request:RequestId::new("teach")?,expected:None,at_ms:100,replacement:NoteState::Active {note:Note {title:"Correction".into(),summary:"Historical source is not current truth".into(),document:"Old sync assumptions are stale. Verify live state; never create a duplicate company.".into(),kind:MemoryKind::Feedback,provenance:Provenance::Unknown}}}).await?;
+    memory.commit(&MemoryMutation {space:MemoryScope::personal(&scope()),id:MemoryId::new("procedure-correction")?,request:RequestId::new("teach")?,expected:None,at_ms:100,replacement:NoteState::Active {note:Note {title:"Correction".into(),summary:"Historical source is not current truth".into(),document:"Old sync assumptions are stale. Verify live state; never create a duplicate company.".into(),kind:MemoryKind::Feedback,provenance:Provenance::Unknown}}}).await?;
     let provider = Arc::new(Provider::new());
     let service = crm::Service::open(
         sql.clone(),
@@ -272,7 +272,7 @@ fn crm_complete_workflow_requires_exact_review_and_preserves_private_context() -
         assert_eq!(
             memory
                 .read(
-                    &MemorySpace::personal(&scope()),
+                    &MemoryScope::personal(&scope()),
                     &MemoryId::new("procedure-correction")?
                 )
                 .await?
@@ -432,7 +432,7 @@ fn crm_changed_source_memory_and_provider_state_invalidate_review() -> Result {
                         .scoped(MemoryAccess::personal(scope()));
                     let old = store
                         .read(
-                            &MemorySpace::personal(&scope()),
+                            &MemoryScope::personal(&scope()),
                             &MemoryId::new("procedure-correction")?,
                         )
                         .await?;

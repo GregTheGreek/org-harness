@@ -36,7 +36,7 @@ pub async fn verify(
         sql.clone(),
         scope.clone(),
         AccountId::new("shared-source")?,
-        Policy::local()?.workspace_bytes,
+        Policy::local()?.state_bytes,
     )
     .await?;
     let mut state = records.load().await?;

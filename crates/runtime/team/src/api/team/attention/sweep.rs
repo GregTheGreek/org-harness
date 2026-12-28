@@ -141,14 +141,11 @@ pub(super) enum Change {
 impl Team {
     pub(super) async fn refresh_suggestions(&self, scope: &Scope, state: &mut State) -> Result<()> {
         if !state.suggestions.is_empty() {
-            let eligible = tasks::ScopedTasks::open(
-                self.sql.clone(),
-                scope.clone(),
-                self.policy.workspace_bytes,
-            )
-            .await?
-            .proposals()
-            .await?;
+            let eligible =
+                tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), self.policy.state_bytes)
+                    .await?
+                    .proposals()
+                    .await?;
             state
                 .suggestions
                 .retain(|_, s| eligible.get(&s.id) == Some(&s.revision));

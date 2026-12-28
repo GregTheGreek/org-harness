@@ -730,7 +730,7 @@ impl Team {
                                 self.sql.clone(),
                                 scope.clone(),
                                 authority.record.account.clone(),
-                                self.policy.workspace_bytes,
+                                self.policy.state_bytes,
                             )
                             .await?;
                             Box::pin(store.sweep_captures(now)).await?;

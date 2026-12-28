@@ -18,7 +18,7 @@ fn scope() -> Scope {
 fn record(provenance: Provenance) -> MemoryRecord {
     MemoryRecord {
         format: 1,
-        space: MemorySpace::organization(&scope()),
+        space: MemoryScope::organization(&scope()),
         id: MemoryId::new("reference").unwrap(),
         revision: NoteRevision::new(2).unwrap(),
         modified_at_ms: 2_000,
@@ -227,7 +227,7 @@ fn memory_recall_is_opt_in_scoped_bounded_and_preserves_the_canonical_record() -
         };
         let tools = |bytes| -> std::result::Result<MemoryTools, Error> {
             MemoryTools::new(binding.clone(), memory.clone(), limits(bytes))?
-                .with_default_space(original.space.clone())
+                .with_default_memory_scope(original.space.clone())
         };
         let (ok, legacy) = read(tools(100_000)?.into_tools(), "session").await?;
         assert!(ok);

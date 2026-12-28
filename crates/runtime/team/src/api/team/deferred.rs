@@ -167,7 +167,7 @@ impl Team {
                 }],
             )
             .await?;
-        let limit = self.policy.workspace_bytes.get();
+        let limit = self.policy.state_bytes.get();
         let mut record = match rows.first().ok_or(Error::InvalidRecord)?.as_slice() {
             [] if matches!(step, Step::Claim) => Record {
                 request: digest,

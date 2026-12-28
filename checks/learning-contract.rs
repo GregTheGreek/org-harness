@@ -130,7 +130,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         sql.clone(),
         scope.clone(),
         account.clone(),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let catalog = source.catalog(&scope, execution.clone())?;
@@ -188,7 +188,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert!(f.run(104, result.clone()).await.is_err());
     f.host["source"]["viewer_id"] = json!("U_owner");
     let records =
-        records::RecordStore::open(sql.clone(), scope.clone(), account, policy.workspace_bytes).await?;
+        records::RecordStore::open(sql.clone(), scope.clone(), account, policy.state_bytes).await?;
     for enabled in [false, true] {
         let mut state = records.load().await?;
         state.apply(
@@ -309,7 +309,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             .await?;
         let receipt = &saved["review"]["memory"]["receipt"];
         assert_eq!(receipt["revision"], round);
-        let personal = memory::MemorySpace::personal(&scope);
+        let personal = memory::MemoryScope::personal(&scope);
         assert_eq!(receipt["space"], json!(personal));
         let memory = memory::MemoryStore::open(sql.clone())
             .await?

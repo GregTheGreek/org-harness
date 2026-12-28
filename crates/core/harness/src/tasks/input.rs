@@ -109,7 +109,7 @@ impl ScopedTasks {
         count: NonZeroU32,
     ) -> Result<Vec<TaskEvent>, Error> {
         binding.authorize(&self.scope)?;
-        if self.scope.principal().as_str().starts_with("space:") {
+        if !self.scope.is_member() {
             return Err(Error::AccessDenied);
         }
         let scope = serde_json::to_string(&self.scope)?;

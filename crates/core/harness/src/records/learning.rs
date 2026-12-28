@@ -91,7 +91,7 @@ impl ScopeRecords {
         &mut self,
         message: &crate::spaces::SpaceMessage,
     ) -> Result<bool, Error> {
-        if !self.scope.principal().as_str().starts_with("space:") || !self.learning_enabled {
+        if self.scope.space_id().is_none() || !self.learning_enabled {
             return Err(Error::AccessDenied);
         }
         let id = format!(

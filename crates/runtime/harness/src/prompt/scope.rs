@@ -8,7 +8,7 @@ use crate::{
 };
 use nanocode_tool_host::embedded::HostFuture;
 
-pub struct WorkspaceContextSource {
+pub struct ScopeContextSource {
     directory: OrganizationStore,
     records: RecordStore,
     memory: ScopedMemory,
@@ -16,7 +16,7 @@ pub struct WorkspaceContextSource {
     actions: Option<(ScopedActions, std::num::NonZeroUsize)>,
 }
 
-impl WorkspaceContextSource {
+impl ScopeContextSource {
     pub fn new(
         directory: OrganizationStore,
         records: RecordStore,
@@ -42,7 +42,7 @@ impl WorkspaceContextSource {
     }
 }
 
-impl TurnContextSource for WorkspaceContextSource {
+impl TurnContextSource for ScopeContextSource {
     fn load<'a>(
         &'a self,
         binding: &'a SessionBinding,

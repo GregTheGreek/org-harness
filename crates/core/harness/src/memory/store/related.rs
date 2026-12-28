@@ -108,7 +108,7 @@ pub struct RelatedEntry {
 
 #[derive(Serialize)]
 pub struct RelatedPage {
-    pub space: MemorySpace,
+    pub space: MemoryScope,
     pub entries: Vec<RelatedEntry>,
     pub next: Option<String>,
 }
@@ -116,7 +116,7 @@ pub struct RelatedPage {
 impl ScopedMemory {
     pub async fn related(
         &self,
-        space: &MemorySpace,
+        space: &MemoryScope,
         query: &str,
         after: Option<&str>,
         limits: MemoryLimits,
@@ -126,7 +126,7 @@ impl ScopedMemory {
 
     pub async fn related_with_preview(
         &self,
-        space: &MemorySpace,
+        space: &MemoryScope,
         query: &str,
         after: Option<&str>,
         limits: MemoryLimits,
@@ -136,7 +136,7 @@ impl ScopedMemory {
 
     async fn rank(
         &self,
-        space: &MemorySpace,
+        space: &MemoryScope,
         query: &str,
         after: Option<&str>,
         limits: MemoryLimits,

@@ -259,7 +259,7 @@ impl Router {
         if run.event.is_some()
             || run.request.as_str().starts_with("org-action-")
             || run.request.as_str().starts_with(super::research::PREFIX)
-            || context.scope().principal().as_str().starts_with("space:")
+            || !context.scope().is_member()
         {
             return Ok(Plan::Base {
                 reason: Reason::Automation,

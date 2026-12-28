@@ -2,9 +2,9 @@ use crate::{
     ActionTools, ArtifactTools, Error, Scope, SessionBinding, SessionRegistry,
     actions::ActionStore,
     artifacts::ScopedArtifacts,
-    memory::{MemoryLimits, MemorySpace, MemoryStore, MemoryTools, ScopedMemory},
+    memory::{MemoryLimits, MemoryScope, MemoryStore, MemoryTools, ScopedMemory},
     organization::OrganizationStore,
-    prompt::{TurnAuthorization, TurnContext, TurnContextSource, WorkspaceContextSource},
+    prompt::{ScopeContextSource, TurnAuthorization, TurnContext, TurnContextSource},
     records::{CurrentTurn, RecordStore, learning_tools_with_memory, sources},
     spaces::{SpaceTurn, SpaceTurns},
     tasks::{ScopedTasks, TaskBindingFactory, TaskCatalog},
@@ -190,21 +190,21 @@ impl Brain {
     }
 
     pub fn tools(&self, factory: Arc<dyn TaskBindingFactory>) -> Result<Vec<FunctionTool>, Error> {
-        self.tools_with_default_space(
+        self.tools_with_default_memory_scope(
             factory,
-            MemorySpace::organization(self.binding.context().scope()),
+            MemoryScope::organization(self.binding.context().scope()),
         )
     }
 
-    pub fn tools_with_default_space(
+    pub fn tools_with_default_memory_scope(
         &self,
         factory: Arc<dyn TaskBindingFactory>,
-        default_space: MemorySpace,
+        default_memory_scope: MemoryScope,
     ) -> Result<Vec<FunctionTool>, Error> {
         let binding = &self.binding;
         let limits = self.limits.memory;
         let mut tools = MemoryTools::new(binding.clone(), self.memory.clone(), limits)?
-            .with_default_space(default_space)?
+            .with_default_memory_scope(default_memory_scope)?
             .with_membership(self.directory.clone())
             .with_recall_context()
             .into_tools();
@@ -278,7 +278,7 @@ impl TurnContextSource for Brain {
             let space = organization
                 .space_of(binding.context().scope())
                 .map(|(_, space)| (space.name.clone(), space.goal.clone()));
-            let context = WorkspaceContextSource::new(
+            let context = ScopeContextSource::new(
                 self.directory.clone(),
                 self.records.clone(),
                 self.memory.clone(),

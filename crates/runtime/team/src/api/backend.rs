@@ -55,24 +55,10 @@ pub enum SpaceLearning {
     },
 }
 
-#[derive(Clone, Copy, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Audience {
-    #[default]
-    #[serde(skip)]
-    Implicit,
-    Personal,
-    Project,
-    Organization,
-}
-impl Audience {
-    fn space(self, scope: &Scope) -> MemorySpace {
-        match self {
-            Self::Personal => MemorySpace::personal(scope),
-            Self::Project => MemorySpace::project(scope),
-            Self::Implicit | Self::Organization => MemorySpace::organization(scope),
-        }
-    }
+fn explicit_audience<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<Audience>, D::Error> {
+    Audience::deserialize(input).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -397,8 +383,8 @@ pub enum Operation {
     },
     MemoryWrite {
         review: Option<SharedReview>,
-        #[serde(default)]
-        audience: Audience,
+        #[serde(default, deserialize_with = "explicit_audience")]
+        audience: Option<Audience>,
         id: MemoryId,
         expected: Option<NoteRevision>,
         request: RequestId,
@@ -745,7 +731,7 @@ impl Backend {
                 let page = self
                     .memory
                     .search(
-                        &audience.space(self.actions.scope()),
+                        &audience.resolve(self.actions.scope()),
                         &query,
                         after.as_ref(),
                         MemoryLimits {
@@ -758,7 +744,7 @@ impl Backend {
             }
             Operation::MemoryRead { audience, id } => Ok(serde_json::to_value(
                 self.memory
-                    .inspect(&audience.space(self.actions.scope()), &id)
+                    .inspect(&audience.resolve(self.actions.scope()), &id)
                     .await?,
             )?),
             Operation::MemoryWrite {
@@ -774,14 +760,14 @@ impl Backend {
                 kind,
             } => {
                 let audience = match audience {
-                    Audience::Implicit if kind == MemoryKind::Preference => Audience::Personal,
-                    Audience::Implicit if expected.is_some() => {
+                    None if kind == MemoryKind::Preference => Audience::Personal,
+                    None if expected.is_some() => {
                         return Err(Error::InvalidInput(
                             "Name the audience of the note to edit".into(),
                         )
                         .into());
                     }
-                    other => other,
+                    other => other.unwrap_or_default(),
                 };
                 let provenance = match audience {
                     Audience::Personal => Provenance::UserStatement {
@@ -807,7 +793,7 @@ impl Backend {
                 };
                 note.validate()?;
                 let mutation = MemoryMutation {
-                    space: audience.space(self.actions.scope()),
+                    space: audience.resolve(self.actions.scope()),
                     id,
                     expected,
                     request,
@@ -824,7 +810,7 @@ impl Backend {
                 at_ms,
             } => {
                 let mutation = MemoryMutation {
-                    space: audience.space(self.actions.scope()),
+                    space: audience.resolve(self.actions.scope()),
                     id,
                     expected: Some(expected),
                     request,

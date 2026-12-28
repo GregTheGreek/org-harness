@@ -3,7 +3,7 @@ use remorse::{
     catalog::{Catalog, CatalogRecord, ExecutionProfile},
     conversation::{ConversationLog, ProcedureUse, StopReason},
     procedures::Procedure,
-    prompt::{TurnContext, WorkspaceContext, observe_procedure_input},
+    prompt::{TurnContext, RecordContext, observe_procedure_input},
     *,
 };
 use serde_json::{Value, json};
@@ -95,7 +95,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
                 &binding,
                 1,
                 1,
-                WorkspaceContext::LocalImports {
+                RecordContext {
                     revision: 1,
                     source_count: 0,
                     learning_enabled: false,

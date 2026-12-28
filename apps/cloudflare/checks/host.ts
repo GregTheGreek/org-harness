@@ -831,7 +831,7 @@ async function verify() {
   await api({ op: 'settings' }, token('stranger@example.test'), 403)
   // A signed-in member gets the chat client, marked as an edge session. Strangers and unsigned requests get no page.
   // Chat and space links reload the same page; the client resolves the ID against the member's own lists.
-  const links = ['/?chat=0190a3f4-0000-7000-8000-000000000001', '/?space=room']
+  const links = ['/?thread=0190a3f4-0000-7000-8000-000000000001', '/?space=room']
   for (const path of ['/', '/index.html', '/app.js', '/style.css', ...links]) {
     const response = await fetch(base + path, { headers: { 'cf-access-jwt-assertion': owner } })
     Assert.equal(response.status, 200, path)

@@ -49,9 +49,9 @@
       // Only the owner may adopt a starter procedure. An offer the owner declined on this device stays hidden until it changes.
       upgrades = snapshot.member?.owner !== true ? [] : (await Promise.all(STARTERS.map(id => api({op: 'guidance_preview', id}).catch(() => null))))
         .filter(offer => offer?.status === 'offer' && localStorage.getItem(`declined-${offer.approval.digest}`) === null);
-      // Each private chat on the hosted Worker keeps its own review. The local server has no such review, and task and space
+      // Each private thread on the hosted Worker keeps its own review. The local server has no such review, and task and space
       // sessions are refused, so those chats add nothing.
-      const reviews = await Promise.all((sessions.entries || []).filter(e => !e.space && !e.parent).map(e =>
+      const reviews = await Promise.all(sessions.entries.map(e =>
         api({op: 'memory_review', session: e.session, command: {op: 'read'}}).then(r => ({session: e.session, title: e.title, revision: r.revision, pending: r.pending || []}), () => null)));
       chats = reviews.filter(Boolean);
       const pages = await Promise.all(audiences().map(async ({id}) => {
@@ -177,7 +177,7 @@
   // A suggestion from an imported document. Its excerpt is the evidence; the agent's uncertainty, or a plain default, the uncertainty.
   function recordSuggestion(candidate) {
     const key = `d:${candidate.id}`, inference = candidate.inference, source = records.sources[candidate.source];
-    const from = source?.origin ? 'Your chat' : source?.title || 'A removed document';
+    const from = source?.origin ? 'Your thread' : source?.title || 'A removed document';
     const state = formOf(key, () => ({audience: candidate.target ? spaceAudience(candidate.target.space) : 'personal', kind: 'reference', title: candidate.title,
       summary: inference ? inference.summary : firstLine(candidate.excerpt), document: inference ? inference.document : candidate.excerpt}));
     if (candidate.state.status === 'blocked') return blockedCard(candidate.id, state.title, candidate.state.reason);
@@ -193,7 +193,7 @@
       }});
   }
 
-  // A suggestion the hosted reviewer drew from one of the member's private chats, saved with `edit` then a separate
+  // A suggestion the hosted reviewer drew from one of the member's private threads, saved with `edit` then a separate
   // `approve`. A private save cites the chat excerpt; a shared one never carries it.
   function chatSuggestion(chat, proposed) {
     const key = `h:${chat.session}:${proposed.id}`, draft = proposed.draft, target = draft.correction?.target;
@@ -210,7 +210,7 @@
       return item;
     }
     return proposal(key, {id: proposed.id, at: proposed.at_ms, tags: [...update(target), ...(target ? [chip(state.audience)] : [])],
-      quote: quoted(chat.title ? `Your chat “${chat.title}”` : 'Your chat', draft.excerpt), picker: target ? null : pick(state),
+      quote: quoted(chat.title ? `Your thread “${chat.title}”` : 'Your thread', draft.excerpt), picker: target ? null : pick(state),
       kinds: ['preference', 'procedure', 'reference', 'feedback', 'observation'],
       notice: publication.conflict ? 'The saved memory changed since. Save again to replace it.' : null,
       onDismiss: () => act(key, () => run({op: 'dismiss', revision: chat.revision, id: proposed.id})),
@@ -218,7 +218,7 @@
         let base = target && {id: target.id, revision: target.revision};
         // After a conflict the save replaces the newer version.
         if (base && publication.conflict) base.revision = (await api({op: 'memory_read', audience: s.audience, id: target.id})).revision;
-        const evidence = s.audience === 'personal' ? `In my chat: “${draft.excerpt}”` : 'Approved by the member from a suggestion in a private chat.';
+        const evidence = s.audience === 'personal' ? `In my chat: “${draft.excerpt}”` : 'Approved by the member from a suggestion in a private thread.';
         const saved = {audience: s.audience, target: base || null, kind: s.kind, title: s.title.trim(), summary: s.summary.trim(),
           document: (s.document || s.summary).trim(), evidence, uncertainty: draft.uncertainty || 'Stated once in a chat.'};
         const edited = await run({op: 'edit', revision: chat.revision, id: proposed.id, copy: saved});
@@ -346,8 +346,8 @@
     if (confirming.has(key)) {
       // Forgetting removes the memory for everyone who can see it. Sources it came from are kept.
       const ask = node('div', 'mem-actions');
-      ask.append(node('span', 'mem-hint mem-grow', shared ? `Forget this for everyone in ${audienceName(entry.audience)}? The documents and chats it came from are kept.`
-        : 'Forget this memory? The documents and chats it came from are kept.'));
+      ask.append(node('span', 'mem-hint mem-grow', shared ? `Forget this for everyone in ${audienceName(entry.audience)}? The original documents and conversations are kept.`
+        : 'Forget this memory? The original documents and conversations are kept.'));
       const keep = button('Keep', () => { confirming.delete(key); draw(); }); keep.className = 'secondary'; keep.disabled = !!busy;
       const request = fresh('forget');
       ask.append(keep, actionButton('Forget', key, () => act(key, () => api({op: 'memory_forget', audience: entry.audience, id: entry.id, expected: entry.revision, request, at_ms: Date.now()})), true));
@@ -401,10 +401,10 @@
   }
 
   function show(on) {
-    // One page replaces the chat at a time: leave Workflows the way All chats does.
+    // One page replaces the chat at a time: leave Workflows the way All threads does.
     if (on && document.body.dataset.page === 'workflows') document.getElementById('view-all').click();
     open = on; page.hidden = !on; document.body.dataset.page = on ? 'memories' : '';
-    if (on) document.getElementById('sidebar').hidden = true; // Leaving goes through All chats, which shows the sidebar again.
+    if (on) document.getElementById('sidebar').hidden = true; // Leaving goes through All threads, which shows the sidebar again.
     document.querySelector('.chat').hidden = on;
     tab.classList.toggle('on', on); tab.setAttribute('aria-pressed', String(on));
     if (on) { draw(); load(); }

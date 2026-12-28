@@ -236,7 +236,7 @@
     try {
       const rows = await schedules();
       for (const row of rows) box.append(item(row.assignment, row.status, () => schedule(row.assignment)));
-      if (!rows.length) box.append(node('div', 'hint', 'Ask for a recurring report in a private chat to preview a schedule.'));
+      if (!rows.length) box.append(node('div', 'hint', 'Ask for a recurring report in a private thread to preview a schedule.'));
     } catch (error) { box.append(node('div', 'review-error', error.message)); }
   }
   function links() {
@@ -255,11 +255,11 @@
   function attach(thread, chat, space) {
     if (!who) return;
     const group = node('div', 'review-links'); group.id = 'review-links';
-    const spaceId = space?.id || chat?.space || app.where().space || (chat?.parent?.startsWith('space:') ? chat.parent.slice(6) : '');
+    const spaceId = chat?.space || '';
     const room = space || app.spaces().find(s => s.id === spaceId);
     group.dataset.space = spaceId;
-    group.dataset.session = chat?.taskSession || chat?.session || '';
-    if (chat?.kind === 'task') group.dataset.task = chat.session.slice(5);
+    group.dataset.session = chat?.session || '';
+    if (chat?.kind === 'task') group.dataset.task = chat.task;
     thread.append(group);
     if (currentSpaceId !== room?.id) {
       shared = []; currentSpaceId = room?.id;
@@ -279,7 +279,7 @@
     try {
       const {accounts, items} = await connected({op: 'permissions'});
       if (!accounts.length) { box.textContent = 'No accounts need permission.'; return; }
-      box.append(node('div', '', 'Allow one read of up to ' + items + ' recent items from the selected account. Remorse retains a private session and can save observations for you. This grants no permission to send messages.'));
+      box.append(node('div', '', 'Allow one read of up to ' + items + ' recent items from the selected account. Remorse retains a private thread and can save observations for you. This grants no permission to send messages.'));
       for (const {account, configuration} of accounts) {
         box.append(line('Account', account), line('Configuration', configuration),
           tools(action(box, 'Allow and retain · ' + account, async () => {

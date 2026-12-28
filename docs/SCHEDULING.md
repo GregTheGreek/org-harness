@@ -95,7 +95,7 @@ The host supplies the confirmed clock, catalog pin and per-run bounds.
 A nonexistent local time is skipped and the earlier occurrence wins on a
 repeated hour.
 
-Select **Review schedule** in the [private chat](CLIENT.md#drafts-and-schedules).
+Select **Review schedule** in the [private Thread](CLIENT.md#drafts-and-schedules).
 Check upcoming local dates, accounts, model and per-run limits. Approve the
 displayed revision or decline it. Settings also lists scheduled and paused
 reports. After a clock change refresh the preview to obtain a new proof.

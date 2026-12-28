@@ -157,15 +157,12 @@ pub(crate) fn run_live(root: &Path, member: &str, task: &str) -> Result<()> {
                 Synchronous::Full,
             )?);
             let result: Result<()> = async {
-                let directory = OrganizationStore::open(
-                    sql.clone(),
-                    policy.scope.clone(),
-                    policy.workspace_bytes,
-                )
-                .await?;
+                let directory =
+                    OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes)
+                        .await?;
                 let access = directory.load().await?.access(&member)?;
                 let tasks =
-                    ScopedTasks::open(sql.clone(), access.scope().clone(), policy.workspace_bytes)
+                    ScopedTasks::open(sql.clone(), access.scope().clone(), policy.state_bytes)
                         .await?;
                 let task = tasks.read(&task).await?;
                 nanocode_platform::timeout(

@@ -89,8 +89,7 @@ impl Team {
         admission: Admission,
     ) -> Result<Self> {
         let directory =
-            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
-                .await?;
+            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
         let org = directory.load().await?;
         if org.revision == 0 {
             directory.save(&org).await?;
@@ -145,7 +144,7 @@ impl Team {
             let backend = Backend::open(
                 self.sql.clone(),
                 scope,
-                self.policy.workspace_bytes,
+                self.policy.state_bytes,
                 self.policy.memory_page_items,
             )
             .await?;
@@ -170,7 +169,7 @@ impl Team {
                     let tasks = remorse_runtime::tasks::ScopedTasks::open(
                         self.sql.clone(),
                         org.access(principal)?.scope().clone(),
-                        self.policy.workspace_bytes,
+                        self.policy.state_bytes,
                     )
                     .await?;
                     crate::task::advance_due(&tasks, super::now()?).await.err()
@@ -334,9 +333,7 @@ impl Team {
     ) -> Result<Value> {
         let mut result =
             json!({"action":action.id,"verified_revision":action.revision,"duplicate":duplicate});
-        if action.origin.as_str() == action.task.as_str()
-            && !principal.as_str().starts_with("space:")
-        {
+        if action.origin.as_str() == action.task.as_str() && principal.is_member() {
             let binding = self.foreground_binding(principal, &action.origin).await?;
             if binding.context().read_account() == &action.message.account {
                 result["wake_session"] = json!(action.origin);
@@ -419,7 +416,7 @@ impl Team {
                 self.sql.clone(),
                 scope.clone(),
                 binding.context().read_account().clone(),
-                self.policy.workspace_bytes,
+                self.policy.state_bytes,
             )
             .await?
             .check(&binding)
@@ -445,7 +442,7 @@ impl Team {
             return Err(Error::AccessDenied.into());
         }
         let tasks =
-            tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), self.policy.workspace_bytes)
+            tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), self.policy.state_bytes)
                 .await?;
         let (event, duplicate) = tasks
             .observe_reply(route, observation, super::now()?)
@@ -470,7 +467,7 @@ impl Team {
         crate::task::admit(
             self.sql.clone(),
             scope,
-            self.policy.workspace_bytes,
+            self.policy.state_bytes,
             super::now()?,
         )
         .await
@@ -535,7 +532,7 @@ impl Team {
             return Ok(scope.principal().clone());
         }
         let tasks =
-            tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), self.policy.workspace_bytes)
+            tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), self.policy.state_bytes)
                 .await?;
         let mut sender = None;
         let task = tasks.read(binding.context().task()).await?;
@@ -580,7 +577,7 @@ impl Team {
             let attempts = remorse_runtime::tasks::TaskAttempts::open(
                 self.sql.clone(),
                 scope,
-                self.policy.workspace_bytes,
+                self.policy.state_bytes,
             )
             .await?;
             if let Some((attempt, _)) = crate::task::reservation(&attempts.list().await?) {
@@ -600,8 +597,7 @@ impl Team {
         let mut open = Vec::new();
         for scope in self.scheduler_scopes(principal).await? {
             let tasks =
-                tasks::ScopedTasks::open(self.sql.clone(), scope, self.policy.workspace_bytes)
-                    .await?;
+                tasks::ScopedTasks::open(self.sql.clone(), scope, self.policy.state_bytes).await?;
             let archived = tasks.archived().await?;
             for task in tasks.list().await? {
                 let session = task.binding().session();
@@ -652,7 +648,7 @@ impl Team {
             &scopes,
             &crate::task::Limits {
                 quota_scope: &self.policy.scope,
-                bytes: self.policy.workspace_bytes,
+                bytes: self.policy.state_bytes,
                 stale_ms,
                 quota,
                 parallel,
@@ -681,7 +677,7 @@ impl Team {
                     tasks::TaskAttempts::open(
                         self.sql.clone(),
                         task.binding.context().scope().clone(),
-                        self.policy.workspace_bytes,
+                        self.policy.state_bytes,
                     )
                     .await?
                     .finish(&task.binding, &task.attempt, Err(error.to_string()), now)
@@ -707,7 +703,7 @@ impl Team {
         use crate::task::quota::{Charge, charge};
         let scope = self.task_scope(principal, binding).await?;
         let tasks =
-            tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), self.policy.workspace_bytes)
+            tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), self.policy.state_bytes)
                 .await?;
         let task = tasks.read(&attempt.task).await?;
         task.authorize(binding)?;
@@ -731,7 +727,7 @@ impl Team {
             return Err(Error::RevisionConflict.into());
         }
         let attempts =
-            tasks::TaskAttempts::open(self.sql.clone(), scope.clone(), self.policy.workspace_bytes)
+            tasks::TaskAttempts::open(self.sql.clone(), scope.clone(), self.policy.state_bytes)
                 .await?;
         let started = attempts.reserved_at(binding, attempt.revision).await?;
         if attempt.state
@@ -770,7 +766,7 @@ impl Team {
             return Err(Error::AccessDenied.into());
         }
         let attempts =
-            tasks::TaskAttempts::open(self.sql.clone(), scope.clone(), self.policy.workspace_bytes)
+            tasks::TaskAttempts::open(self.sql.clone(), scope.clone(), self.policy.state_bytes)
                 .await?;
         let mut result = error.map_or(Ok(()), Err);
         if result.is_ok() && matches!(self.admission, Admission::Hosted) {
@@ -783,7 +779,7 @@ impl Team {
                 let tasks = tasks::ScopedTasks::open(
                     self.sql.clone(),
                     scope.clone(),
-                    self.policy.workspace_bytes,
+                    self.policy.state_bytes,
                 )
                 .await?;
                 let task = tasks.read(&attempt.task).await?;
@@ -820,7 +816,7 @@ impl Team {
             self.sql.clone(),
             binding.context().scope().clone(),
             binding.context().read_account().clone(),
-            self.policy.workspace_bytes,
+            self.policy.state_bytes,
         )
         .await?)
     }
@@ -830,7 +826,7 @@ impl Team {
             self.sql.clone(),
             scope.clone(),
             AccountId::new("local-imports")?,
-            self.policy.workspace_bytes,
+            self.policy.state_bytes,
         )
         .await?)
     }
@@ -963,7 +959,7 @@ impl Team {
                     let evidence = conversation::ConversationLog::open(
                         self.sql.clone(),
                         source,
-                        self.policy.workspace_bytes,
+                        self.policy.state_bytes,
                     )
                     .await?
                     .branch(&command, &[])
@@ -982,7 +978,7 @@ impl Team {
                     let evidence = conversation::ConversationLog::open(
                         self.sql.clone(),
                         source,
-                        self.policy.workspace_bytes,
+                        self.policy.state_bytes,
                     )
                     .await?
                     .recovery_evidence()
@@ -1013,7 +1009,7 @@ impl Team {
                 let offer = memory.preview_guidance(&starter(id)?, restore).await?;
                 let limits = MemoryLimits {
                     page_items: self.policy.memory_page_items,
-                    result_bytes: self.policy.workspace_bytes,
+                    result_bytes: self.policy.state_bytes,
                 };
                 limits.check_result(&offer)?;
                 Ok(serde_json::to_value(offer)?)
@@ -1212,7 +1208,7 @@ impl Team {
                 remorse_runtime::tasks::ScopedTasks::open(
                     self.sql.clone(),
                     scope,
-                    self.policy.workspace_bytes,
+                    self.policy.state_bytes,
                 )
                 .await?
                 .set_archived(&id, archived)
@@ -1224,7 +1220,7 @@ impl Team {
                 let tasks = remorse_runtime::tasks::ScopedTasks::open(
                     self.sql.clone(),
                     scope.clone(),
-                    self.policy.workspace_bytes,
+                    self.policy.state_bytes,
                 )
                 .await?
                 .list()
@@ -1232,7 +1228,7 @@ impl Team {
                 let store = remorse_runtime::planning::PlanningStore::open(
                     self.sql.clone(),
                     &scope,
-                    self.policy.workspace_bytes,
+                    self.policy.state_bytes,
                 )
                 .await?;
                 let backend = self.backend(principal, &org).await?;
@@ -1251,7 +1247,7 @@ impl Team {
                 let tasks = remorse_runtime::tasks::ScopedTasks::open(
                     self.sql.clone(),
                     scope.clone(),
-                    self.policy.workspace_bytes,
+                    self.policy.state_bytes,
                 )
                 .await?
                 .list()
@@ -1259,7 +1255,7 @@ impl Team {
                 let attempts = remorse_runtime::tasks::TaskAttempts::open(
                     self.sql.clone(),
                     scope,
-                    self.policy.workspace_bytes,
+                    self.policy.state_bytes,
                 )
                 .await?
                 .list()
@@ -1296,7 +1292,7 @@ impl Team {
                             before,
                             MemoryLimits {
                                 page_items: self.policy.memory_page_items,
-                                result_bytes: self.policy.workspace_bytes,
+                                result_bytes: self.policy.state_bytes,
                             },
                         )
                         .await?,
@@ -1396,7 +1392,7 @@ impl Team {
                     }
                 }
                 let scope = Scope::space(org.organization.clone(), &id);
-                let bytes = self.policy.workspace_bytes;
+                let bytes = self.policy.state_bytes;
                 remorse_runtime::spaces::purge(self.sql.clone(), &org, &scope, bytes).await?;
                 let sessions = SessionRegistry::open(self.sql.clone())
                     .await?
@@ -1528,7 +1524,7 @@ impl Team {
                     let attempts = remorse_runtime::tasks::TaskAttempts::open(
                         self.sql.clone(),
                         org.access(principal)?.scope().clone(),
-                        self.policy.workspace_bytes,
+                        self.policy.state_bytes,
                     )
                     .await?;
                     let attempts = attempts.list().await?;

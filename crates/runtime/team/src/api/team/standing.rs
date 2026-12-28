@@ -517,7 +517,7 @@ impl Team {
         };
         if let Some(review) = publication {
             for pin in &review.assignment.memory {
-                pin.guard(&MemorySpace::organization(&scope), &mut writes)?;
+                pin.guard(&MemoryScope::organization(&scope), &mut writes)?;
             }
         }
         if let Some(receipt) = closed {

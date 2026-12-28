@@ -1,6 +1,6 @@
 # Shared spaces
 
-Use the [access rules](ACCESS.md#workspaces-and-spaces) for membership
+Use the [access rules](ACCESS.md#member-scopes-and-spaces) for membership
 and [task decisions](TASKS.md#space-task-decisions) for work in a space.
 The examples are commands to `POST /api` unless marked otherwise.
 
@@ -99,7 +99,7 @@ The directory and note revisions are separate.
 2. Read the queue again. Inspect the excerpt, source post and current
    evidence. Repeating the selection at the current revision returns
    `duplicate: true` and preserves prior decisions. A stale revision fails.
-   The queue is a bounded snapshot. New proposals must fit the workspace state
+   The queue is a bounded snapshot. New proposals must fit the scoped state
    budget. No other proposal is dropped to make room.
 
 3. Any contributor may dismiss or accept a pending proposal. Supply an edited
@@ -215,7 +215,7 @@ revoking them stops the reply. A Space has one active foreground reply at a time
 mention during a reply reads as `queued`. [Independent tasks](SCHEDULING.md#hosted-execution)
 run in separate sessions and can overlap. Once no reply
 runs, the Worker drains the Space queue in message order. The session
-signals completion and a durable alarm covers restarts and missed signals. The local server does not start it by itself: the next mention covers it. The [host Worker](ADAPTERS.md#hosted-workspace-api)
+signals completion and a durable alarm covers restarts and missed signals. The local server does not start it by itself: the next mention covers it. The [host Worker](ADAPTERS.md#hosted-directory-api)
 runs the same turn in the space session's own object, and opens it after
 `space_send` returns, so a post never waits on the agent and readers see
 `starting` until the reply opens. An
@@ -226,7 +226,7 @@ and shares that process's turn budget. A picked suggestion sends `after` with th
 message it answers; the post is refused only when a newer message has asked the
 agent since, not when colleagues have kept talking.
 
-On the [host Worker](ADAPTERS.md#hosted-workspace-api), a message without an
+On the [host Worker](ADAPTERS.md#hosted-directory-api), a message without an
 agent mention can get a first pass, including one that names a person with `@`. The
 pass reads the space's last twelve messages on the owner's decision model, with
 no tools, and returns `quiet`, `reply`, `remember` (silently add, update or

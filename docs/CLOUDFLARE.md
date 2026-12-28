@@ -11,7 +11,7 @@ Start with the route you actually intend to call.
 | Verify without deployment | [Build](#build-and-verify), [release exercise](#release-decision-check), [verification boundary](#verification-boundary) |
 | Check a live read before issuing it | [Reads that can start work](#reads-that-can-start-work) |
 | Understand the installation | [Object topology](#object-topology), [ownership](#ownership), [plan configuration](#configure-a-plan) |
-| Embed a backend | [Organization RPC](ADAPTERS.md#compose-a-private-object), [native inference](ADAPTERS.md#connect-native-inference), [Workspace](ADAPTERS.md#hosted-workspace-api), [Team](ADAPTERS.md#team-command-handler), [chat](#hosted-conversation-api) |
+| Embed a backend | [Organization RPC](ADAPTERS.md#compose-a-private-object), [native inference](ADAPTERS.md#connect-native-inference), [Directory](ADAPTERS.md#hosted-directory-api), [Team](ADAPTERS.md#team-command-handler), [chat](#hosted-conversation-api) |
 | Resume private work | [Receipts and waits](#private-receipts-and-waits), [budget and interruption](ADAPTERS.md#api-admission-and-recovery), [history](#private-history), [task recovery](SCHEDULING.md#hosted-execution) |
 | Review knowledge | [Schedule](REVIEW.md#private-scheduled-memory-review), [publish a proposal](REVIEW.md#hosted-proposal-review-api), [compare corrections](REVIEW.md#joint-correction-review), [review a starter procedure](ORGANIZATION-MEMORY.md#starter-procedures) |
 | Connect evidence | [Issues](#github-issues), [corrections](REVIEW.md#source-corrections), [one-time sample](REVIEW.md#connection-learning), [attention](ATTENTION.md#scheduled-attention) |
@@ -31,11 +31,11 @@ task and approval decisions. The host supplies identity and transport.
 | [Connection learning](REVIEW.md#connection-learning) | `connection_learning` can start one assignment sample on first eligible read. Explicit controls replace that default. Review, edits, approvals and discard are separate. | Scripted assignments and Codex. A selected guide appears in a fresh reviewed session. Reconnecting grants no sampling authority. |
 | [Scheduled attention](ATTENTION.md#scheduled-attention) | Owner-only `attention` with `read`, `enable` or `pause`. | Local workerd and scripted Codex. Multiple accounts, pending reply, edited copy, dismissal, separate task start, selected chat and stale result refusal. |
 | Team `tasks` | Record, start or explicitly delegate, [wait for a signal](TASKS.md#one-shot-event-waits), [resume on readback](#verified-writer-results), [watch a direct reply](TASKS.md#direct-reply-watches), answer the exact question, inspect outcomes and accept. Hosted callers cannot run `admit` or `tick`. The owner coordinates eligible member and space work. See [scheduler admission](SCHEDULING.md#hosted-execution). | Scripted Codex traverses the authenticated route, Rust loop and workerd alarms. The optional [`TASK_QUOTA` binding](SCHEDULING.md#hosted-task-quota) meters that work across the organization. Source-specific webhook verification and deployed recovery remain open. |
-| [Team operations](../crates/runtime/team/src/api/backend.rs) | `snapshot`, `draft`, `copy_preview`, `revise`, `revise_reply`, `endorse`, `dismiss_action`, [private artifact inspection and downloads](DELIVERABLES.md#opaque-binary-delivery), `morning` planning, attributed space messages, [shared proposal review](SPACES.md#space-learning), [space documents](DELIVERABLES.md#space-documents) and [task decisions](TASKS.md#space-task-decisions) | [Team checks](../checks/team-contract.rs) reject peer and stale endorsements and verify `send_authorized: false`. The [Worker HTTP check](../apps/cloudflare/checks/host.ts) edits, endorses, restarts and dismisses a draft. A member can [suppress and restore](LOCAL.md#quiet-unchanged-work) a proposal through Worker HTTP. Other planning controls have portable checks. [Space agent replies](ADAPTERS.md#hosted-workspace-api) run on the host Worker. |
+| [Team operations](../crates/runtime/team/src/api/backend.rs) | `snapshot`, `draft`, `copy_preview`, `revise`, `revise_reply`, `endorse`, `dismiss_action`, [private artifact inspection and downloads](DELIVERABLES.md#opaque-binary-delivery), `morning` planning, attributed space messages, [shared proposal review](SPACES.md#space-learning), [space documents](DELIVERABLES.md#space-documents) and [task decisions](TASKS.md#space-task-decisions) | [Team checks](../checks/team-contract.rs) reject peer and stale endorsements and verify `send_authorized: false`. The [Worker HTTP check](../apps/cloudflare/checks/host.ts) edits, endorses, restarts and dismisses a draft. A member can [suppress and restore](LOCAL.md#quiet-unchanged-work) a proposal through Worker HTTP. Other planning controls have portable checks. [Space agent replies](ADAPTERS.md#hosted-directory-api) run on the host Worker. |
 | Private [session object](../apps/cloudflare/host/SessionObject.ts) | `conversation`, `conversation_page`, `conversation_receipt`, `conversation_recovery`, `conversation_send`, `conversation_stop` and `memory_review` for eligible foreground sessions, and `task_conversation` for [a task's thread](TASKS.md#a-tasks-thread) | Each private thread's review starts at its first message with the [default limits](REVIEW.md#private-scheduled-memory-review). The host checks exercise private continuation, pending proposals and alarm recovery. Publishing a saved copy requires separate approval. |
 
-For a custom host, `Workspace.create` offers `new_session`, `review_session`,
-`create_session` and `open_session` with host-configured choices and space
+For a custom host, `Directory.create` offers `session_new`, `session_review`,
+`session_create` and `session_open` with host-configured choices and space
 management. `Api.create` can route read, send and stop to a private `Chat.create`
 instance. The host Worker does not mount these as additional HTTP endpoints.
 
@@ -43,7 +43,7 @@ instance. The host Worker does not mount these as additional HTTP endpoints.
 Scripted adapters exercise four backends for history. The generic
 [hand controls](ADAPTERS.md#authenticated-computation-hand) are embedding APIs. The
 Worker uses a separate [development machine](MACHINES.md#development-machine) for
-eligible tasks when configured. Chat and space replies have no shell.
+eligible tasks when configured. Foreground replies in private Threads and Spaces have no shell.
 Pi rejects the hosted Code Mode hand at setup. See [backend coverage](BACKENDS.md#verified-integration)
 before selecting a transport. Local workerd checks establish no deployed service
 or real plan entitlement.
@@ -316,9 +316,9 @@ Object class names are stable.
 - **Chat client:** the build bundles the `apps/ui` files (`host/ui.mjs`). After
   Access sign-in, GET `/` and each file name return them with `no-store` and a
   same-origin content policy. The page carries the edge-session marker, so it
-  holds no token. Chat links such as `/?chat=ID`, `/?space=ID` and `/?view=spaces` return
+  holds no token. Thread and Space links such as `/?thread=ID`, `/?space=ID` and `/?view=spaces` return
   the same page, which opens only what the member's own lists hold
-  ([chat links](CLIENT.md#preview-the-chat-ui)). Other pages and old
+  ([client links](CLIENT.md#preview-the-chat-ui)). Other pages and old
   model-form routes return 404.
 - **Conversations:** a conversation session runs in its own session object, with the binding
   that the server registered.
@@ -338,7 +338,7 @@ Object class names are stable.
   within a batch. Only the selected positions are marked on admission.
   Earlier images stay pending for a later reply, including repeated images.
   Admission alone does not prove the provider received them.
-  Deleting the chat or space erases its images.
+  Deleting the Thread or Space erases its images.
 - **Tasks** — the directory routes a single owner alarm to Rust
   [task scheduling](SCHEDULING.md#hosted-execution). The organization stores
   reservations and nanocode wake deadlines. The private session executes the
@@ -408,8 +408,8 @@ as above. The relay carries inference requests because chatgpt.com refuses
 direct requests from Workers. The owner chooses **Connect ChatGPT** and enters
 the one-time code on OpenAI's site.
 
-The Chat model applies to new private chats and the next Space reply. Existing
-private chats keep their model. Disconnecting removes GPT from the choices
+The Chat model applies to new private Threads and the next Space reply. Existing
+private Threads keep their model. Disconnecting removes GPT from the choices
 without changing saved roles or sending their work to another provider.
 
 ### Check the connection

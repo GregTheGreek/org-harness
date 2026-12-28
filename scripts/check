@@ -62,7 +62,7 @@ for command in serve-tasks serve-workers; do
     test ! -e "$parent/unauthorized-$command"
     grep -q 'set TASK_WORKER_AUTHORIZE' "$parent/$command-denied.log"
 done
-if env -u AUTOREVIEW_AUTHORIZE TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-anthropic TASK_WORKER_MEMBER=owner TASK_WORKER_MAX_TURNS_PER_PROCESS=1 TASK_WORKER_MAX_REQUESTS_PER_PROCESS=1 OPERATOR_AUTHORIZE=workspace-data-to-anthropic ANTHROPIC_API_KEY=synthetic-not-a-key OPERATOR_MODEL=claude-haiku-5-5 OPERATOR_MAX_REQUESTS=1 OPERATOR_MAX_OUTPUT_TOKENS=1 OPERATOR_MAX_REQUEST_BYTES=1 OPERATOR_TIMEOUT_MS=1 target/debug/remorse-local serve-workers "$parent/unauthorized-combined" > "$parent/combined-denied.log" 2>&1; then
+if env -u AUTOREVIEW_AUTHORIZE TASK_WORKER_AUTHORIZE=periodic-scope-data-to-anthropic TASK_WORKER_MEMBER=owner TASK_WORKER_MAX_TURNS_PER_PROCESS=1 TASK_WORKER_MAX_REQUESTS_PER_PROCESS=1 OPERATOR_AUTHORIZE=scope-data-to-anthropic ANTHROPIC_API_KEY=synthetic-not-a-key OPERATOR_MODEL=claude-haiku-5-5 OPERATOR_MAX_REQUESTS=1 OPERATOR_MAX_OUTPUT_TOKENS=1 OPERATOR_MAX_REQUEST_BYTES=1 OPERATOR_TIMEOUT_MS=1 target/debug/remorse-local serve-workers "$parent/unauthorized-combined" > "$parent/combined-denied.log" 2>&1; then
     echo 'task authorization implicitly enabled memory review' >&2
     exit 1
 fi

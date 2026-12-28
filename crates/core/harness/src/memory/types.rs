@@ -4,9 +4,28 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Audience {
+    Personal,
+    Project,
+    #[default]
+    Organization,
+}
+
+impl Audience {
+    pub fn resolve(self, scope: &Scope) -> MemoryScope {
+        match self {
+            Self::Personal => MemoryScope::personal(scope),
+            Self::Project => MemoryScope::project(scope),
+            Self::Organization => MemoryScope::organization(scope),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(tag = "visibility", rename_all = "snake_case", deny_unknown_fields)]
-pub enum MemorySpace {
+pub enum MemoryScope {
     Personal {
         organization: OrganizationId,
         principal: PrincipalId,
@@ -20,7 +39,7 @@ pub enum MemorySpace {
     },
 }
 
-impl MemorySpace {
+impl MemoryScope {
     pub fn personal(scope: &Scope) -> Self {
         Self::Personal {
             organization: scope.organization().clone(),
@@ -99,12 +118,12 @@ impl MemoryAccess {
     pub fn scope(&self) -> &Scope {
         &self.scope
     }
-    pub fn check(&self, space: &MemorySpace, write: bool) -> Result<(), Error> {
-        let grant = if space == &MemorySpace::personal(&self.scope) {
+    pub fn check(&self, space: &MemoryScope, write: bool) -> Result<(), Error> {
+        let grant = if space == &MemoryScope::personal(&self.scope) {
             self.personal.then_some(Access::Write)
-        } else if space == &MemorySpace::project(&self.scope) {
+        } else if space == &MemoryScope::project(&self.scope) {
             self.project
-        } else if space == &MemorySpace::organization(&self.scope) {
+        } else if space == &MemoryScope::organization(&self.scope) {
             self.organization
         } else {
             None
@@ -276,7 +295,7 @@ pub enum NoteState {
 #[serde(deny_unknown_fields)]
 pub struct MemoryRecord {
     pub format: u32,
-    pub space: MemorySpace,
+    pub space: MemoryScope,
     pub id: MemoryId,
     pub revision: NoteRevision,
     pub modified_at_ms: i64,
@@ -304,7 +323,7 @@ impl MemoryRecord {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryMutation {
-    pub space: MemorySpace,
+    pub space: MemoryScope,
     pub id: MemoryId,
     pub expected: Option<NoteRevision>,
     pub request: RequestId,
@@ -328,7 +347,7 @@ impl MemoryMutation {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct MemoryReceipt {
-    pub space: MemorySpace,
+    pub space: MemoryScope,
     pub id: MemoryId,
     pub revision: NoteRevision,
     pub request: RequestId,
@@ -371,7 +390,7 @@ impl From<MemoryEntry> for MemoryHint {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MemoryPage {
-    pub space: MemorySpace,
+    pub space: MemoryScope,
     pub entries: Vec<MemoryEntry>,
     pub next: Option<MemoryId>,
 }
@@ -386,7 +405,7 @@ pub struct PreviewEntry {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct PreviewPage {
-    pub space: MemorySpace,
+    pub space: MemoryScope,
     pub entries: Vec<PreviewEntry>,
     pub next: Option<String>,
 }

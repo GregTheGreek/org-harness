@@ -305,7 +305,7 @@ fn native_operator_revises_then_withdraws_the_same_cross_session_draft() -> Resu
                 let store = ActionStore::open(sql.clone()).await?;
                 let actions = store
                     .scoped(policy.scope.clone())
-                    .list(policy.workspace_bytes)
+                    .list(policy.state_bytes)
                     .await?;
                 assert_eq!(actions.len(), 2);
                 let draft = actions
@@ -486,7 +486,7 @@ fn operator_recognizes_pinned_roles_and_legacy_policies_without_accepting_drift(
             );
 
             let mut organization =
-                OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
+                OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes)
                     .await?
                     .load()
                     .await?;

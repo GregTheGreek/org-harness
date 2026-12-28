@@ -14,7 +14,7 @@ impl Occupied for ActionHeading {
 
 impl Team {
     fn prior_work(&self, scope: &Scope) -> WorkHistory {
-        WorkHistory::new(self.sql.clone(), scope.clone(), self.policy.workspace_bytes)
+        WorkHistory::new(self.sql.clone(), scope.clone(), self.policy.state_bytes)
     }
 
     pub(super) async fn attention_tasks(&self, scope: &Scope) -> Result<Vec<TaskHeading>> {
@@ -29,7 +29,7 @@ impl Team {
         let tasks = self.attention_tasks(scope).await?;
         let actions = self.attention_actions(scope).await?;
         let planning =
-            planning::PlanningStore::open(self.sql.clone(), scope, self.policy.workspace_bytes)
+            planning::PlanningStore::open(self.sql.clone(), scope, self.policy.state_bytes)
                 .await?
                 .load()
                 .await?;

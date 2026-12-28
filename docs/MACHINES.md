@@ -15,7 +15,7 @@ virtual filesystem or an attached machine. The parent session has neither.
   in the thread's own session storage, rooted at `/workspace`. Its shell runs
   only builtin commands (grep, sed, jq, awk and similar), with no network,
   package installs, compilers, git or repository. Files persist for the
-  thread's life and are erased with its session. Chat and Space replies never
+  thread's life and are erased with its session. Foreground replies in private Threads and Spaces never
   get it. When the thread attaches its machine, the hand's tools replace it
   from the next turn.
 
@@ -104,7 +104,7 @@ task quotas across private Threads and Spaces.
   boxd auto-hibernate after 600 s, which a snapshot does not carry. Outbound
   internet stays open, and a copy that cannot be locked down is deleted.
 - **End:** when a task completes, is cancelled or is archived, alone or with
-  its chat or space, the host deletes its machine rather than putting it to
+  its parent Thread or Space, the host deletes its machine rather than putting it to
   sleep. The Worker sweeps after each task change and archive, a task
   session sweeps after each turn settles, and the idle alarm sweeps too. A
   machine whose task the organization no longer lists as open is deleted.
@@ -120,7 +120,7 @@ task quotas across private Threads and Spaces.
   object's alarm runs the release. A failed release waits another idle
   period and never resends a lost call.
 - **Turns:** while the hand is ready, the task's turns get the hand tools and
-  Code Mode cells. Chat and space turns never get them.
+  Code Mode cells. Foreground turns in private Threads and Spaces never get them.
 - **Release:** revoke the grant, run `sudo -n /opt/harness/hand/stop`,
   hibernate, then read the status and record `Hibernated`. Hibernation keeps
   processes, so when `stop` fails the machine stays awake, the state becomes

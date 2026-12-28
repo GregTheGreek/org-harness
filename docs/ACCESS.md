@@ -33,7 +33,7 @@ flowchart TD
    project. The host derives identity from sign-in. A turn uses its reviewed
    binding. Dedicated controls such as `model_roles` and `catalog_replace`
    configure future selections. Distinguish the [installed Worker routes](CLOUDFLARE.md#worker-and-adapter-coverage)
-   from the [workspace adapter](ADAPTERS.md#hosted-workspace-api).
+   from the [directory adapter](ADAPTERS.md#hosted-directory-api).
 
 ## Roles
 
@@ -49,9 +49,18 @@ Agent role instructions (`executive`, `business-development`) are a
 separate concept: they set how the agent operates, not what a person may do.
 Only the owner edits them. See [Roles](LOCAL.md#roles).
 
-## Workspaces and spaces
+## Member scopes and Spaces
 
-- **Private workspace.** Each member's chats, personal memory, imports,
+[Scope](../crates/core/harness/src/context.rs) identifies an organization,
+principal and project. `is_member()` recognizes a member-shaped scope.
+`space_id()` requires a matching reserved pair. Neither establishes access.
+The directory checks current membership and grants before a command runs.
+
+A project groups memory by project ID. Two members can share project notes
+without sharing Threads or belonging to the same Space. Inviting someone to
+a Space grants no access to the inviter's project notes.
+
+- **Member scope.** Each member's private Threads, personal memory, imports,
   drafts and task details stay in their own scope. Active members can see
   [organization work](TASKS.md#organization-work) summaries, including new
   task titles and progress. That visibility grants no right to direct the task. See
@@ -67,6 +76,11 @@ Only the owner edits them. See [Roles](LOCAL.md#roles).
   learning queue and notes.
 
 ## Memory audiences
+
+[`Audience::resolve`](../crates/core/harness/src/memory/types.rs) turns an
+audience and the caller's scope into one `MemoryScope`. The serialized
+`space` field on a memory is that storage key, including its visibility.
+Only the reserved project of a Space holds that Space's shared notes.
 
 | Audience | Who reads | Who writes |
 | --- | --- | --- |
@@ -100,8 +114,8 @@ the exact text, evidence, uncertainty and audience.
 - The owner controls attach, inspect and revoke (`development_hand`).
   Other members get 403. Attach requires an open task whose session the
   host has already provisioned. Chat sessions are ineligible.
-- Each attached machine is dedicated to one thread (a task in the API). A
-  chat or space holds none: its agent starts or follows up a thread instead.
+- Each attached machine is dedicated to one thread (a task in the API). The
+  agent starts or follows up a task Thread to work on the machine.
 - A thread without a machine works in its own virtual filesystem, stored in
   its session with no network, programs or credentials. Nobody else's turn
   reaches it, and it is erased with the session.

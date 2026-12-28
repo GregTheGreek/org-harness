@@ -41,7 +41,7 @@ async fn fixture() -> Result<(OrganizationStore, MemoryStore)> {
         MemoryStore::open(sql).await?,
     ))
 }
-fn mutation(space: MemorySpace, id: &str, document: &str) -> MemoryMutation {
+fn mutation(space: MemoryScope, id: &str, document: &str) -> MemoryMutation {
     MemoryMutation {
         space,
         id: MemoryId::new(id).unwrap(),
@@ -88,11 +88,11 @@ fn membership_is_scoped_persisted_and_compare_and_swapped() -> Result {
         ));
         let mut loaded = directory.load().await?;
         let alice = loaded.access(&PrincipalId::new("alice")?)?;
-        alice.check(&MemorySpace::project(&scope("alice", "executive")), true)?;
+        alice.check(&MemoryScope::project(&scope("alice", "executive")), true)?;
         assert!(
             alice
                 .check(
-                    &MemorySpace::organization(&scope("alice", "executive")),
+                    &MemoryScope::organization(&scope("alice", "executive")),
                     true
                 )
                 .is_err()
@@ -150,13 +150,13 @@ fn fresh_member_context_uses_shared_knowledge_without_private_preferences() -> R
         let org = directory.save(&org).await?;
         let alice = store.scoped(org.access(&PrincipalId::new("alice")?)?);
         let private = mutation(
-            MemorySpace::personal(&scope("alice", "executive")),
+            MemoryScope::personal(&scope("alice", "executive")),
             "style",
             "private writing preference",
         );
         alice.commit(&private).await?;
         let shared = mutation(
-            MemorySpace::project(&scope("alice", "executive")),
+            MemoryScope::project(&scope("alice", "executive")),
             "handoff",
             "Check the current record before changing the CRM.",
         );
@@ -203,7 +203,7 @@ fn retained_native_tools_refresh_membership_and_knowledge_on_every_call() -> Res
         let mut org = directory.save(&org).await?;
         let memory = store.scoped(org.access(&bob)?);
         let shared = mutation(
-            MemorySpace::project(&scope("bob", "executive")),
+            MemoryScope::project(&scope("bob", "executive")),
             "shared",
             "Version one",
         );
@@ -285,7 +285,7 @@ fn stale_correction_grant_cannot_write_after_membership_downgrade() -> Result {
         let mut org = directory.save(&org).await?;
         let memory = store.scoped(org.access(&alice)?);
         let shared = mutation(
-            MemorySpace::project(&scope("alice", "executive")),
+            MemoryScope::project(&scope("alice", "executive")),
             "never-written",
             "Not authorized anymore",
         );
@@ -329,7 +329,7 @@ fn membership_never_expands_a_personal_only_task_grant() -> Result {
         org.set_member(&owner, alice.clone(), active("executive", Access::Write))?;
         let org = directory.save(&org).await?;
         let shared = mutation(
-            MemorySpace::project(&scope("alice", "executive")),
+            MemoryScope::project(&scope("alice", "executive")),
             "shared",
             "Not in this task's selection",
         );
@@ -366,7 +366,7 @@ fn organization_default_remains_authorized_and_tracks_revocation() -> Result {
         let mut org = directory.load().await?;
         org.set_member(&owner, bob.clone(), active("executive", Access::Read))?;
         let mut org = directory.save(&org).await?;
-        let space = MemorySpace::organization(&scope("bob", "executive"));
+        let space = MemoryScope::organization(&scope("bob", "executive"));
         let shared = mutation(space.clone(), "shared", "Common organization practice");
         store.scoped(org.access(&owner)?).commit(&shared).await?;
         let limits = MemoryLimits {
@@ -379,7 +379,7 @@ fn organization_default_remains_authorized_and_tracks_revocation() -> Result {
                 store.scoped(MemoryAccess::personal(scope("bob", "executive"))),
                 limits,
             )?
-            .with_default_space(space.clone())
+            .with_default_memory_scope(space.clone())
             .is_err()
         );
         let tools = MemoryTools::new(
@@ -387,7 +387,7 @@ fn organization_default_remains_authorized_and_tracks_revocation() -> Result {
             store.scoped(org.access(&bob)?),
             limits,
         )?
-        .with_default_space(space)?
+        .with_default_memory_scope(space)?
         .with_membership(directory.clone())
         .into_tools();
         let read = || {

@@ -4,7 +4,7 @@ use remorse::{
     AccountId, ActionId, ContextSnapshot, Error, OrganizationId, PrincipalId, ProjectId, Revision,
     Scope, SessionBinding, SessionId, TaskId,
     actions::{Action, ActionState, Destination, MessageDraft},
-    prompt::{TurnContext, WorkspaceContext, tool_guidance},
+    prompt::{RecordContext, TurnContext, tool_guidance},
 };
 use serde_json::json;
 use std::num::NonZeroUsize;
@@ -34,7 +34,7 @@ fn context(binding: &SessionBinding) -> Result<TurnContext> {
         binding,
         1,
         0,
-        WorkspaceContext::LocalImports {
+        RecordContext {
             revision: 0,
             source_count: 0,
             learning_enabled: true,
@@ -302,7 +302,7 @@ fn stable_workflow_precedes_scoped_data_and_fresh_observation_time() -> Result {
             &first,
             ms,
             1,
-            WorkspaceContext::LocalImports {
+            RecordContext {
                 revision: 1,
                 source_count: 0,
                 learning_enabled: true,

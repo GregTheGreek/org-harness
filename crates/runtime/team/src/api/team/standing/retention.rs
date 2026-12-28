@@ -241,7 +241,7 @@ impl Archive<'_> {
             .ok_or(Error::InvalidRecord)?;
         let revision = self.settings.revision.to_string();
         let record = serde_json::to_string(&self.settings)?;
-        let allowed = self.team.policy.workspace_bytes.get();
+        let allowed = self.team.policy.state_bytes.get();
         if record.len() > allowed {
             return Err(Error::BudgetExceeded {
                 required: record.len(),

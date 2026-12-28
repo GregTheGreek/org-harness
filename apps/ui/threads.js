@@ -77,7 +77,6 @@
     const {from, top, timer} = moving; moving = null; clearTimeout(timer);
     from.hidden = true; top.removeAttribute('style'); top.classList.remove('entering', 'floating', 'gone');
   }
-  // A thread slides in from the right over what was open, as in Amp.
   function slideIn() {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     chatPane.classList.remove('sliding'); chatPane.classList.add('entering'); void chatPane.offsetWidth;
@@ -85,21 +84,18 @@
     setTimeout(() => chatPane.classList.remove('sliding'), 300);
   }
   addEventListener('popstate', () => show(history.state?.threads || null));
-  // Choosing a chat, a new chat or another page leaves the overview; those pages show themselves.
+  // Choosing a chat, a new thread or another page leaves the overview; those pages show themselves.
   $('#chats').addEventListener('click', e => { if (page && e.target.closest('.row-link, #new-chat')) close(); }, true);
   for (const id of ['#view-workflows', '#view-memories', '#view-activity']) $(id)?.addEventListener('click', () => { if (page) close(); }, true);
   function close() { settle(); page = null; overview.hidden = true; chatPane.hidden = false; }
 
-  // A task is a chat in the chat app: session `task:<id>`, under the chat that started it. It reads its transcript from
-  // the host's `task_conversation`, and only an explicit answer addresses a pending question.
-  const sessionOf = id => `task:${id}`;
-  const found = chat => act.find(chat.session.slice(5));
-  function ensure(id) {
-    const hit = act.find(id);
+  const found = chat => act.find(chat.session);
+  function ensure(session) {
+    const hit = act.find(session);
     if (!hit) return null;
     const {place, task} = hit, origin = place.kind === 'space' ? `space:${place.space}` : task.origin;
-    const chat = app.addChat({session: sessionOf(id), kind: 'task', turns: []});
-    chat.title = task.details.title; chat.archived = task.archived; chat.taskSession = task.session; // its images live under the task's own session
+    const chat = app.addChat({session, kind: 'task', task: task.id, space: place.space, turns: []});
+    chat.title = task.details.title; chat.archived = task.archived;
     chat.parent = app.chats().some(c => c.session === origin) ? origin : undefined;
     // Activity can settle before the next transcript arrives. Stop both spinners, but never end a newer rerun.
     const live = chat.turns.find(turn => turn.state.status === 'running'), attempt = task.attempt;
@@ -117,8 +113,8 @@
     }
     return chat;
   }
-  function open(id) {
-    const chat = ensure(id);
+  function open(session) {
+    const chat = ensure(session);
     if (!chat) return;
     if (page) close();
     act.hide();
@@ -131,7 +127,7 @@
     await act.load(true);
   }
   async function run(place, task, next) {
-    try { await change(place, task, next); await load(ensure(task.id)); } catch (failure) { alert(failure.message); }
+    try { await change(place, task, next); await load(ensure(task.session)); } catch (failure) { alert(failure.message); }
     app.render();
   }
   // The host stores what a person typed; an older host may still hand back its wrapper, which no one wrote.
@@ -156,18 +152,18 @@
     const {state} = task;
     if (!task.archived && state.status === 'waiting_for_input' && state.question && !turns.some(t => [t.state.answer, t.state.question].includes(state.question)))
       turns.push({request: state.request, prompt: '', at_ms: task.updated_ms || Date.now(), state: {status: 'completed', answer: state.question}});
-    chat.turns = turns; ensure(task.id);
+    chat.turns = turns; ensure(task.session);
   }
   function render() { if (page) renderOverview(); }
   const sideButton = () => button('icon tv-side', 'Show sidebar', () => { $('#show-side').click(); render(); }, icon('panel'));
-  const isOn = task => app.current() === sessionOf(task.id);
+  const isOn = task => app.current() === task.session;
 
   // A space's overview: its name and goal, the last 14 days, and its threads by state.
   function renderOverview() {
     const place = placeOf(page.space), space = app.spaces().find(s => s.id === page.space);
     const top = node('header', 'chat-head tv-head ov-head');
     if ($('#sidebar').hidden) top.append(sideButton());
-    top.append(button('icon tv-back', 'Back to chat', back, icon('back')), node('span', 'grow'));
+    top.append(button('icon tv-back', 'Back to conversation', back, icon('back')), node('span', 'grow'));
     const body = node('div', 'scroll ov-scroll'), inner = node('div', 'ov-inner'), title = node('div', 'ov-title');
     title.append(node('h1', undefined, space?.name || place?.name || 'Space'));
     if (space) title.append(button('icon ov-gear', 'Space settings', () => app.showSpace(space), icon('gear')));
@@ -212,7 +208,7 @@
     return wrap;
   }
   function taskRow(task, className) {
-    const row = button(`${className} task-link${isOn(task) ? ' on' : ''}`, '', () => open(task.id));
+    const row = button(`${className} task-link${isOn(task) ? ' on' : ''}`, '', () => open(task.session));
     const text = node('span', 'row-text'); text.append(node('span', 'name', task.details.title), node('span', 'detail', lineOf(task)));
     row.append(ring(task), text);
     return row;
@@ -238,9 +234,9 @@
 
   // The sidebar nests each chat's open threads under it, and "Need you" lists the threads waiting on the reader.
   function tasksOf(chat) {
-    const place = chat.space && !chat.parent ? placeOf(chat.space) : !chat.space ? placeOf(null) : null;
+    const place = placeOf(chat.space || null);
     if (!place) return [];
-    return place.tasks.filter(t => !t.archived && (place.kind === 'space' || t.origin === chat.session)).sort((a, b) => act.rank(a) - act.rank(b));
+    return place.tasks.filter(t => !t.archived && (chat.kind === 'space' || t.origin === chat.session)).sort((a, b) => act.rank(a) - act.rank(b));
   }
   // What a thread's menu offers: [label, action, class] for the chat app's menu.
   function actions(chat) {
@@ -258,7 +254,7 @@
     const hit = found(chat);
     if (!hit) return;
     const {place, task} = hit;
-    try { await app.api({op: 'archive_task', ...(place.kind === 'space' ? {space: place.space} : {}), id: task.id, archived}); await act.load(true); ensure(task.id); }
+    try { await app.api({op: 'archive_task', ...(place.kind === 'space' ? {space: place.space} : {}), id: task.id, archived}); await act.load(true); ensure(task.session); }
     catch (failure) { alert(failure.message); }
     app.render();
   }
@@ -275,7 +271,7 @@
   }
   function target(chat) {
     const hit = chat && found(chat);
-    if (!hit || hit.task.session !== chat.taskSession) return null;
+    if (!hit) return null;
     return {session: hit.task.session, revision: hit.task.revision, space: hit.place.space};
   }
   async function send(chat, job) {
@@ -298,13 +294,13 @@
       const text = node('span', 'row-text');
       text.append(node('span', 'name', task.details.title), node('span', 'detail', act.statusOf(task)[1]));
       card.append(text, node('span', 'state', 'Open'));
-      card.addEventListener('click', () => open(task.id));
+      card.addEventListener('click', () => open(task.session));
       return card;
     });
   }
   window.threads = {
     named: (chat, answer) => namedIn(chat, answer),
-    open, ensure: id => ensure(id), load, send, target, fold, actions, archive, blocker,
+    open, ensure, load, send, target, fold, actions, archive, blocker,
     pending(chat) {
       const task = chat?.kind === 'task' ? found(chat)?.task : null;
       return task?.state.status === 'waiting_for_input' ? {request: task.state.request, revision: task.revision} : null;
@@ -312,20 +308,21 @@
     asks: chat => found(chat)?.task.state.status === 'waiting_for_input',
     overview: space => go({kind: 'overview', space}),
     // Rows for the tasks under a sidebar chat, and whether any runs.
+    live: chat => tasksOf(chat).some(t => act.statusOf(t)[0] === 'run'),
     rowsFor: chat => { const tasks = tasksOf(chat); return {rows: tasks.map(t => sideRow(t)), live: tasks.some(t => act.statusOf(t)[0] === 'run')}; },
     needing: () => (act.data()?.places || []).flatMap(p => p.tasks.filter(needsYou).sort((a, b) => act.rank(a) - act.rank(b)).map(t => sideRow(t, p))),
     sync: () => {
       // A thread's address opened before the threads loaded opens once they and the chats have.
       const missing = app.missing();
-      if (missing?.startsWith('task:') && app.ready() && ensure(missing.slice(5))) app.open(missing);
+      if (missing && app.ready() && ensure(missing)) app.open(missing);
       const current = app.current();
-      if (current?.startsWith('task:')) ensure(current.slice(5));
+      if (current) ensure(current);
       render(); $('#title').classList.toggle('linkish', !!app.where().space && !page);
     },
   };
   function sideRow(task, place) {
     const wrap = node('div', `row task-row${isOn(task) ? ' on' : ''}`);
-    const link = button('row-link task-link', '', () => { open(task.id); if (matchMedia('(max-width: 640px)').matches) app.showSidebar(false); });
+    const link = button('row-link task-link', '', () => { open(task.session); if (matchMedia('(max-width: 640px)').matches) app.showSidebar(false); });
     const text = node('span', 'row-text'); text.append(node('span', 'name', task.details.title), node('span', 'detail', place ? `${place.kind === 'space' ? place.name : 'Private'} · ${lineOf(task)}` : lineOf(task)));
     link.append(ring(task), text); wrap.append(link);
     return wrap;
@@ -333,7 +330,7 @@
 
   // Follow a running thread closely; otherwise refresh now and then.
   setInterval(async () => {
-    const session = app.current(), chat = session?.startsWith('task:') && app.chats().find(c => c.session === session), hit = chat && found(chat);
+    const session = app.current(), chat = app.chats().find(c => c.kind === 'task' && c.session === session), hit = chat && found(chat);
     if (document.hidden || !hit) return;
     const live = act.statusOf(hit.task)[0] === 'run';
     if (Date.now() - (fetchedAt[session] || 0) < (live ? 3000 : 15000)) return;

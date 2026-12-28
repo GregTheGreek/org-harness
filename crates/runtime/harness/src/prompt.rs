@@ -9,15 +9,15 @@ mod resolutions;
 pub use resolutions::{ResolutionInput, confirms_resolutions, observe_procedure_input};
 mod requests;
 pub use requests::{AuthorizedRequests, authorize_requests, guard_requests};
-mod workspace;
+mod scope;
 use nanocode_tool_host::embedded::HostFuture;
 use remorse_core::{
     Error, SessionBinding,
-    memory::{Access, MemoryLimits, MemorySpace, ScopedMemory},
+    memory::{Access, MemoryLimits, MemoryScope, ScopedMemory},
     organization::OrganizationStore,
     records::RecordStore,
 };
-pub use workspace::WorkspaceContextSource;
+pub use scope::ScopeContextSource;
 
 pub trait TurnAuthorization: Send + Sync {
     fn check<'a>(&'a self, binding: &'a SessionBinding) -> HostFuture<'a, Result<(), Error>>;
@@ -37,9 +37,9 @@ pub async fn memory_indices(
     let scope = memory.access().scope();
     let mut indices = Vec::new();
     for space in [
-        MemorySpace::organization(scope),
-        MemorySpace::project(scope),
-        MemorySpace::personal(scope),
+        MemoryScope::organization(scope),
+        MemoryScope::project(scope),
+        MemoryScope::personal(scope),
     ] {
         if memory.access().check(&space, false).is_err() {
             continue;
@@ -91,7 +91,7 @@ pub async fn assemble_turn_context(
         binding,
         observed_at_ms,
         organization.revision,
-        WorkspaceContext::LocalImports {
+        RecordContext {
             revision: state.revision,
             source_count: state.sources.len(),
             learning_enabled: state.learning_enabled,

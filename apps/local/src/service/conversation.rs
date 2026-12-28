@@ -220,7 +220,7 @@ impl Chat {
         launch: Option<Launch>,
     ) -> Result<Self> {
         if let Some(launch) = &launch {
-            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
+            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes)
                 .await?
                 .load()
                 .await?
@@ -240,7 +240,7 @@ impl Chat {
         OrganizationStore::open(
             self.sql.clone(),
             self.policy.scope.clone(),
-            self.policy.workspace_bytes,
+            self.policy.state_bytes,
         )
         .await?
         .load()
@@ -344,7 +344,7 @@ impl Chat {
             log,
             request: request.clone(),
             answer: Atom::new(None),
-            max_bytes: self.policy.workspace_bytes.get(),
+            max_bytes: self.policy.state_bytes.get(),
         });
         let (stop, cancel) = oneshot::channel();
         self.active = Some(Active {
@@ -494,7 +494,7 @@ impl Chat {
         let directory = OrganizationStore::open(
             self.sql.clone(),
             self.policy.scope.clone(),
-            self.policy.workspace_bytes,
+            self.policy.state_bytes,
         )
         .await?;
         let org = directory.load().await?;
@@ -510,12 +510,8 @@ impl Chat {
         .await?;
         let roles = crate::roles::open(self.sql.clone(), &self.policy).await?;
         let role = crate::roles::for_binding(&roles, &binding).await?.id;
-        let log = ConversationLog::open(
-            self.sql.clone(),
-            binding.clone(),
-            self.policy.workspace_bytes,
-        )
-        .await?;
+        let log = ConversationLog::open(self.sql.clone(), binding.clone(), self.policy.state_bytes)
+            .await?;
         let current = log.recover(&self.process).await?;
         if current.turns.iter().any(|turn| turn.request == request) {
             return Ok(());
@@ -583,7 +579,7 @@ impl Chat {
         let org = OrganizationStore::open(
             self.sql.clone(),
             self.policy.scope.clone(),
-            self.policy.workspace_bytes,
+            self.policy.state_bytes,
         )
         .await?
         .load()
@@ -593,7 +589,7 @@ impl Chat {
             .map_err(|_| "no such space, or you cannot do that in it; ask its owner")?;
         let sessions = SessionRegistry::open(self.sql.clone())
             .await?
-            .sessions(&scope, self.policy.workspace_bytes)
+            .sessions(&scope, self.policy.state_bytes)
             .await?;
         let active = self
             .active
@@ -610,21 +606,18 @@ impl Chat {
         let org = OrganizationStore::open(
             self.sql.clone(),
             self.policy.scope.clone(),
-            self.policy.workspace_bytes,
+            self.policy.state_bytes,
         )
         .await?
         .load()
         .await?;
         let scope = Scope::space(org.organization.clone(), space);
         let registry = SessionRegistry::open(self.sql.clone()).await?;
-        for session in registry
-            .sessions(&scope, self.policy.workspace_bytes)
-            .await?
-        {
+        for session in registry.sessions(&scope, self.policy.state_bytes).await? {
             ConversationLog::open(
                 self.sql.clone(),
                 registry.load(&scope, &session).await?,
-                self.policy.workspace_bytes,
+                self.policy.state_bytes,
             )
             .await?
             .recover(&self.process)
@@ -646,7 +639,7 @@ impl Chat {
         let directory = OrganizationStore::open(
             self.sql.clone(),
             self.policy.scope.clone(),
-            self.policy.workspace_bytes,
+            self.policy.state_bytes,
         )
         .await?;
         let org = directory.load().await?;
@@ -659,12 +652,8 @@ impl Chat {
         if !crate::roles::is_operator_binding(&roles, &binding).await? {
             return Err("task sessions cannot run foreground messages".into());
         }
-        let log = ConversationLog::open(
-            self.sql.clone(),
-            binding.clone(),
-            self.policy.workspace_bytes,
-        )
-        .await?;
+        let log = ConversationLog::open(self.sql.clone(), binding.clone(), self.policy.state_bytes)
+            .await?;
         let mut current = log.recover(&self.process).await?;
         if let Some(turn) = current.turns.last()
             && matches!(turn.state, TurnState::Running { .. })

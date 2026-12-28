@@ -129,7 +129,10 @@ try:
     request({'op':'session_review','session':sid,'role':'executive','principal':'other'},status=400)
     reviewed=request({'op':'session_review','session':sid,'role':'executive'})
     preference={'op':'memory_write','audience':'personal','id':'style','request':'style-1','at_ms':1,'title':'Style','summary':'Private style','document':'Prefer concise messages.','kind':'preference'}
-    request(preference)
+    request(dict(preference,audience=None),status=400)
+    request(dict(preference,audience='implicit'),status=400)
+    request({key:value for key,value in preference.items() if key!='audience'})
+    assert request({'op':'memory_read','audience':'personal','id':'style'})['state']['note']['document'] == preference['document']
     create={'op':'session_create','session':sid,'role':'executive','digest':reviewed['digest']}
     request(create,status=409)
     reviewed=request({'op':'session_review','session':sid,'role':'executive'})
@@ -235,7 +238,10 @@ try:
     with tempfile.TemporaryDirectory(dir=output) as directory:
         prior = Path(directory)/'prior'
         prior.mkdir()
-        (prior/'desk-config.json').write_bytes((state/'local.json').read_bytes())
+        policy = json.loads((state/'local.json').read_text())
+        previous = policy.copy()
+        previous['workspace_bytes'] = previous.pop('state_bytes')
+        (prior/'desk-config.json').write_text(json.dumps(previous))
         (prior/'.desk.lock').touch()
         original = sqlite3.connect(state/'remorse.sqlite')
         database = sqlite3.connect(prior/'desk.sqlite')
@@ -252,6 +258,8 @@ try:
         try:
             migrate = [root/'scripts/migrate-local',prior,state]
             subprocess.run(migrate,check=True,capture_output=True)
+            assert json.loads((state/'local.json').read_text()) == policy
+            assert json.loads((prior/'desk-config.json').read_text()) == previous
             assert subprocess.run(migrate,capture_output=True).returncode != 0
             assert not (state/'local-url.txt').exists()
             for _ in range(2):

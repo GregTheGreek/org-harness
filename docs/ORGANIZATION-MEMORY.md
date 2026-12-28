@@ -58,9 +58,9 @@ a read-only view of task titles and attention outcomes.
 
 On the local server, membership changes invalidate that member's access links. Reissuing a link
 invalidates the previous one. Restart invalidates every link, while membership,
-shared notes, personal workspaces and pause settings survive. Revoked members cannot
+shared notes, member records and pause settings survive. Revoked members cannot
 get another link until restored. A project reassignment removes access to the old
-project; it does not move or publish old workspace data. Personal memory follows the
+project; it does not move or publish records from the old scope. Personal memory follows the
 member within the organization. Imported evidence, attention inputs and actions
 remain scoped to the original member and project.
 
@@ -133,7 +133,7 @@ conversation. Follow these boundaries when changing the [native loop](PROMPTS.md
 
 [Corrections during execution](../crates/core/harness/src/conversation/corrections.rs)
 enter later context only after the model receives them. [Repeated correction
-review](REVIEW.md#repeated-corrections-across-private-chats) requires
+review](REVIEW.md#repeated-corrections-across-private-threads) requires
 completed human evidence from enrolled sessions. The [attention
 history](ATTENTION.md#scheduled-attention) stays with its scheduled
 check. Neither process publishes an organizational note by itself.
@@ -424,7 +424,7 @@ Editing captures the settled source chat revision. If the chat advances
 before publication intent is recorded, recheck the evidence and edit again.
 That freshness check covers the source of an individual proposal.
 
-For [patterns across private threads](REVIEW.md#repeated-corrections-across-private-chats),
+For [patterns across private threads](REVIEW.md#repeated-corrections-across-private-threads),
 each source and the coordinator must also enable `patterns`. The group
 can produce a private suggestion when individual reviews found nothing.
 Approval rechecks the enrolled sources and the group. Withdrawing a link,
@@ -490,7 +490,7 @@ The original pinned profile and procedure bindings stay intact.
    facts and fresh messages remain eligible.
 
 The [default hosted reviewer](REVIEW.md#private-scheduled-memory-review)
-can also reconcile later evidence with personal notes. On the next workspace
+can also reconcile later evidence with personal notes. On the next member
 snapshot or contributor visit, eligible pending thread suggestions from the
 older flow settle in the original audience. The host checks the evidence
 again and skips stale revisions. Explicitly selected space posts, imported
@@ -563,7 +563,7 @@ memory and installing a versioned guide each require their own edit and approval
 writing-style inference and the quality of suggestions need separate evidence.
 
 Shared spaces are core organizational composition. The
-[hosted workspace](ADAPTERS.md#hosted-workspace-api) supports creation, member changes
+[hosted directory](ADAPTERS.md#hosted-directory-api) supports creation, member changes
 and archive/reopen through Rust rules. The Team API handles shared message
 review separately. For hosted replies, [sender admission](BRAIN.md#shared-space-transport-admission)
 binds a contributor to the space session. Shared posts and reviewed copies

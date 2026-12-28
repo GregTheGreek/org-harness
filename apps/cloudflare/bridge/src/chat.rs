@@ -770,10 +770,7 @@ pub async fn execute(
             let mut research_turn = false;
             let command = if let Input::Drain { verified } = command {
                 let idle = || json!({"conversation":null,"host":{},"dispatch":null,"stop":null});
-                if active.is_some()
-                    || state.execution.is_some()
-                    || identity.scope.principal().as_str().starts_with("space:")
-                {
+                if active.is_some() || state.execution.is_some() || !identity.scope.is_member() {
                     return Err(Error::AccessDenied);
                 }
                 let Wake::Ready(verified) = verified else {
@@ -1397,14 +1394,7 @@ pub async fn execute(
                 Err(StopReason::Failed)
             };
             // A task turn and a space reply answer without handing off to one member.
-            let shared = run.event.is_some()
-                || state
-                    .binding
-                    .context()
-                    .scope()
-                    .principal()
-                    .as_str()
-                    .starts_with("space:");
+            let shared = run.event.is_some() || !state.binding.context().scope().is_member();
             let completed = answer
                 .as_ref()
                 .is_ok_and(|text| remorse::conversation::has_foreground_answer(text));

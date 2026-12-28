@@ -15,7 +15,7 @@ use remorse::{
 use remorse::{
     Revision,
     actions::ActionStore,
-    memory::{MemorySpace, MemoryStore},
+    memory::{MemoryScope, MemoryStore},
     records::RecordStore,
 };
 use std::{
@@ -133,11 +133,11 @@ pub fn run(root: &Path, member: &str, session: &str, role: &str) -> Result<()> {
         .map_err(|_| "stop the server or other operator before starting this operator")?;
     writeln!(
         std::io::stderr(),
-        "Model requests are enabled: your prompt and accessed workspace data can be sent to the explicitly configured provider. No provider send tools are installed; drafts require review."
+        "Model requests are enabled: your prompt and data you can access can be sent to the explicitly configured provider. No provider send tools are installed; drafts require review."
     )?;
     writeln!(
         std::io::stderr(),
-        "Each admitted turn includes workspace status, bound-account action metadata, and the first configured page of each authorized memory index. Index metadata and accessed note/draft bodies remain in runtime history."
+        "Each admitted turn includes record counts and learning settings, bound-account action metadata, and the first configured page of each authorized memory index. Index metadata and accessed note/draft bodies remain in runtime history."
     )?;
     writeln!(
         std::io::stderr(),
@@ -329,8 +329,7 @@ pub(crate) fn execute_open(
             None
         };
         let directory =
-            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
-                .await?;
+            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
         let access = directory.load().await?.access(&member)?;
         let scope = access.scope().clone();
         let registry = SessionRegistry::open(sql.clone()).await?;
@@ -353,12 +352,7 @@ pub(crate) fn execute_open(
                 role,
                 ..
             } => {
-                if binding
-                    .context()
-                    .scope()
-                    .principal()
-                    .as_str()
-                    .starts_with("space:")
+                if binding.context().scope().space_id().is_some()
                     && crate::roles::for_binding(&roles, binding).await?.id == *role
                 {
                     (binding.as_ref().clone(), false)
@@ -377,15 +371,11 @@ pub(crate) fn execute_open(
                     return Err("unsupported task policy version".into());
                 }
                 crate::roles::for_binding(&roles, binding).await?;
-                remorse::tasks::ScopedTasks::open(
-                    sql.clone(),
-                    scope.clone(),
-                    policy.workspace_bytes,
-                )
-                .await?
-                .read(binding.context().task())
-                .await?
-                .authorize(binding)?;
+                remorse::tasks::ScopedTasks::open(sql.clone(), scope.clone(), policy.state_bytes)
+                    .await?
+                    .read(binding.context().task())
+                    .await?
+                    .authorize(binding)?;
                 (binding.as_ref().clone(), false)
             }
             Execution::Foreground { session, role, .. }
@@ -434,7 +424,7 @@ pub(crate) fn execute_open(
                 sql.clone(),
                 scope.clone(),
                 binding.context().read_account().clone(),
-                policy.workspace_bytes,
+                policy.state_bytes,
             )
             .await?;
             binding = SessionBinding::new(
@@ -449,7 +439,7 @@ pub(crate) fn execute_open(
             policy.scope.clone(),
             binding.clone(),
             remorse::brain::BrainLimits {
-                state_bytes: policy.workspace_bytes,
+                state_bytes: policy.state_bytes,
                 memory: MemoryLimits {
                     page_items: policy.memory_page_items,
                     result_bytes: policy.request_bytes,
@@ -551,7 +541,7 @@ pub(crate) fn execute_open(
                     sql.clone(),
                     policy.scope.clone(),
                     scope.clone(),
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?
         {
@@ -698,7 +688,7 @@ pub(crate) fn execute_open(
                 remorse::history::OperatorInputs::open(
                     sql.clone(),
                     binding.clone(),
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?
                 .record(&remorse::RequestId::new(&request)?, prompt)
@@ -859,7 +849,7 @@ mod tests {
                 if current["scope"]["principal"] != "owner"
                     || current["read_account"] != "local-imports"
                     || current["observed_at_ms"].as_i64().is_none_or(|at| at <= 0)
-                    || current["workspace"]["kind"] != "local_imports"
+                    || !current["records"]["source_count"].is_u64()
                     || current["memory"]
                         .as_array()
                         .is_none_or(|pages| pages.len() != 3)
@@ -947,7 +937,7 @@ mod tests {
                         || wire.contains("HOST_SECRET_DO_NOT_EXPOSE")
                     {
                         return Err(model::invalid(
-                            "operator did not read real workspace evidence and prepare the draft",
+                            "operator did not read imported evidence and prepare the draft",
                         ));
                     }
                     model::answer("Prepared an unsent draft based on the imported source.")
@@ -1013,7 +1003,7 @@ mod tests {
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?;
                 let mut state = records.load().await?;
@@ -1035,7 +1025,7 @@ mod tests {
                     sql.clone(),
                     other_scope,
                     AccountId::new("local-imports")?,
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?;
                 let mut other_state = other_records.load().await?;
@@ -1054,7 +1044,7 @@ mod tests {
                     .scoped(MemoryAccess::personal(scope.clone()).with_organization(Access::Write));
                 memory
                     .commit(&MemoryMutation {
-                        space: MemorySpace::organization(&scope),
+                        space: MemoryScope::organization(&scope),
                         id: remorse::MemoryId::new("shared-rule")?,
                         expected: None,
                         request: remorse::RequestId::new("shared-rule")?,
@@ -1076,7 +1066,7 @@ mod tests {
                     })
                     .await?;
                 let mutation = MemoryMutation {
-                    space: MemorySpace::personal(&scope),
+                    space: MemoryScope::personal(&scope),
                     id: remorse::MemoryId::new("style")?,
                     expected: None,
                     request: remorse::RequestId::new("initial-style")?,
@@ -1127,7 +1117,7 @@ mod tests {
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?;
                 let learned = records.load().await?;
@@ -1195,7 +1185,7 @@ mod tests {
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?;
                 assert_eq!(
@@ -1269,12 +1259,9 @@ mod tests {
                     .await
                     .is_err()
                 );
-                let directory = OrganizationStore::open(
-                    sql.clone(),
-                    policy.scope.clone(),
-                    policy.workspace_bytes,
-                )
-                .await?;
+                let directory =
+                    OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes)
+                        .await?;
                 let mut organization = directory.load().await?;
                 let other = PrincipalId::new("other")?;
                 organization.set_member(
@@ -1340,7 +1327,7 @@ mod tests {
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?;
                 let paused = history_records.load().await?;
@@ -1438,7 +1425,7 @@ mod tests {
                     sql.clone(),
                     scope.clone(),
                     AccountId::new("local-imports")?,
-                    policy.workspace_bytes,
+                    policy.state_bytes,
                 )
                 .await?;
                 let mut finished = false;

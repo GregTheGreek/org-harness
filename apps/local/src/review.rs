@@ -9,7 +9,7 @@ use nanocode_store_sqlite::Sqlite;
 use remorse::memory::review::{INSTRUCTIONS, ReviewRequests, ReviewTools};
 use remorse::{
     AccountId, ContextSnapshot, Error, PrincipalId, Revision, SessionBinding, SessionId, TaskId,
-    memory::{MemoryLimits, MemorySpace, MemoryStore, MemoryTools},
+    memory::{MemoryLimits, MemoryScope, MemoryStore, MemoryTools},
     organization::OrganizationStore,
     records::{
         Command, MemoryReviewStatus, RecordStore, ReviewPermit, ScopeRecords,
@@ -96,7 +96,7 @@ pub async fn launch(
     config: Config,
 ) -> Result<Arc<Status>> {
     let directory =
-        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let scope = directory
         .load()
         .await?
@@ -107,7 +107,7 @@ pub async fn launch(
         sql.clone(),
         scope,
         AccountId::new("local-imports")?,
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     recover(&store, policy.request_timeout_ms).await?;
@@ -223,14 +223,14 @@ async fn process_one(
     client: Result<impl Into<crate::backend::Client>>,
 ) -> Result<bool> {
     let directory =
-        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let access = directory.load().await?.access(&config.member)?;
     let scope = access.scope().clone();
     let store = RecordStore::open(
         sql.clone(),
         scope.clone(),
         AccountId::new("local-imports")?,
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let Some((source, revision)) = due(
@@ -353,7 +353,7 @@ async fn run_review(
             result_bytes: request_bytes,
         },
     )?
-    .with_default_space(MemorySpace::organization(&scope))?
+    .with_default_memory_scope(MemoryScope::organization(&scope))?
     .with_membership(directory.clone())
     .with_recall_context()
     .into_tools();
@@ -656,7 +656,7 @@ mod tests {
             sql.clone(),
             policy.scope.clone(),
             AccountId::new("local-imports")?,
-            policy.workspace_bytes,
+            policy.state_bytes,
         )
         .await?;
         let mut state = store.load().await?;
@@ -678,7 +678,7 @@ mod tests {
             sql.clone(),
             other_scope,
             AccountId::new("local-imports")?,
-            policy.workspace_bytes,
+            policy.state_bytes,
         )
         .await?;
         let mut other_state = other.load().await?;
@@ -696,7 +696,7 @@ mod tests {
             .scoped(MemoryAccess::personal(policy.scope.clone()).with_organization(Access::Write));
         memory
             .commit(&MemoryMutation {
-                space: MemorySpace::organization(&policy.scope),
+                space: MemoryScope::organization(&policy.scope),
                 id: MemoryId::new("shared-rule")?,
                 expected: None,
                 request: RequestId::new("seed-rule")?,
@@ -765,7 +765,7 @@ mod tests {
             );
             let record = memory
                 .read(
-                    &MemorySpace::organization(&policy.scope),
+                    &MemoryScope::organization(&policy.scope),
                     &MemoryId::new("shared-rule")?,
                 )
                 .await?;

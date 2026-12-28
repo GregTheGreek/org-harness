@@ -99,7 +99,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         sql:"INSERT INTO org_action_outbox(scope,id,revision,event,delivered) VALUES ($1,$2,'1','{}','no')",params:vec![&key,&id]
     }]).await?;
     reject(review.clone()).await;
-    assert!(actions.list(policy.workspace_bytes).await?.is_empty());
+    assert!(actions.list(policy.state_bytes).await?.is_empty());
     assert_eq!(f.read().await?, before);
     sql.transaction(
         "fixture.repair",
@@ -117,7 +117,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(last["send_authorized"], false);
     assert!(!result.to_string().contains("day works"));
     assert!(!result.to_string().contains("delivery window"));
-    assert_eq!(actions.list(policy.workspace_bytes).await?.len(), 2);
+    assert_eq!(actions.list(policy.state_bytes).await?.len(), 2);
     actions
         .dismiss(&ActionId::new(id)?, 1, "Resolved".into())
         .await?;
@@ -125,7 +125,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(current[0]["status"], "pending_review");
     assert_eq!(current[1]["status"], "dismissed");
     let directory =
-        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let page = directory
         .work_page(
             &policy.scope,
@@ -133,7 +133,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             None,
             memory::MemoryLimits {
                 page_items: policy.memory_page_items,
-                result_bytes: policy.workspace_bytes,
+                result_bytes: policy.state_bytes,
             },
         )
         .await?;
@@ -187,7 +187,7 @@ pub(super) async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     .await?;
     let limits = memory::MemoryLimits {
         page_items: std::num::NonZeroU32::MIN,
-        result_bytes: policy.workspace_bytes,
+        result_bytes: policy.state_bytes,
     };
     let page = serde_json::to_value(
         directory

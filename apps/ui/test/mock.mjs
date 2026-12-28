@@ -107,12 +107,14 @@ function snapshot(principal) {
 }
 
 const audiences = principal => ({ personal: `personal:${principal}`, project: `project:${MEMBERS[principal].membership.project}`, organization: 'organization:' })
-function memoryList(principal, audience = 'personal') {
-  const key = audiences(principal)[audience], m = MEMBERS[principal].membership
-  if (audience === 'project' && !m.project_access || audience === 'organization' && !m.organization_access) refuse('access denied')
-  return state.memories[key] ||= []
+function memoryList(principal, audience, write = false) {
+  const keys = audiences(principal)
+  if (!Object.hasOwn(keys, audience)) refuse('Invalid memory audience', 400)
+  const grant = audience === 'personal' ? 'write' : MEMBERS[principal].membership[audience + '_access']
+  if (!grant || (write && grant !== 'write')) refuse('access denied')
+  return state.memories[keys[audience]] ||= []
 }
-const memorySpace = (principal, audience) => audience === 'personal' ? { organization: 'personal', principal, visibility: 'personal' }
+const memoryScope = (principal, audience) => audience === 'personal' ? { organization: 'personal', principal, visibility: 'personal' }
   : audience === 'project' ? { organization: 'personal', project: MEMBERS[principal].membership.project, visibility: 'project' } : { organization: 'personal', visibility: 'organization' }
 const binding = (principal, session) => ({ session, context: { operating_policy: '# Executive operation', preference_profile: 'p1', preferences: [], read_account: 'local-imports', revision: 'role2.1.executive',
   scope: { organization: 'personal', principal, project: MEMBERS[principal].membership.project }, task: session } })
@@ -415,25 +417,30 @@ const handlers = {
   },
   activity: (p) => ({ places: [{ kind: 'private', tasks: state.tasks[p] || [] },
     ...state.spaces.filter(s => s.members.some(m => m.principal === p)).map(s => ({ kind: 'space', name: s.name, role: roleIn(s, p), space: s.id, state: s.state, tasks: state.spaceTasks[s.id] || [] }))] }),
-  memory_search: (p, { audience = 'personal' }) => ({ entries: memoryList(p, audience).map(({ document, ...e }) => e), next: null, space: memorySpace(p, audience) }),
-  memory_read: (p, { audience = 'personal', id }) => {
+  memory_search: (p, { audience = 'organization' }) => ({ entries: memoryList(p, audience).map(({ document, ...e }) => e), next: null, space: memoryScope(p, audience) }),
+  memory_read: (p, { audience = 'organization', id }) => {
     const e = memoryList(p, audience).find(e => e.id === id) || refuse('record not found in the authorized scope')
-    return { id, format: 1, revision: e.revision, modified_at_ms: e.modified_at_ms, space: memorySpace(p, audience),
+    return { id, format: 1, revision: e.revision, modified_at_ms: e.modified_at_ms, space: memoryScope(p, audience),
       state: { state: 'active', note: { title: e.title, summary: e.summary, document: e.document, kind: e.kind, provenance: e.provenance } } }
   },
-  memory_write: (p, { audience = 'personal', id, expected, request, at_ms, title, summary, document, kind, review }) => {
-    const list = memoryList(p, audience), old = list.find(e => e.id === id)
+  memory_write: (p, { audience, id, expected, request, at_ms, title, summary, document, kind, review }) => {
+    if (audience === undefined) {
+      if (kind !== 'preference' && expected != null) refuse('Name the audience of the note to edit')
+      audience = kind === 'preference' ? 'personal' : 'organization'
+    }
+    const list = memoryList(p, audience, true), old = list.find(e => e.id === id)
     if ((old?.revision ?? null) !== (expected ?? null)) refuse('This memory changed since you opened it. Reload to see the newer version.')
     if (audience !== 'personal' && kind === 'preference') refuse('Preferences stay personal.')
-    const provenance = review ? { kind: 'member_review', principal: p, request, ...review } : { kind: 'user_statement', request }
+    if (audience !== 'personal' && (!review?.evidence?.trim() || !review?.uncertainty?.trim())) refuse('Review the evidence and uncertainty before sharing.')
+    const provenance = audience !== 'personal' ? { kind: 'member_review', principal: p, request, ...review } : { kind: 'user_statement', request }
     const entry = { id, title, summary, document, kind, modified_at_ms: at_ms, revision: (old?.revision || 0) + 1, provenance }
     if (old) list.splice(list.indexOf(old), 1, entry); else list.unshift(entry)
-    return { id, request, revision: entry.revision, mutation_digest: 'm'.repeat(64), space: memorySpace(p, audience) }
+    return { id, request, revision: entry.revision, mutation_digest: 'm'.repeat(64), space: memoryScope(p, audience) }
   },
-  memory_forget: (p, { audience = 'personal', id, expected, request }) => {
-    const list = memoryList(p, audience), old = list.find(e => e.id === id && e.revision === expected) || refuse('This memory changed since you opened it.')
+  memory_forget: (p, { audience, id, expected, request }) => {
+    const list = memoryList(p, audience, true), old = list.find(e => e.id === id && e.revision === expected) || refuse('This memory changed since you opened it.')
     list.splice(list.indexOf(old), 1)
-    return { id, request, revision: expected + 1, mutation_digest: 'm'.repeat(64), space: memorySpace(p, audience) }
+    return { id, request, revision: expected + 1, mutation_digest: 'm'.repeat(64), space: memoryScope(p, audience) }
   },
   space_learning: (p, { space, command }) => {
     const s = spaceOf(space, p), queue = s.learning ||= { revision: 0, candidates: {}, notes: [] }
@@ -449,7 +456,7 @@ const handlers = {
       const id = `learn-${c.id}`, request = `learn-${c.id}`, review = { evidence: d.evidence, uncertainty: d.uncertainty }
       if (d.audience === 'organization') handlers.memory_write(p, { audience: 'organization', id, expected: null, request, at_ms: Date.now(), title: d.title, summary: d.summary, document: d.document, kind: 'reference', review })
       else queue.notes.unshift({ id, title: d.title, summary: d.summary, kind: 'reference', modified_at_ms: Date.now(), revision: 1, provenance: { kind: 'member_review', principal: p, request, ...review } })
-      c.state = { status: 'saved', receipt: { id, request, revision: 1, mutation_digest: 'm'.repeat(64), space: d.audience === 'organization' ? memorySpace(p, 'organization') : scope } }
+      c.state = { status: 'saved', receipt: { id, request, revision: 1, mutation_digest: 'm'.repeat(64), space: d.audience === 'organization' ? memoryScope(p, 'organization') : scope } }
     }
     return { revision: ++queue.revision }
   },

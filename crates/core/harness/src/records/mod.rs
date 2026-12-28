@@ -365,7 +365,7 @@ impl ScopeRecords {
                 note.validate()?;
                 candidate.state = LearningState::Writing {
                     mutation: MemoryMutation {
-                        space: MemorySpace::personal(&self.scope),
+                        space: MemoryScope::personal(&self.scope),
                         id: MemoryId::new(format!("learn-{}", candidate.id))?,
                         expected: None,
                         request: RequestId::new(format!("learn-{}", candidate.id))?,
@@ -455,7 +455,7 @@ impl ScopeRecords {
                     Some(_) => "user-turn",
                     None => "import",
                 };
-                let provenance = if target.space == MemorySpace::personal(&self.scope) {
+                let provenance = if target.space == MemoryScope::personal(&self.scope) {
                     Provenance::Inference {
                         sources: vec![SourceReference {
                             account: self.account.clone(),

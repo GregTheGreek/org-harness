@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Copy one stopped, pre-rename workspace into a new private directory."""
+"""Copy one stopped, local installation into a new private directory."""
 import fcntl
+import json
 import os
 from pathlib import Path
 import shutil
@@ -18,42 +19,53 @@ else:
 
 os.umask(0o077)
 if not source.is_dir():
-    sys.exit('No previous workspace found. For a new installation, start scripts/serve.')
+    sys.exit('No previous state directory found. For a new installation, start scripts/serve.')
 source = source.resolve(strict=True)
 if target.resolve().is_relative_to(source) or target.exists() or target.is_symlink():
-    sys.exit('Choose a new directory outside the source workspace.')
-config, database, lock = 'desk-config.json', 'desk.sqlite', '.desk.lock'
-if not all((source/name).is_file() and not (source/name).is_symlink() for name in (config, database, lock)):
-    sys.exit('Expected a previous local workspace with its configuration, database and lock.')
-if any((source/name).exists() for name in ('local.json', 'remorse.sqlite', '.local.lock')):
-    sys.exit('Mixed state layouts. Restore one consistent backup first.')
+    sys.exit('Choose a new directory outside the source.')
+layouts = [('desk-config.json', 'desk.sqlite', '.desk.lock'),
+           ('local.json', 'remorse.sqlite', '.local.lock')]
+present = [row for row in layouts if any(os.path.lexists(source/name) for name in row)]
+if len(present) != 1:
+    sys.exit('Expected a single local installation. Restore one consistent backup first.')
+config, database, lock = present[0]
+if not all((source/name).is_file() and not (source/name).is_symlink() for name in present[0]):
+    sys.exit('Missing local configuration, database or lock.')
 
 with (source/lock).open('rb') as owner:
     try:
         fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        sys.exit('Workspace is in use. Stop the old server first.')
+        sys.exit('Local state is in use. Stop the old server first.')
+    policy = json.loads((source/config).read_text())
+    if 'workspace_bytes' in policy:
+        if 'state_bytes' in policy:
+            sys.exit('Conflicting state limits. Restore one consistent backup first.')
+        policy['state_bytes'] = policy.pop('workspace_bytes')
+    if 'state_bytes' not in policy:
+        sys.exit('Missing local state limit.')
     with tempfile.TemporaryDirectory(dir=target.parent) as temporary:
         stage = Path(temporary)/'local'
         stage.mkdir(mode=0o700)
-        skip = {lock, database, database+'-wal', database+'-shm', database+'-journal',
+        (stage/'local.json').write_text(json.dumps(policy, indent=2)+'\n')
+        skip = {config, lock, database, database+'-wal', database+'-shm', database+'-journal',
                 'desk-url.txt', 'local-url.txt'}
         for entry in source.iterdir():
             if entry.name in skip:
                 continue
             if entry.is_symlink():
-                sys.exit('Refusing to follow a workspace symlink.')
+                sys.exit('Refusing to follow a symlink.')
             if entry.is_dir():
                 shutil.copytree(entry, stage/entry.name, symlinks=True)
             else:
-                shutil.copy2(entry, stage/('local.json' if entry.name == config else entry.name))
+                shutil.copy2(entry, stage/entry.name)
         # SQLite includes committed WAL frames. Copying just the main file can lose approvals.
         old = sqlite3.connect((source/database).as_uri()+'?mode=ro', uri=True)
         new = sqlite3.connect(stage/'remorse.sqlite')
         try:
             old.backup(new)
             if new.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
-                sys.exit('The workspace copy failed SQLite verification.')
+                sys.exit('The database copy failed SQLite verification.')
         finally:
             new.close()
             old.close()

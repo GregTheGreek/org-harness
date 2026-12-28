@@ -20,7 +20,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         sql.clone(),
         scope.clone(),
         account.clone(),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let mut state = docs.load().await?;
@@ -33,7 +33,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         state.apply(import(id, "FILE_BODY"), 1)?;
     }
     docs.save(&state).await?;
-    let max_bytes = policy.workspace_bytes;
+    let max_bytes = policy.state_bytes;
     let corrections = policy.memory_page_items;
     let mut team = Team::open(sql.clone(), policy, "test".into()).await?;
     let session = "019eef00-4049-74cb-b5eb-6e81b2afdf09";

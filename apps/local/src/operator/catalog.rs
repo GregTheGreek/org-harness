@@ -137,7 +137,7 @@ fn native_catalog_api_revises_and_reopens_without_starting_or_changing_departmen
             let sql = Arc::new(Sqlite::open(&root.join("remorse.sqlite"), Synchronous::Full)?);
             let memory = MemoryStore::open(sql.clone()).await?.scoped(MemoryAccess::personal(policy.scope.clone()).with_organization(Access::Write));
             memory.commit(&MemoryMutation {
-                space: MemorySpace::organization(&policy.scope), id: MemoryId::new("operating-assumption")?, expected: None,
+                space: MemoryScope::organization(&policy.scope), id: MemoryId::new("operating-assumption")?, expected: None,
                 request: RequestId::new("seed-assumption")?, at_ms: crate::service::now()?,
                 replacement: NoteState::Active { note: Note {
                     title: "Operating assumption".into(), summary: "Prior uncertain diagnosis".into(), kind: MemoryKind::Observation,
@@ -154,10 +154,10 @@ fn native_catalog_api_revises_and_reopens_without_starting_or_changing_departmen
                 assert_eq!(calls.load(Ordering::SeqCst), 2);
                 let sql = Arc::new(Sqlite::open(&root.join("remorse.sqlite"), Synchronous::Full)?);
                 let registry = SessionRegistry::open(sql.clone()).await?;
-                let sessions = registry.sessions(&policy.scope, policy.workspace_bytes).await?;
+                let sessions = registry.sessions(&policy.scope, policy.state_bytes).await?;
                 assert_eq!(sessions.len(), 1);
                 session = Some(sessions[0].clone());
-                let tasks = ScopedTasks::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+                let tasks = ScopedTasks::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
                 let records = tasks.list().await?;
                 assert_eq!(records.len(), 2);
                 assert!(records.iter().any(|task| matches!(task.state(), TaskState::Cancelled { .. })));
@@ -168,8 +168,8 @@ fn native_catalog_api_revises_and_reopens_without_starting_or_changing_departmen
                     assert_eq!(task.binding().context(), &ContextSnapshot::new(policy.scope.clone(), task.binding().context().task().clone(), AccountId::new("local-imports")?, Revision::new(format!("role2.1.{name}"))?, vec![], pinned.policy.clone())?);
                     assert_ne!(task.binding().session(), &sessions[0]);
                 }
-                assert!(TaskAttempts::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?.list().await?.is_empty());
-                assert!(ActionStore::open(sql.clone()).await?.scoped(policy.scope.clone()).list(policy.workspace_bytes).await?.is_empty());
+                assert!(TaskAttempts::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?.list().await?.is_empty());
+                assert!(ActionStore::open(sql.clone()).await?.scoped(policy.scope.clone()).list(policy.state_bytes).await?.is_empty());
                 drop((tasks, registry));
                 sql.close().await?;
             }

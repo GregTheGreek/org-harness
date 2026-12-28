@@ -11,7 +11,7 @@ async fn profile(
     principal: &PrincipalId,
 ) -> Result<(Scope, Vec<MemoryRecord>, u64)> {
     let directory =
-        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let org = directory.load().await?;
     let access = org.access(principal)?;
     let scope = access.scope().clone();
@@ -32,7 +32,7 @@ pub async fn refresh(
     exclude: Option<SessionId>,
 ) -> Result<Value> {
     let directory =
-        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes).await?;
+        OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
     let org = directory.load().await?;
     let scope = org.access(principal)?.scope().clone();
     let account = AccountId::new("local-imports")?;
@@ -40,7 +40,7 @@ pub async fn refresh(
         sql.clone(),
         scope.clone(),
         account.clone(),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let record = store.read().await?.ok_or(Error::NotFound)?;
@@ -50,7 +50,7 @@ pub async fn refresh(
     let registry = SessionRegistry::open(sql.clone()).await?;
     let roles = roles::open(sql.clone(), policy).await?;
     let mut review = Vec::new();
-    for id in registry.sessions(&scope, policy.workspace_bytes).await? {
+    for id in registry.sessions(&scope, policy.state_bytes).await? {
         if exclude.as_ref() == Some(&id) {
             continue;
         }
@@ -95,7 +95,7 @@ pub async fn list(
         sql.clone(),
         scope.clone(),
         AccountId::new("local-imports")?,
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?
     .read()
@@ -104,7 +104,7 @@ pub async fn list(
     let role_store = roles::open(sql.clone(), policy).await?;
     let registry = SessionRegistry::open(sql).await?;
     let mut entries = Vec::new();
-    for session in registry.sessions(&scope, policy.workspace_bytes).await? {
+    for session in registry.sessions(&scope, policy.state_bytes).await? {
         let binding = registry.load(&scope, &session).await?;
         if !roles::is_operator_binding(&role_store, &binding).await? {
             continue;
@@ -277,7 +277,7 @@ async fn selection(
         sql.clone(),
         scope.clone(),
         account.clone(),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let pinned = roles::latest(&role_store, &role).await?;
@@ -292,7 +292,7 @@ async fn selection(
     .with_preference_profile(records.clone(), policy.request_bytes)?;
     if !attachments.is_empty() {
         context =
-            records::RecordStore::open(sql.clone(), scope.clone(), account, policy.workspace_bytes)
+            records::RecordStore::open(sql.clone(), scope.clone(), account, policy.state_bytes)
                 .await?
                 .load()
                 .await?
@@ -339,7 +339,7 @@ async fn selection(
         if expected != digest {
             return Err("Preferences, role, attachments or effective catalog changed after review. Review a new session; nothing was rebound.".into());
         }
-        let latest = OrganizationStore::open(sql, policy.scope.clone(), policy.workspace_bytes)
+        let latest = OrganizationStore::open(sql, policy.scope.clone(), policy.state_bytes)
             .await?
             .load()
             .await?;

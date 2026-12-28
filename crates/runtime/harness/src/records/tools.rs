@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     Error, RequestId, SessionBinding,
-    memory::{MemorySpace, ScopedMemory},
+    memory::{MemoryScope, ScopedMemory},
     organization::OrganizationStore,
 };
 use nanocode_tool_host::{FunctionHandler, FunctionTool, ToolContext, embedded::HostFuture};
@@ -271,12 +271,12 @@ impl Learning {
             return Err(Error::AccessDenied);
         }
         let (memory, space, text, at_ms) = if org.space_of(scope).is_some() {
-            if self.binding.context().task().as_str() != self.binding.session().as_str() {
+            if !self.binding.is_standalone() {
                 let (text, at, memory) = self
                     .store
                     .space_thread_learning(&org, &self.binding, &turn.request)
                     .await?;
-                (memory, MemorySpace::project(scope), text, Some(at))
+                (memory, MemoryScope::project(scope), text, Some(at))
             } else {
                 let (message, memory) = self
                     .store
@@ -284,7 +284,7 @@ impl Learning {
                     .await?;
                 (
                     memory,
-                    MemorySpace::project(scope),
+                    MemoryScope::project(scope),
                     message.text,
                     Some(message.at_ms),
                 )
@@ -297,7 +297,7 @@ impl Learning {
                 .restrict(&access)?;
             (
                 memory,
-                MemorySpace::personal(scope),
+                MemoryScope::personal(scope),
                 turn.prompt.clone(),
                 None,
             )

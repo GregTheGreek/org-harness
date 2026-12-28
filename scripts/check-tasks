@@ -24,7 +24,7 @@ def start():
     if marker.exists():
         marker.unlink()
     log = (state.parent/(state.name+'-server.log')).open('a')
-    process = subprocess.Popen([str(binary),'serve',str(state)],stdout=log,stderr=log,env={**env,'ANTHROPIC_API_KEY':'synthetic-not-a-real-key','OPERATOR_AUTHORIZE':'workspace-data-to-anthropic','AUTOREVIEW_AUTHORIZE':'periodic-workspace-data-to-anthropic','TASK_WORKER_AUTHORIZE':'periodic-workspace-data-to-anthropic'})
+    process = subprocess.Popen([str(binary),'serve',str(state)],stdout=log,stderr=log,env={**env,'ANTHROPIC_API_KEY':'synthetic-not-a-real-key','OPERATOR_AUTHORIZE':'scope-data-to-anthropic','AUTOREVIEW_AUTHORIZE':'periodic-scope-data-to-anthropic','TASK_WORKER_AUTHORIZE':'periodic-scope-data-to-anthropic'})
     deadline = time.monotonic()+30
     while not marker.exists():
         assert process.poll() is None and time.monotonic()<deadline, f'server startup failed: {state}'

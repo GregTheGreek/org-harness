@@ -104,7 +104,7 @@ Clients cannot supply an alternate member or account through these operations.
 The Cloudflare session manifest exposes the same model tools. The example
 Worker authenticates Team commands with Access. There is no public download
 gateway.
-Local workspace export includes current versions only.
+Local export includes current versions only.
 Stop the server and back up its complete state directory to preserve every revision.
 Deletion and revision pruning are not implemented.
 [Selected imports](PROMPTS.md#selected-documents) and saved text artifacts

@@ -34,7 +34,7 @@ impl Team {
     ) -> Result<Value> {
         let binding = self.foreground_binding(principal, session).await?;
         let scope = binding.context().scope();
-        if scope.project() != &host.project || principal.as_str().starts_with("space:") {
+        if scope.project() != &host.project || !principal.is_member() {
             return Err(Error::AccessDenied.into());
         }
         let store = self.catalog(scope).await?;

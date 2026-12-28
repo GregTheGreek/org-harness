@@ -2,6 +2,12 @@ import type * as Hand from './Hand.ts'
 import type { Contracts } from 'nanocode-ts'
 
 export type Scope = { organization: string; principal: string; project: string }
+export function spaceId(scope: Scope): string | undefined {
+  const { principal, project } = scope
+  if (!principal.startsWith('space:') && !project.startsWith('space:')) return
+  if (principal !== project || principal === 'space:') throw new Error('Invalid Space scope')
+  return principal.slice('space:'.length)
+}
 
 export type HistoryRead = { target_session: string; read: unknown }
 

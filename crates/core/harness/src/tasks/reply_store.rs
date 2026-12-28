@@ -31,7 +31,7 @@ impl ScopedTasks {
         if revision != task.revision {
             return Err(Error::RevisionConflict);
         }
-        if self.scope.principal().as_str().starts_with("space:") {
+        if !self.scope.is_member() {
             return Err(Error::AccessDenied);
         }
         let binding = task.binding();

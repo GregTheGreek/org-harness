@@ -50,7 +50,7 @@ Back up each store before upgrading and stop older writers. The first open
 of a session registry or record store runs the [Rust migration](../crates/core/harness/src/migration.rs)
 through nanocode SQL. It renames the existing tables to `org_session_bindings`,
 `org_scope_records` and `org_retired_sessions` in one transaction. IDs retired by
-a private chat or Space deletion stay unavailable. It preserves the stored bytes,
+a private Thread or Space deletion stay unavailable. It preserves the stored bytes,
 including [pinned instructions](LOCAL.md#roles), revisions and approval state.
 A name collision aborts the transaction. Restore a consistent backup before
 retrying. To roll back, pair the earlier binary with its pre-upgrade backup.
@@ -132,12 +132,12 @@ not automatic execution. Shared memory grants neither tool permission nor permis
 to accept a task. A reviewable task is not runnable until its human-controlled lifecycle
 allows it.
 
-## Hosted workspace API
+## Hosted directory API
 
-`Workspace.create` exposes authenticated JSON commands only. It uses `Api.create`
+`Directory.create` exposes authenticated JSON commands only. It uses `Api.create`
 for the HTTPS, same-origin bearer, bounded-body and no-store boundary. No static
 assets or browser credential storage are supplied. Mount it on a host-selected
-`/workspace/api` endpoint; former page, script and style routes are rejected.
+`/directory/api` endpoint; former page, script and style routes are rejected.
 
 The host selects the authenticated member's exact scope, organization stub and
 enabled choices. Each choice has `id`, `label`, an exact `execution` provider/model,
@@ -146,11 +146,11 @@ admitted account catalog, selected procedures and immutable context digest. Clie
 commands cannot supply scope, account, policy, model, catalog or execution grants.
 
 ```ts
-const workspace = Workspace.create({
+const directory = Directory.create({
   authenticate: authenticateHostBearer,
   requestBytes: env => env.apiRequestBytes,
   target: async (principal, request, env) => {
-    const admitted = await resolveMemberWorkspace(principal, request, env)
+    const admitted = await resolveMemberDirectory(principal, request, env)
     if (!admitted) return null
     return {
       organization: admitted.organization,
@@ -170,22 +170,22 @@ configured transport/budgets and `Chat.create`, and return a same-origin convers
 resource path without query credentials. Clients send commands to that resource's `/api`; the path does not serve a page. `Chat.create` rechecks current authority and actual
 installed contracts before opening. Never map a new ID onto another private object,
 reset an existing budget, silently replace configuration or expose fixture setup RPCs.
-Refresh host choices from the actual enabled configuration on each workspace request.
+Refresh host choices from the actual enabled configuration on each directory request.
 
-Rust `records::hosted::Workspace` owns the commands:
+Rust `records::hosted::Directory` owns the commands:
 
 - `read`: current private foreground sessions, preference/catalog drift, host
   choices and only spaces the authenticated member belongs to. Overflow fails
   explicitly; this catalog is not paginated yet.
-- `new_session` / `review_session`: generate a native UUIDv7 or rereview that exact
+- `session_new` / `session_review`: generate a native UUIDv7 or rereview that exact
   ID, choice and optional predecessor without starting inference.
-- `create_session`: confirm the exact digest and call `SessionRegistry::prepare`.
+- `session_create`: confirm the exact digest and call `SessionRegistry::prepare`.
   Changed preferences, catalog, role or account require new review. After a lost
   response, retry the same ID/digest to recover the receipt, not another session.
-- `open_session`: recheck the stored digest, current preferences/catalog and enabled
+- `session_open`: recheck the stored digest, current preferences/catalog and enabled
   host choice, then return the registered binding for the host provisioner. Opening
   neither submits input nor grants publication, sending, learning or task execution.
-- `create_space`, `space_member`, `archive_space`: organization-revision CAS over
+- `space_create`, `space_member`, `archive_space`: organization-revision CAS over
   existing Rust space rules. Active members can create; space/organization owners
   manage members and archive/reopen. Viewers cannot manage. Revoked members lose
   access; archived spaces remain visible to their members.
@@ -253,10 +253,10 @@ review. Management controls do not
 grant organization-memory publication or access to private transcripts.
 
 Use the [Team API](CLOUDFLARE.md#worker-and-adapter-coverage) for action review and task
-answers. Workspace does not forward those commands. Workspace does not support
+answers. Directory does not forward those commands. Directory does not support
 one-turn binary inputs or paged session lists. The [chat fixture](../apps/cloudflare/checks/chat.ts)
 exercises authenticated native chat, artifact readback and space management
-through Workspace in local workerd on all four scripted backends. These checks
+through Directory in local workerd on all four scripted backends. These checks
 do not establish real identity, deployment, model effectiveness or space execution.
 
 ## Team command handler
@@ -273,7 +273,7 @@ run that conversation with `Chat.create` in a private session object.
 This is a private RPC over the same Rust handler, not a public authenticated route.
 [The host Worker](CLOUDFLARE.md#host-worker) supplies verified principal mapping and JSON routing.
 The Rust handler is headless. The Worker bundles [the client](../apps/cloudflare/host/ui.mjs).
-The generic workspace API is a separate adapter for host-configured
+The generic directory API is a separate adapter for host-configured
 account and backend choices and space management.
 
 ### Host integration
@@ -338,15 +338,15 @@ silently replaced with unrestricted local tools. The text-only foreground checks
 not establish combined hand/chat application acceptance; the independent hand checks remain.
 
 The chat command surface is read/send/stop over one provisioned binding. The
-workspace API separately lists, reviews and creates immutable private sessions.
+directory API separately lists, reviews and creates immutable private sessions.
 The full Rust control RPC supports canonical action/task operations; the narrower
-workspace/chat routes do not compose human answers or binary attachments.
+directory/chat routes do not compose human answers or binary attachments.
 Task-attached sessions are refused by foreground admission unless the host presents
 the exact admitted task event (see [hosted execution](SCHEDULING.md#hosted-execution)).
 The session checks the outgoing task request in Rust. Only the event revision
 and request ID travel back to the organization for the
 [receipt](TASKS.md#task-event-receipts) after a match. Reading a receipt
-does not schedule a turn. [Space replies](#hosted-workspace-api) cannot
+does not schedule a turn. [Space replies](#hosted-directory-api) cannot
 record private task input. The Worker coordinates [session recovery, review
 and reply watches](REVIEW.md#one-alarm-per-private-session). Live acceptance remains open.
 
@@ -422,7 +422,7 @@ budget. Once the last request is in flight, a final answer is still valid.
 The pre-tool guard blocks another tool because there is no request left
 to inspect its result. Earlier writes and pending approvals survive.
 
-Spaces, private chats and task Threads reuse native session history. Each
+Spaces, private Threads and task Threads reuse native session history. Each
 request includes tool results from the current reply. The host limits the
 whole encoded request to 2,000,000 bytes, independently of the 200-call budget.
 
@@ -460,7 +460,7 @@ publish memory. The Worker separately enables [private review](REVIEW.md#private
 by default on first input. A custom host must install its own schedule.
 The organization object receives authorized tool intents, never the thread receipt store.
 
-The conversation API opens an already-provisioned private session. Workspace
+The conversation API opens an already-provisioned private session. Directory
 commands support reviewed creation/replacement and host-configured backend choices;
 the host still provisions the object. The full private projection has a byte limit.
 Use [receipt pages](CLOUDFLARE.md#private-receipts-and-waits) for bounded reads.
@@ -514,7 +514,7 @@ attachment; computations recheck local membership before execution and result re
 The cloud host independently checks its own exact binding, membership and task state.
 Possession of a local member link is not proof of a cloud identity.
 
-Bearer grants are not stored in workspace SQL, snapshots or exports.
+Bearer grants are not stored in organization SQL, snapshots or exports.
 Only the current process retains non-secret connection metadata. Disconnecting an
 API client leaves the hand running; stopping or restarting the service
 closes it without reconnecting. A lost HTTP response is uncertain: refresh status

@@ -68,7 +68,7 @@ preflight() { # preflight PROVIDER -> 0 when the configuration and credential lo
         unset $managed
         REMORSE_ENV_FILE=$2
         . scripts/load-env
-        OPERATOR_AUTHORIZE="workspace-data-to-$1" "$bin" --setup-preflight
+        OPERATOR_AUTHORIZE="scope-data-to-$1" "$bin" --setup-preflight
     ) >"$work/preflight.log" 2>&1
 }
 
@@ -227,10 +227,10 @@ rm -f "$work/preflight.log"
 
 printf 'The examples use ~/remorse-local. If you have existing state, use its directory.\n\n'
 start_command() { # start_command SCRIPT CHAT TASKS REVIEW
-    printf '%s  OPERATOR_AUTHORIZE=workspace-data-to-%s \\\n' "$c" "$provider"
-    [ -z "$2" ] || printf '  REMORSE_CHAT_AUTHORIZE=workspace-data-to-%s \\\n' "$provider"
-    [ -z "$3" ] || printf '  TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-%s \\\n' "$provider"
-    [ -z "$4" ] || printf '  AUTOREVIEW_AUTHORIZE=periodic-workspace-data-to-%s \\\n' "$provider"
+    printf '%s  OPERATOR_AUTHORIZE=scope-data-to-%s \\\n' "$c" "$provider"
+    [ -z "$2" ] || printf '  REMORSE_CHAT_AUTHORIZE=scope-data-to-%s \\\n' "$provider"
+    [ -z "$3" ] || printf '  TASK_WORKER_AUTHORIZE=periodic-scope-data-to-%s \\\n' "$provider"
+    [ -z "$4" ] || printf '  AUTOREVIEW_AUTHORIZE=periodic-scope-data-to-%s \\\n' "$provider"
     printf '    scripts/%s ~/remorse-local%s\n\n' "$1" "$r"
 }
 if [ -n "$tasks" ] && [ -n "$review" ]; then script=serve-workers

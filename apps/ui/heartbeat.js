@@ -12,7 +12,7 @@
   const date = ms => new Date(ms).toLocaleDateString([], {month: 'short', day: 'numeric', year: 'numeric'});
   const stamp = ms => `${date(ms)} · ${time(ms)}`;
   const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
-  const privateRoot = chat => chat && !chat.space && !chat.parent && !isSpaceChat(chat) && chat.kind !== 'task';
+  const privateRoot = chat => chat?.kind === 'private';
   const discussion = chat => privateRoot(chat) && /^hb-(\d+)-[a-f0-9-]{36}$/.exec(chat.turns[0]?.request)?.[1];
   const reviews = () => chats.filter(c => discussion(c) && !isArchived(c));
   const attention = control => api({op: 'attention', control});
@@ -243,7 +243,7 @@
       threads.textContent = 'Loading…';
       try {
         const {entries} = await api({op: 'sessions'});
-        const rows = entries.filter(e => !e.catalog_drift && !e.archived && !e.space && !e.parent && exchange(chatOf(e.session)))
+        const rows = entries.filter(e => !e.catalog_drift && !e.archived && exchange(chatOf(e.session)))
           .map(e => ({id: e.session, title: titleOf(chatOf(e.session)), detail: ''}));
         threads.replaceChildren(rows.length ? checklist(rows) : node('p', 'hint', 'No eligible private Threads on this connection.'));
       } catch (failure) { threads.textContent = failure.message; }
@@ -472,7 +472,8 @@
             meta.append(source(r));
             if (r.reason) meta.append(node('span', 'hint', words(r.reason)));
             if (r.kind === 'revisit') meta.append(node('span', 'hint', stamp(r.at_ms)));
-            if (r.task && window.activity?.find(r.task)?.place.kind === 'private') meta.append(appLink(node('a', 'hb-action', 'Open thread'), linkOf(`task:${r.task}`)));
+            const task = r.task && window.activity?.data()?.places.find(p => p.kind === 'private')?.tasks.find(t => t.id === r.task);
+            if (task) meta.append(appLink(node('a', 'hb-action', 'Open thread'), linkOf(task.session)));
           }
           controls(key, meta); cited.add(key);
           if (key === line.sources.at(-1)) meta.append(discuss(line));
@@ -534,7 +535,7 @@
       const work = disclosure(`Last proposed work · ${stamp(handoff.at_ms)}`, 'work');
       for (const task of tasks) {
         const row = node('div', 'hb-fact');
-        const title = appLink(node('a', 'hb-source', task.title), linkOf(`task:${task.id}`));
+        const title = appLink(node('a', 'hb-source', task.title), linkOf(task.session));
         row.append(node('span', 'hint', words(task.status)), title);
         work.append(row);
       }

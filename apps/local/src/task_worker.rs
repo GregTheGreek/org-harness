@@ -108,8 +108,7 @@ struct Worker {
 impl Worker {
     async fn open(root: &Path, policy: Policy, sql: Arc<Sqlite>, config: Config) -> Result<Self> {
         let directory =
-            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.workspace_bytes)
-                .await?;
+            OrganizationStore::open(sql.clone(), policy.scope.clone(), policy.state_bytes).await?;
         let org = directory.load().await?;
         let scope = org.access(&config.member)?.scope().clone();
         let membership = org
@@ -117,8 +116,8 @@ impl Worker {
             .get(&config.member)
             .ok_or(Error::AccessDenied)?
             .clone();
-        let tasks = ScopedTasks::open(sql.clone(), scope.clone(), policy.workspace_bytes).await?;
-        let attempts = TaskAttempts::open(sql.clone(), scope, policy.workspace_bytes).await?;
+        let tasks = ScopedTasks::open(sql.clone(), scope.clone(), policy.state_bytes).await?;
+        let attempts = TaskAttempts::open(sql.clone(), scope, policy.state_bytes).await?;
         let status = Arc::new(Status {
             member: config.member.clone(),
             remaining: AtomicU64::new(config.turns.get()),

@@ -23,7 +23,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         sql.clone(),
         scope.clone(),
         account.clone(),
-        policy.workspace_bytes,
+        policy.state_bytes,
     )
     .await?;
     let record = catalog
@@ -40,7 +40,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         vec![],
         "Review only".into(),
     )?
-    .with_catalog(&record, policy.workspace_bytes)?;
+    .with_catalog(&record, policy.state_bytes)?;
     let binding = SessionBinding::new(SessionId::new("work")?, context);
     let plan = github::Read::prepare(
         &source,
@@ -51,13 +51,13 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
         std::num::NonZeroU32::MIN,
     )?;
     let body=json!({"data":{"viewer":{"id":"U","login":"operator"},"node":{"id":"R","nameWithOwner":"example/product","issue":{"id":"I","state":"OPEN","number":9,"title":"Private title","body":"Private source","updatedAt":"v1","url":"https://github.com/example/product/issues/9"}}}}).to_string();
-    let receipt = plan.project(200, &body, 17, policy.workspace_bytes)?;
-    let membership = OrganizationStore::open(sql.clone(), scope.clone(), policy.workspace_bytes)
+    let receipt = plan.project(200, &body, 17, policy.state_bytes)?;
+    let membership = OrganizationStore::open(sql.clone(), scope.clone(), policy.state_bytes)
         .await?
         .load()
         .await?
         .revision;
-    let proof = json!({"note":{"session":"work","epoch":0,"membership":membership,"id":"method","space":memory::MemorySpace::personal(&scope),"revision":1},
+    let proof = json!({"note":{"session":"work","epoch":0,"membership":membership,"id":"method","space":memory::MemoryScope::personal(&scope),"revision":1},
         "membership":membership,"session":"work","epoch":0,"pin":record.pin()?,"observation":receipt["observation"]});
     let draft = json!({"visibility":"personal","note_id":"method","note_revision":1,"issue_id":"I","updated_at":"v1","conflict":"Moved","replacement":"Use record","uncertainty":"Verify before use"});
     let mut propose = json!({"op":"propose","proof":proof,"draft":draft});
@@ -104,7 +104,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
             .contains("Private source")
     );
     let records =
-        records::RecordStore::open(sql.clone(), scope.clone(), account, policy.workspace_bytes).await?;
+        records::RecordStore::open(sql.clone(), scope.clone(), account, policy.state_bytes).await?;
     for enabled in [false, true] {
         let mut state = records.load().await?;
         state.apply(

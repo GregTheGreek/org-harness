@@ -43,8 +43,8 @@ impl ConversationLog {
     ) -> Result<(), Error> {
         let context = self.binding.context();
         if context.catalog().is_none()
-            || context.task().as_str() != self.binding.session().as_str()
-            || context.scope().principal().as_str().starts_with("space:")
+            || !self.binding.is_standalone()
+            || !context.scope().is_member()
         {
             return Ok(());
         }

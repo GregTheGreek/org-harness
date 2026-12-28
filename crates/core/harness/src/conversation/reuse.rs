@@ -23,7 +23,7 @@ impl ConversationLog {
     pub fn procedure_candidate(&self, prompt: &str) -> bool {
         let context = self.binding.context();
         context.catalog().is_some()
-            && !context.scope().principal().as_str().starts_with("space:")
+            && context.scope().is_member()
             && procedure_command(&self.binding, prompt).is_some()
     }
 
@@ -80,7 +80,7 @@ impl ConversationLog {
         let Some(pin) = current.catalog() else {
             return Ok(uses);
         };
-        if turns.is_empty() || current.scope().principal().as_str().starts_with("space:") {
+        if turns.is_empty() || !current.scope().is_member() {
             return Ok(uses);
         }
         CatalogRecord {

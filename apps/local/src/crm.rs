@@ -68,9 +68,9 @@ impl Config {
             return Ok(None);
         };
         if std::env::var("CRM_AUTHORIZE").as_deref()
-            != Ok("selected-workspace-data-to-reviewed-crm-adapter")
+            != Ok("selected-scope-data-to-reviewed-crm-adapter")
         {
-            return Err("set CRM_AUTHORIZE=selected-workspace-data-to-reviewed-crm-adapter only after reviewing the exact account, procedure and writer route".into());
+            return Err("set CRM_AUTHORIZE=selected-scope-data-to-reviewed-crm-adapter only after reviewing the exact account, procedure and writer route".into());
         }
         let settings: Settings = serde_json::from_slice(&std::fs::read(path)?)?;
         if settings.sources.is_some()

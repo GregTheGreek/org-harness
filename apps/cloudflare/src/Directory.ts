@@ -3,11 +3,11 @@ import type * as Session from './Session.ts'
 
 export type Command =
   | { op: 'read' }
-  | { op: 'new_session'; choice: string; previous: string | null }
-  | { op: 'review_session'; session: string; choice: string; previous: string | null }
-  | { op: 'create_session'; session: string; choice: string; previous: string | null; digest: string }
-  | { op: 'open_session'; session: string; digest: string }
-  | { op: 'create_space'; revision: number; id: string; name: string; goal: string }
+  | { op: 'session_new'; choice: string; previous: string | null }
+  | { op: 'session_review'; session: string; choice: string; previous: string | null }
+  | { op: 'session_create'; session: string; choice: string; previous: string | null; digest: string }
+  | { op: 'session_open'; session: string; digest: string }
+  | { op: 'space_create'; revision: number; id: string; name: string; goal: string }
   | { op: 'space_member'; revision: number; id: string; principal: string; role: 'contributor' | 'viewer' | null }
   | { op: 'archive_space'; revision: number; id: string; archived: boolean }
 
@@ -22,7 +22,7 @@ export function create<E, Principal>(options: create.Options<E, Principal>) {
       const target = await options.target(principal, request, env)
       if (!target) return null
       return { async control(command) {
-        const value = await target.organization.execute({ op: 'workspace', scope: target.scope, choices: target.choices, command })
+        const value = await target.organization.execute({ op: 'directory', scope: target.scope, choices: target.choices, command })
         const result = value as { open?: Open }
         if (!result.open) return value
         const url = new URL(await target.open(result.open), request.url)

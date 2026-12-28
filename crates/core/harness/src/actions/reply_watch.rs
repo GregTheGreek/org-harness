@@ -292,10 +292,7 @@ impl ScopedActions {
         now: i64,
     ) -> Result<Value, Error> {
         binding.authorize(&self.scope)?;
-        if binding.context().task().as_str() != binding.session().as_str()
-            || self.scope.principal().as_str().starts_with("space:")
-            || now < 0
-        {
+        if !binding.is_standalone() || !self.scope.is_member() || now < 0 {
             return Err(Error::AccessDenied);
         }
         let id = match &step {
