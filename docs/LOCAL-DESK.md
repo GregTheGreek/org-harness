@@ -384,7 +384,7 @@ repeats folded as ×n). The local desk and the hosted Worker record the stage, t
 and up to 32 tool names on the running turn; tool arguments, results and model
 reasoning are never recorded there. Space members see these for space replies. The composer's mic button dictates into the
 message box with the browser's speech recognition, which may run on the browser
-vendor's servers; browsers without it hide the button. A pick shows as one ✓ line. A completed reply
+vendor's servers; browsers without it hide the button. The composer is one row: a round + on the left opens the image picker, the message is a rounded pill, and the mic sits on the right, swapping to Send once there is text; Stop replaces it while a reply runs. The format bar shows under the pill only while the box has text. A pick shows as one ✓ line. A completed reply
 that only acknowledges, such as "Got it" or "Sure, thanks", is not shown. A stopped
 reply shows why it stopped, with its partial text folded behind a toggle. Stored
 history keeps every turn in full.

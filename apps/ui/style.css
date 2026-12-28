@@ -184,16 +184,22 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .mention.on { background: var(--selected); }
 .mention .avatar { width: 18px; height: 18px; font-size: 9px; } .mention .avatar.agent svg { width: 14px; height: 14px; }
 /* The text takes the whole width; attach and send sit on the row under it. */
-#composer { display: grid; grid-template-columns: auto 1fr auto; align-items: end; gap: 6px 0; padding: 12px 8px 8px 12px; }
-#own { grid-area: 1 / 1; } .field { grid-area: 1 / 1 / 2 / -1; } #own:not([hidden]) + .field { grid-column: 2 / -1; }
-#attach { grid-area: 2 / 1; margin-left: -4px; } #send { grid-area: 2 / 3; }
-#format { grid-area: 2 / 2; display: flex; gap: 2px; } #format svg { width: 15px; height: 15px; }
+#composer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: 6px 8px; padding: 12px 8px 8px 10px; }
+#own { grid-column: 1 / -1; grid-row: 1; }
+/* One row: round + on the left, the message pill in the middle, round mic or send on the right. The format bar sits under the pill. */
+#attach { grid-column: 1; grid-row: 2; width: 34px; height: 34px; border-radius: 50%; background: var(--bg); box-shadow: var(--ring); color: var(--text); }
+#attach:hover:not(:disabled) { background: var(--selected); }
+#attach svg { width: 16px; height: 16px; }
+.field { grid-column: 2; grid-row: 2; position: relative; min-width: 0; display: flex; border-radius: 18px; background: var(--bg); box-shadow: var(--ring); }
+#mic, #send { grid-column: 3; grid-row: 2; width: 34px; height: 34px; border-radius: 50%; }
+#mic { border: 0; background: var(--bg); box-shadow: var(--ring); color: var(--text); display: grid; place-items: center; }
+#format { grid-column: 2; grid-row: 3; display: flex; gap: 2px; padding: 0 4px; } #format[hidden], #mic[hidden], #send[hidden] { display: none; } #format svg { width: 15px; height: 15px; }
 .field { position: relative; min-width: 0; display: flex; }
-#message { flex: 1; min-width: 0; min-height: 22px; border: 0; outline: 0; resize: none; background: none; padding: 0; max-height: 200px; color: transparent; caret-color: var(--text); }
+#message { flex: 1; min-width: 0; min-height: 22px; border: 0; outline: 0; resize: none; background: none; padding: 7px 14px; max-height: 200px; color: transparent; caret-color: var(--text); }
 #message::placeholder { color: var(--muted); }
-#ink { position: absolute; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
+#ink { position: absolute; inset: 0; padding: 7px 14px; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; pointer-events: none; }
 .at { color: var(--mention); } .at.me { font-weight: 600; background: #8338EC1F; border-radius: 4px; padding: 0 2px; }
-#send { flex: none; width: 26px; height: 26px; border: 0; border-radius: 50%; background: var(--dark); color: var(--bg); display: grid; place-items: center; }
+#send { flex: none; border: 0; border-radius: 50%; background: var(--dark); color: var(--bg); display: grid; place-items: center; }
 #send svg { width: 14px; height: 14px; }
 #send:disabled { background: #0B0D0B40; }
 

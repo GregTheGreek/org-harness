@@ -1194,3 +1194,18 @@ test('New space opens with the name field focused and creates from the keyboard'
   await expect(page.locator('#dialog')).toBeHidden()
   await expect(page.locator('#title')).toHaveText('Offsite')
 })
+
+test('the composer: + sits left of the pill, the mic gives way to Send on text, the format bar shows only while typing', async ({ page, open }) => {
+  await open('/?chat=01900000-0000-7000-8000-000000000001')
+  const plus = await page.locator('#attach').boundingBox(), field = await page.locator('.field').boundingBox()
+  expect(plus.x + plus.width <= field.x, 'the + sits left of the pill').toBe(true)
+  await expect(page.locator('#format')).toBeHidden()
+  await expect(page.locator('#send')).toBeDisabled()
+  await page.locator('#message').fill('Hello there')
+  await expect(page.locator('#format')).toBeVisible()
+  await expect(page.locator('#mic')).toBeHidden()
+  await expect(page.locator('#send')).toBeEnabled()
+  await shot(page, 'composer-pill')
+  await page.locator('#message').fill('')
+  await expect(page.locator('#format')).toBeHidden()
+})

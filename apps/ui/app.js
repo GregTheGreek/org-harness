@@ -18,6 +18,7 @@ const ICONS = {
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>',
   close: '<path d="M7 7l10 10M17 7 7 17"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
   clip: '<path d="m19.5 11.5-7.4 7.4a4.6 4.6 0 0 1-6.5-6.5l7.8-7.8a3.1 3.1 0 0 1 4.4 4.4l-7.8 7.8a1.5 1.5 0 0 1-2.2-2.2l7.1-7.1"/>',
   robot: '<rect x="5" y="8" width="14" height="11" rx="3"/><path d="M12 8V5M9.5 13v1M14.5 13v1M9.5 16.5h5"/><circle cx="12" cy="4" r="1"/>',
   more: '<circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/>',
@@ -1207,6 +1208,11 @@ function render(jump = false) {
   const send = setIcon($('#send'), stops ? 'stop' : 'up');
   send.title = stops ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
   send.disabled = stops ? false : blocked || !typed;
+  // With text, or a reply to stop, Send takes the mic's place on the right; Send stays in the form, hidden, so it is never lost.
+  const micShows = !!(window.SpeechRecognition || window.webkitSpeechRecognition) && !stops && !typed;
+  send.hidden = micShows;
+  $('#mic').hidden = !micShows || !!listing || !!missing;
+  $('#format').hidden = !typed || !!listing || !!missing;
   if (offer) $('#message').placeholder = addressed() ? 'Type your own answer, with @Agent' : 'Type your own answer';
   if (typesAnswer && !blocked) $('#message').placeholder = 'Type your answer';
   renderMentions(); drawInk();
@@ -1221,7 +1227,7 @@ message.addEventListener('input', () => { grow(); render(); });
 const ink = $('#ink');
 function drawInk() {
   ink.replaceChildren(); inked(ink, `${message.value} `);
-  ink.style.paddingRight = `${message.offsetWidth - message.clientWidth}px`; ink.scrollTop = message.scrollTop;
+  ink.style.paddingRight = `${14 + message.offsetWidth - message.clientWidth}px`; ink.scrollTop = message.scrollTop;
 }
 message.addEventListener('scroll', () => { ink.scrollTop = message.scrollTop; });
 // Typing @ offers whom the message can mention: the agent, and in a space's main chat its other members.
@@ -1558,7 +1564,7 @@ placeRail(); if (token) loadChats();
 (() => {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition, mic = document.getElementById('mic'), box = document.getElementById('message');
   if (!mic || !box) return;
-  if (!Recognition) { mic.hidden = true; return; }
+  if (!Recognition) return;
   setIcon(mic, 'mic');
   let listening = null;
   const stop = () => { listening?.stop(); };
