@@ -44,7 +44,7 @@ are simulated. For an interactive preview, run `scripts/check-ui` and
 | Organization | The team, its members and shared memory. The directory records membership and grants. |
 | Member | A person in the organization. The principal ID identifies who acts. |
 | Space | An [invite-only conversation](docs/ACCESS.md#member-scopes-and-spaces) with its own tasks and notes. Mention `@agent` to direct work. |
-| Thread | A [conversation with the agent](docs/CLIENT.md#writing-and-replying). Use its [session link](docs/CLIENT.md#activity) to return, [answer a question](docs/CLIENT.md#answer-a-question), [correct a live reply](docs/CLIENT.md#correct-a-live-reply) or [queue a follow-up](docs/CLIENT.md#queue-a-follow-up). A Thread can track a task in private or in a Space. |
+| Thread | A [conversation with the agent](docs/CLIENT.md#writing-and-replying). Use its [session link](docs/CLIENT.md#activity) to return, [answer a question](docs/CLIENT.md#answer-a-question), [correct a live reply](docs/CLIENT.md#correct-a-live-reply) or [queue a follow-up](docs/CLIENT.md#queue-a-follow-up). In a private conversation you can [branch from an answer](docs/CLIENT.md#branch-from-an-answer) or [recover an oversized request](docs/CLIENT.md#recover-an-oversized-request). A Thread can track a task in private or in a Space. |
 | Task | A [record of work](docs/TASKS.md#lifecycle) with progress, questions and an outcome. Its ID is local to its scope. |
 
 A session holds execution history. Internal sessions such as reviews need no

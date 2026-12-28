@@ -119,6 +119,40 @@ const memoryScope = (principal, audience) => audience === 'personal' ? { organiz
 const binding = (principal, session) => ({ session, context: { operating_policy: '# Executive operation', preference_profile: 'p1', preferences: [], read_account: 'local-imports', revision: 'role2.1.executive',
   scope: { organization: 'personal', principal }, task: session } })
 const chatOf = (principal, session) => state.chats[principal].find(c => c.session === session) || refuse('record not found in the authorized scope')
+const revisionOf = chat => chat.revision ?? chat.turns.length
+const digestOf = chat => chat.digest || 'd'.repeat(64)
+function continueChat(p, { op, session, command }) {
+  const chat = chatOf(p, session), { destination, request, revision, digest } = command
+  const index = chat.turns.findIndex(t => t.request === request)
+  if (index < 0 || revisionOf(chat) !== revision || chat.archived || chat.recovery) refuse('Original Thread changed')
+  const source = { source: session, revision, source_digest: digestOf(chat) }
+  const result = { session: destination, previous: session, role: chat.role || 'executive', preferences: [], catalog: null,
+    prompt_revision: 'role2.1.executive', account: 'local-imports', attachments: [] }
+  const child = { session: destination, role: result.role, turns: [] }
+  if (op === 'conversation_branch') {
+    const transcript = [...(chat.inherited || [])]
+    for (const turn of chat.turns.slice(0, index + 1)) {
+      transcript.push({ role: 'user', content: turn.prompt })
+      for (const c of turn.corrections || []) if (c.status === 'model_input') transcript.push({ role: 'user', content: c.prompt })
+      transcript.push({ role: 'assistant', content: turn.state.answer })
+    }
+    child.inherited = transcript
+    child.branch = { ...source, request, digest: createHash('sha256').update(JSON.stringify(transcript)).digest('hex') }
+    result.branch = { ...child.branch, transcript }
+  } else {
+    if (index !== chat.turns.length - 1 || chat.turns[index].state.reason !== 'request_too_large') refuse('Interruption changed')
+    const pins = chat.attachments || [], recent = chat.excerpts || chat.turns.map(t => ({ request: t.request, at_ms: t.at_ms, text: t.prompt, omitted_chars: 0 }))
+    child.attachments = result.attachments = command.attachments.map(id => pins.find(pin => pin.id === id) || refuse('Document changed'))
+    child.recovery = result.recovery = { evidence: { ...source, recent, omitted_turns: chat.turns.length - recent.length },
+      omitted_attachments: pins.length - result.attachments.length, artifacts: command.artifacts }
+  }
+  child.digest = result.digest = createHash('sha256').update(JSON.stringify(result)).digest('hex')
+  if (!digest) return result
+  const existing = state.chats[p].find(c => c.session === destination)
+  if (digest !== child.digest || existing && existing.digest !== digest) refuse('Selection changed')
+  if (!existing) state.chats[p].unshift(child)
+  return { created: true, session: destination, digest }
+}
 
 const draftOf = (rows, { id, revision }) => rows?.find(a => a.id === id && a.revision === revision && a.state.status === 'pending_review') || refuse('Draft changed')
 function revise(row, { body, recipient, destination }) {
@@ -212,16 +246,26 @@ const handlers = {
     return { dispatched: false }
   },
   snapshot: (p) => snapshot(p),
-  sessions: (p) => ({ profile: 'p1', preferences: [], entries: state.chats[p].map(c => ({ session: c.session, role: 'executive', digest: 'd'.repeat(64), prompt_revision: 'role2.1.executive', start: 'started', archived: !!c.archived, preference_count: 0, preference_drift: false, catalog_drift: false })) }),
+  sessions: (p) => ({ profile: 'p1', preferences: [], entries: state.chats[p].map(c => ({ session: c.session, role: c.role || 'executive', digest: digestOf(c), prompt_revision: 'role2.1.executive', start: 'started', archived: !!c.archived, preference_count: 0, preference_drift: false, catalog_drift: false })) }),
   archive_session: (p, { session, archived }) => { chatOf(p, session).archived = archived; return { session, archived } },
   delete_session: (p, { session }) => { const chat = chatOf(p, session); state.chats[p].splice(state.chats[p].indexOf(chat), 1); return { deleted: true, sessions: [session] } },
   conversation: (p, { session }) => {
-    const chat = chatOf(p, session)
-    return { conversation: { binding: binding(p, session), revision: chat.turns.length, turns: chat.turns },
-      host: { enabled: true, backend: chat.model?.startsWith('gpt-') ? 'codex' : 'claude', model: chat.model || MODEL, turns_remaining: 50, active: null } }
+    const chat = chatOf(p, session), record = binding(p, session)
+    if (chat.attachments) record.context.attachments = chat.attachments
+    if (chat.branch) record.branch = chat.branch
+    if (chat.recovery) record.recovery = chat.recovery
+    return { conversation: { binding: record, revision: revisionOf(chat), turns: chat.turns },
+      host: { enabled: true, backend: chat.backend || (chat.model?.startsWith('gpt-') ? 'codex' : 'claude'), model: chat.model || MODEL, turns_remaining: 50, active: null } }
   },
-  session_new: (p) => ({ session: randomUUID(), role: 'executive', previous: null, digest: 'd'.repeat(64), account: 'local-imports', attachments: [], catalog: null, preferences: [], prompt_revision: 'role2.1.executive',
+  session_new: (p, { role, previous }) => ({ session: randomUUID().replace(/(?<=^.{14})4/, '7'), role, previous, digest: 'd'.repeat(64), account: 'local-imports', attachments: [], catalog: null, preferences: [], prompt_revision: 'role2.1.executive',
     scope: { organization: 'personal', principal: p } }),
+  conversation_receipt(p, { session, request }) {
+    const chat = chatOf(p, session), turn = chat.turns.find(t => t.request === request) || refuse('Not found')
+    const { status, reason } = turn.state
+    return { session, request, revision: revisionOf(chat), latest: turn === chat.turns.at(-1), poll: status === 'running', state: { status, reason } }
+  },
+  conversation_branch: continueChat,
+  conversation_recovery: continueChat,
   session_create: (p, { session, digest }) => { if (!state.chats[p].some(c => c.session === session)) state.chats[p].unshift({ session, model: state.roles.chat, turns: [] }); return { created: true, digest, session } },
   conversation_send: (p, { session, request, prompt, images }, queuedIds) => {
     const chat = chatOf(p, session)

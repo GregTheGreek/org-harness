@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
-import { WORKER_FIELDS, operations, rustOps, workerSource } from './contract.mjs'
+import { WORKER_FIELDS, operations, rustFields, rustOps, workerSource } from './contract.mjs'
 import { misfits } from './shapes.mjs'
 import { answer, control } from './mock.mjs'
 
@@ -21,18 +21,6 @@ const nested = { ...rustOps(read('crates/core/harness/src/records/store/clock.rs
   ...rustOps(read('crates/core/harness/src/conversation/questions.rs'), 'Command') }
 const conversation = read('crates/core/harness/src/conversation.rs')
 const turnStates = rustOps(conversation, 'TurnState'), stopReasons = Object.keys(rustOps(conversation, 'StopReason')), stages = Object.keys(rustOps(conversation, 'Stage'))
-// A struct's serialized fields, required and optional. A field with `#[serde(default...)]` may be left out, as Rust leaves out
-// `corrections` while a turn has none. Private fields serialize too.
-function rustFields(source, name) {
-  const fields = { required: [], optional: [] }
-  let optional = false
-  for (const raw of source.match(new RegExp(`pub struct ${name} \\{([^}]*)\\}`))[1].split('\n')) {
-    const line = raw.trim(), field = line.match(/^(?:pub(?:\([^)]*\))? )?(\w+):/)
-    if (line.startsWith('#[serde(default')) optional = true
-    else if (field) { fields[optional ? 'optional' : 'required'].push(field[1]); optional = false }
-  }
-  return fields
-}
 const turnFields = rustFields(conversation, 'Turn')
 const correctionSource = read('crates/core/harness/src/conversation/corrections.rs')
 const correctionFields = rustFields(correctionSource, 'Correction'), correctionStatuses = Object.keys(rustOps(correctionSource, 'CorrectionStatus'))
@@ -97,6 +85,41 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
   const unknown = [...sent].filter(op => !ops[op] && !nested[op] && !learning.includes(op))
   assert.deepEqual(unknown, [], `ops the server would refuse: ${unknown.join(', ')}`)
   for (const op of ['standing', 'standing_list', 'teammate_sign_ins', 'attention', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'conversation_steer', 'conversation_promote_now', 'conversation_queue', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
+})
+
+test('private continuation previews and bindings carry the Rust source evidence', async () => {
+  control.reset()
+  const branch = read('crates/core/harness/src/conversation/branch.rs'), recovery = read('crates/core/harness/src/conversation/recovery.rs')
+  const check = (value, source, name) => assert.deepEqual(Object.keys(value).sort(), rustFields(source, name).required.sort())
+  const call = async request => { const [status, value] = await answer('owner', request); assert.equal(status, 200); return value }
+  const { session, role } = (await call({ op: 'sessions' })).entries[0]
+  control.edit(s => {
+    const turns = s.chats.owner[0].turns
+    turns[0].corrections[0].status = 'model_input'
+    turns.at(-1).state = { status: 'interrupted', partial: '', reason: 'request_too_large' }
+  })
+  const { conversation: { turns, revision } } = await call({ op: 'conversation', session })
+  for (const op of ['conversation_branch', 'conversation_recovery']) {
+    assert.ok(workerSource().includes("op === '" + op + "'"))
+    const { session: destination } = await call({ op: 'session_new', role, previous: session })
+    const command = op === 'conversation_branch' ? { destination, revision, request: turns[0].request }
+      : { destination, revision, request: turns.at(-1).request, attachments: [], artifacts: [] }
+    const preview = await call({ op, session, command })
+    await call({ op, session, command: { ...command, digest: preview.digest } })
+    const { conversation: { binding, turns: child } } = await call({ op: 'conversation', session: destination })
+    assert.deepEqual(child, [])
+    if (op === 'conversation_branch') {
+      const { transcript, ...point } = preview.branch
+      check(point, branch, 'Branch')
+      assert.deepEqual(binding.branch, point)
+      assert.equal(transcript.at(-1).content, turns[0].state.answer)
+    } else {
+      check(preview.recovery, recovery, 'CleanHandoff')
+      check(preview.recovery.evidence, recovery, 'RecoveryEvidence')
+      check(preview.recovery.evidence.recent.at(-1), recovery, 'Excerpt')
+      assert.deepEqual(binding.recovery, preview.recovery)
+    }
+  }
 })
 
 test('fields only the hosted Worker adds or takes are still in its source', () => {

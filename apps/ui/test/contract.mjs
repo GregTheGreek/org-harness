@@ -82,16 +82,50 @@ export function operations() {
 }
 export const workerSource = () => read(WORKER)
 
+export function rustFields(source, name, input = false) {
+  const fields = { required: [], optional: [] }
+  let optional = false
+  for (const raw of source.match(new RegExp(`(?:pub )?struct ${name} \\{([^}]*)\\}`))[1].split('\n')) {
+    const line = raw.trim(), field = line.match(/^(?:pub(?:\([^)]*\))? )?(\w+):/)
+    if (line.startsWith('#[serde(default')) optional = true
+    else if (field) { fields[optional || input && line.includes(': Option<') ? 'optional' : 'required'].push(field[1]); optional = false }
+  }
+  return fields
+}
+
+const recovery = read('crates/core/harness/src/conversation/recovery.rs')
+const branchCommand = rustFields(read('crates/core/harness/src/conversation/branch.rs'), 'BranchCommand', true)
+const recoveryCommand = rustFields(recovery, 'RecoveryCommand', true)
+const recoveryFile = rustFields(recovery, 'RecoveryFile', true)
+
+function fieldsError(name, spec, value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return `${name}: invalid fields`
+  const unknown = Object.keys(value).filter(k => !spec.required.includes(k) && !spec.optional.includes(k))
+  const missing = spec.required.filter(k => !(k in value))
+  if (unknown.length) return `${name}: unknown field ${unknown.join(', ')}`
+  if (missing.length) return `${name}: missing field ${missing.join(', ')}`
+  return null
+}
+
 // The server's answer to a request it cannot parse, or null when the request matches an op.
 export function refusal(ops, request) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) return 'Invalid operation or fields'
   const spec = ops[request.op]
   if (!spec) return `Unknown op ${JSON.stringify(request.op)}`
-  const fields = Object.keys(request).filter(k => k !== 'op')
-  const unknown = fields.filter(k => !spec.required.includes(k) && !spec.optional.includes(k))
-  const missing = spec.required.filter(k => !(k in request))
-  if (unknown.length) return `${request.op}: unknown field ${unknown.join(', ')}`
-  if (missing.length) return `${request.op}: missing field ${missing.join(', ')}`
+  const { op, ...fields } = request
+  const error = fieldsError(op, spec, fields)
+  if (error) return error
+  if (op === 'conversation_branch') return fieldsError(op, branchCommand, request.command)
+  if (op === 'conversation_recovery') {
+    const issue = fieldsError(op, recoveryCommand, request.command)
+    if (issue) return issue
+    const { attachments, artifacts } = request.command
+    if (!Array.isArray(attachments) || !Array.isArray(artifacts)) return 'Invalid recovery references'
+    for (const file of artifacts) {
+      const problem = fieldsError(op, recoveryFile, file)
+      if (problem) return problem
+    }
+  }
   if (request.op === 'member_clock') return refusal(clockCommands, request.command)
   if (request.op === 'conversation_queue') return refusal(queueCommands, request.command)
   if (request.op === 'standing') return refusal(reportControls, request.control)

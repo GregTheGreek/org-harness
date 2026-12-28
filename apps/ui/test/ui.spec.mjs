@@ -342,6 +342,193 @@ test('editing an unconfirmed send cannot restore private text into a Space', asy
   await expect(box).toHaveValue('Board message')
 })
 
+const reviewSource = s => s.chats.owner.find(c => c.session === reviewChat)
+function settledSource(s) {
+  const chat = reviewSource(s)
+  chat.role = 'analyst'
+  chat.revision = 8
+  chat.turns[0].corrections[0].status = 'model_input'
+  chat.turns[0].corrections.push({ request: 'held', status: 'retained', prompt: 'Held back by the host' })
+}
+function oversizedSource(s) {
+  const chat = reviewSource(s)
+  chat.revision = 12
+  chat.turns.at(-1).state = { status: 'interrupted', reason: 'request_too_large', partial: 'Unconfirmed partial' }
+  chat.excerpts = [{ request: 'o1-2', at_ms: chat.turns.at(-1).at_ms, text: 'Make it shorter...', omitted_chars: 25 }]
+  chat.attachments = [{ id: 'terms', revision: 4, digest: 'e'.repeat(64) }]
+  s.files = { owner: [{ info: { session: reviewChat, id: 'report', title: 'Invoice', revision: 3 } },
+    { info: { session: 'another', id: 'other', title: 'Other file', revision: 1 } }] }
+}
+const captureContinuations = page => {
+  const calls = []
+  page.on('request', req => {
+    const op = req.url().endsWith('/api') && req.postDataJSON()
+    if (['session_new', 'session_create', 'conversation_branch', 'conversation_recovery', 'conversation_receipt', 'conversation_send'].includes(op.op)) calls.push(op)
+  })
+  return calls
+}
+const branchHere = page => thread(page).getByRole('button', { name: 'Branch from here' })
+
+test('reviewed branch preserves the selected answer, accepted input and original draft across navigation @touch', async ({ page, open, isMobile }) => {
+  const calls = captureContinuations(page)
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(settledSource))
+  const message = page.locator('#message'), dialog = page.locator('#dialog')
+  await message.fill('Unsent planning notes')
+  await expect(branchHere(page)).toHaveCount(2)
+  await branchHere(page).first().click()
+  await expect(dialog).toContainText('Use our usual sign-off')
+  await expect(dialog).toContainText('Confirms the date')
+  await expect(dialog).not.toContainText('Held back by the host')
+  await expect(dialog).not.toContainText('Make it shorter')
+  const destination = calls[1].command.destination
+  const command = { destination, request: 'o1-1', revision: 8 }
+  expect(calls).toEqual([{ op: 'session_new', role: 'analyst', previous: reviewChat }, { op: 'conversation_branch', session: reviewChat, command }])
+  await shot(page, isMobile ? 'branch-review-phone' : 'branch-review')
+  await clickDecision(page, 'Create branch')
+  await expect(thread(page)).toContainText('Branched from an earlier answer')
+  await expect(thread(page)).not.toContainText('Make it shorter')
+  await expect(message).toHaveValue('')
+  expect(calls.slice(2)).toEqual([{ op: 'conversation_branch', session: reviewChat, command: { ...command, digest: expect.any(String) } }])
+  expect(new URL(page.url()).searchParams.get('thread')).toBe(destination)
+  await thread(page).getByText('View original reply').click()
+  await expect(thread(page).locator('[data-reply="o1-1"]')).toBeFocused()
+  await expect(message).toHaveValue('Unsent planning notes')
+  await page.goBack()
+  await expect(thread(page)).toContainText('Branched from an earlier answer')
+  await page.reload()
+  await expect(thread(page)).toContainText('View original reply')
+  await message.fill('Compare the options')
+  await page.click('#send')
+  await expect.poll(() => calls.at(-1).op).toBe('conversation_send')
+  expect(calls.at(-1)).toMatchObject({ session: destination, prompt: 'Compare the options', after: null, acknowledge: null })
+})
+
+test('a lost branch confirmation opens the verified child without another write', async ({ page, open }) => {
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(s => {
+    settledSource(s)
+    reviewSource(s).model = 'claude-haiku-5-5'
+  }))
+  let writes = 0
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (body.op !== 'conversation_branch' || !body.command.digest) return route.continue()
+    writes++
+    await route.fetch()
+    await route.abort()
+  })
+  await branchHere(page).first().click()
+  await expect(page.locator('#dialog')).toContainText('The original used claude-haiku-5-5')
+  await clickDecision(page, 'Create branch')
+  await clickDecision(page, 'Check creation')
+  await expect(thread(page)).toContainText('View original reply')
+  await expect(thread(page)).toContainText('The original used claude-haiku-5-5')
+  expect(writes).toBe(1)
+})
+
+test('an unverified branch read stays on the source until the same destination is confirmed', async ({ page, open }) => {
+  const calls = captureContinuations(page)
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(settledSource))
+  await branchHere(page).first().click()
+  await expect(page.locator('.carry-history')).toBeVisible()
+  const destination = calls.at(-1).command.destination
+  let missing = true
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (!missing || body.op !== 'conversation' || body.session !== destination) return route.continue()
+    const response = await route.fetch(), json = await response.json()
+    delete json.conversation.binding.branch
+    await route.fulfill({ response, json })
+  })
+  await clickDecision(page, 'Create branch')
+  await expect(page.locator('#dialog')).toContainText('did not match your review')
+  expect(new URL(page.url()).searchParams.get('thread')).toBe(reviewChat)
+  missing = false
+  await clickDecision(page, 'Check creation')
+  await expect(thread(page)).toContainText('View original reply')
+  expect(new URL(page.url()).searchParams.get('thread')).toBe(destination)
+  expect(calls.filter(c => c.command?.digest)).toHaveLength(1)
+})
+
+test('a changed branch source needs a fresh review and never opens a blank child', async ({ page, open }) => {
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(settledSource))
+  await branchHere(page).first().click()
+  await expect(page.locator('.carry-history')).toContainText('March')
+  control.edit(s => {
+    reviewSource(s).revision++
+    reviewSource(s).turns.at(-1).state.answer = 'Additional work completed in another tab'
+  })
+  await clickDecision(page, 'Create branch')
+  await expect(page.locator('#dialog')).toContainText('Original Thread changed')
+  await clickDecision(page, 'Reload source')
+  await expect(thread(page)).toContainText('Additional work completed')
+  expect(new URL(page.url()).searchParams.get('thread')).toBe(reviewChat)
+  control.edit(s => expect(s.chats.owner.some(c => c.branch)).toBe(false))
+})
+
+test('branch actions require settled text through that reply and an idle supported Thread', async ({ page, open }) => {
+  await open('/?thread=' + reviewChat)
+  const check = async (change, count) => {
+    control.edit(s => { settledSource(s); change(reviewSource(s)) })
+    await page.reload()
+    await expect(thread(page)).toContainText('Make it shorter')
+    await expect(branchHere(page)).toHaveCount(count)
+  }
+  await expect(thread(page)).toContainText('Use our usual sign-off')
+  await expect(branchHere(page)).toHaveCount(0)
+  await check(c => { c.turns[1].images = ['photo'] }, 1)
+  await check(c => { c.turns[0].request = 'org-action-1' }, 0)
+  await check(c => { c.turns[0].request = 'o1-1'; c.backend = 'pi' }, 0)
+  await check(c => { c.backend = 'claude'; c.turns[1].state = { status: 'running', stage: 'thinking', partial: '' } }, 0)
+})
+
+test('clean continuation reviews exact references, waits for a new instruction and reopens the same Thread @touch', async ({ page, open, isMobile }) => {
+  const calls = captureContinuations(page)
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(oversizedSource))
+  await thread(page).getByText('Review clean continuation').click()
+  const dialog = page.locator('#dialog')
+  await expect(dialog).toContainText('Pinned documents omitted · 1')
+  await expect(dialog).toContainText('Characters omitted · 25')
+  await expect(dialog).toContainText('Earlier messages omitted · 1')
+  await expect(dialog).not.toContainText('Unconfirmed partial')
+  await expect(dialog).not.toContainText('Other file')
+  await dialog.getByLabel(/terms · Revision 4/).check()
+  await expect(dialog.getByText('Create clean Thread')).toHaveCount(0)
+  await dialog.getByLabel(/Invoice · Revision 3/).check()
+  await clickDecision(page, 'Review selection')
+  await expect(dialog).toContainText('Make it shorter...')
+  await expect(dialog).not.toContainText('Pinned documents omitted')
+  await shot(page, isMobile ? 'clean-review-phone' : 'clean-review')
+  await clickDecision(page, 'Create clean Thread')
+  await expect(thread(page)).toContainText('The first message will include')
+  const destination = calls[2].command.destination
+  const command = { destination, request: 'o1-2', revision: 12 }
+  const preview = { op: 'conversation_recovery', session: reviewChat }
+  const selected = { ...command, attachments: ['terms'], artifacts: [{ id: 'report', revision: 3 }] }
+  expect(calls).toEqual([
+    { op: 'conversation_receipt', session: reviewChat, request: 'o1-2' }, { op: 'session_new', role: 'executive', previous: reviewChat },
+    { ...preview, command: { ...command, attachments: [], artifacts: [] } }, { ...preview, command: selected },
+    { ...preview, command: { ...selected, digest: expect.any(String) } },
+  ])
+  await page.reload()
+  await thread(page).getByText('View original reply').click()
+  await thread(page).getByText('Open clean continuation').click()
+  await expect(thread(page)).toContainText('The first message will include')
+  expect(calls).toHaveLength(5)
+  await page.fill('#message', 'Check the invoice')
+  await page.click('#send')
+  await expect.poll(() => calls.at(-1).op).toBe('conversation_send')
+  expect(calls.at(-1)).toMatchObject({ session: destination, prompt: 'Check the invoice', after: null, acknowledge: null })
+})
+
+test('a stale oversized receipt cannot create a clean continuation', async ({ page, open }) => {
+  const calls = captureContinuations(page)
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(oversizedSource))
+  control.edit(s => reviewSource(s).revision++)
+  await thread(page).getByText('Review clean continuation').click()
+  await expect(page.locator('#dialog')).toContainText('The interruption changed')
+  expect(calls).toHaveLength(1)
+})
+
 const runningReply = (state, request = 'o1-2') => {
   const turn = state.chats.owner.find(c => c.session === reviewChat).turns.at(-1)
   turn.request = request
@@ -2601,6 +2788,26 @@ test('heartbeat explain sends the selected check without editing the prefilled m
   expect(prompt).toMatch(/^What did Heartbeat check 87 flag/)
   expect(prompt).toContain('Heartbeat check 87 at ')
   expect(prompt).toContain('venue needs a decision')
+  await expect(thread(page).locator('.hb-attachment')).toBeVisible()
+})
+
+test('a branch from a Heartbeat discussion keeps the prefilled question and exact attached check', async ({ page, open }) => {
+  await open('/?view=heartbeat')
+  await page.getByRole('button', { name: 'Explain this check' }).click()
+  const request = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'conversation_send')
+  await page.locator('#hb-send').click()
+  const { session, prompt } = (await request).postDataJSON()
+  await branchHere(page).click()
+  await expect(page.locator('#dialog .carry-text').first()).toHaveText(prompt)
+  await expect(page.locator('#dialog')).toContainText('venue needs a decision')
+  await clickDecision(page, 'Create branch')
+  await expect(page.locator('#title')).toHaveText('Branch · Heartbeat check 87')
+  control.edit(s => {
+    const child = s.chats.owner.find(c => c.branch?.source === session)
+    expect(child.inherited[0]).toEqual({ role: 'user', content: prompt })
+  })
+  await thread(page).getByText('View original reply').click()
+  await expect(page.locator('#title')).toHaveText('Check 87 · Private discussion')
   await expect(thread(page).locator('.hb-attachment')).toBeVisible()
 })
 

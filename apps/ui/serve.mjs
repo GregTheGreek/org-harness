@@ -11,6 +11,7 @@ const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/ja
   '/workflows.js': ['workflows.js', 'text/javascript'], '/workflows.css': ['workflows.css', 'text/css'],
   '/memories.js': ['memories.js', 'text/javascript'], '/memories.css': ['memories.css', 'text/css'],
   '/decisions.js': ['decisions.js', 'text/javascript'],
+  '/continuations.js': ['continuations.js', 'text/javascript'],
   '/heartbeat.js': ['heartbeat.js', 'text/javascript'], '/heartbeat.css': ['heartbeat.css', 'text/css'],
   '/threads.js': ['threads.js', 'text/javascript'], '/threads.css': ['threads.css', 'text/css'],
   '/activity.js': ['activity.js', 'text/javascript'], '/activity.css': ['activity.css', 'text/css'] }

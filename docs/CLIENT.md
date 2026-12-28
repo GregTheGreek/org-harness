@@ -16,6 +16,7 @@ Keep the printed URL private. Stop both processes when done.
 | Surface | Implementation | Authoritative state |
 | --- | --- | --- |
 | Private Threads and Spaces | [app.js](../apps/ui/app.js) | [Conversations](LOCAL.md#foreground-conversation-api), [space messages](SPACES.md#spaces) |
+| [Branches](#branch-from-an-answer) and [clean continuations](#recover-an-oversized-request) | [continuations.js](../apps/ui/continuations.js) | [Text history](CLOUDFLARE.md#branch-at-an-earlier-answer) and [reviewed excerpts](LOCAL.md#clean-continuation-after-an-oversized-request) |
 | [Drafts and schedules](#drafts-and-schedules) | [decisions.js](../apps/ui/decisions.js) | [Approval](ACTIONS.md#review-the-right-object) and [recurring work](SCHEDULING.md#standing-assignments) |
 | Tracked Threads | [threads.js](../apps/ui/threads.js) | [Thread reads, answers and follow-ups](TASKS.md#a-tasks-thread) |
 | Activity and side panel | [activity.js](../apps/ui/activity.js) | [Task origin and state](#activity) |
@@ -98,6 +99,43 @@ Reopening an archived Thread also leaves pending messages in place.
 If a response goes missing, **Check delivery** rereads the queue and
 conversation without submitting the message again. The [local preview](LOCAL.md#queued-private-messages)
 supports saving text, removing it and sending it after the reply settles.
+
+### Branch from an answer
+
+1. Wait for the private Thread to finish replying. Hover over an answer or
+   focus its branch icon and choose **Branch from here**. On touch screens
+   the icon stays visible.
+2. Review the text through that answer and expand **New Thread settings**
+   to check the current role, preferences, account and catalog. New Threads
+   use the current chat model, which can differ from the original. In a
+   Heartbeat discussion the first message includes the attached check.
+3. Choose **Create branch**. Write your next message in the new Thread.
+   **View original reply** takes you back to the selected answer.
+
+The [branch](CLOUDFLARE.md#branch-at-an-earlier-answer) includes corrections
+confirmed in model input. Later messages, pending work, approvals, files and
+tool results stay in the original. Only settled text through the selected
+answer qualifies. Images, generated turns, unresolved corrections and
+interrupted or waiting replies in that history prevent branching. Pi, Spaces,
+tracked tasks, archived Threads and clean continuations are ineligible.
+
+### Recover an oversized request
+
+When the latest private request exceeds the model’s size limit, choose
+**Review clean continuation** under the interrupted reply. Inspect the
+excerpts and omission counts. Optional references start unchecked. Select
+up to 20 pinned documents and saved file revisions in total, then choose
+**Review selection**. Check the settings and choose **Create clean Thread**.
+
+Only the first new instruction carries the [reviewed excerpts and references](LOCAL.md#clean-continuation-after-an-oversized-request).
+Check what already happened before asking for more work. The original
+keeps its interruption and offers **Open clean continuation** once the new
+Thread exists. The separate **Continue** action stays in the original.
+
+Neither action that creates a new Thread sends a message. If confirmation
+goes missing, use **Check creation** to look up the same destination.
+**Retry same creation** uses the same reviewed request. If the original
+changed, choose **Reload source** and review again.
 
 ## Drafts and schedules
 

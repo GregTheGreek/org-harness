@@ -17,8 +17,6 @@ backend contracts separately. See [Thread and Space](../README.md#terminology).
 | 10 | [Morning plan](LOCAL.md#planning-and-durable-delegation) | No planning view. |
 | 11 | [Deliverables](DELIVERABLES.md) | No document library or revision editor. |
 | 12 | [Space documents](DELIVERABLES.md#space-documents) | No shared document controls. |
-| 13 | [Branching](CLOUDFLARE.md#branch-at-an-earlier-answer) | No branch from an earlier answer. |
-| 14 | [Recovery](LOCAL.md#clean-continuation-after-an-oversized-request) | Continue can resume the same Thread. It cannot create a reviewed replacement. |
 | 15 | [Follow-ups](LOCAL.md#quiet-unchanged-work) | Imported follow-ups have Done and Dismiss. No snooze, reopen or reminder view. |
 | 16 | [Procedure capture](CATALOG.md#learn-from-a-private-conversation) | No direct procedure editor for a Thread. |
 | 19 | [Roles](LOCAL.md#roles) | New private Threads use `executive`. No role picker. |

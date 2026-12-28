@@ -112,6 +112,12 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .msg-head { display: flex; align-items: baseline; gap: 8px; } .msg-name { font-weight: 500; } .msg-head time { color: var(--muted); font-size: 11px; }
 .msg .copy { position: absolute; top: 2px; right: 6px; width: 24px; height: 24px; border: 0; border-radius: 6px; background: var(--bg); box-shadow: var(--ring); color: var(--muted); visibility: hidden; }
 .msg .copy svg { width: 14px; height: 14px; } .msg:hover .copy, .msg:focus-within .copy { visibility: visible; }
+.msg .fork { position: absolute; top: 2px; right: 36px; width: 24px; height: 24px; background: var(--bg); opacity: 0; }
+.msg:hover .fork, .msg:focus-within .fork { opacity: 1; box-shadow: var(--ring); }
+@media (hover: none) { .msg .fork { opacity: 1; width: 32px; height: 32px; top: -2px; } }
+.thread-origin { border-bottom: 1px solid var(--border); padding-bottom: 12px; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.thread-origin .plain { text-decoration: underline; text-underline-offset: 3px; }
+.origin-hint { width: 100%; color: var(--muted); }
 /* The copy button shows over the right edge, so the robot steps to its left meanwhile. */
 .msg:not(.own):hover .copy ~ .seen, .msg:not(.own):focus-within .copy ~ .seen { right: 36px; }
 .msg .md p, .msg .md ul, .msg .md ol, .msg .md .code, .msg .md blockquote, .msg .md .table { margin-bottom: 6px; } .msg .md :is(h1, h2, h3, h4, h5, h6) { margin: 10px 0 4px; }
@@ -228,6 +234,18 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .welcome { text-align: center; } .welcome .hint { margin: 6px 0 0; }
 #dialog { width: min(440px, calc(100vw - 32px)); border: 0; border-radius: 8px; padding: 16px 18px 18px; color: var(--text); background: var(--bg); box-shadow: var(--menu-shadow), 0 16px 48px rgba(0,0,0,0.12); }
 #dialog::backdrop { background: rgba(11,13,11,0.2); }
+#dialog[data-kind="continuation"] { width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); }
+.carry-review { display: grid; gap: 12px; margin-top: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.carry-review :is(.status, .carry-refs, .carry-actions, div):empty { display: none; }
+.carry-refs { display: grid; gap: 4px; min-width: 0; padding: 0; border: 0; margin: 0; }
+.carry-refs label { display: flex; align-items: center; gap: 6px; padding: 4px 0; cursor: pointer; }
+.carry-history { max-height: 40dvh; overflow: auto; padding: 12px; border-radius: 9px; background: var(--side); border: 1px solid var(--border); }
+.carry-text { white-space: pre-wrap; font: inherit; margin: 2px 0 0; }
+.carry-text + :is(strong, .carry-text) { display: block; margin-top: 12px; }
+.carry-settings { margin-top: 10px; font-size: 12px; color: var(--muted); }
+.carry-settings summary { cursor: pointer; }
+.carry-actions { display: flex; justify-content: end; gap: 8px; flex-wrap: wrap; }
+.carry-actions button, .msg-body > .secondary { min-height: 32px; }
 .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; } .dialog-head h2 { margin: 0; font-size: 15px; font-weight: 500; }
 /* Replies the agent suggested, under its latest message. */
 .suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }

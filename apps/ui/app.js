@@ -13,6 +13,7 @@ const ICONS = {
   down: '<path d="m7 10 5 5 5-5"/>',
   plus: '<path d="M12 5.5v13M5.5 12h13"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-2a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/>',
+  fork: '<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M6 8v8m12-8c0 6-12 2-12 8"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>',
@@ -149,7 +150,7 @@ function markSeen() {
   if (!last || isRunning(chatOf(current)) || document.hidden || seen?.[current] === last.request) return;
   seen = {...seen, [current]: last.request}; store('chat-seen', seen);
 }
-const titleOf = chat => chat?.title || (!chat?.parent && spaceOf(chat?.space)?.name) || chat?.turns[0]?.prompt.trim().split('\n')[0].slice(0, 80) || (chat?.readError ? 'Thread unavailable' : 'New thread');
+const titleOf = chat => chat?.title || (!chat?.parent && spaceOf(chat?.space)?.name) || chat?.turns[0]?.prompt.trim().split('\n')[0].slice(0, 80) || window.continuations?.title(chat) || (chat?.readError ? 'Thread unavailable' : 'New thread');
 const sortChats = () => chats.sort((a, b) => (b.turns.at(-1)?.at_ms || 0) - (a.turns.at(-1)?.at_ms || 0));
 
 async function loadChats(quiet = false) {
@@ -162,10 +163,10 @@ async function loadChats(quiet = false) {
     // Only the owner may read or change the model plan; other members never send `settings`.
     if (owner && !plan) await loadPlan();
     // One unreadable chat must not hide the others.
-    const loaded = await Promise.all(page.entries.map(async ({session, archived}) => {
+    const loaded = await Promise.all(page.entries.map(async ({session, archived, role, digest}) => {
       const result = await api({op: 'conversation', session}).catch(() => null);
-      if (!result) return {session, kind: 'private', archived, turns: [], readError: true};
-      return {session, kind: 'private', archived, ...await privateState(session, result)};
+      if (!result) return {session, kind: 'private', archived, role, digest, turns: [], readError: true};
+      return {session, kind: 'private', archived, role, digest, ...await privateState(session, result)};
     }));
     // A space the member just lost drops out of the list instead of failing the others.
     const shared = await Promise.all((snapshot.spaces || []).map(s => spaceTurns(s.id, chatOf(spaceKey(s.id))?.turns).then(turns => ({session: spaceKey(s.id), space: s.id, kind: 'space', turns}), () => null)));
@@ -178,18 +179,22 @@ async function loadChats(quiet = false) {
   } catch (error) { if (token) problem = error.message; }
   if (!quiet) render(true);
 }
-async function loadChat(session) {
+async function loadChat(session, registration) {
   if (chatOf(session)?.kind === 'task') { await window.threads.load(chatOf(session)); return; }
   if (isSpaceChat(chatOf(session))) { const chat = chatOf(session); chat.turns = await spaceTurns(chat.space, chat.turns); sortChats(); return; }
-  const result = await api({op: 'conversation', session});
-  host = result.host;
+  await applyPrivate(session, await api({op: 'conversation', session}), registration);
+}
+async function applyPrivate(session, result, registration) {
+  if (result.conversation.binding.session !== session) throw new Error('The reply belongs to another Thread.');
   const update = await privateState(session, result);
   if (!token) return;
+  host = result.host;
   const chat = chatOf(session);
+  if (registration) Object.assign(update, {role: registration.role, digest: registration.digest, archived: !!registration.archived});
   if (chat) Object.assign(chat, update); else chats.push({session, kind: 'private', ...update});
   sortChats();
 }
-async function privateState(session, {conversation: {turns}, host}) {
+async function privateState(session, {conversation: {turns, revision, binding}, host}) {
   const checkQueue = !!turns.length && (session === current || session === missing || outbox.some(j => j.session === session && j.queue));
   const [question, queue] = await Promise.all([
     pendingQuestion(session, turns),
@@ -197,7 +202,8 @@ async function privateState(session, {conversation: {turns}, host}) {
   ]);
   const previous = chatOf(session)?.queue;
   const queueError = checkQueue && (!Number.isSafeInteger(queue?.revision) || !Array.isArray(queue?.items));
-  return {turns, model: host?.model, readError: false, ...question, continuation: host?.continuation,
+  return {turns, revision, branch: binding?.branch, recovery: binding?.recovery, attachments: binding?.context?.attachments,
+    backend: host?.backend, model: host?.model, readError: false, ...question, continuation: host?.continuation,
     queue: queueError ? null : previous?.revision > queue?.revision ? previous : queue, queueError};
 }
 const answered = new Set();
@@ -265,11 +271,14 @@ async function deliverAnswer(job) {
   if (draft.key === key) { message.value = ''; grow(); }
   return true;
 }
-async function openChat(session) {
+function selectChat(session) {
   if (!session) blank++;
   if (phone.matches) { if (document.body.dataset.page) $('#view-all').click(); showSidebar(false); }
   current = session; missing = null; listing = null; reviewed = null; problem = null; showLink(); render(true);
   if (!phone.matches) $('#message').focus(); // a phone would raise its keyboard over the chat
+}
+async function openChat(session) {
+  selectChat(session);
   if (!session) return;
   try { await loadChat(session); } catch (error) { if (session === current) problem = error.message; }
   render(true);
@@ -332,7 +341,7 @@ async function deliver(job) {
     }
     sent = true; release(job.images);
     if (job.session === current && !job.space) reviewed = null;
-    await loadChat(job.session);
+    await loadChat(job.session, job.review);
     if (!isRunning(chatOf(job.session))) window.activity?.load(true);
   } catch (error) { if (generation === authGeneration) { if (sent) problem = error.message; else job.problem = error.message; } }
   finally {
@@ -1429,6 +1438,7 @@ function render(jump = false) {
   }
   $('.chat').classList.toggle('hb-discussion', !!discussion);
   const thread = $('#thread'); thread.replaceChildren();
+  const continuation = window.continuations?.thread(thread, chat);
   // Compact rows: one header per run of messages from the same sender within five minutes; later rows show their time on hover.
   // A member who chose the right side in Settings sees their own messages mirrored: avatar on the right, then their time.
   let previous = null;
@@ -1496,7 +1506,11 @@ function render(jump = false) {
     if (status === 'unavailable') reply.push(node('div', 'status error', unavailable(reason)));
     const namedThreads = shown && chat && window.threads ? window.threads.named(chat, answer) : [];
     if (namedThreads.length) { const links = node('div', 'thread-cards'); links.append(...namedThreads); reply.push(links); }
-    if (reply.length) row('agent', null, reply, shown ? answer : null);
+    if (reply.length) {
+      row('agent', null, reply, shown ? answer : null);
+      if (chat.kind === 'private') thread.lastChild.dataset.reply = turn.request;
+    }
+    continuation?.(turn, reply.length ? thread.lastChild : null, shown);
   }
   if (chat?.runNotice) row('agent', null, [node('div', 'status', chat.runNotice)]);
   // Messages still sending show like sent ones, dimmed; one the server did not confirm says so.
@@ -1803,6 +1817,7 @@ $('.chat').addEventListener('drop', e => {
 });
 // Opens what the address names, the way a pasted link does: after back and forward, and for links inside the app.
 function route() {
+  if ($('#dialog').dataset.kind === 'continuation') $('#dialog').close();
   if (document.body.dataset.page) $('#view-all').click(); // leave Workflows or Memories for the chat
   const target = linked(), list = listed();
   if (list) { current = null; missing = null; listing = list; query = $('#search').value = ''; $('#search').hidden = true; if (list !== 'heartbeat') showSidebar(true); else if (phone.matches) showSidebar(false); render(true); return; }
