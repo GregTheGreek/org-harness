@@ -641,6 +641,7 @@ dependencies = [
  "nanocode-compression",
  "nanocode-computer",
  "nanocode-computer-repl",
+ "nanocode-digest",
  "nanocode-executor",
  "nanocode-home",
  "nanocode-http",

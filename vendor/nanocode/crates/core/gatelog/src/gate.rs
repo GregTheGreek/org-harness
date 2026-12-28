@@ -564,18 +564,22 @@ impl Writer {
         self.send_inner(Kind::Reply, Turn::Replied { seq }, None, restore_entries)
     }
 
-    fn carried(&self) -> impl Iterator<Item = &Entry> {
-        self.pending.entries.iter().filter(|entry| match entry {
-            Entry::Input { class, .. } => *class != InputClass::Harness,
-            Entry::Value { .. } => !sim::mutated(Mutation::CompactionValuesDropped),
-            _ => false,
-        })
+    fn carried(&self) -> impl Iterator<Item = (usize, &Entry)> {
+        self.pending
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| match entry {
+                Entry::Input { class, .. } => *class != InputClass::Harness,
+                Entry::Value { .. } => !sim::mutated(Mutation::CompactionValuesDropped),
+                _ => false,
+            })
     }
 
     #[must_use]
     pub fn carried_chunks(&self) -> Vec<Hash> {
         let mut missing = Vec::new();
-        for entry in self.carried() {
+        for (_, entry) in self.carried() {
             let Some(Content::Chunks { chunks, .. }) = entry.content() else {
                 continue;
             };
@@ -636,8 +640,22 @@ impl Writer {
         template: Hash,
         summary: &[u8],
         retained: Vec<Entry>,
+        seen: (Vec<(u64, ClientId)>, Vec<(u64, ClientId)>),
+        bodies: &[ChunkRow],
+    ) -> Result<&Encoded, WriterError> {
+        self.compact_carrying(template, summary, retained, seen, bodies, |_, _, bytes| {
+            bytes
+        })
+    }
+
+    pub fn compact_carrying(
+        &mut self,
+        template: Hash,
+        summary: &[u8],
+        retained: Vec<Entry>,
         (seen, prompts): (Vec<(u64, ClientId)>, Vec<(u64, ClientId)>),
         bodies: &[ChunkRow],
+        carry: impl Fn(usize, InputClass, Vec<u8>) -> Vec<u8>,
     ) -> Result<&Encoded, WriterError> {
         self.idle()?;
         let then = match self.turn {
@@ -652,10 +670,16 @@ impl Writer {
         };
         let carried = self
             .carried()
-            .map(|entry| {
+            .map(|(index, entry)| {
                 let bytes = match entry.content() {
                     Some(content) => self.carried_bytes(content, bodies)?,
                     None => None,
+                };
+                let bytes = match (entry, bytes) {
+                    (Entry::Input { class, .. }, Some(bytes)) => {
+                        Some(carry(index, *class, bytes))
+                    }
+                    (_, bytes) => bytes,
                 };
                 Ok((entry.clone(), bytes))
             })
@@ -1022,6 +1046,15 @@ impl Writer {
         self.resulted(call, block, status, view)
     }
 
+    pub fn rendered(&mut self, call: u64, block: u64) -> Result<(), WriterError> {
+        self.idle()?;
+        if !matches!(self.turn, Turn::Executing { .. }) {
+            return Err(WriterError::UnknownCall { call, block });
+        }
+        self.awaited(call, block)?;
+        self.finish_result()
+    }
+
     fn awaited(&mut self, call: u64, block: u64) -> Result<(), WriterError> {
         match &mut self.turn {
             Turn::Pending => {}
@@ -1063,6 +1096,10 @@ impl Writer {
             status,
             content,
         });
+        self.finish_result()
+    }
+
+    fn finish_result(&mut self) -> Result<(), WriterError> {
         let done = match &self.turn {
             Turn::Executing { waiting, .. } => waiting.is_empty(),
             Turn::Reconciling { unresolved, .. } => unresolved.is_empty(),

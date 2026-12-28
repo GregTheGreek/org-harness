@@ -1413,7 +1413,7 @@ impl State {
                 return Ok(cursor);
             }
         }
-        self.outlived_cache();
+        self.outlived_cache(operation);
         let mut template = self.request_template(speed, conversation.effort_pin);
         if self.lineage.depth > 0 {
             conversation.fallback_latch = FallbackLatch::Main;
@@ -1571,6 +1571,15 @@ impl State {
             self.defer_cursor(cursor, conversation, journal).await?;
         }
         Ok(())
+    }
+
+    pub(super) async fn compaction_started(&self, cursor: &Cursor, index: u32) -> Result<bool> {
+        let (Some(policy), Some(operation)) = (&self.policy, &cursor.operation) else {
+            return Ok(false);
+        };
+        policy
+            .compaction_started(operation.clone(), format!("compact-{index}"))
+            .await
     }
 
     pub(super) fn persists(&self, cursor: &Cursor) -> bool {

@@ -39,6 +39,7 @@ pub enum Mutation {
     TokensAnchorUnrestored,
     ResumeForgetsUsage,
     ResumeDropsUsage,
+    ReportedCallPriceIgnored,
     ResumeDropsRevision,
     FactsSteerUnwritten,
     FactsSteerFoldIgnored,
@@ -90,6 +91,7 @@ pub enum Mutation {
     SubagentInheritsFastMode,
     SubagentInheritsOneHourCache,
     FoldedCacheTtlDropped,
+    ResumedCacheTtlUpgraded,
     FoldedRequestedAtDropped,
     FoldedPrefixDropped,
     FoldedDateStrictTtlMatch,
@@ -116,6 +118,7 @@ pub enum Mutation {
     PromptImageUnbounded,
     LifecycleFailsOpen,
     LifecycleRepeatsInterrupted,
+    CompactionSkippedOnResume,
 }
 
 static MUTATION: AtomicU8 = AtomicU8::new(Mutation::None as u8);
