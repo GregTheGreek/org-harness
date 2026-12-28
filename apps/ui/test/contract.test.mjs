@@ -37,6 +37,7 @@ const refusals = Object.keys(rustOps(read('crates/core/harness/src/spaces.rs'), 
 
 // Fields the credential-free local server cannot produce, with the source line that adds each.
 const HOSTED = {
+  'activity.places[].tasks[].origin': ['null|string', 'crates/runtime/team/src/api/activity.rs', '"origin":origins.get(&summary.id)'],
   'snapshot.member.email': ['string', 'apps/cloudflare/host/Worker.ts', 'snapshot.member.email = who.email'],
   'snapshot.foreground.backend': ['string', 'apps/cloudflare/host/Worker.ts', 'foreground = { enabled: true, backend'],
   'snapshot.foreground.model': ['string', 'apps/cloudflare/host/Worker.ts', 'foreground = { enabled: true, backend: env.MODEL_PROVIDER, model'],

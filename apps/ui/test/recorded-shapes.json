@@ -16,7 +16,7 @@
  "activity.places[].tasks[].details.rationale": "string",
  "activity.places[].tasks[].details.title": "string",
  "activity.places[].tasks[].id": "string",
- "activity.places[].tasks[].origin": "null|string",
+ "activity.places[].tasks[].origin": "null",
  "activity.places[].tasks[].revision": "number",
  "activity.places[].tasks[].session": "string",
  "activity.places[].tasks[].state": "object",
