@@ -465,14 +465,28 @@ const handlers = {
   attention: (p, { control }) => {
     if (!MEMBERS[p].owner) refuse('Owner required', 403)
     const data = state.heartbeat, { op, id, revision } = control
-    if (op === 'read') return data
+    if (op === 'read') {
+      for (const action of data.execution?.actions || []) {
+        const current = state.drafts?.[p]?.find(d => d.id === action.id)
+        if (current) Object.assign(action, { revision: current.revision, status: current.state.status })
+      }
+      return data
+    }
     if (data.revision !== revision || (data.status === 'running' && op !== 'pause')) refuse('The check changed. Refresh first.')
     if (op === 'pause') {
       Object.assign(data, { status: 'paused', grant: null, current: null, alarm_ms: null })
       data.setup.automatic = false
     } else if (op === 'enable' && !data.grant && control.pin.revision === 3) {
+      const { feeds, recent_sessions, priorities } = control.policy
+      if (feeds?.mode?.kind === 'tasks' && (recent_sessions?.length || priorities || feeds.accounts.some(a => a.drafts) ||
+        !Number.isInteger(feeds.mode.limit) || feeds.mode.limit < 1)) refuse('Use read-only accounts for task suggestions')
       Object.assign(data, { status: 'scheduled', grant: { remaining: control.policy.attempts, policy: control.policy }, alarm_ms: Date.now() })
       data.setup.automatic = false
+    } else if (op === 'adopt') {
+      const task = state.tasks[p].find(t => t.id === id && t.revision === control.task_revision && t.state.status === 'recorded')
+      const key = Object.keys(data.suggestions).find(k => data.suggestions[k].id === id && data.suggestions[k].revision === control.task_revision)
+      if (!task || !key) refuse('Suggestion changed')
+      delete data.suggestions[key]
     } else if (op === 'mute' && data.inbox[id]) { delete data.inbox[id]; data.muted.push(id) }
     else if (op === 'restore' && data.muted.includes(id)) data.muted = data.muted.filter(key => key !== id)
     else if (op === 'dismiss_finding' && data.findings[id]) delete data.findings[id]

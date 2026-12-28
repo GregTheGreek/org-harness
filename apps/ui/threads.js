@@ -90,6 +90,16 @@
   function close() { settle(); page = null; overview.hidden = true; chatPane.hidden = false; }
 
   const found = chat => act.find(chat.session);
+  function introduction(chat) {
+    const task = found(chat)?.task;
+    if (!task) return node('div', 'welcome', 'This Thread is unavailable.');
+    const {title, rationale, description} = task.details;
+    const panel = node('section', 'task-intro');
+    panel.append(node('div', 'hint', 'Task · Revision ' + task.revision), node('h2', '', title));
+    if (rationale) panel.append(node('h3', '', 'Why this matters'), node('p', '', rationale));
+    if (description) panel.append(node('h3', '', 'Instructions'), node('p', '', description));
+    return panel;
+  }
   function ensure(session) {
     const hit = act.find(session);
     if (!hit) return null;
@@ -306,7 +316,7 @@
   window.threads = {
     reset() { if (page || moving) close(); overview.replaceChildren(); },
     named: (chat, answer) => namedIn(chat, answer),
-    open, ensure, load, send, target, fold, actions, archive, blocker,
+    open, ensure, load, send, target, fold, actions, archive, blocker, introduction,
     pending(chat) {
       const hit = chat?.kind === 'task' && found(chat);
       return hit && act.needsYou(hit.place, hit.task) ? {request: hit.task.state.request, revision: hit.task.revision} : null;
@@ -316,6 +326,11 @@
     // Rows for the tasks under a sidebar chat, and whether any runs.
     live: chat => tasksOf(chat).some(t => act.statusOf(t)[0] === 'run'),
     rowsFor: chat => { const tasks = tasksOf(chat); return {rows: tasks.map(t => sideRow(t)), live: tasks.some(t => act.statusOf(t)[0] === 'run')}; },
+    standalone() {
+      return (placeOf(null)?.tasks || []).filter(t => !t.origin && !t.archived && !window.heartbeatView?.suggested(t))
+        .sort((a, b) => act.rank(a) - act.rank(b));
+    },
+    sideRow,
     needing: () => (act.data()?.places || []).flatMap(p => p.tasks.filter(t => act.needsYou(p, t)).sort((a, b) => act.rank(a) - act.rank(b)).map(t => sideRow(t, p))),
     sync: () => {
       // A thread's address opened before the threads loaded opens once they and the chats have.

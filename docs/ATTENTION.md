@@ -340,6 +340,10 @@ context for an observation. Window selection still uses absolute instants.
 
 ### Task sweeps
 
+The hosted owner can select **Suggest tasks** in [Heartbeat setup](CLIENT.md#schedule-checks)
+and [review or keep each task](CLIENT.md#review-suggested-tasks). For label
+vocabulary and retry options, use the owner API.
+
 Within the owner's existing attention `enable` policy, use a connected
 [account reader](#connected-account-reader) with a selection like this.
 

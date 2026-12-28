@@ -995,12 +995,12 @@ function appLink(a, href) {
 }
 // A section's title opens and closes it, as in Amp. Closed, it keeps its title with a dot for work running in it,
 // a dot for unread chats and how many chats it holds.
-function sideSection(title, items, action) {
+function sideSection(title, items, action, tasks = false) {
   const open = !closedSections.includes(title), head = node('div', `section${open ? '' : ' closed'}`);
   const toggle = button('', () => { closedSections = toggled(closedSections, title); store('sections-closed', closedSections); renderSidebar(); });
   toggle.className = 'section-toggle'; toggle.setAttribute('aria-expanded', String(open)); toggle.append(node('span', undefined, title));
-  if (!open && items.some(c => isRunning(c) || window.threads?.live(c))) { const d = node('span', 'sum-dot running'); d.title = 'Agent is working'; toggle.append(d); }
-  if (!open && items.some(isUnread)) { const d = node('span', 'sum-dot unread'); d.title = 'Unread'; toggle.append(d); }
+  if (!open && items.some(c => tasks ? window.activity.statusOf(c)[0] === 'run' : isRunning(c) || window.threads?.live(c))) { const d = node('span', 'sum-dot running'); d.title = 'Agent is working'; toggle.append(d); }
+  if (!open && !tasks && items.some(isUnread)) { const d = node('span', 'sum-dot unread'); d.title = 'Unread'; toggle.append(d); }
   head.append(toggle, node('span', 'line'));
   if (!open && items.length) head.append(node('span', 'count', String(items.length)));
   if (action) head.append(action);
@@ -1036,13 +1036,22 @@ function renderAll(list) {
     addSection(list, 'Spaces', mains, iconButton('plus', 'New space', newSpace), open.length ? '' : 'No spaces yet');
   }
   const start = iconButton('plus', 'New thread', () => openChat(null)); start.disabled = !token;
-  addSection(list, spacesEnabled ? 'Private threads' : 'Threads', alone, start, ready ? 'No threads yet' : '');
+  const tracked = window.threads?.standalone() || [];
+  addSection(list, spacesEnabled ? 'Private threads' : 'Threads', alone, start, ready && !tracked.length ? 'No threads yet' : '');
+  if (tracked.length) {
+    const section = sideSection('Tracked tasks', tracked, null, true);
+    list.append(section.head);
+    if (section.open) for (const task of tracked) list.append(window.threads.sideRow(task));
+  }
 }
 function renderSidebar() {
   const list = $('#chats'), needle = query.trim().toLowerCase(); list.replaceChildren();
   if (needle) {
     const found = chats.filter(c => [titleOf(c), ...c.turns.flatMap(t => [t.prompt, t.state.answer || ''])].join('\n').toLowerCase().includes(needle));
-    list.append(...found.flatMap(c => row(c, c.parent && titleOf(rootOf(c))))); if (!found.length) list.append(node('div', 'none', 'No matches'));
+    list.append(...found.flatMap(c => row(c, c.parent && titleOf(rootOf(c)))));
+    for (const task of window.threads?.standalone() || [])
+      if (!chatOf(task.session) && task.details.title.toLowerCase().includes(needle)) list.append(window.threads.sideRow(task));
+    if (!list.children.length) list.append(node('div', 'none', 'No matches'));
   } else renderAll(list);
   $('#me').textContent = nameOf(member).slice(0, 1).toUpperCase(); $('#me').title = nameOf(member); $('#me').disabled = !member;
   $('#view-team').hidden = !owner;
@@ -1536,6 +1545,8 @@ function render(jump = false) {
     thread.append(lost);
   } else if (chat?.readError) {
     thread.append(node('div', 'welcome', 'This Thread could not be loaded.'));
+  } else if (!thread.children.length && chat?.kind === 'task') {
+    thread.append(window.threads.introduction(chat));
   } else if (!thread.children.length && !missing) {
     const welcome = node('div', 'welcome', space ? space.name : 'What can I help with?');
     if (space) welcome.append(node('p', 'hint', space.goal)); thread.append(welcome);

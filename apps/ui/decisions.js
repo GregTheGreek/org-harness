@@ -81,6 +81,7 @@
   async function complete(box, note) {
     box.replaceChildren(node('div', '', note), tools(invoke('Done', () => $('#dialog').close(), 'primary')));
     await loadChats(true); app.render();
+    window.heartbeatView?.draftChanged();
   }
   const delivery = {
     executing: 'The writer claimed this message. Delivery is in progress.',
@@ -134,6 +135,10 @@
         row = pending((await writer(space, {op: 'list'})).actions).find(a => a.id === id && a.revision === revision);
       } catch { row = null; }
       if (!row) { box.textContent = 'This draft changed or is no longer available.'; return; }
+    }
+    if (review && (review.preview?.id !== id || review.preview.revision !== revision)) {
+      box.textContent = 'This preview does not match the selected draft. Refresh and review it again.';
+      return;
     }
     const {message, route} = review?.preview || row;
     const {destination: dest, body} = message, envelope = dest.envelope;
@@ -405,7 +410,7 @@
       }
     } catch (error) { box.textContent = error.message; }
   }
-  window.decisions = {identify, attach, reset, clockReady: () => ready, settings(form) {
+  window.decisions = {identify, attach, reset, reviewDraft: row => draft(row), clockReady: () => ready, settings(form) {
     const actions = tools(invoke('Drafts and schedules', manage), invoke('Time zone', clockPanel));
     form.append(actions);
     if (hosted && learning) connected({op: 'permissions'}).then(({accounts}) => {

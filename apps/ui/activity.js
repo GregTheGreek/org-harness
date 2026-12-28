@@ -136,7 +136,9 @@
   async function load(fresh = false) {
     if (!app.signedIn()) return;
     if (loading) { await loading; if (!fresh) return; }
-    loading = read(); await loading; loading = false;
+    const request = loading = read();
+    try { await request; return problem ? null : data; }
+    finally { if (loading === request) loading = false; }
   }
   async function read() {
     const before = JSON.stringify([data, problem]);
@@ -147,6 +149,7 @@
     if (!problem) app.retainTasks(new Set(data.places.flatMap(p => p.tasks.map(t => t.session))));
     if (selected && !find(selected)) selected = null; // access ended or the task was removed
     if (filter !== 'all' && !(data?.places || []).some(p => placeKey(p) === filter)) { filter = 'all'; focus = null; }
+    window.heartbeatView?.tasksChanged();
     render();
     if (app.missing() || app.chats().some(c => c.kind === 'task' && c.session === app.current())) app.render(); else app.renderSidebar();
   }

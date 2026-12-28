@@ -20,7 +20,7 @@ backend contracts separately. See [Thread and Space](../README.md#terminology).
 | 15 | [Follow-ups](LOCAL.md#quiet-unchanged-work) | Imported follow-ups have Done and Dismiss. No snooze, reopen or reminder view. |
 | 16 | [Procedure capture](CATALOG.md#learn-from-a-private-conversation) | No direct procedure editor for a Thread. |
 | 19 | [Roles](LOCAL.md#roles) | New private Threads use `executive`. No role picker. |
-| 20 | [Attention](ATTENTION.md) | [Heartbeat](CLIENT.md#schedule-checks) supports installed sources, interval schedules, private Thread selection, reviewed rules and pause. Source installation, calendar schedules, advanced grants and creating a tracked Thread from a finding still need the API. |
+| 20 | [Attention](ATTENTION.md) | [Heartbeat](CLIENT.md#schedule-checks) supports installed sources, interval schedules, private Thread selection, reviewed rules, [task suggestions](CLIENT.md#review-suggested-tasks) and pause. Source installation, calendar schedules, label vocabularies, advanced grants and turning an ordinary finding into a tracked Thread still need the API. |
 | 21 | [Reply watches](ACTIONS.md#private-conversation-reply-watches) | No owner controls for watching a sent draft. |
 | 22 | [Organization membership](ACCESS.md#roles) | Teammates shows sign-in dates. No grant editing or invites. Space membership is separate. |
 | 23 | [Organization work](TASKS.md#organization-work) | [Heartbeat](CLIENT.md#heartbeat) shows shared check results. There is no organization-wide Thread list. |

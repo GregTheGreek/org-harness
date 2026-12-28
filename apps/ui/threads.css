@@ -7,6 +7,10 @@ main.chat.sliding { transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1), 
 main.chat.entering { transform: translateX(48px); opacity: 0; }
 .tv-icon { display: grid; place-items: center; } .tv-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 .grow { flex: 1; }
+.task-intro { overflow-wrap: anywhere; }
+.task-intro h2 { margin: 5px 0 16px; font-size: 18px; font-weight: 550; }
+.task-intro h3 { margin: 16px 0 5px; font-weight: 500; font-size: 13px; color: var(--muted); }
+.task-intro p { white-space: pre-wrap; font-size: 14px; line-height: 1.55; }
 
 /* Amp's status ring: an outline in the state's colour, a spinning arc while it runs. */
 .ring { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 1.6px solid #B5B8B8; }

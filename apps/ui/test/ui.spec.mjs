@@ -2486,6 +2486,8 @@ test('the sidebar nests a space\'s threads and filters what needs you', async ({
   await open('/?space=launch-7f3a21')
   const side = page.locator('#chats')
   await expect(side.locator('.need-chip')).toHaveText('2 Need you')
+  await expect(side.locator('.task-row .name')).toHaveText(['Confirm the press date', 'Draft the pricing brief', 'Write the launch FAQ', 'Collect vendor contacts'])
+  await side.getByRole('button', { name: 'Tracked tasks' }).click()
   await side.getByRole('button', { name: 'Show threads for Launch' }).click()
   await expect(side.locator('.task-row .name')).toHaveText(['Check the press list with Maya', 'Draft the support macros', 'Book the launch venue', 'Draft the press kit outline'])
   await side.locator('.need-chip').click()
@@ -2705,6 +2707,42 @@ test('heartbeat keeps a draft on its check when a new one arrives, and the pet o
   await page.locator('#hb-history [data-check="87"]').click()
   await expect(page.locator('#hb-message')).toHaveValue('Review that decision')
   await expect(page.locator('#hb-review')).not.toContainText('venue needs a decision')
+  await expect(page.locator('#hb-send')).toBeDisabled()
+  await page.getByRole('button', { name: 'Use outcome only' }).click()
+  await expect(page.locator('#hb-send')).toBeEnabled()
+})
+
+test('heartbeat preserves the choice to send only the outcome if a selected briefing disappears and returns', async ({ page, open }) => {
+  const calls = hbCalls(page)
+  await open('/?view=heartbeat')
+  await page.locator('#hb-review .watching').getByRole('button', { name: 'Discuss' }).click()
+  await page.getByRole('button', { name: 'Explain this check' }).click()
+  const input = page.locator('#hb-message'), question = await input.inputValue()
+  let briefing
+  control.edit(s => {
+    briefing = s.heartbeat.last.briefing
+    s.heartbeat.last.briefing = { ...briefing, lines: briefing.lines.filter(l => l.section !== 'watching') }
+  })
+  await page.click('#hb-refresh')
+  await expect(page.locator('#hb-quote')).toContainText('no longer available')
+  await expect(input).toHaveValue(question)
+  await expect(page.locator('#hb-send')).toBeDisabled()
+  await input.press('Enter')
+  await page.getByRole('button', { name: 'Use outcome only' }).click()
+  expect(calls).toEqual([])
+  control.edit(s => { s.heartbeat.last.briefing = briefing })
+  await page.click('#hb-refresh')
+  await expect(page.locator('#hb-review .watching')).toContainText('shipping forecast')
+  await expect(page.locator('#hb-quote')).toContainText('Outcome and counts only')
+  await page.click('#hb-context')
+  const preview = await page.locator('#dialog .hb-preview').innerText()
+  expect(preview).toContain('Heartbeat check 87')
+  expect(preview).toContain('Only the recorded outcome and counts')
+  expect(preview).not.toMatch(/shipping forecast|venue|evening walkthrough|revisit|28 records/)
+  await clickDecision(page, 'Close')
+  await page.click('#hb-send')
+  await expect(thread(page).locator('.hb-attachment')).toHaveCount(1)
+  expect(calls.map(r => r.prompt)).toEqual([question + '\n\n' + preview])
 })
 
 test('heartbeat still shows shared history when the owner read fails and recovers without retrying a change', async ({ page, open }) => {
@@ -2742,6 +2780,225 @@ test('heartbeat keeps the last proposed work distinct from the current check and
   await page.locator('#hb-review').getByRole('link', { name: 'Write the launch FAQ' }).click()
   await expect(page).toHaveURL(/\?thread=01900000-0000-7000-8000-0000000000a4/)
   await expect(page.locator('#title')).toContainText('Write the launch FAQ')
+})
+
+const suggestTask = s => {
+  const task = s.tasks.owner.find(t => t.id === 'faq')
+  task.details = { title: 'Review the shipping forecast', rationale: 'Recheck the planning window at revision 7.', description: 'Compare this projection to last month.' }
+  s.heartbeat.suggestions = { forecast: { id: task.id, revision: task.revision, labels: ['Operations'], route: 'test',
+    checks: [{ at_ms: s.heartbeat.alarm_ms, instruction: 'If the date changes, revise the task.', agent_message: 'Consult planning first.' }] } }
+}
+const hbCalls = page => {
+  const calls = []
+  page.on('request', r => {
+    if (r.method() !== 'POST' || !r.url().endsWith('/api')) return
+    const body = r.postDataJSON()
+    if (body.op === 'attention' && body.control.op !== 'read' || ['tasks', 'conversation_send', 'copy_preview', 'dismiss_action', 'endorse'].includes(body.op)) calls.push(body)
+  })
+  return calls
+}
+
+test('heartbeat keeps an older suggestion at its exact revision without starting it @touch', async ({ page, open, isMobile }) => {
+  const calls = hbCalls(page)
+  await open('/?view=heartbeat', 'owner', () => control.edit(suggestTask))
+  const box = page.locator('#hb-review'), dialog = page.locator('#dialog')
+  await expect(box).toContainText('Review the shipping forecast')
+  await expect(page.locator('#view-heartbeat')).toContainText('1 suggested task')
+  await expect(page.locator('#chats')).not.toContainText('Review the shipping forecast')
+  await box.getByText('Review task', { exact: true }).click()
+  await expect(dialog).toContainText('Recheck the planning window at revision 7.')
+  await expect(dialog).toContainText('Compare this projection to last month.')
+  await expect(dialog).toContainText('Operations')
+  await expect(dialog).toContainText('If the date changes, revise the task.')
+  await expect(dialog).toContainText('Consult planning first.')
+  await shot(page, isMobile ? 'heartbeat-task-phone' : 'heartbeat-task')
+  await clickDecision(page, 'Close')
+  expect(calls).toEqual([])
+  await box.getByText('Review task', { exact: true }).click()
+  await clickDecision(page, 'Keep task')
+  await expect(page.locator('#hb-status')).toContainText('Task kept.')
+  await expect(box.getByText('Review task', { exact: true })).toHaveCount(0)
+  await page.locator('#hb-status a').click()
+  await expect(thread(page)).toContainText('Recheck the planning window')
+  await expect(thread(page)).toContainText('Compare this projection')
+  await expect(thread(page)).not.toContainText('What can I help with?')
+  await expect(page.locator('#notice')).toContainText('Not started.')
+  await shot(page, isMobile ? 'kept-task-phone' : 'kept-task')
+  await page.reload()
+  await expect(thread(page)).toContainText('Compare this projection')
+  if (!isMobile) {
+    const sidebar = page.locator('#chats')
+    await expect(sidebar).toContainText('Tracked tasks')
+    await expect(sidebar.getByText('Review the shipping forecast')).toHaveCount(1)
+    await page.click('#search-toggle')
+    await page.fill('#search', 'shipping forecast')
+    await expect(sidebar.getByText('Review the shipping forecast')).toHaveCount(1)
+  }
+  expect(calls).toEqual([{ op: 'attention', control: { op: 'adopt', id: 'faq', task_revision: 3, revision: 87 } }])
+})
+
+for (const latest of [false, true]) test(`heartbeat discusses only the reviewed task from ${latest ? 'this check' : 'an earlier check'}`, async ({ page, open }) => {
+  const calls = hbCalls(page)
+  await open('/?view=heartbeat', 'owner', () => control.edit(s => {
+    suggestTask(s)
+    if (latest) s.heartbeat.last.review.push({ source: 'forecast', kind: 'task', task: 'faq', task_revision: 3 })
+  }))
+  await page.locator('.hb-suggestion').getByText('Review task').click()
+  await clickDecision(page, 'Discuss privately')
+  const dialog = page.locator('#dialog')
+  const question = await dialog.getByLabel('Review request').inputValue()
+  await dialog.getByText('Preview context').click()
+  const text = await dialog.locator('.hb-preview').innerText()
+  expect(text).toContain('Review the shipping forecast')
+  expect(text).toContain('Recheck the planning window')
+  expect(text).toContain('Compare this projection')
+  expect(text).toContain('If the date changes')
+  expect(text).toContain('Consult planning first')
+  expect(text.includes('Check 87')).toBe(latest)
+  expect(text).not.toMatch(/venue|evening walkthrough|28 records/)
+  expect(calls).toEqual([])
+  await clickDecision(page, 'Start private review')
+  await expect(thread(page).locator('.hb-attachment')).toHaveCount(1)
+  expect(calls.map(r => r.prompt)).toEqual([question + '\n\n' + text])
+  expect(calls[0].request).toMatch(latest ? /^hb-87-/ : /^hb-0-/)
+  await page.click('#crumb')
+  await expect(page.locator('.hb-suggestion')).toContainText('Review the shipping forecast')
+})
+
+test('heartbeat never keeps a changed task or a different Space task with the same ID', async ({ page, open }) => {
+  const calls = hbCalls(page)
+  await open('/?view=heartbeat', 'owner', () => control.edit(s => {
+    suggestTask(s)
+    const other = s.spaceTasks['launch-7f3a21'][0]
+    other.id = 'faq'
+    s.tasks.owner.find(t => t.id === 'faq').revision++
+  }))
+  await page.locator('.hb-suggestion').getByText('Review task').click()
+  await expect(page.locator('#dialog')).toContainText('suggestion changed')
+  await expect(page.locator('#dialog')).not.toContainText('support macros')
+  await expect(page.getByRole('button', { name: 'Keep task' })).toHaveCount(0)
+  expect(calls).toEqual([])
+})
+
+test('heartbeat rechecks both revisions if the suggestion changes during review', async ({ page, open }) => {
+  await open('/?view=heartbeat', 'owner', () => control.edit(suggestTask))
+  await page.locator('.hb-suggestion').getByText('Review task').click()
+  await expect(page.locator('#dialog')).toContainText('Recheck the planning window')
+  control.edit(s => s.heartbeat.revision++)
+  await clickDecision(page, 'Keep task')
+  await expect(page.locator('#hb-status')).toContainText('Change unconfirmed')
+  await expect(page.locator('.hb-suggestion button')).toBeDisabled()
+  await page.click('#hb-refresh')
+  await expect(page.locator('.hb-suggestion button')).toBeEnabled()
+  control.edit(s => {
+    expect(s.heartbeat.suggestions.forecast.revision).toBe(3)
+    s.heartbeat.status = 'running'
+    s.heartbeat.current = { stage: 'reading' }
+  })
+  await page.click('#hb-refresh')
+  await expect(page.locator('.hb-suggestion button')).toBeDisabled()
+})
+
+test('heartbeat refreshes a lost adoption receipt without a second change', async ({ page, open }) => {
+  const calls = hbCalls(page)
+  await open('/?view=heartbeat', 'owner', () => control.edit(suggestTask))
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (body.op !== 'attention' || body.control.op !== 'adopt') return route.continue()
+    await route.fetch()
+    await route.abort()
+  })
+  await page.locator('.hb-suggestion').getByText('Review task').click()
+  await clickDecision(page, 'Keep task')
+  await expect(page.locator('#hb-status')).toContainText('Change unconfirmed')
+  await page.click('#hb-refresh')
+  await expect(page.locator('.hb-suggestion')).toHaveCount(0)
+  await expect(page.locator('#chats')).toContainText('Review the shipping forecast')
+  await page.click('#search-toggle')
+  await page.fill('#search', 'shipping forecast')
+  const found = page.locator('#chats').getByText('Review the shipping forecast')
+  await expect(found).toHaveCount(1)
+  await found.click()
+  await expect(thread(page)).toContainText('Compare this projection')
+  expect(calls).toHaveLength(1)
+})
+
+test('heartbeat opens the exact pending draft from the briefing and refreshes its handoff', async ({ page, open }) => {
+  const calls = hbCalls(page)
+  await open('/?view=heartbeat', 'owner', () => control.edit(s => {
+    s.drafts = { owner: [{ ...newDraft(), id: 'other' }, { ...newDraft(), revision: 4 }] }
+    const state = s.heartbeat
+    Object.assign(state.last.review[0], { kind: 'draft', action: 'launch' })
+    state.handoff = { at_ms: state.last.at_ms, action: 'launch', review: [{ action: 'launch', reference: 'Operations / Launch' }] }
+    state.execution = { task: null, actions: [{ id: 'launch', revision: 4, status: 'pending_review' }, { id: 'old', revision: 3, status: 'expired' }] }
+  }))
+  const work = page.locator('#hb-review summary').filter({ hasText: 'Last proposed work' })
+  await expect(work).toContainText('1 draft to review')
+  await work.click()
+  const pending = page.locator('#hb-review .hb-fact', { hasText: 'Operations / Launch' })
+  await expect(pending).toContainText('Revision 4')
+  await expect(pending).toContainText('Review draft')
+  await work.click()
+  await page.locator('#hb-review .hot').getByText('Review draft').click()
+  await expect(page.locator('#dialog')).toContainText('Ready for <launch>')
+  expect(calls).toEqual([{ op: 'copy_preview', id: 'launch', revision: 4 }])
+  await clickDecision(page, 'Dismiss draft')
+  await expect(page.locator('#dialog')).toContainText('Draft dismissed.')
+  await clickDecision(page, 'Done')
+  await expect(page.locator('#hb-review').getByText('Review draft')).toHaveCount(0)
+  await page.locator('#hb-review summary').filter({ hasText: 'Last proposed work' }).click()
+  await expect(page.locator('#hb-review')).toContainText('dismissed')
+  await expect(page.locator('#hb-review')).toContainText('expired')
+  expect(calls.slice(1)).toEqual([{ op: 'dismiss_action', id: 'launch', revision: 4, reason: 'Dismissed during draft review' }])
+})
+
+test('heartbeat refuses a draft preview from another revision', async ({ page, open }) => {
+  const calls = hbCalls(page)
+  await page.route('**/api', async route => {
+    if (route.request().postDataJSON().op !== 'copy_preview') return route.continue()
+    await route.fulfill({ json: { preview: { ...newDraft(), revision: 2 } } })
+  })
+  await open('/?view=heartbeat', 'owner', () => control.edit(s => {
+    const state = s.heartbeat
+    Object.assign(state.last.review[0], { kind: 'draft', action: 'launch' })
+    state.execution = { actions: [{ id: 'launch', revision: 1, status: 'pending_review' }] }
+  }))
+  await page.locator('#hb-review .hot').getByText('Review draft').click()
+  await expect(page.locator('#dialog')).toContainText('does not match')
+  await expect(page.locator('#dialog')).not.toContainText('Ready for <launch>')
+  await expect(page.getByRole('button', { name: 'Approve wording' })).toHaveCount(0)
+  expect(calls).toEqual([{ op: 'copy_preview', id: 'launch', revision: 1 }])
+})
+
+test('heartbeat task mode uses only reviewed accounts and excludes selected private Threads and rules @touch', async ({ page, open, isMobile }) => {
+  const calls = hbCalls(page)
+  await open('/?view=heartbeat', 'owner', () => control.edit(s => { noChecks(s); s.heartbeat.setup.source = { kind: 'reader' } }))
+  await page.getByRole('button', { name: 'Set up checks' }).click()
+  const dialog = page.locator('#dialog'), start = dialog.getByRole('button', { name: 'Run one check' })
+  await dialog.getByLabel(/operations/).check()
+  await dialog.getByText('Include private Threads').click()
+  await dialog.getByLabel(/March invoice/).check()
+  await dialog.getByText('Use a reviewed rule').click()
+  await dialog.getByLabel('Interruption rule').selectOption({ label: 'organization · Release checklist · revision 1' })
+  await expect(dialog).toContainText('Check open incidents')
+  await dialog.getByLabel('Review type').selectOption('tasks')
+  await expect(dialog.getByText('Include private Threads')).toBeHidden()
+  await expect(dialog.getByText('Use a reviewed rule')).toBeHidden()
+  await expect(dialog).toContainText('Everyone in the organization')
+  await dialog.getByLabel('Task changes per check').fill('0')
+  await expect(start).toBeDisabled()
+  await dialog.getByLabel('Task changes per check').fill('2')
+  await shot(page, isMobile ? 'task-sweep-phone' : 'task-sweep')
+  await start.click()
+  await expect(page.locator('.hb-next')).toContainText('Next check')
+  expect(calls).toHaveLength(1)
+  const { policy } = calls[0].control
+  expect(policy.feeds).toEqual({ briefing: true, accounts: [{ account: 'operations' }], mode: { kind: 'tasks', limit: 2 } })
+  expect(policy).not.toHaveProperty('recent_sessions')
+  expect(policy).not.toHaveProperty('priorities')
+  expect(policy).not.toHaveProperty('review_sessions')
+  await page.locator('#hb-review summary').filter({ hasText: 'Schedule and sources' }).click()
+  await expect(page.locator('#hb-review')).toContainText('Up to 2 changes per check')
 })
 
 function noChecks(s) {

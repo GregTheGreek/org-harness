@@ -203,16 +203,42 @@ an [account reader](ATTENTION.md#connected-account-reader) or
 2. Choose **Run one check** or set the number of checks and minutes after each
    completion. The client limits a series to the host’s default check count.
    The first check is due immediately.
-3. For an account reader, **Include private Threads** optionally grants access
+3. For an account reader, **Review type** defaults to **Briefing**.
+   **Include private Threads** optionally grants access
    to [recent excerpts and new replies](ATTENTION.md#selected-private-sessions)
    during this series. Each Thread requires selection. **Use a reviewed rule**
    shows the document and limits of a reviewed organization note.
-   The check uses that exact revision.
+   The check uses that exact revision. For **Suggest tasks**, set the maximum
+   number of task changes per check. This mode reads the selected accounts
+   and excludes private Threads, interruption rules and draft creation.
+   **Everyone in the organization can see the task titles.**
 4. Review the scope before starting. An explicit schedule or **Pause checks**
    replaces [automatic renewal](CLOUDFLARE.md#reads-that-can-start-work).
    Pausing ends the current series. Starting again requires a new selection.
    Changing sources can reset findings. Refresh reads status and never
    resubmits a schedule.
+
+### Review suggested tasks
+
+The hosted owner sees **Suggested tasks** below the latest result. A
+[task sweep](ATTENTION.md#task-sweeps) can add, revise or dismiss suggestions.
+Pending suggestions remain here even when a newer check covers other work.
+
+1. Choose **Review task** to see the reason, instructions, labels and any
+   future checks. These checks need another authorized sweep of the same
+   sources at or after the listed time.
+2. To ask about the task, choose **Discuss privately**. Edit the question,
+   inspect **Preview context** and select **Start private review**. This
+   includes the task details, any references in that text and proposed checks.
+   History links the discussion to the latest check if that check cites
+   this exact revision. Otherwise the discussion
+   appears under **General**. The suggestion stays pending.
+3. **Keep task** checks the suggestion and Heartbeat revisions. It stops
+   automatic edits and removes the proposed checks. If confirmation is lost,
+   refresh to see whether the task was kept. Refresh never repeats the change.
+4. **Open thread** shows the recorded instructions. Use **Start** there
+   when you want execution to begin. Private tasks without a parent Thread
+   appear under **Tracked tasks** and in sidebar search once kept.
 
 ### Discuss a result
 
@@ -220,6 +246,8 @@ The hosted owner also sees the [latest briefing](ATTENTION.md#owner-briefing),
 source decisions, outstanding items, schedule and coverage through the Worker's
 `attention` read. A running check shows a deadline. **Last proposed work** links
 to tracked Threads and shows draft statuses from the most recent handoff.
+**Review draft** opens the current pending revision from the briefing or
+handoff. Opening the [draft review](#drafts-and-schedules) sends nothing.
 Older checks retain only the shared result. **Mute** hides a reminder from
 future checks until **Restore**.
 **Dismiss** retires a finding until its evidence changes. These actions require
@@ -234,7 +262,10 @@ latest exchange before you decide whether to include it.
 Use **Discuss** to select one item or **Preview context** to inspect the check
 summary before sending. A full briefing includes decision counts and read
 coverage. Selecting an item limits the briefing and reasons to that item.
-Neither includes the source links. **View applied rule** reads the exact memory revision
+Neither includes the source links. If the selected item or briefing disappears
+while you write, the client keeps your question and blocks sending. **Use
+outcome only** attaches the check outcome and counts, even if the briefing
+returns later. **View applied rule** reads the exact memory revision
 used by the check when it is still available. **Discuss a revision** adds the rule
 and its limits to an editable draft. Sending starts a private Thread. The first
 request ID ties it to the check, so **Continue private discussion** and History
