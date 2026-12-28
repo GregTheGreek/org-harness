@@ -401,7 +401,12 @@ pending on an unchanged suggestion. Replacing the list reschedules or
 cancels checks. They grant no extra attempts, background execution or
 sends. Once adopted, use the [task lifecycle](TASKS.md#lifecycle).
 
-For any connected feed, opt into `retry_unavailable` to use **one remaining
+For automatic reader checks, a transient HTTP 502, 503 or 504 before
+inference leaves the occurrence incomplete and schedules a fresh read at
+the next normal interval. The next check revalidates the grant. Pausing
+still stops the series.
+
+For an explicitly configured feed, opt into `retry_unavailable` to use **one remaining
 attempt** after a page returns HTTP 502, 503 or 504 before model dispatch.
 The failed occurrence stays incomplete. The next interval begins a fresh
 read with current authority. A repeated failure stops the grant. A server

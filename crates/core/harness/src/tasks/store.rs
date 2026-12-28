@@ -8,6 +8,7 @@ mod groups;
 pub use groups::{GroupCommand, GroupRef, ProposalGroup, TaskGroup};
 #[path = "input.rs"]
 mod input;
+pub(crate) use input::task_event_message;
 pub use input::{ModelInput, task_event_said, task_event_turn};
 #[path = "lineage.rs"]
 mod lineage;

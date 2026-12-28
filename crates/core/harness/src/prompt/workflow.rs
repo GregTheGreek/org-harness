@@ -68,7 +68,7 @@ fn guidance(names: &[&str], catalog: bool) -> String {
         ),
         (
             &["read_task", "update_task", "dismiss_task"][..],
-            "For unstarted work use update_task at the same ID and exact revision. Use dismiss_task only for explicit abandonment or authorized replacement. Other states require human controls.",
+            "For unstarted work use update_task at the same ID and exact revision. Use dismiss_task only for explicit abandonment or authorized replacement. For a pending one-time reminder use change_reminder when available. Do not create a duplicate.",
         ),
         (
             &["org_context"][..],

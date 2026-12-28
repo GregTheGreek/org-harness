@@ -895,7 +895,7 @@ function addSection(list, title, items, action, empty) {
   if (empty && !items.length) list.append(node('div', 'none', empty));
 }
 
-// "Need you" lists the threads waiting on the reader's answer or review, for quick access.
+// Only show questions the current member can resolve.
 let needOnly = false;
 function renderAll(list) {
   if (ready && token && window.heartbeatView) list.append(window.heartbeatView.entry());
@@ -1346,7 +1346,8 @@ function render(jump = false) {
     if (turn.prompt.trim() || turn.images?.length || chat.kind !== 'task') {
       const parts = discussion && turn === chat.turns[0] ? window.heartbeatView.message(turn.prompt) : said(turn.prompt, picked);
       const corrections = (turn.corrections || []).map(c => correctionNote(c.prompt, c.status));
-      row(turn.sender || me, turn.at_ms, [...parts, ...pictures(imageUrls(chat, turn.images)), ...corrections], picked || !turn.prompt.trim() ? null : turn.prompt);
+      const author = turn.sender ?? (chat.kind === 'task' && chat.space ? 'Unknown member' : me);
+      row(author, turn.at_ms, [...parts, ...pictures(imageUrls(chat, turn.images)), ...corrections], picked || !turn.prompt.trim() ? null : turn.prompt);
     }
     // Only a completed pass or an actual reply earns a read receipt.
     if (isSpaceChat(chat) && (SEEN.includes(status) || turn.state.considered || (status === 'completed' && (turn.mention || answer)))) {

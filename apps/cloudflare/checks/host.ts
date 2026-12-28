@@ -794,6 +794,26 @@ async function verify() {
     Assert.equal(done.state.summary, 'Supplier check ran once.')
     Assert.equal(done.revision, 3)
     console.log('PASS a timed reminder fires once with no open conversation')
+    const other = await api({ op: 'session_new', role: 'executive' })
+    await api({ op: 'session_create', session: other.session, role: 'executive', digest: other.digest })
+    const askReminder = async (request: string, prompt: string, after: string | null) => {
+      await api({ op: 'conversation_send', session: other.session, request, prompt, after })
+      await until(async () => {
+        const turn = (await api({ op: 'conversation', session: other.session })).conversation.turns.at(-1)
+        return turn?.request === request && turn.state.status === 'completed' ? turn : undefined
+      })
+      const tasks = (await api({ op: 'activity' })).places.find((p: any) => p.kind === 'private').tasks
+      return tasks.find((t: any) => t.origin === other.session && t.details.title === 'Supplier reminder')
+    }
+    const original = await askReminder('one', 'REMINDER_WAKE editable reminder', null)
+    const later = original.state.run_at_ms + 60_000
+    const moved = await askReminder('move', 'CHANGE_REMINDER move ' + original.id + ' 1 ' + later, 'one')
+    Assert.deepEqual([moved.id, moved.revision, moved.state.run_at_ms], [original.id, 2, later])
+    const stale = await askReminder('stale', 'CHANGE_REMINDER cancel ' + original.id + ' 1 0', 'move')
+    Assert.equal(stale.state.run_at_ms, later)
+    const cancelled = await askReminder('withdraw', 'CHANGE_REMINDER cancel ' + original.id + ' 2 0', 'stale')
+    Assert.deepEqual([cancelled.id, cancelled.state.status, cancelled.revision], [original.id, 'cancelled', 3])
+    console.log('PASS move and cancel a one-time reminder in chat at the exact revision')
     await api({ op: 'model_roles', roles })
     // Delete: only the chat's member and the space's owner. Rust removes the records, the Worker erases the session
     // objects, a repeat succeeds so a failed erase can finish, and a deleted chat's ID is never bound again.

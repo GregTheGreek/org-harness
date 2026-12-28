@@ -1,3 +1,4 @@
+pub(crate) use store::task_event_message;
 mod followups;
 pub use followups::Followup;
 mod execution;

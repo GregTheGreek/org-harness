@@ -42,12 +42,15 @@
     // The worker runs each revision once: a run that ended without a new state waits for a person.
     const run = runOf(task);
     if (status === 'running') return run === 'reserved' ? ['run', 'Running'] : run === 'failed' ? ['needs', 'Run failed'] : run === 'finished' ? ['wait', 'Run ended'] : ['run', 'Queued'];
-    if (status === 'waiting_for_input') return ['needs', 'Needs your answer'];
+    if (status === 'waiting_for_input') return ['needs', 'Waiting for an answer'];
+    if (status === 'waiting_for_event') return ['wait', 'Waiting for an event'];
+    if (status === 'waiting_for_action') return ['wait', 'Waiting for action verification'];
+    if (status === 'waiting_for_reply') return ['wait', 'Waiting for a reply'];
     if (status === 'waiting_for_followup') return ['wait', `Check-in ${when(state.run_at_ms)}`];
-    if (status === 'reviewable') return ['review', 'Ready for review'];
+    if (status === 'reviewable') return ['review', 'Result ready'];
     if (status === 'completed') return ['done', 'Done'];
     if (status === 'cancelled') return ['off', 'Cancelled'];
-    return ['idle', 'Not started'];
+    return status === 'recorded' ? ['idle', 'Not started'] : ['wait', 'Status unavailable'];
   }
   const ORDER = {needs: 0, review: 1, run: 2, wait: 3, idle: 4, done: 5, off: 6};
   const rank = task => ORDER[statusOf(task)[0]] + (failed(task) ? -0.5 : 0);
@@ -105,6 +108,7 @@
     return b;
   }
   // As the server's task start: an unstarted task the caller can act on, as for archive.
+  const needsYou = (place, task) => !task.archived && canArchive(place) && task.state.status === 'waiting_for_input';
   const canStart = (place, task) => canArchive(place) && task.state.status === 'recorded' && !task.archived;
   async function start(place, task) {
     const change = {id: task.id, revision: task.revision, change: {command: 'start'}};
@@ -168,7 +172,7 @@
   const toggle = button('icon details-toggle', () => { detailsOpen = !detailsOpen; store('details-open', detailsOpen); renderHere(); }, icon('panel', ''));
   toggle.id = 'details-toggle';
   $('#pin').after(toggle);
-  const GROUPS = [['Running', ['run']], ['Waiting', ['needs', 'review', 'wait', 'idle']], ['Done', ['done']], ['Cancelled', ['off']]];
+  const GROUPS = [['Running', ['run']], ['Waiting', ['needs', 'wait', 'idle']], ['Done', ['review', 'done']], ['Cancelled', ['off']]];
   function workHere(where) {
     if (where.space) { const place = data?.places.find(p => p.space === where.space); return place ? {place, tasks: shown(place), archived: treeOf(place).archived} : null; }
     const place = data?.places.find(p => p.kind === 'private');
@@ -261,9 +265,10 @@
 
   // Amp's stats column: counts for what is shown, then messages per day in the chats you can open, over 14 days.
   function renderStats() {
-    const pane = node('aside', 'act-stats'), tasks = data.places.filter(p => filter === 'all' || placeKey(p) === filter).flatMap(p => shown(p));
+    const pane = node('aside', 'act-stats'), places = data.places.filter(p => filter === 'all' || placeKey(p) === filter);
+    const tasks = places.flatMap(p => shown(p));
     const counts = node('div', 'act-counts'), count = (n, label) => { const c = node('div', 'act-stat'); c.append(node('span', 'n', String(n)), node('span', 'hint', label)); counts.append(c); };
-    count(tasks.filter(t => ['needs', 'review'].includes(statusOf(t)[0])).length, 'Need you');
+    count(places.reduce((n, p) => n + shown(p).filter(t => needsYou(p, t)).length, 0), 'Need you');
     count(tasks.filter(t => statusOf(t)[0] === 'run').length, 'Running');
     count(tasks.length, 'Threads');
     const DAY = 86400000, start = new Date(); start.setHours(0, 0, 0, 0);
@@ -362,7 +367,9 @@
     const block = (label, text, className = '') => { const b = node('div', `act-block ${className}`); b.append(node('div', 'act-label', label)); b.append(typeof text === 'string' ? app.markdown(text) : text); pane.append(b); };
     if (state.status === 'waiting_for_input') block('The agent asked', state.question, 'needs');
     if (state.status === 'waiting_for_followup') block(`Next check-in ${when(state.run_at_ms)}`, state.instruction);
-    if (state.status === 'reviewable') block('Result, waiting for review', state.summary, 'result');
+    if (state.status === 'reviewable') block('Result', state.summary, 'result');
+    if (state.status === 'waiting_for_event') block('Waiting for an event', `${state.source} · ${state.event}`);
+    if (state.status === 'waiting_for_reply') block('Waiting for a reply', state.summary);
     if (state.status === 'completed') block(`Result${state.accepted_by ? `, accepted by ${state.accepted_by}` : ''}`, state.summary, 'result');
     if (state.status === 'cancelled') block('Cancelled', state.reason);
     if (state.status === 'running') {
@@ -411,6 +418,6 @@
     view.replaceChildren(); details.replaceChildren();
     if (open) hide();
   }
-  window.activity = {sync: renderHere, load, reset, data: () => data, find, statusOf, rank, failed, canArchive, hide: () => { if (open) { open = false; view.hidden = true; render(); } }};
+  window.activity = {sync: renderHere, load, reset, data: () => data, find, statusOf, rank, failed, canArchive, needsYou, hide: () => { if (open) { open = false; view.hidden = true; render(); } }};
   if (app.signedIn()) load();
 })();

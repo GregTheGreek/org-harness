@@ -371,7 +371,17 @@ impl State {
         attempt: SessionId,
     ) -> Result<()> {
         self.stop(now, "reader_unavailable");
-        if grant.remaining > 0
+        if grant.renewable {
+            grant.retry_of = None;
+            grant.timing = None;
+            if grant.remaining == 0 {
+                grant.remaining = grant.policy.attempts.get();
+            }
+            self.phase = Phase::Waiting {
+                due: cadence.after(now)?,
+                grant,
+            };
+        } else if grant.remaining > 0
             && grant.retry_of.is_none()
             && grant
                 .policy

@@ -790,7 +790,10 @@ to start it. The person need not say “start now”.
 - Send related work to an already started, open thread with `follow_up_task`.
   A follow-up can resume work, so never use it just to save a note for later.
 - For a timed reminder use `start: false` and a future `run_at_ms`.
-  Check the returned time. An alarm wakes the Thread once.
+  Check the returned time. An alarm wakes the Thread once. On a request to
+  move or cancel a pending reminder, use `read_task`, then `change_reminder`
+  with the original ID, exact revision and `op` of `move` or `cancel`.
+  Moving takes a future `run_at_ms`. Only the requester can do this.
 - For tracking only, omit the time and set `start: false`.
   An already recorded task still needs the member's Start action.
 
@@ -843,8 +846,13 @@ what a person typed for it: the follow-up's message or the question's answer.
 It is empty for a turn nobody wrote, such as the start or a scheduled
 check-in. The host's event wrapper that the model reads never appears. The
 thread's box sends a `followup` change, or the answer to the task's pending
-question. A `followup` change to a task waiting on its question becomes that
-answer, from any control, so a message from a stale view still answers.
+question. A follow-up supplies context and leaves the question open. Only
+an answer for the exact request closes it. The transcript carries the verified
+`sender` of answers and follow-ups. Generated descriptions have a Thread label.
+
+**Need you** counts only open questions the reader can answer. Routine results
+are available under Done. Members can still record acceptance explicitly.
+Waiting for an event, action verification or a reply requires no restart.
 
 A follow-up or answer can carry images, as a chat message can: add `images`,
 data URLs within the same limits as `conversation_send`, next to the change.

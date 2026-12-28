@@ -116,7 +116,7 @@ impl TaskTools {
             ),
             (
                 "current_task_outcome",
-                "Persist a self-contained reviewable outcome with result, evidence, uncertainty, existing draft/action IDs and next user decision, then stop. This retires remaining scheduled checks. This is not human acceptance, sending or proof of a business outcome.",
+                "Finish routine work silently with a self-contained result, evidence, uncertainty and any existing draft/action IDs. No member acceptance is required. If a real decision blocks the work, ask for that input instead. Keep external actions behind their authorization controls. This retires remaining scheduled checks. This is not human acceptance, sending or proof of a business outcome.",
                 json!({"revision":{"type":"integer","minimum":1},"summary":{"type":"string","minLength":1}}),
             ),
             (

@@ -50,20 +50,29 @@ const EVENTS_CLOSE: &str = "\n</resolved_events>";
 /// an empty string for a turn nobody wrote, such as a start or a scheduled check-in. `None` when `prompt` is not a task
 /// event turn. The JSON payload holds no raw line break, so its first opening and last closing tags bound it.
 pub fn task_event_said(prompt: &str) -> Option<String> {
+    task_event_message(prompt).map(|(_, text, _)| text)
+}
+
+pub(crate) fn task_event_message(prompt: &str) -> Option<(TaskEvent, String, Option<PrincipalId>)> {
     let rest = prompt
         .strip_prefix(TURN_PREFIX)?
         .strip_suffix(EVENTS_CLOSE)?;
     let (_, payload) = rest.split_once(EVENTS_OPEN)?;
     let event: TaskEvent = serde_json::from_str(payload).ok()?;
-    Some(match event.cause {
-        ResumeCause::UserFollowup { message, .. } => message,
+    let (text, sender) = match &event.cause {
+        ResumeCause::UserFollowup {
+            message,
+            followed_by,
+        } => (message.clone(), followed_by.clone()),
         ResumeCause::InputAnswered {
             input_kind: TaskInputKind::Question,
             answer,
+            answered_by,
             ..
-        } => answer,
-        _ => String::new(),
-    })
+        } => (answer.clone(), answered_by.clone()),
+        _ => (String::new(), None),
+    };
+    Some((event, text, sender))
 }
 
 pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_task_input (

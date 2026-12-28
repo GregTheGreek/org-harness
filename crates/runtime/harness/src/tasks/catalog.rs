@@ -121,6 +121,14 @@ impl TaskCatalog {
             ),
         ];
         if this.turns.is_some() {
+            if this.binding.is_standalone() {
+                definitions.push((
+                    "change_reminder",
+                    "Move or cancel the requesting member's existing one-time reminder only on their explicit request. First read_task, then supply its id and exact revision. For move, include the new future Unix millisecond run_at_ms. For cancel, omit run_at_ms. Never create another reminder to replace it. Check the returned state and time before confirming. A stale revision or a check already due cannot be changed.",
+                    json!({"id":{"type":"string"},"revision":{"type":"integer","minimum":1},"op":{"type":"string","enum":["move","cancel"]},"run_at_ms":{"type":"integer","minimum":1}}),
+                    vec!["id","revision","op"],
+                ));
+            }
             definitions.push((
                 "follow_up_task",
                 "Send a message into an open task's own thread, as the member who asked, the way a person steers it. Use it when new work belongs to that task: the same piece of work that ships with it. The task's next turn reads the message and runs as that member; a running turn stops and the task resumes with the message. If a question is pending, the message adds context and leaves the question open. Only the member can answer the exact question. A finished or cancelled task takes no follow-up: create a new task instead. Read the task first.",
@@ -315,6 +323,7 @@ impl TaskCatalog {
                 };
                 self.value(&current.summary())
             }
+            "change_reminder" => self.change_reminder(serde_json::from_value(input)?).await,
             "follow_up_task" => self.follow_up(serde_json::from_value(input)?).await,
             "update_task" => {
                 let args: Edit = serde_json::from_value(input)?;
@@ -431,6 +440,62 @@ impl TaskCatalog {
         Ok(receipt)
     }
 
+    async fn change_reminder(&self, args: ReminderChange) -> Result<Value, Error> {
+        if !self.binding.is_standalone() {
+            return Err(Error::AccessDenied);
+        }
+        let member = self.asker().await?.ok_or(Error::AccessDenied)?;
+        let (task, revision, deadline) = match args {
+            ReminderChange::Move {
+                id,
+                revision,
+                run_at_ms,
+            } => (id, revision, Some(run_at_ms)),
+            ReminderChange::Cancel { id, revision } => (id, revision, None),
+        };
+        let current = self.tasks.read(&task).await?;
+        let binding = self
+            .factory
+            .bind(task.clone(), current.binding().session().clone())?;
+        current.authorize(&binding)?;
+        if current.reminder().map(|(who, _)| who) != Some(&member) {
+            return Err(Error::AccessDenied);
+        }
+        let TaskState::WaitingForFollowup {
+            id,
+            run_at_ms,
+            instruction,
+        } = current.state()
+        else {
+            return Err(Error::RevisionConflict);
+        };
+        let now = i64::try_from(nanocode_platform::unix_millis())
+            .map_err(|error| Error::InvalidInput(error.to_string()))?;
+        if id.as_str() != task.as_str()
+            || *run_at_ms <= now
+            || current.pending_followups().len() != 1
+        {
+            return Err(Error::RevisionConflict);
+        }
+        let change = match deadline {
+            Some(run_at_ms) => TaskChange::Schedule {
+                id: id.clone(),
+                run_at_ms,
+                instruction: instruction.clone(),
+            },
+            None => TaskChange::Cancel {
+                reason: "Reminder cancelled by its requester".into(),
+            },
+        };
+        self.value(&current.preview(revision, change.clone(), now)?.summary())?;
+        self.value(
+            &self
+                .tasks
+                .change_by(&binding, revision, change, Some(member), now)
+                .await?
+                .summary(),
+        )
+    }
     async fn follow_up(&self, args: FollowUp) -> Result<Value, Error> {
         let member = self.asker().await?.ok_or(Error::AccessDenied)?;
         let current = self.tasks.read(&args.id).await?;
@@ -443,6 +508,9 @@ impl TaskCatalog {
                 return Err(Error::InvalidInput(
                     "this task has not started; revise it with update_task".into(),
                 ));
+            }
+            TaskState::WaitingForFollowup { .. } if current.reminder().is_some() => {
+                return Err(Error::InvalidInput("read_task then use change_reminder at the current revision to move or cancel a one-time reminder".into()));
             }
             state if state.terminal() => {
                 return Err(Error::InvalidInput(
@@ -553,6 +621,19 @@ struct Edit {
     id: TaskId,
     revision: u64,
     details: TaskDetails,
+}
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum ReminderChange {
+    Move {
+        id: TaskId,
+        revision: u64,
+        run_at_ms: i64,
+    },
+    Cancel {
+        id: TaskId,
+        revision: u64,
+    },
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

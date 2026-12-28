@@ -91,8 +91,16 @@ impl ConversationLog {
         for turn in &conversation.turns {
             let mut value = serde_json::to_value(turn)?;
             // A task turn's prompt is the host's event wrapper for the model; people see only what a person wrote.
-            if let Some(said) = crate::tasks::task_event_said(&turn.prompt) {
+            if let Some((event, said, sender)) = crate::tasks::task_event_message(&turn.prompt) {
                 value["prompt"] = json!(said);
+                if let Some(sender) = sender
+                    && &event.session == self.binding.session()
+                    && &event.task == self.binding.context().task()
+                    && crate::tasks::task_event_turn(self.binding.context().scope(), &event)?.0
+                        == turn.request
+                {
+                    value["sender"] = json!(sender);
+                }
             }
             if let Some(names) = steps.get(turn.request.as_str()) {
                 value["steps"] = json!(names);

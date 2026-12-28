@@ -321,12 +321,21 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (toolResultIn(body)) return Provider.response(null, 'claude', 'Done.')
       return Provider.response({ name: 'current_task_outcome', input: { revision: 2, summary: 'Supplier check ran once.' } }, 'claude')
     }
+    if (body.includes('CHANGE_REMINDER') && !body.includes('<task_start>')) {
+      const parts = JSON.parse(body).messages.flatMap((m: any) => Array.isArray(m.content) ? m.content : [])
+      const instruction = parts.findLast((x: any) => x.type === 'text' && x.text.includes('CHANGE_REMINDER')).text
+      const [, op, id, revision, deadline] = instruction.match(/CHANGE_REMINDER (move|cancel) (task-[a-z0-9]+) (\d+) (\d+)/)
+      if (parts.slice(parts.findLastIndex((x: any) => x.text === instruction)).some((p: any) => p.type === 'tool_result'))
+        return Provider.response(null, 'claude', 'Checked.')
+      return Provider.response({ name: 'change_reminder', input: { op, id, revision: Number(revision),
+        ...(op === 'move' ? { run_at_ms: Number(deadline) } : {}) } }, 'claude')
+    }
     if (body.includes('REMINDER_WAKE')) {
       if (toolResultIn(body)) {
         if (!body.includes('waiting_for_followup')) throw new Error('Reminder has no durable wake')
         return Provider.response(null, 'claude', 'Scheduled.')
       }
-      return Provider.response({ name: 'create_task', input: { request_id: 'supplier', start: false, run_at_ms: Date.now() + 4000,
+      return Provider.response({ name: 'create_task', input: { request_id: 'supplier', start: false, run_at_ms: Date.now() + (body.includes('editable reminder') ? 60_000 : 4000),
         details: { title: 'Supplier reminder', rationale: 'Requested by member', description: 'Supplier reminder for the launch.' } } }, 'claude')
     }
     if (body.includes('<task_start>')) {

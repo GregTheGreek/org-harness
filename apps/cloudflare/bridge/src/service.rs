@@ -1066,7 +1066,12 @@ pub async fn execute(
                         .await
                         .map_err(|error| Error::InvalidInput(error.to_string()))?;
                     let mut reply = json!({"success":output.success,"output":output.output.structured_result()});
-                    if output.success && matches!(name.as_str(), "create_task" | "follow_up_task") {
+                    if output.success
+                        && matches!(
+                            name.as_str(),
+                            "create_task" | "follow_up_task" | "change_reminder"
+                        )
+                    {
                         let task: TaskSummary = serde_json::from_str(
                             reply["output"].as_str().ok_or(Error::InvalidRecord)?,
                         )?;

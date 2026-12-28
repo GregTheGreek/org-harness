@@ -34,7 +34,6 @@
     if (s.status === 'running') return act.statusOf(task)[1];
     return (s.question || s.summary || s.instruction || s.reason || act.statusOf(task)[1]).split('\n')[0];
   };
-  const needsYou = task => !task.archived && ['needs', 'review'].includes(act.statusOf(task)[0]);
   const placeOf = space => act.data()?.places.find(p => (space ? p.space === space : p.kind === 'private'));
   // As the server: contributors of an open space and the owner of a private task act on it; viewers only read.
   const canAct = place => act.canArchive(place);
@@ -107,6 +106,8 @@
     }
     // Setup can fail before a turn starts; the host can also lose confirmation after saving an answer.
     chat.runNotice = null;
+    if (task.state.status === 'waiting_for_event') chat.runNotice = `Waiting for ${task.state.event} from ${task.state.source}.`;
+    if (['waiting_for_reply', 'waiting_for_action'].includes(task.state.status)) chat.runNotice = act.statusOf(task)[1];
     if (task.state.status === 'running' && chat.turnRevision <= task.revision) {
       const status = chat.turnRevision === task.revision && chat.turns.at(-1)?.state.status;
       if (act.failed(task) && status !== 'interrupted') chat.runNotice = 'Run failed. Check what ran before trying again.';
@@ -148,7 +149,10 @@
     // An image-only message is stored with the host's stand-in text, which no one typed; it shows as just its images.
     const turns = result.turns.map(turn => ({...turn, prompt: turn.images?.length && /^Sent (an image|\d+ images)\.$/.test(turn.prompt) ? '' : said(turn.prompt)}));
     // A start carries no words; the thread opens with what the task was asked to do, as a chat opens with its first message.
-    if (turns[0] && !turns[0].prompt) turns[0].prompt = task.details.description || task.details.title;
+    if (turns[0] && !turns[0].prompt) {
+      turns[0].prompt = task.details.description || task.details.title;
+      turns[0].sender = 'Thread';
+    }
     // A question the task asked outside a turn reads as its latest message, so its choices show as buttons.
     const {state} = task;
     if (!task.archived && state.status === 'waiting_for_input' && state.question && !turns.some(t => [t.state.answer, t.state.question].includes(state.question)))
@@ -304,15 +308,15 @@
     named: (chat, answer) => namedIn(chat, answer),
     open, ensure, load, send, target, fold, actions, archive, blocker,
     pending(chat) {
-      const task = chat?.kind === 'task' ? found(chat)?.task : null;
-      return task?.state.status === 'waiting_for_input' ? {request: task.state.request, revision: task.revision} : null;
+      const hit = chat?.kind === 'task' && found(chat);
+      return hit && act.needsYou(hit.place, hit.task) ? {request: hit.task.state.request, revision: hit.task.revision} : null;
     },
     asks: chat => found(chat)?.task.state.status === 'waiting_for_input',
     overview: space => go({kind: 'overview', space}),
     // Rows for the tasks under a sidebar chat, and whether any runs.
     live: chat => tasksOf(chat).some(t => act.statusOf(t)[0] === 'run'),
     rowsFor: chat => { const tasks = tasksOf(chat); return {rows: tasks.map(t => sideRow(t)), live: tasks.some(t => act.statusOf(t)[0] === 'run')}; },
-    needing: () => (act.data()?.places || []).flatMap(p => p.tasks.filter(needsYou).sort((a, b) => act.rank(a) - act.rank(b)).map(t => sideRow(t, p))),
+    needing: () => (act.data()?.places || []).flatMap(p => p.tasks.filter(t => act.needsYou(p, t)).sort((a, b) => act.rank(a) - act.rank(b)).map(t => sideRow(t, p))),
     sync: () => {
       // A thread's address opened before the threads loaded opens once they and the chats have.
       const missing = app.missing();

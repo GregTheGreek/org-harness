@@ -70,8 +70,9 @@ export async function byDefault(storage: DurableObjectStorage, env: Host.Env, ch
   await storage.put('attentionDefaultChecked', now)
   const recorded = await catalog(env)
   if (recorded?.status !== 'recorded') return
-  const state = await control(storage, env, { op: 'read' }) as { status: string; revision: number }
-  if (state.status === 'scheduled' || state.status === 'running' || (!changed && state.status === 'incomplete')) return
+  const state = await control(storage, env, { op: 'read' }) as { status: string; revision: number; last?: { reason?: string } }
+  const stoppedReader = mode === 'on' && state.last?.reason === 'reader_unavailable'
+  if (state.status === 'scheduled' || state.status === 'running' || (!changed && state.status === 'incomplete' && !stoppedReader)) return
   const accounts = (recorded.accounts ?? []).filter(account => account.status === 'available').map(account => ({ account: account.id }))
   // The account reader feeds the briefing too; the legacy issue listing has no feed selection.
   const feeds = env.ATTENTION_READER ? { feeds: { briefing: true, accounts } } : {}
