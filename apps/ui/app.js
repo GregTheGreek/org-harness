@@ -58,14 +58,16 @@ let blank = 0, ready = false, reviewed = null, problem = null, authGeneration = 
 // An ID grants nothing: a link opens only a chat or space already in this member's own lists, and anything else
 // shows as unavailable without asking the desk about it, so a link never reveals or opens someone else's chat.
 // The breadcrumb's parents have addresses too: ?view=spaces lists the spaces, ?view=chats the private chats.
-const linkOf = session => location.pathname + (!session ? '' : session.startsWith('space:') ? `?space=${encodeURIComponent(session.slice(6))}` : `?chat=${encodeURIComponent(session)}`);
+// A thread a chat or space started (a task, threads.js) has its own address: ?thread=<task ID>.
+const linkOf = session => location.pathname + (!session ? '' : session.startsWith('space:') ? `?space=${encodeURIComponent(session.slice(6))}`
+  : session.startsWith('task:') ? `?thread=${encodeURIComponent(session.slice(5))}` : `?chat=${encodeURIComponent(session)}`);
 const LISTS = {spaces: 'Spaces', chats: 'Private chats'};
 // On a phone the rail and the sidebar form one drawer over the open page; choosing anything in it closes it.
 const phone = matchMedia('(max-width: 640px)');
 const listLink = name => `${location.pathname}?view=${name}`;
 function linked() {
-  const params = new URLSearchParams(location.search), space = params.get('space'), chat = params.get('chat');
-  return space ? `space:${space}` : chat && !chat.startsWith('space:') ? chat : null;
+  const params = new URLSearchParams(location.search), space = params.get('space'), chat = params.get('chat'), task = params.get('thread');
+  return space ? `space:${space}` : task ? `task:${task}` : chat && !/^(space|task):/.test(chat) ? chat : null;
 }
 function listed() { const name = new URLSearchParams(location.search).get('view'); return !linked() && Object.hasOwn(LISTS, name || '') ? name : null; }
 const showLink = (replace = false) => { const href = listing ? listLink(listing) : linkOf(current); if (location.pathname + location.search !== href) history[replace ? 'replaceState' : 'pushState'](null, '', href); };
@@ -109,7 +111,8 @@ const outgoing = () => listing || missing ? [] : outbox.filter(job => job.sessio
 // A space reply is live while its host starts it and while it runs.
 const isLive = turn => turn.state.status === 'running' || turn.state.status === 'starting';
 const isRunning = chat => !!chat?.turns.some(isLive);
-const threadsOf = chat => chats.filter(c => c.parent === chat.session).reverse();
+// A chat's own threads. Threads that run as tasks list from threads.js, under the chat that started them.
+const threadsOf = chat => chats.filter(c => c.parent === chat.session && c.kind !== 'task').reverse();
 const hasLiveThreads = chat => threadsOf(chat).some(isRunning);
 const rootOf = chat => chat && (chatOf(chat.parent) || chat);
 const spaceOf = id => spaces.find(s => s.id === id);
@@ -155,7 +158,7 @@ async function loadChats(quiet = false) {
     // A space the member just lost drops out of the list instead of failing the others.
     const shared = await Promise.all((snapshot.spaces || []).map(s => spaceTurns(s.id, chatOf(spaceKey(s.id))?.turns).then(turns => ({session: spaceKey(s.id), space: s.id, kind: 'space', turns}), () => null)));
     if (!token) return;
-    spacesEnabled = Array.isArray(snapshot.spaces); spaces = snapshot.spaces || []; chats = [...loaded, ...shared.filter(Boolean)]; sortChats(); ready = true;
+    spacesEnabled = Array.isArray(snapshot.spaces); spaces = snapshot.spaces || []; chats = [...loaded, ...shared.filter(Boolean), ...chats.filter(c => c.kind === 'task')]; sortChats(); ready = true;
     if (current?.startsWith('space:') && !chatOf(current)) { missing = current; current = null; } // removed from that space: say so, open nothing else
     if (missing && chatOf(missing)) { current = missing; missing = null; reviewed = null; }
     if (!seen) { seen = Object.fromEntries(chats.filter(c => c.turns.length).map(c => [c.session, c.turns.at(-1).request])); store('chat-seen', seen); }
@@ -164,6 +167,7 @@ async function loadChats(quiet = false) {
   if (!quiet) render(true);
 }
 async function loadChat(session, space) {
+  if (chatOf(session)?.kind === 'task') { await window.threads.load(chatOf(session)); return; }
   if (isSpaceChat(chatOf(session))) { const chat = chatOf(session); chat.turns = await spaceTurns(chat.space, chat.turns); sortChats(); return; }
   const result = await api({op: 'conversation', session});
   host = result.host;
@@ -220,7 +224,8 @@ async function deliver(job) {
   const generation = authGeneration;
   let sent = false;
   try {
-    if (job.space) {
+    if (chatOf(job.session)?.kind === 'task') await window.threads.send(chatOf(job.session), job);
+    else if (job.space) {
       // A picked suggestion names the message it answers, so a newer question to the agent makes it stale.
       const answered = job.choice ? chatOf(job.session)?.turns.find(t => t.request === job.answering)?.seq : undefined;
       await api({op: 'space_send', space: job.space, request: job.request, text: job.prompt, ...(answered ? {after: answered} : {}), ...sentImages(job)});
@@ -269,7 +274,8 @@ async function stop(turn) {
 // Agents offer choices in their own words: a reply that ends with a question and a numbered list.
 // Turns carry only reply text, so this reads that shape. Anything else stays an ordinary reply.
 const plainText = text => text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`]/g, '').trim();
-function choicesOf(text) {
+// A thread waiting on the reader offers its numbered options even when the line above them is not a question.
+function choicesOf(text, asking = false) {
   const lines = (text || '').trimEnd().split('\n'), items = [];
   let i = lines.length - 1, more = [];
   for (; i >= 0; i--) {
@@ -280,7 +286,7 @@ function choicesOf(text) {
   }
   if (more.length || items.length < 2 || items.length > 6 || items.some((item, k) => item.n !== k + 1)) return null;
   const asked = plainText(lines[i] || '').replace(/:$/, '').split(/(?<=[.!])\s+/).at(-1);
-  if (!asked.endsWith('?')) return null;
+  if (!asked.endsWith('?') && !asking) return null;
   const options = items.map(({text, more}) => {
     const recommended = /[([]\s*recommended\s*[)\]]/i.test(text), clean = text.replace(/\s*[*_]*[([]\s*recommended\s*[)\]][*_]*/ig, '').trim();
     const [, label, detail = ''] = clean.match(/^\*\*(.+?)\*\*[\s:.–—-]*(.*)$/) || clean.match(/^(.+?)\s+[–—-]\s+(.+)$/) || [, clean];
@@ -302,7 +308,7 @@ function offerOf(blocked) {
   const turn = askingTurn(), space = currentSpace();
   if (blocked || outgoing().length || !turn || turn.state.status !== 'completed' || dismissed.includes(`${current}/${turn.request}`)) return null;
   if (space ? space.role === 'viewer' : turn.sender && turn.sender !== member) return null;
-  const found = !turn.state.suggestions?.length && choicesOf(turn.state.answer);
+  const chat = chatOf(current), found = !turn.state.suggestions?.length && choicesOf(turn.state.answer, chat?.kind === 'task' && turn === chat.turns.at(-1) && window.threads.asks(chat));
   return found && {...found, session: current, request: turn.request, key: `${current}/${turn.request}`};
 }
 let dismissed = stored('chat-dismissed', []); // chat/turn IDs only
@@ -765,7 +771,7 @@ function renderAll(list) {
     list.append(chip);
     if (needOnly) { list.append(...need); return; }
   }
-  const roots = chats.filter(c => !c.parent && !isArchived(c)), pinned = roots.filter(c => pins.includes(c.session)), rest = roots.filter(c => !pins.includes(c.session));
+  const roots = chats.filter(c => !c.parent && !isArchived(c) && c.kind !== 'task'), pinned = roots.filter(c => pins.includes(c.session)), rest = roots.filter(c => !pins.includes(c.session));
   const alone = rest.filter(c => !spaceOf(c.space)), open = spaces.filter(s => s.state !== 'archived');
   if (pinned.length) addSection(list, 'Pinned', pinned);
   if (spacesEnabled) {
@@ -907,6 +913,7 @@ function showMenu(open) {
   const chat = chatOf(current), archived = isArchived(chat), space = currentSpace();
   const item = (label, action, className) => { const b = button(label, () => { showMenu(false); action(); }); b.setAttribute('role', 'menuitem'); if (className) b.className = className; return b; };
   // One menu, as in Amp: a space's settings (members and goal) first, then archive and delete for those who manage it.
+  if (chat?.kind === 'task') { chatMenu.append(...window.threads.actions(chat).map(a => item(...a))); chatMenu.firstChild?.focus(); return; }
   if (space) chatMenu.append(item('Space settings', () => showSpace(space)));
   // On a phone the header keeps only the title; the sheet holds the overview and the pin too.
   if (phone.matches && space) chatMenu.prepend(item('Overview', () => window.threads?.overview(space.id)));
@@ -915,6 +922,7 @@ function showMenu(open) {
   chatMenu.firstChild.focus();
 }
 async function setArchived(chat, archived) {
+  if (chat?.kind === 'task') { await window.threads.archive(chat, archived); return; }
   const space = isSpaceChat(chat) && spaceOf(chat.space);
   try { await api(space ? {op: 'archive_space', id: space.id, revision: space.revision, archived} : {op: 'archive_session', session: chat.session, archived}); problem = null; await loadChats(true); }
   catch (error) { problem = error.message; }
@@ -1066,12 +1074,12 @@ function render(jump = false) {
   markSeen(); renderSidebar(); window.activity?.sync();
 
   const parent = chat?.parent && rootOf(chat), crumb = $('#crumb'), inSpaces = !!space || !!missing?.startsWith('space:');
-  $('#title').textContent = listing ? LISTS[listing] : chat ? titleOf(chat) : missing ? (ready ? 'Unavailable' : 'Opening…') : 'New chat';
+  $('#title').textContent = listing ? LISTS[listing] : chat ? titleOf(chat) : missing ? (ready && !(missing.startsWith('task:') && !window.activity?.data()) ? 'Unavailable' : 'Opening…') : 'New chat';
   // Each crumb above the current page is a link to that page; a list page is the top, so it has none.
   crumb.textContent = parent ? titleOf(parent) : inSpaces ? 'Spaces' : 'Private'; crumb.href = parent ? linkOf(parent.session) : listLink(inSpaces ? 'spaces' : 'chats');
   crumb.title = parent ? 'Back to the main chat' : inSpaces ? 'All spaces' : 'All private chats';
   crumb.hidden = $('.chat-head .slash').hidden = !!listing;
-  $('#share').hidden = !(space?.can_manage && space.state === 'open');
+  $('#share').hidden = !(space?.can_manage && space.state === 'open') || chat?.kind === 'task';
   // The owner's model button opens the plan; others see only the model name.
   const model = $('#model'), [tone, label] = planState(plan);
   model.replaceChildren(); model.disabled = !owner; model.className = owner ? 'model-button' : '';
@@ -1080,7 +1088,8 @@ function render(jump = false) {
   $('#new-chat').disabled = !token;
   const pin = $('#pin'), isPinned = pins.includes(current);
   pin.hidden = !chat || !!parent || isArchived(chat); pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
-  $('#more').hidden = !space && !manageable(chat); if ($('#more').hidden) showMenu(false);
+  $('#more').hidden = chat?.kind === 'task' ? !window.threads.actions(chat).length : !space && !manageable(chat); if ($('#more').hidden) showMenu(false);
+  $('#attach').hidden = chat?.kind === 'task'; // a thread's follow-up takes text only
 
   const thread = $('#thread'); thread.replaceChildren();
   // Compact rows: one header per run of messages from the same sender within five minutes; later rows show their time on hover.
@@ -1107,13 +1116,17 @@ function render(jump = false) {
     const {status, answer, partial, reason} = turn.state;
     const picked = asked?.options.find(o => o.label === turn.prompt.replace(/^@agent\s+/i, '').trim());
     if (answer || status !== 'completed' || mentionsAgent(turn.prompt)) asked = null;
-    row(turn.sender || me, turn.at_ms, [...said(turn.prompt, picked), ...pictures(imageUrls(chat, turn.images))], picked || !turn.prompt.trim() ? null : turn.prompt);
+    // A thread's turn that no person started, such as a scheduled check-in, shows only the agent's side.
+    if (turn.prompt.trim() || turn.images?.length || chat.kind !== 'task') row(turn.sender || me, turn.at_ms, [...said(turn.prompt, picked), ...pictures(imageUrls(chat, turn.images))], picked || !turn.prompt.trim() ? null : turn.prompt);
     // In a space, a small robot marks every message the agent has read: waiting its turn, weighing it, passed over, answering or answered.
     if (isSpaceChat(chat) && (SEEN.includes(status) || turn.state.considered || (status === 'completed' && (turn.mention || answer)))) {
       const mark = setIcon(node('span', 'seen'), 'robot'); mark.title = 'Seen by the agent'; mark.setAttribute('aria-label', mark.title);
       thread.lastChild.classList.add('seen-by-agent'); thread.lastChild.append(mark);
     }
     const shown = status === 'completed' && answer && !perfunctory(answer), reply = [];
+    // A thread's work folds into one line per turn, as Amp's "Ran 5 tools".
+    const tools = chat.kind === 'task' && (turn.steps || turn.state.steps || []);
+    if (tools?.length) reply.push(window.threads.fold(tools, status === 'running'));
     if (shown) { reply.push(markdown(answer)); asked = choicesOf(answer); }
     if (status === 'waiting') reply.push(markdown(turn.state.question));
     if ((shown || status === 'waiting') && turn.state.suggestions?.length && turn === chat.turns.at(-1)) reply.push(suggested = replyButtons(turn.state.suggestions, suggest));
@@ -1131,7 +1144,7 @@ function render(jump = false) {
       reply.push(working(STAGE[turn.state.stage] || 'Working…'));
       // Tool calls show by name only, latest last; repeats of one tool in a row fold into "×n".
       const steps = (turn.state.steps || []).reduce((runs, name) => { const last = runs.at(-1); if (last?.name === name) last.n++; else runs.push({name, n: 1}); return runs; }, []);
-      if (steps.length) { const list = node('ol', 'steps'); list.append(...steps.slice(-8).map(({name, n}) => node('li', undefined, n > 1 ? name + ' ×' + n : name))); reply.push(list); }
+      if (steps.length && !tools) { const list = node('ol', 'steps'); list.append(...steps.slice(-8).map(({name, n}) => node('li', undefined, n > 1 ? name + ' ×' + n : name))); reply.push(list); }
       if (turn.state.partial?.trim()) { const live = node('div', 'live'); live.append(markdown(turn.state.partial)); reply.push(live); }
     }
     if (status === 'interrupted') {
@@ -1181,6 +1194,7 @@ function render(jump = false) {
   else if (missing || listing) { /* the thread says it is opening or unavailable, or lists chats; nothing can be sent */ }
   else if (space?.role === 'viewer') tell('You can read this space, but not write in it.');
   else if (space && space.state !== 'open') tell('This space is archived.', ...(space.can_manage ? [['Unarchive', () => setArchived(chat, false)]] : []));
+  else if (chat?.kind === 'task') { const why = window.threads.blocker(chat); if (why) tell(...why); else blocked = false; }
   else if (isArchived(chat)) tell('This chat is archived.', ['Unarchive', () => setArchived(chat, false)]);
   // An open question from the running reply takes a typed answer; a closed one takes only its buttons.
   else if (typesAnswer) blocked = false;
@@ -1203,7 +1217,7 @@ function render(jump = false) {
   const typed = !!$('#message').value.trim() || (attached.length > 0 && !asking);
   // In a space, others keep writing while the agent works, so Stop shows only when the box is empty.
   // A space reply that is still starting has nothing to stop yet.
-  const stops = !!chat?.turns.some(t => t.state.status === 'running') && !((space || typesAnswer) && typed) && space?.role !== 'viewer';
+  const stops = chat?.kind !== 'task' && !!chat?.turns.some(t => t.state.status === 'running') && !((space || typesAnswer) && typed) && space?.role !== 'viewer';
   $('#message').placeholder = parent ? 'Message this thread' : space ? (phone.matches ? 'Message everyone' : 'Message everyone, or type @agent to ask the agent') : 'Type a message';
   const send = setIcon($('#send'), stops ? 'stop' : 'up');
   send.title = stops ? 'Stop' : 'Send'; send.setAttribute('aria-label', send.title);
@@ -1215,6 +1229,7 @@ function render(jump = false) {
   $('#format').hidden = !typed || !!listing || !!missing;
   if (offer) $('#message').placeholder = addressed() ? 'Type your own answer, with @Agent' : 'Type your own answer';
   if (typesAnswer && !blocked) $('#message').placeholder = 'Type your answer';
+  if (chat?.kind === 'task' && !offer && window.threads.asks(chat)) $('#message').placeholder = 'Type your answer';
   renderMentions(); drawInk();
   if (follow) scroll.scrollTop = scroll.scrollHeight;
 }
@@ -1314,7 +1329,7 @@ $('#composer').addEventListener('submit', e => {
   if ($('#send').disabled) return;
   const live = chatOf(current)?.turns.find(t => t.state.status === 'running'), asking = questionOf(chatOf(current));
   if (asking && !asking.ticket.prompt.choices.length && answersQuestion(chatOf(current), asking) && message.value.trim()) { answerQuestion(asking, message.value.trim()); message.value = ''; grow(); return; }
-  if (live && !(currentSpace() && (message.value.trim() || attached.length))) { stop(live); return; }
+  if (live && chatOf(current)?.kind !== 'task' && !(currentSpace() && (message.value.trim() || attached.length))) { stop(live); return; }
   const job = {session: current, blank, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: message.value.trim(), images: attached, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null, at: Date.now()};
   message.value = ''; attached = []; attachError = null; grow(); post(job);
 });
@@ -1383,6 +1398,7 @@ function route() {
   if (document.body.dataset.page) $('#view-all').click(); // leave Workflows or Memories for the chat
   const target = linked(), list = listed();
   if (list) { current = null; missing = null; listing = list; query = $('#search').value = ''; $('#search').hidden = true; showSidebar(true); render(true); return; }
+  if (target?.startsWith('task:')) window.threads?.ensure(target.slice(5)); // a thread's chat exists once its task has loaded
   if (target && !chatOf(target)) { current = null; listing = null; missing = target; render(true); return; }
   openChat(target);
 }
@@ -1554,6 +1570,7 @@ $('#view-team').addEventListener('click', showTeam);
 $('#me').addEventListener('click', showSettings);
 // The activity view (activity.js) is separate; it reads through this API and opens chats here.
 window.chatApp = {api, markdown, titleOf, chats: () => chats, signedIn: () => !!token, open: openChat, spaces: () => spaces, showSpace, renderSidebar, showSidebar,
+  navigate, linkOf, render, member: () => member, current: () => current, missing: () => missing, ready: () => ready, addChat: chat => { if (!chatOf(chat.session)) chats.push(chat); return chatOf(chat.session); },
   where: () => ({session: current, space: chatOf(current)?.space || null})};
 if (!token) problem = 'Open a private desk URL to sign in.';
 if (phone.matches && (linked() || listed())) showSidebar(false);

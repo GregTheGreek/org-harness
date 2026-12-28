@@ -164,7 +164,8 @@
     return {place, tasks: roots.flatMap(t => [t, ...descendants(place, t, tree)]), archived: tree.archived.filter(t => { let at = t; while (tree.bySession.get(at.origin) && at !== tree.bySession.get(at.origin)) at = tree.bySession.get(at.origin); return at.origin === where.session; })};
   }
   function renderDetails(where) {
-    const chat = app.chats().find(c => c.session === where.session), shown = app.signedIn() && !!chat && !!data;
+    // A thread's own work is its transcript, so it has no panel.
+    const chat = app.chats().find(c => c.session === where.session), shown = app.signedIn() && !!chat && !!data && chat.kind !== 'task';
     toggle.hidden = !shown; details.hidden = !shown || !detailsOpen;
     toggle.title = detailsOpen ? 'Hide details' : 'Show details'; toggle.setAttribute('aria-label', toggle.title); toggle.setAttribute('aria-expanded', String(detailsOpen && shown));
     if (details.hidden) return;

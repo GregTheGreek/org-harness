@@ -1,8 +1,8 @@
 'use strict';
 // Threads, as in Amp: a space's overview and each task's own thread. A task runs in its own session on its own machine,
-// so it reads as a thread: its transcript comes from the host's `task_conversation`, and its box sends a follow-up, or
-// the answer when the task asked something. The overview lists a space's tasks by state. Both slide in over the chat
-// and leave with Back, the browser's back or a swipe back. Reads activity.js's data and the chat app's `window.chatApp`.
+// and opens as a chat in the chat app, so it reads, answers and opens and closes exactly as a space's chat does; only its
+// tool work folds into one line per turn. The overview lists a space's tasks by state and slides over the chat.
+// Reads activity.js's data and the chat app's `window.chatApp`.
 (() => {
   const app = window.chatApp, act = window.activity;
   if (!app || !act) return;
@@ -12,8 +12,6 @@
     back: '<path d="M14.5 6 8.5 12l6 6"/>',
     grid: '<rect x="4.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.5"/>',
     gear: '<circle cx="12" cy="12" r="2.8"/><path d="M12 3.8v2.4M12 17.8v2.4M3.8 12h2.4M17.8 12h2.4M6.2 6.2l1.7 1.7M16.1 16.1l1.7 1.7M6.2 17.8l1.7-1.7M16.1 7.9l1.7-1.7"/>',
-    more: '<circle cx="6" cy="12" r="1.2" fill="currentColor"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/><circle cx="18" cy="12" r="1.2" fill="currentColor"/>',
-    up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     chev: '<path d="m9.5 6.5 5.5 5.5-5.5 5.5"/>',
     panel: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/>',
   };
@@ -43,47 +41,31 @@
   // A follow-up steers a task that has started and not been cancelled; a task that asked takes the answer instead.
   const FOLLOWS = ['running', 'reviewable', 'completed', 'waiting_for_action', 'waiting_for_input'];
 
-  let page = null;                    // {kind: 'overview', space} or {kind: 'task', id}
-  let turns = null, turnsOf = null, problem = null, fetchedAt = 0, fetching = false, error = '';
+  let page = null;                    // {kind: 'overview', space}, over the chat
   let closed = stored('overview-closed', ['Archived']);
+  const fetchedAt = {};
 
   const overview = node('main', 'activity pane overview'); overview.id = 'overview'; overview.hidden = true; overview.setAttribute('aria-label', 'Space overview');
-  const view = node('main', 'activity pane task-view'); view.id = 'task-view'; view.hidden = true; view.setAttribute('aria-label', 'Thread');
-  $('main.chat').after(overview, view);
-
-  // The thread's parts: the header and transcript redraw on each poll; the box stays, so typing and focus survive.
-  const head = node('header', 'chat-head tv-head'), scroll = node('div', 'scroll'), thread = node('div', 'tv-thread');
-  scroll.append(thread); scroll.setAttribute('role', 'log'); scroll.setAttribute('aria-label', 'Messages');
-  const foot = node('div', 'tv-foot'), actions = node('div', 'tv-actions'), card = node('form', 'tv-card'), box = node('textarea'), send = node('button', 'tv-send'), note = node('div', 'status error tv-error');
-  box.rows = 1; send.type = 'submit'; send.setAttribute('aria-label', 'Send'); send.append(icon('up'));
-  note.setAttribute('role', 'alert'); card.append(box, send); foot.append(note, actions, card);
-  const sheet = node('div', 'sheet'); sheet.id = 'task-sheet'; sheet.setAttribute('role', 'menu'); sheet.setAttribute('aria-label', 'Thread actions'); sheet.hidden = true;
-  view.append(head, scroll, foot, sheet);
+  const chatPane = $('main.chat');
+  chatPane.after(overview);
 
   // Opening pushes a history entry on the same address, so Back, the browser's back and Safari's back swipe all close it.
   function go(next) { history.pushState({...(history.state || {}), threads: next}, '', location.href); show(next); }
   function back() { if (history.state?.threads) history.back(); else show(null); }
   function show(next) {
-    const before = page; page = next;
+    page = next;
     if (next && document.body.dataset.page) $('#view-all').click(); // leave Workflows or Memories first
     if (next) act.hide();
-    const chat = $('main.chat'), to = !next ? chat : next.kind === 'task' ? view : overview;
     settle();
-    const from = [view, overview, chat].find(pane => !pane.hidden);
-    for (const pane of [overview, view, chat]) if (pane !== to && pane !== from) pane.hidden = true;
-    if (from && from !== to) move(from, to); else to.hidden = false;
-    showSheet(false);
-    if (next?.kind === 'task' && turnsOf !== next.id) { turns = null; turnsOf = next.id; problem = null; error = ''; box.value = ''; fetchTurns(); }
+    const to = next ? overview : chatPane, from = [overview, chatPane].find(pane => !pane.hidden);
+    if (from && from !== to) move(from, to); else { (to === overview ? chatPane : overview).hidden = true; to.hidden = false; }
     render(); act.sync(); app.renderSidebar();
-    if (next?.kind === 'task' && before?.id !== next.id) requestAnimationFrame(() => { scroll.scrollTop = scroll.scrollHeight; });
   }
-  // The chat sits under the overview, and the overview under a thread. Going deeper, the new page slides in over the last;
-  // going back, the page being left slides off the one it uncovers. The moving page floats over the other until it settles.
-  const depth = pane => pane === view ? 2 : pane === overview ? 1 : 0;
+  // The overview slides down over the chat and back up off it. The moving page floats over the other until it settles.
   let moving = null;
   function move(from, to) {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) { from.hidden = true; to.hidden = false; return; }
-    const deeper = depth(to) > depth(from), top = deeper ? to : from, r = from.getBoundingClientRect();
+    const deeper = to === overview, top = deeper ? to : from, r = from.getBoundingClientRect();
     Object.assign(top.style, {position: 'fixed', left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px`, margin: '0', zIndex: '9'});
     to.hidden = false;
     top.classList.add(deeper ? 'entering' : 'floating');
@@ -95,38 +77,68 @@
     const {from, top, timer} = moving; moving = null; clearTimeout(timer);
     from.hidden = true; top.removeAttribute('style'); top.classList.remove('entering', 'floating', 'gone');
   }
+  // A thread slides in from the right over what was open, as in Amp.
+  function slideIn() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    chatPane.classList.remove('sliding'); chatPane.classList.add('entering'); void chatPane.offsetWidth;
+    chatPane.classList.add('sliding'); chatPane.classList.remove('entering');
+    setTimeout(() => chatPane.classList.remove('sliding'), 300);
+  }
   addEventListener('popstate', () => show(history.state?.threads || null));
-  // Choosing a chat, a new chat or another page leaves the thread; those pages show themselves.
-  $('#chats').addEventListener('click', e => { if (page && e.target.closest('.row-link:not(.task-link), #new-chat') ) close(); }, true);
-  $('#new-chat').addEventListener('click', () => { if (page) close(); }, true);
-  for (const id of ['#view-workflows', '#view-memories', '#view-activity']) $(id)?.addEventListener('click', () => { if (page) { settle(); page = null; overview.hidden = view.hidden = true; } }, true);
-  function close() { settle(); page = null; overview.hidden = view.hidden = true; $('main.chat').hidden = false; showSheet(false); }
+  // Choosing a chat, a new chat or another page leaves the overview; those pages show themselves.
+  $('#chats').addEventListener('click', e => { if (page && e.target.closest('.row-link, #new-chat')) close(); }, true);
+  for (const id of ['#view-workflows', '#view-memories', '#view-activity']) $(id)?.addEventListener('click', () => { if (page) close(); }, true);
+  function close() { settle(); page = null; overview.hidden = true; chatPane.hidden = false; }
 
-  async function fetchTurns() {
-    const found = page?.kind === 'task' && act.find(page.id);
-    if (!found || fetching) return;
-    fetching = true; const id = page.id;
-    try { const result = await app.api({op: 'task_conversation', session: found.task.session}); if (turnsOf === id) { turns = result.turns; problem = null; } }
-    catch (failure) { if (turnsOf === id) problem = failure.message; }
-    fetching = false; fetchedAt = Date.now();
-    if (page?.kind === 'task' && page.id === id) render();
+  // A task is a chat in the chat app: session `task:<id>`, under the chat that started it. It reads its transcript from
+  // the host's `task_conversation`, and what is typed in it is a follow-up, or the answer when the task asked something.
+  const sessionOf = id => `task:${id}`;
+  const found = chat => act.find(chat.session.slice(5));
+  function ensure(id) {
+    const hit = act.find(id);
+    if (!hit) return null;
+    const {place, task} = hit, origin = place.kind === 'space' ? `space:${place.space}` : task.origin;
+    const chat = app.addChat({session: sessionOf(id), kind: 'task', turns: []});
+    chat.title = task.details.title; chat.archived = task.archived;
+    chat.parent = app.chats().some(c => c.session === origin) ? origin : undefined;
+    return chat;
+  }
+  function open(id) {
+    const chat = ensure(id);
+    if (!chat) return;
+    if (page) close();
+    act.hide();
+    if (app.current() !== chat.session) slideIn();
+    app.navigate(app.linkOf(chat.session));
   }
   async function change(place, task, next) {
     const body = {id: task.id, revision: task.revision, change: next};
     await app.api(place.kind === 'space' ? {op: 'space_task_change', space: place.space, ...body} : {op: 'tasks', command: {command: 'change', ...body}});
-    await act.load(true); fetchTurns();
+    await act.load(true);
   }
-  async function run(place, task, next, done) {
-    error = ''; render();
-    try { await change(place, task, next); done?.(); } catch (failure) { error = failure.message; }
-    render();
+  async function run(place, task, next) {
+    try { await change(place, task, next); await load(ensure(task.id)); } catch (failure) { alert(failure.message); }
+    app.render();
   }
-
-  function render() {
-    if (page?.kind === 'overview') renderOverview();
-    if (page?.kind === 'task') renderTask();
+  // The host stores what a person typed; an older host may still hand back its wrapper, which no one wrote.
+  const said = prompt => /<resolved_events>/.test(prompt || '') ? '' : prompt || '';
+  async function load(chat) {
+    const hit = chat && found(chat);
+    if (!hit) return;
+    const {task} = hit, result = await app.api({op: 'task_conversation', session: task.session});
+    fetchedAt[chat.session] = Date.now();
+    const turns = result.turns.map(turn => ({...turn, prompt: said(turn.prompt)}));
+    // A start carries no words; the thread opens with what the task was asked to do, as a chat opens with its first message.
+    if (turns[0] && !turns[0].prompt) turns[0].prompt = task.details.description || task.details.title;
+    // A question the task asked outside a turn reads as its latest message, so its choices show as buttons.
+    const {state} = task;
+    if (!task.archived && state.status === 'waiting_for_input' && state.question && !turns.some(t => [t.state.answer, t.state.question].includes(state.question)))
+      turns.push({request: state.request, prompt: '', at_ms: task.updated_ms || Date.now(), state: {status: 'completed', answer: state.question}});
+    chat.turns = turns; ensure(task.id);
   }
-  const sideButton = () => { const b = button('icon tv-side', 'Show sidebar', () => { $('#show-side').click(); render(); }, icon('panel')); return b; };
+  function render() { if (page) renderOverview(); }
+  const sideButton = () => button('icon tv-side', 'Show sidebar', () => { $('#show-side').click(); render(); }, icon('panel'));
+  const isOn = task => app.current() === sessionOf(task.id);
 
   // A space's overview: its name and goal, the last 14 days, and its threads by state.
   function renderOverview() {
@@ -178,84 +190,12 @@
     return wrap;
   }
   function taskRow(task, className) {
-    const row = button(`${className} task-link${page?.kind === 'task' && page.id === task.id ? ' on' : ''}`, '', () => go({kind: 'task', id: task.id}));
+    const row = button(`${className} task-link${isOn(task) ? ' on' : ''}`, '', () => open(task.id));
     const text = node('span', 'row-text'); text.append(node('span', 'name', task.details.title), node('span', 'detail', lineOf(task)));
     row.append(ring(task), text);
     return row;
   }
 
-  // One task as a thread: Amp's centred header, the transcript with tool work folded, and the box.
-  function renderTask() {
-    const found = act.find(page.id);
-    head.replaceChildren();
-    if ($('#sidebar').hidden) head.append(sideButton());
-    head.append(button('icon tv-back', 'Back', back, icon('back')));
-    if (!found) {
-      head.append(node('span', 'grow'));
-      thread.replaceChildren(node('div', 'none', act.data() ? 'This thread is not available.' : 'Loading…'));
-      foot.hidden = true; return;
-    }
-    const {place, task} = found, status = task.state.status, label = act.statusOf(task)[1];
-    const pill = node('div', 'tv-pill'), sub = node('span', 'tv-sub');
-    sub.append(ring(task), document.createTextNode(`${place.kind === 'space' ? place.name : 'Private'} · ${task.archived ? 'Archived' : act.failed(task) ? 'Run failed' : label}`));
-    pill.append(node('span', 'tv-title', task.details.title), sub);
-    head.append(pill);
-    const home = place.kind === 'space' ? () => go({kind: 'overview', space: place.space}) : task.origin && app.chats().some(c => c.session === task.origin) ? () => { close(); app.open(task.origin); } : null;
-    if (home) head.append(button('icon tv-home', place.kind === 'space' ? `${place.name} overview` : 'Open the chat', home, icon('grid')));
-    const more = button('icon tv-more', 'More', () => showSheet(sheet.hidden), icon('more'));
-    more.id = 'task-more'; more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', String(!sheet.hidden));
-    head.append(more);
-
-    const pinned = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 40;
-    thread.replaceChildren(...transcript(task));
-    if (pinned) scroll.scrollTop = scroll.scrollHeight;
-
-    const acts = canAct(place) && !task.archived;
-    foot.hidden = !acts; note.textContent = error; actions.replaceChildren();
-    if (status === 'recorded') actions.append(button('primary tv-start', '', () => run(place, task, {command: 'start'}), document.createTextNode('Start')));
-    if (status === 'reviewable') actions.append(button('secondary tv-accept', '', () => run(place, task, {command: 'accept'}), document.createTextNode('Accept')));
-    card.hidden = !FOLLOWS.includes(status);
-    box.placeholder = status === 'waiting_for_input' ? 'Answer' : 'Message'; box.setAttribute('aria-label', status === 'waiting_for_input' ? 'Answer the thread' : 'Follow up in the thread');
-    send.disabled = !box.value.trim();
-  }
-  function transcript(task) {
-    const out = [], {state} = task;
-    if (problem) out.push(node('div', 'status error', problem));
-    else if (!turns) out.push(node('div', 'none', 'Loading…'));
-    else if (!turns.length) out.push(node('div', 'none', state.status === 'recorded' ? 'Not started' : 'No messages yet'));
-    for (const turn of turns || []) {
-      out.push(prompt(turn.prompt));
-      const s = turn.state, reply = node('div', 'tv-reply'), steps = turn.steps || s.steps || [];
-      if (steps.length) reply.append(fold(steps, s.status === 'running'));
-      if (s.status === 'completed' && s.answer) reply.append(app.markdown(s.answer));
-      if (s.status === 'waiting') reply.append(app.markdown(s.question));
-      if (s.status === 'running') {
-        if (s.partial?.trim()) reply.append(app.markdown(s.partial));
-        if (!steps.length) { const w = node('div', 'status'); w.append(node('span', 'spin'), node('span', undefined, 'Working…')); reply.append(w); }
-      }
-      if (s.status === 'interrupted') {
-        if (s.partial?.trim()) reply.append(app.markdown(s.partial));
-        reply.append(node('div', 'status error', 'Stopped'));
-      }
-      if (reply.childElementCount) out.push(reply);
-    }
-    // What the task waits on now: its question, or its result for review.
-    if (!task.archived && state.status === 'waiting_for_input' && !turns?.some(t => t.state.question === state.question)) { const b = node('div', 'tv-state needs'); b.append(app.markdown(state.question)); out.push(b); }
-    if (state.status === 'reviewable' || state.status === 'completed') { const b = node('div', 'tv-state done'); b.append(app.markdown(state.summary)); out.push(b); }
-    if (act.failed(task)) out.push(node('div', 'status error', task.attempt.state.reason || 'Run failed'));
-    return out;
-  }
-  // A long instruction shows its first lines; a tap shows the rest.
-  function prompt(text) {
-    const line = node('div', 'tv-prompt'), bubble = node('div', 'tv-bubble', text);
-    line.append(bubble);
-    if (text.split('\n').length > 6 || text.length > 480) {
-      bubble.classList.add('clamped');
-      const more = button('plain tv-show', '', () => { bubble.classList.toggle('clamped'); more.textContent = bubble.classList.contains('clamped') ? 'Show more' : 'Show less'; }, document.createTextNode('Show more'));
-      line.append(more);
-    }
-    return line;
-  }
   // Amp's folded tool line: "Ran 5 tools" closed, or "Running 2 tools" while the turn works. Open, it lists them in order.
   function fold(steps, live) {
     const details = node('details', `tv-steps${live ? ' live' : ''}`), summary = node('summary');
@@ -271,41 +211,6 @@
   }
   const openSteps = new Set();
 
-  card.addEventListener('submit', async e => {
-    e.preventDefault();
-    const found = act.find(page?.id), text = box.value.trim();
-    if (!found || !text) return;
-    const {place, task} = found, asked = task.state.status === 'waiting_for_input';
-    send.disabled = true;
-    await run(place, task, asked ? {command: 'answer', request: task.state.request, answer: text} : {command: 'followup', message: text}, () => { box.value = ''; resize(); });
-  });
-  const resize = () => { box.style.height = 'auto'; box.style.height = `${Math.min(box.scrollHeight, 200)}px`; send.disabled = !box.value.trim(); };
-  box.addEventListener('input', resize);
-  box.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); card.requestSubmit(); } });
-
-  // The thread's actions: a menu under the header on wider screens and a sheet from the bottom on a phone.
-  function showSheet(open) {
-    const more = $('#task-more');
-    if (sheet.hidden === !open) return;
-    sheet.hidden = !open; more?.setAttribute('aria-expanded', String(open));
-    if (!open) { sheet.replaceChildren(); return; }
-    const {place, task} = act.find(page.id), status = task.state.status, acts = canAct(place);
-    const item = (label, action, className) => { const b = button(className || '', '', () => { showSheet(false); more?.focus(); action(); }, document.createTextNode(label)); b.setAttribute('role', 'menuitem'); sheet.append(b); };
-    if (acts && status === 'recorded' && !task.archived) item('Start', () => run(place, task, {command: 'start'}));
-    if (acts && status === 'reviewable' && !task.archived) item('Accept', () => run(place, task, {command: 'accept'}));
-    if (acts) item(task.archived ? 'Unarchive' : 'Archive', async () => {
-      error = '';
-      try { await app.api({op: 'archive_task', ...(place.kind === 'space' ? {space: place.space} : {}), id: task.id, archived: !task.archived}); await act.load(true); }
-      catch (failure) { error = failure.message; }
-      render();
-    });
-    if (acts && !task.archived && !['completed', 'cancelled'].includes(status)) item('Cancel thread', () => { if (confirm(`Cancel “${task.details.title}”?`)) run(place, task, {command: 'cancel', reason: 'Cancelled from its thread'}); }, 'danger-text');
-    if (!sheet.childElementCount) { sheet.hidden = true; more?.setAttribute('aria-expanded', 'false'); return; }
-    sheet.firstChild.focus();
-  }
-  addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden) { showSheet(false); $('#task-more')?.focus(); } });
-  addEventListener('pointerdown', e => { if (!sheet.hidden && !sheet.contains(e.target) && !e.target.closest('#task-more')) showSheet(false); }, true);
-
   // A space's title opens its overview.
   $('#title').addEventListener('click', () => { const {space} = app.where(); if (space) go({kind: 'overview', space}); });
 
@@ -315,26 +220,74 @@
     if (!place) return [];
     return place.tasks.filter(t => !t.archived && (place.kind === 'space' || t.origin === chat.session)).sort((a, b) => act.rank(a) - act.rank(b));
   }
+  // What a thread's menu offers: [label, action, class] for the chat app's menu.
+  function actions(chat) {
+    const hit = found(chat);
+    if (!hit || !canAct(hit.place)) return [];
+    const {place, task} = hit, status = task.state.status, out = [];
+    if (place.kind === 'space') out.push(['Overview', () => go({kind: 'overview', space: place.space})]);
+    if (status === 'recorded' && !task.archived) out.push(['Start', () => run(place, task, {command: 'start'})]);
+    if (status === 'reviewable' && !task.archived) out.push(['Accept', () => run(place, task, {command: 'accept'})]);
+    out.push([task.archived ? 'Unarchive' : 'Archive', () => archive(chat, !task.archived)]);
+    if (!task.archived && !['completed', 'cancelled'].includes(status)) out.push(['Cancel thread', () => { if (confirm(`Cancel “${task.details.title}”?`)) run(place, task, {command: 'cancel', reason: 'Cancelled from its thread'}); }, 'danger-text']);
+    return out;
+  }
+  async function archive(chat, archived) {
+    const hit = found(chat);
+    if (!hit) return;
+    const {place, task} = hit;
+    try { await app.api({op: 'archive_task', ...(place.kind === 'space' ? {space: place.space} : {}), id: task.id, archived}); await act.load(true); ensure(task.id); }
+    catch (failure) { alert(failure.message); }
+    app.render();
+  }
+  // Why the box takes nothing now, as the chat app's notice above it, or null when it takes a message.
+  function blocker(chat) {
+    const hit = found(chat);
+    if (!hit) return [act.data() ? 'This thread is not available.' : 'Opening…'];
+    const {place, task} = hit, status = task.state.status;
+    if (!canAct(place)) return ['You can read this thread, but not write in it.'];
+    if (task.archived) return ['This thread is archived.', ['Unarchive', () => archive(chat, false)]];
+    if (status === 'recorded') return ['Not started.', ['Start', () => run(place, task, {command: 'start'})]];
+    if (!FOLLOWS.includes(status)) return [`${act.statusOf(task)[1]}.`];
+    return null;
+  }
+  async function send(chat, job) {
+    const hit = found(chat);
+    if (!hit) throw new Error('This thread is not available.');
+    const {place, task} = hit, asked = task.state.status === 'waiting_for_input';
+    await change(place, task, asked ? {command: 'answer', request: task.state.request, answer: job.prompt} : {command: 'followup', message: job.prompt});
+  }
   window.threads = {
-    open: id => go({kind: 'task', id}),
+    open, ensure: id => ensure(id), load, send, fold, actions, archive, blocker,
+    asks: chat => found(chat)?.task.state.status === 'waiting_for_input',
     overview: space => go({kind: 'overview', space}),
     // Rows for the tasks under a sidebar chat, and whether any runs.
     rowsFor: chat => { const tasks = tasksOf(chat); return {rows: tasks.map(t => sideRow(t)), live: tasks.some(t => act.statusOf(t)[0] === 'run')}; },
     needing: () => (act.data()?.places || []).flatMap(p => p.tasks.filter(needsYou).sort((a, b) => act.rank(a) - act.rank(b)).map(t => sideRow(t, p))),
-    sync: () => { if (page) { if (page.kind === 'task' && turns && Date.now() - fetchedAt > 2000) fetchTurns(); render(); } $('#title').classList.toggle('linkish', !!app.where().space && !page); },
+    sync: () => {
+      // A thread's address opened before the threads loaded opens once they and the chats have.
+      const missing = app.missing();
+      if (missing?.startsWith('task:') && app.ready() && ensure(missing.slice(5))) app.open(missing);
+      const current = app.current();
+      if (current?.startsWith('task:')) ensure(current.slice(5));
+      render(); $('#title').classList.toggle('linkish', !!app.where().space && !page);
+    },
   };
   function sideRow(task, place) {
-    const wrap = node('div', `row task-row${page?.kind === 'task' && page.id === task.id ? ' on' : ''}`);
-    const link = button('row-link task-link', '', () => { go({kind: 'task', id: task.id}); if (matchMedia('(max-width: 640px)').matches) app.showSidebar(false); });
+    const wrap = node('div', `row task-row${isOn(task) ? ' on' : ''}`);
+    const link = button('row-link task-link', '', () => { open(task.id); if (matchMedia('(max-width: 640px)').matches) app.showSidebar(false); });
     const text = node('span', 'row-text'); text.append(node('span', 'name', task.details.title), node('span', 'detail', place ? `${place.kind === 'space' ? place.name : 'Private'} · ${lineOf(task)}` : lineOf(task)));
     link.append(ring(task), text); wrap.append(link);
     return wrap;
   }
 
   // Follow a running thread closely; otherwise refresh now and then.
-  setInterval(() => {
-    if (document.hidden || page?.kind !== 'task') return;
-    const found = act.find(page.id), live = found && act.statusOf(found.task)[0] === 'run';
-    if (Date.now() - fetchedAt > (live ? 3000 : 15000)) { fetchTurns(); act.load(); }
+  setInterval(async () => {
+    const session = app.current(), chat = session?.startsWith('task:') && app.chats().find(c => c.session === session), hit = chat && found(chat);
+    if (document.hidden || !hit) return;
+    const live = act.statusOf(hit.task)[0] === 'run';
+    if (Date.now() - (fetchedAt[session] || 0) < (live ? 3000 : 15000)) return;
+    fetchedAt[session] = Date.now();
+    try { await act.load(); await load(chat); if (app.current() === session) app.render(); } catch (_) { /* try again next time */ }
   }, 1000);
 })();

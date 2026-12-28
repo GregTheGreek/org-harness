@@ -822,6 +822,13 @@ thread's box sends a `followup` change, or the answer to the task's pending
 question. A `followup` change to a task waiting on its question becomes that
 answer, from any control, so a message from a stale view still answers.
 
+The thread opens as a chat at `?thread=<task ID>`, under the chat or space that
+started it, and reads, answers, opens and closes as that chat does. The
+numbered options of a pending question show as choices. A turn nobody wrote
+shows only the agent's side, except the first, which shows the task's
+description. Tool calls fold into one line per turn. A follow-up takes text
+only, so the thread's box has no attach button.
+
 ## Space task decisions
 
 Use `activity` for the accessible task ID and revision. A current contributor
