@@ -61,21 +61,23 @@ export async function start(env: Env, who: Member, space: string, message: { req
  * runs and records its decision; the decision model reads only the space's recent messages, with no tools. When the
  * pass chooses to act, the agent replies on the chat model as if mentioned. Every failure leaves the agent quiet.
  */
-export async function consider(env: Env, who: Member, space: string, message: { request: string; seq: number }, url: URL): Promise<void> {
+export async function consider(env: Env, who: Member, space: string, message: Post, url: URL): Promise<'retry' | void> {
   const agent = command(env, who, space)
+  const retry = () => Date.now() - message.at_ms < passWindowMs ? 'retry' as const : undefined
   try {
     const { decision } = await Host.roles(env)
-    if (await model(env, decision)) return
+    if (await model(env, decision)) return retry()
     const work = ok(await agent({ op: 'consider', request: message.request, seq: message.seq })) as { prompt?: string; instructions?: string; skip?: string }
     // The log names why a message got no pass, or what its pass chose, without its text.
     if (work.prompt === undefined || work.instructions === undefined) {
+      if (work.skip === 'busy') return retry()
       if (work.skip === 'resume') await start(env, who, space, message, url)
       return console.log('space first pass skipped:', work.skip ?? 'no prompt')
     }
     const answer = await Host.decisions(env).decide({ prompt: work.prompt, instructions: work.instructions, model: decision })
     const { act } = ok(await agent({ op: 'decide', request: message.request, answer })) as { act: string }
     console.log('space first pass chose:', act, answer ? '' : '(no answer)')
-    if (act !== 'quiet') await start(env, who, space, message, url)
+    if (['reply', 'remember', 'task'].includes(act)) await start(env, who, space, message, url)
   } catch (error) {
     console.error('space first pass did not finish:', error instanceof Error ? error.message.slice(0, 300) : 'error')
   }
@@ -113,7 +115,8 @@ export async function settle(env: Env, who: Member, space: string): Promise<(Tur
   return null
 }
 
-export type Post = { space: string; who: Member; origin: string; request: string; seq: number; mention?: boolean }
+export const passWindowMs = 30 * 60_000
+export type Post = { at_ms: number; space: string; who: Member; origin: string; request: string; seq: number; mention?: boolean }
 
 export async function queued(env: Env, post: Post) {
   ok(await command(env, post.who, post.space)({ op: 'refuse', request: post.request, reason: 'busy' }))

@@ -118,7 +118,11 @@ impl ConversationChange {
                 (target.id.clone(), note.kind.clone())
             }
             None => (
-                MemoryId::new(key(json!([source, self.excerpt]))?)?,
+                MemoryId::new(key(json!([
+                    source,
+                    self.excerpt,
+                    self.title.trim().to_lowercase()
+                ]))?)?,
                 if self.preference && space == MemoryScope::personal(memory.access().scope()) {
                     MemoryKind::Preference
                 } else {

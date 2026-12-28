@@ -483,10 +483,11 @@ export class DirectoryObject extends DurableObject<Env> {
   }
   async #processPosts() {
     const storage = this.ctx.storage
+    let deferred: string | undefined
     for (;;) {
       const next = await storage.transaction(async tx => {
-        const [row] = await tx.list<SpaceAgent.Post>({ prefix: 'post:', limit: 1 })
-        if (!row) await tx.deleteAlarm()
+        const [row] = await tx.list<SpaceAgent.Post>({ prefix: 'post:', limit: 1, ...(deferred ? { startAfter: deferred } : {}) })
+        if (!row && !deferred) await tx.deleteAlarm()
         else await tx.setAlarm(Date.now() + Host.taskRetryMs)
         return row
       })
@@ -496,7 +497,10 @@ export class DirectoryObject extends DurableObject<Env> {
       try {
         if (await SpaceAgent.settle(this.env, who, space)) return
         if (post.mention) await SpaceAgent.start(this.env, who, space, post, new URL(origin))
-        else await SpaceAgent.consider(this.env, who, space, post, new URL(origin))
+        else if (await SpaceAgent.consider(this.env, who, space, post, new URL(origin)) === 'retry') {
+          deferred = key
+          continue
+        }
       } catch (error) {
         console.error('Space post unavailable', error instanceof Error ? error.message : 'unknown')
       }

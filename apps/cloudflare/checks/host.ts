@@ -1028,6 +1028,8 @@ async function verify() {
       await fetch(base + '/__fixture/in-flight', { method: 'POST' })
       Assert.equal((await settled('p6', 'completed')).answer, 'Space answer')
       Assert.deepEqual(await waitFor('p7', reply => reply?.status === 'completed'), { status: 'completed', answer: 'Space answer' })
+      await api({ op: 'space_send', space: room, request: 'invalid-pass', text: 'MALFORMED_PASS' })
+      Assert.deepEqual(await waitFor('invalid-pass', reply => reply?.status === 'incomplete'), { status: 'incomplete' })
       // Only the owner picks role models, and only models the plan serves.
       await api({ op: 'model_roles' }, member, 403)
       const roles = (await api({ op: 'model_roles' })).roles

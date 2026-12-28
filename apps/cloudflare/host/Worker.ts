@@ -367,7 +367,7 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
     if (failed.length) return json(409, { error: 'Deleted, but some messages are not erased yet. Delete again to finish.' })
   }
   if (op === 'space_send' && typeof space === 'string') {
-    const posted = reply.ok as { request: string; seq: number; mention?: boolean }
+    const posted = reply.ok as { at_ms: number; request: string; seq: number; mention?: boolean }
     if (images.length) await Images.store(env, { space }).attachImages(posted.request, images, posted.seq)
     // The agent starts or takes its first pass after the post returns, so posting never waits on the agent or a model.
     // Readers see a mention as starting until its reply opens; one that never opens reads as failed.
@@ -380,7 +380,7 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
   if (op === 'space_messages' && typeof space === 'string') {
     const page = reply.ok as { messages: { at_ms: number; mention?: boolean; reply?: unknown }[]; next?: unknown }
     for (const message of page.messages)
-      if (!message.mention && !message.reply && Date.now() - message.at_ms < 30 * 60_000) message.reply = { status: 'pending' }
+      if (!message.mention && !message.reply && Date.now() - message.at_ms < SpaceAgent.passWindowMs) message.reply = { status: 'pending' }
   }
   if (live) for (const message of (reply.ok as { messages: { request: string; reply?: { status: string; [key: string]: unknown } }[] }).messages)
     if (message.request === live.request && message.reply?.status === 'running') message.reply = { status: 'running', stage: live.state.stage, partial: live.state.partial, ...(Array.isArray(live.state.steps) && live.state.steps.length ? { steps: live.state.steps } : {}), ...(live.question ? { question: live.question } : {}) }

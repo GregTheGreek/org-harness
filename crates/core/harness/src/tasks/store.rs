@@ -252,6 +252,7 @@ impl ScopedTasks {
         task.authorize(binding)?;
         let mut next = task.preview_by(expected, change, Some(by), now_ms)?;
         next.member_input_ms = None;
+        next.question_context.clone_from(&task.question_context);
         self.commit_transition(expected, next, true).await
     }
     /// Changes a task on behalf of `by`, which starts, answers and acceptances record.

@@ -129,7 +129,7 @@ const isSpaceChat = chat => chat?.kind === 'space';
 const isArchived = chat => isSpaceChat(chat) ? spaceOf(chat.space)?.state === 'archived' : !!chat?.archived;
 // A message the agent is still considering is read again until the agent replies or stays quiet. One it has not read yet
 // shows nothing until it does. A mention that came in while the agent was busy waits quietly too, until the reply that answers it.
-const SEEN = ['queued', 'considering', 'running', 'waiting', 'interrupted'];
+const SEEN = ['running', 'waiting', 'interrupted'];
 const isConsidered = turn => ['considering', 'pending', 'queued'].includes(turn.state.status);
 // Reads a space's messages after the ones already shown, page by page, again from the first reply still starting, running or considered.
 async function spaceTurns(id, known = []) {
@@ -1294,7 +1294,7 @@ function render(jump = false) {
       const corrections = (turn.corrections || []).map(c => correctionNote(c.prompt, c.status));
       row(turn.sender || me, turn.at_ms, [...parts, ...pictures(imageUrls(chat, turn.images)), ...corrections], picked || !turn.prompt.trim() ? null : turn.prompt);
     }
-    // In a space, a small robot marks every message the agent has read: waiting its turn, weighing it, passed over, answering or answered.
+    // Only a completed pass or an actual reply earns a read receipt.
     if (isSpaceChat(chat) && (SEEN.includes(status) || turn.state.considered || (status === 'completed' && (turn.mention || answer)))) {
       const mark = setIcon(node('span', 'seen'), 'robot'); mark.title = 'Seen by the agent'; mark.setAttribute('aria-label', mark.title);
       thread.lastChild.classList.add('seen-by-agent'); thread.lastChild.append(mark);

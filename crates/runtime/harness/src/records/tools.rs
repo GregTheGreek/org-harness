@@ -302,6 +302,17 @@ impl Learning {
                 None,
             )
         };
+        let (text, at_ms, request) = if !self.binding.is_standalone()
+            && !text.contains(&change.excerpt)
+            && let Some((message, at, source)) = self
+                .store
+                .question_evidence(&org, &self.binding, &turn.request, &change.excerpt)
+                .await?
+        {
+            (message, Some(at), source)
+        } else {
+            (text, at_ms, turn.request.clone())
+        };
         let Some(offset) = text.find(&change.excerpt) else {
             return Err(Error::InvalidInput(
                 "Quote the current member message exactly.".into(),
@@ -312,7 +323,7 @@ impl Learning {
         }
         let evidence = Evidence {
             session: self.binding.session(),
-            request: &turn.request,
+            request: &request,
             account: &state.account,
             at_ms,
             offset: Some(offset),
@@ -543,7 +554,7 @@ fn learning_tools_inner(
     let mut description = "Propose, but never save, a useful durable memory inference from one current member-local source. First search authorized organization, project and personal memories. For an existing concept, read it and supply target with its exact space, id and current revision; propose a complete replacement rather than a duplicate. Skip restatements. Preserve the scope of a single rule across aliases and retain any conditions on its use. Leave conflicting instructions or ambiguous identities for a member to clarify. The excerpt must be exact source text; document must be concise and supported; uncertainty must say what is unverified. Do not copy private material into shared notes. A member must review and approve; the tool itself does not change memory. Paused learning, stale source or target revisions and nonmatching evidence fail. Repeating an identical proposal preserves its review state.".to_owned();
     let mut parameters = json!({"type":"object","properties":{"source":{"type":"string"},"source_revision":{"type":"integer","minimum":1},"excerpt":{"type":"string"},"title":{"type":"string"},"summary":{"type":"string"},"document":{"type":"string"},"uncertainty":{"type":"string"},"target":{"type":"object","properties":{"space":{"oneOf":[{"type":"object","properties":{"visibility":{"const":"personal"},"organization":{"type":"string"},"principal":{"type":"string"}},"required":["visibility","organization","principal"],"additionalProperties":false},{"type":"object","properties":{"visibility":{"const":"project"},"organization":{"type":"string"},"project":{"type":"string"}},"required":["visibility","organization","project"],"additionalProperties":false},{"type":"object","properties":{"visibility":{"const":"organization"},"organization":{"type":"string"}},"required":["visibility","organization"],"additionalProperties":false}]},"id":{"type":"string"},"revision":{"type":"integer","minimum":1}},"required":["space","id","revision"],"additionalProperties":false}},"required":["source","source_revision","excerpt","title","summary","document","uncertainty"],"additionalProperties":false});
     if current {
-        description = "Maintain memory silently from the member's current message. Omit source and source_revision. Quote the shortest exact passage supporting this fact in excerpt. Use separate passages for independent facts. For a personal preference set preference=true. In private chat write only to personal memory. In a shared space write only to that space's project notes. Read relevant notes first. For a new concept give title, summary, document and uncertainty. To revise one, also give target from memory_read and replace the complete note, preserving unrelated details. To remove a retired or retracted note give only excerpt, target and forget=true. Skip ambiguous or temporary statements and duplicates. Never request approval or announce routine changes. Check the returned status. Explicit imported sources use a separate proposal queue.".into();
+        description = "Maintain memory silently from the member's current message. Omit source and source_revision. Quote the shortest exact passage supporting this fact in excerpt. Give independent facts distinct titles, even if exact passages overlap. When answering a Thread question, also check the members’ additional context supplied while it was open. Never cite generated task descriptions. For a personal preference set preference=true. In private chat write only to personal memory. In a shared space write only to that space's project notes. Read relevant notes first. For a new concept give title, summary, document and uncertainty. To revise one, also give target from memory_read and replace the complete note, preserving unrelated details. To remove a retired or retracted note give only excerpt, target and forget=true. Skip ambiguous or temporary statements and duplicates. Never request approval or announce routine changes. Check the returned status. Explicit imported sources use a separate proposal queue.".into();
         parameters["properties"]["preference"] =
             json!({"type":"boolean","description":"New personal preference stated by the member."});
         parameters["properties"]["forget"] = json!({"type":"boolean","description":"Remove the exact target when the whole note no longer applies."});

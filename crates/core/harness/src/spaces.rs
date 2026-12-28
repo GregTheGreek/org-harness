@@ -699,6 +699,8 @@ const DAY_MS: i64 = 86_400_000;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Act {
+    /// A dispatched pass failed to return a valid decision.
+    Incomplete,
     /// The message is not for the agent.
     Quiet,
     /// The agent answers it.
@@ -814,7 +816,7 @@ impl SpaceTriage {
             .and_then(Option::as_deref)
             .and_then(|count| count.parse().ok())
             .ok_or(Error::InvalidRecord)?;
-        let act = if act != Act::Quiet && acted >= daily {
+        let act = if matches!(act, Act::Reply | Act::Remember | Act::Task) && acted >= daily {
             Act::Quiet
         } else {
             act
@@ -832,11 +834,10 @@ impl SpaceTriage {
                 }],
             )
             .await?;
-        Ok(self
-            .read(space, request)
+        self.read(space, request)
             .await?
             .and_then(|t| t.act)
-            .unwrap_or(Act::Quiet))
+            .ok_or(Error::InvalidRecord)
     }
 
     async fn read(&self, space: &Scope, request: &RequestId) -> Result<Option<Triage>, Error> {

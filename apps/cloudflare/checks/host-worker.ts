@@ -163,6 +163,7 @@ const spaceModels: string[] = []
 function firstPass(body: string, payload: { model?: string; tools?: unknown[] }, provider: 'claude' | 'codex') {
   if (payload.tools?.length || /PRIVATE_|CLAUDE_PRIVATE_SENTINEL/.test(body)) throw new Error('First pass scope')
   passes.push(payload.model ?? '')
+  if (/NEWEST [^\\]*MALFORMED_PASS/.test(body)) return Provider.response(null, provider, 'no verdict')
   const act = /NEWEST [^\\]*PROACTIVE_REPLY/.test(body) ? 'reply' : /NEWEST [^\\]*PROACTIVE_REMEMBER/.test(body) ? 'remember' : 'quiet'
   return Provider.response(null, provider, JSON.stringify({ act }))
 }

@@ -17,8 +17,12 @@ const CLAIM_REVIEW: [&str; 2] = [
     "WITH a(space,request,digest,id,revision,search,record) AS (VALUES ($1,$2,$3,$4,$5,$6,$7))
      INSERT INTO org_memory_receipts (space,request,digest,id,revision)
      SELECT space,request,digest,id,revision FROM a WHERE NOT EXISTS (
-       SELECT 1 FROM org_memory_citations c WHERE c.space=a.space AND c.source=$8
-         AND c.past_byte > CAST($9 AS BIGINT) AND c.first_byte < CAST($10 AS BIGINT))
+       SELECT 1 FROM org_memory_citations c
+       JOIN org_memory_receipts r ON r.space=c.space AND r.request=c.request
+       JOIN org_memory n ON n.space=c.space AND n.id=r.id
+       WHERE c.space=a.space AND c.source=$8
+         AND c.past_byte > CAST($9 AS BIGINT) AND c.first_byte < CAST($10 AS BIGINT)
+         AND (n.state <> 'active' OR n.revision <> r.revision OR lower(json_extract(n.record,'$.state.note.title')) = lower(json_extract(a.record,'$.state.note.title'))))
        AND NOT EXISTS (
        SELECT 1 FROM org_memory n WHERE n.space=a.space AND (n.id=a.id OR (
          n.state='active' AND n.search_text=a.search AND
@@ -28,8 +32,12 @@ const CLAIM_REVIEW: [&str; 2] = [
     "WITH a(space,request,digest,id,revision,search,record) AS (VALUES ($1,$2,$3,$4,$5,$6,$7))
      INSERT INTO org_memory_receipts (space,request,digest,id,revision)
      SELECT space,request,digest,id,revision FROM a WHERE NOT EXISTS (
-       SELECT 1 FROM org_memory_citations c WHERE c.space=a.space AND c.source=$8
-         AND c.past_byte > CAST($9 AS BIGINT) AND c.first_byte < CAST($10 AS BIGINT))
+       SELECT 1 FROM org_memory_citations c
+       JOIN org_memory_receipts r ON r.space=c.space AND r.request=c.request
+       JOIN org_memory n ON n.space=c.space AND n.id=r.id
+       WHERE c.space=a.space AND c.source=$8
+         AND c.past_byte > CAST($9 AS BIGINT) AND c.first_byte < CAST($10 AS BIGINT)
+         AND (n.state <> 'active' OR n.revision <> r.revision OR lower(n.record::jsonb #>> '{state,note,title}') = lower(a.record::jsonb #>> '{state,note,title}')))
        AND NOT EXISTS (
        SELECT 1 FROM org_memory n WHERE n.space=a.space AND (n.id=a.id OR (
          n.state='active' AND n.search_text=a.search AND

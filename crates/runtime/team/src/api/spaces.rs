@@ -674,15 +674,15 @@ pub async fn messages(
                 (None, None) => json!({"status":"unavailable","reason":Refusal::Failed}),
             };
         } else if triaged.get(&message.request).and_then(|t| t.act) == Some(Act::Remember) {
-            let pending = match replies.get(&message.request) {
-                Some((_, state)) => matches!(state, TurnState::Running { .. }),
-                None => now.saturating_sub(triaged[&message.request].at_ms) < START_WINDOW_MS,
+            let status = match replies.get(&message.request) {
+                Some((_, TurnState::Completed { .. })) => "considered",
+                Some((_, TurnState::Running { .. })) => "considering",
+                None if now.saturating_sub(triaged[&message.request].at_ms) < START_WINDOW_MS => {
+                    "considering"
+                }
+                _ => "incomplete",
             };
-            item["reply"] = if pending {
-                json!({"status":"considering"})
-            } else {
-                json!({"status":"considered"})
-            };
+            item["reply"] = json!({"status":status});
         } else if let Some((session, state)) = replies.get(&message.request) {
             // A reply the agent chose to give looks like any other. One that
             // failed stays out of the conversation, since nobody asked for it.
@@ -704,14 +704,13 @@ pub async fn messages(
                 _ => {}
             }
         } else if let Some(t) = triaged.get(&message.request) {
-            // Readers follow a message under consideration until the agent
-            // replies or stays quiet. Either way they see the agent read it.
-            item["reply"] =
-                if t.act != Some(Act::Quiet) && now.saturating_sub(t.at_ms) < START_WINDOW_MS {
-                    json!({"status":"considering"})
-                } else {
-                    json!({"status":"considered"})
-                };
+            let status = match t.act {
+                Some(Act::Quiet) => "considered",
+                Some(Act::Incomplete) => "incomplete",
+                _ if now.saturating_sub(t.at_ms) < START_WINDOW_MS => "considering",
+                _ => "incomplete",
+            };
+            item["reply"] = json!({"status":status});
         }
     }
     bounded(&value, policy)?;
@@ -861,7 +860,7 @@ pub async fn agent_prompt(
         space.name, space.goal
     );
     let tail = match act {
-        None | Some(Act::Quiet) => format!(
+        None | Some(Act::Quiet | Act::Incomplete) => format!(
             "\n\nAnswer {}'s last message for everyone in the space.",
             label(sender)
         ),
@@ -1004,19 +1003,19 @@ async fn consider(
     Ok(json!({"prompt":format!("{head}{}", body.join("\n")),"instructions":PASS_INSTRUCTIONS}))
 }
 
-/// The act a first pass's answer chose. Anything else is quiet.
+/// An unusable answer never counts as a completed review.
 fn verdict(answer: &str) -> Act {
     #[derive(serde::Deserialize)]
     struct Verdict {
         act: Act,
     }
     let (Some(start), Some(end)) = (answer.find('{'), answer.rfind('}')) else {
-        return Act::Quiet;
+        return Act::Incomplete;
     };
     answer
         .get(start..=end)
         .and_then(|json| serde_json::from_str::<Verdict>(json).ok())
-        .map_or(Act::Quiet, |v| v.act)
+        .map_or(Act::Incomplete, |v| v.act)
 }
 
 /// A host's step in running the space's agent itself. The host authenticates
@@ -1247,7 +1246,7 @@ async fn hosted_start(
             .remove(&request)
             .and_then(|t| t.act)
         {
-            Some(act) if act != Act::Quiet => Some(act),
+            Some(act @ (Act::Remember | Act::Reply | Act::Task)) => Some(act),
             _ => {
                 return Err(
                     Error::InvalidInput("no such mention from you in this space".into()).into(),

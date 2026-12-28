@@ -72,6 +72,12 @@ generated-only page, which spends no review attempt, from missing or
 mismatched evidence, which leaves the cursor unchanged. Publication requires
 a separate human decision.
 
+The agent can cite separate facts with overlapping quotes from the same
+message. It cannot replay a withdrawn or superseded citation. While a Thread
+question is open, additional member messages keep their author, time and
+exact text. The answer can trigger learning from those messages in the
+same audience. A tool-generated follow-up supplies no human evidence.
+
 ### Context at review boundaries
 
 Set `adjacent_gates` to a positive integer in the `enable` or `retry` policy

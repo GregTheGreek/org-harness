@@ -298,6 +298,8 @@ impl TaskState {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    question_context: Vec<QuestionContext>,
     format: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     listing: Option<Listing>,
@@ -319,6 +321,14 @@ pub struct Task {
 enum Listing {
     Organization,
 }
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+struct QuestionContext {
+    by: PrincipalId,
+    at_ms: i64,
+    revision: u64,
+    range: std::ops::Range<usize>,
+}
+
 impl Task {
     pub const AGENT_MESSAGE_MAX_UTF16: usize = 4_000;
 
@@ -328,6 +338,7 @@ impl Task {
             format: 1,
             listing: (!space).then_some(Listing::Organization),
             member_input_ms: None,
+            question_context: Vec::new(),
             reminder: None,
             binding,
             details,
@@ -374,6 +385,31 @@ impl Task {
         };
         Some((text, self.member_input_ms?))
     }
+    pub(crate) fn question_evidence(
+        &self,
+        event: &TaskEvent,
+        excerpt: &str,
+    ) -> Option<(&PrincipalId, &str, i64, u64)> {
+        self.member_input(event)?;
+        if !matches!(
+            event.cause,
+            ResumeCause::InputAnswered {
+                input_kind: TaskInputKind::Question,
+                ..
+            }
+        ) {
+            return None;
+        }
+        self.question_context.iter().rev().find_map(|source| {
+            let message = self.details.description.get(source.range.clone())?;
+            message.contains(excerpt).then_some((
+                &source.by,
+                message,
+                source.at_ms,
+                source.revision,
+            ))
+        })
+    }
     pub fn agent_message(&self) -> Option<&str> {
         self.agent_message.as_deref()
     }
@@ -398,6 +434,14 @@ impl Task {
             return Err(Error::RevisionConflict);
         }
         let mut next = self.clone();
+        if !matches!(self.state, TaskState::WaitingForInput { .. })
+            || !matches!(
+                change,
+                TaskChange::Followup { .. } | TaskChange::Answer { .. }
+            )
+        {
+            next.question_context.clear();
+        }
         next.member_input_ms = matches!(
             change,
             TaskChange::Followup { .. } | TaskChange::Answer { .. }
@@ -412,8 +456,24 @@ impl Task {
                 next.member_input_ms = None;
                 let author = by.as_ref().map_or("Member", |p| p.as_str());
                 next.details.description.push_str(&format!(
-                    "\n\nAdditional context from {author} (question still open)\n{message}"
+                    "\n\nAdditional context from {author} (question still open)\n"
                 ));
+                let start = next.details.description.len();
+                next.details.description.push_str(&message);
+                if let Some(by) = by.or_else(|| {
+                    self.binding
+                        .context()
+                        .scope()
+                        .is_member()
+                        .then(|| self.binding.context().scope().principal().clone())
+                }) {
+                    next.question_context.push(QuestionContext {
+                        by,
+                        at_ms: now_ms,
+                        revision: expected,
+                        range: start..next.details.description.len(),
+                    });
+                }
             }
             TaskChange::Edit { details } => {
                 time(now_ms)?;

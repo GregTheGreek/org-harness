@@ -46,6 +46,36 @@ impl RecordStore {
             max_bytes,
         })
     }
+    pub async fn question_evidence(
+        &self,
+        org: &crate::organization::Organization,
+        binding: &crate::SessionBinding,
+        request: &crate::RequestId,
+        excerpt: &str,
+    ) -> Result<Option<(String, i64, crate::RequestId)>, Error> {
+        let tasks =
+            crate::tasks::ScopedTasks::open(self.sql.clone(), self.scope.clone(), self.max_bytes)
+                .await?;
+        let event = tasks.latest_event(binding).await?.ok_or(Error::NotFound)?;
+        if crate::tasks::task_event_turn(&self.scope, &event)?.0 != *request {
+            return Err(Error::AccessDenied);
+        }
+        let task = tasks.check_event(binding, &event).await?;
+        let Some((by, text, at, revision)) = task.question_evidence(&event, excerpt) else {
+            return Ok(None);
+        };
+        if self.scope.is_member() {
+            if by != self.scope.principal() {
+                return Err(Error::AccessDenied);
+            }
+        } else {
+            org.space_contributor(&self.scope, by)
+                .map_err(|_| Error::AccessDenied)?;
+        }
+        let source = crate::RequestId::new(format!("task-context-{revision}"))?;
+        Ok(Some((text.to_owned(), at, source)))
+    }
+
     pub async fn space_thread_learning(
         &self,
         org: &crate::organization::Organization,

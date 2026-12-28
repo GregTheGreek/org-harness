@@ -234,6 +234,9 @@ forget a Space note) or `task` (record work for a member to start). The prompt a
 on clear questions, requests and decisions and stay out of chatter and
 questions put to a person. For any act except `quiet`, the Worker tries to
 start an ordinary space turn on the chat model. Admission can still fail. Each post stays eligible for 30 minutes.
+The queue keeps undispatched posts while the decision model is unavailable.
+It retries on a wake within that window. A failed or malformed decision and
+an interrupted memory turn are incomplete and get no seen indicator.
 No pass runs during a reply. The next pass needs no reader, and a later
 post cannot displace an earlier correction.
 `space_messages` shows `reply` `{status: "pending"}` on a message still waiting

@@ -473,11 +473,12 @@ test('in a space, people talk and @agent answers', async ({ page, open }) => {
   // A mention made while the agent was busy shows no error; the agent answers it when it is free.
   await expect(thread(page)).toContainText('@agent draft the support macros')
   await expect(thread(page)).not.toContainText('Still answering')
-  // A robot marks the messages the agent has taken up, including the waiting mention, and not people's chatter.
-  await expect(thread(page).locator('.msg', { hasText: '@agent draft the support macros' }).locator('.seen')).toHaveCount(1)
+  // A queued mention has no read receipt until the agent takes it up.
+  await expect(thread(page).locator('.msg', { hasText: '@agent draft the support macros' }).locator('.seen')).toHaveCount(0)
   await expect(thread(page).locator('.msg', { hasText: 'Morning @maya' }).locator('.seen')).toHaveCount(0)
   // The copy button shows on hover at the same edge; the robot moves beside it instead of under it.
-  const marked = thread(page).locator('.msg', { hasText: '@agent draft the support macros' })
+  const marked = thread(page).locator('.msg', { hasText: '@agent what is still open for launch?' })
+  await expect(marked.locator('.seen')).toHaveCount(1)
   await marked.hover()
   await expect(marked.locator('.copy')).toBeVisible()
   await expect(async () => {

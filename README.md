@@ -5,6 +5,8 @@
 # remorse
 
 remorse gives a team shared memory and background tasks on nanocode.
+[Conversation memory](docs/REVIEW.md#human-evidence) follows member input
+automatically, including changes and withdrawals.
 A member can correct a procedure and, with a publishing grant, approve a
 copy for the team. Colleagues can reuse it while the Thread stays private.
 Starting work, accepting a result and approving an external action are separate decisions.
