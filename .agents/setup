@@ -51,7 +51,9 @@ node_deps() {
 }
 
 # Compile what scripts/check and scripts/check-cloudflare compile, so the snapshot keeps target/,
-# output/cloudflare-agent and ~/.cache/nanocode warm. The portable checks build and run in seconds.
+# output/cloudflare-agent and ~/.cache/nanocode warm. The portable checks (check-foundation,
+# check-review, check-catalog, check-crm-parity) are left cold: each rebuilds its crates natively
+# and for WASM, which took about 7 minutes cold and 3 minutes after master moved.
 warm() {
     export PATH="$HOME/.cargo/bin:$PATH"
     scripts/bootstrap
@@ -64,7 +66,6 @@ warm() {
     cargo check --locked --offline --workspace --lib --target wasm32-unknown-unknown --quiet
     cargo clippy --locked --offline -p org-harness-desk -p org-harness-cloudflare --lib --target wasm32-unknown-unknown --no-deps --quiet -- -D warnings
     cargo build --locked --offline -p org-harness-local --quiet
-    for check in foundation review catalog crm-parity; do scripts/check-$check >/dev/null; done
     wait $!
 }
 
