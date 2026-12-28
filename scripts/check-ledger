@@ -33,7 +33,7 @@ tables = list(rows(ledger.split("\n## Conversation boundaries\n")[0]))
 decisions = list(rows(section("Scope decisions")))
 families = "FPMHATCB"
 other = {"G": "Backend portability", "S": "Shared spaces", "W": "Optional CRM"}
-states = ["Checked", "SDK", "Excluded", "Open"]
+states = ["Checked", "SDK", "Excluded", "Resolved via issue", "Open"]
 counts = defaultdict(Counter)
 ids = {}
 for code, *cells in tables:
@@ -45,7 +45,10 @@ for code, *cells in tables:
         ids[code] = "Finding"
         continue
     require(len(cells) == 4 and all(cells), f"incomplete row {code}")
-    require(cells[2] in ("Checked", "Open"), f"{code} needs a checked contract, open item or scope decision")
+    require(cells[2] in ("Checked", "Resolved via issue", "Open"), f"{code} needs a contract, issue, open item or scope decision")
+    if cells[2] == "Resolved via issue":
+        issue = re.search(r"\[#([1-9]\d*)\]\(https://github\.com/odyslam/remorse/issues/\1\)", cells[3])
+        require(issue, f"{code} needs a matching Remorse issue number and link")
     if cells[2] == "Open":
         require(cells[3].startswith("Close when "), f"{code} needs an explicit closure condition")
     ids[code] = cells[2]
@@ -219,5 +222,6 @@ require(not missing_views, f"diagram index mismatch: {missing_views}")
 totals = counts["All capabilities"]
 print(f"PASS ledger: {totals.total()} capabilities, {len(ids) - totals.total()} research findings, "
       f"{len(evidence)} evidence families, {len(mapped)} Checked IDs mapped, "
-      f"{totals['SDK']} SDK decisions, {totals['Excluded']} exclusions, {totals['Open']} open, totals and {links} local links, "
+      f"{totals['SDK']} SDK decisions, {totals['Excluded']} exclusions, {totals['Resolved via issue']} resolved via issue, "
+      f"{totals['Open']} open, totals and {links} local links, "
       f"{len(guides)} guides, {example_count} JSON examples, {len(modules)} modules, {diagrams.total()} diagrams, {len(packages)} packages and {len(edges)} dependency arrows")

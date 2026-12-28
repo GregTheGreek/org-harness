@@ -4,8 +4,9 @@
 owner and its host caller, then test the observable result. Use the
 [module index](../crates/README.md#module-index) for a filename and the
 [capability ledger](IDEAS.md#navigate-the-ledger) for a contract or exclusion.
-The [transfer review is closed](IDEAS.md#transfer-decisions). Automatic model
-classification remains [open](IDEAS.md#model-classification).
+The [transfer review is closed](IDEAS.md#transfer-decisions). The desk keeps
+the configured chat model. See the [B23 handoff](IDEAS.md#model-classification)
+for the separate routing decision.
 
 ## System boundaries
 

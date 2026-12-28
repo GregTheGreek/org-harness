@@ -46,7 +46,8 @@ and its checks. Use the [guide index](README.md#how-it-works) for other topics.
   Run `scripts/check-ledger`. Render changed Mermaid blocks. Keep one
   direct dependency per crate arrow. Describe what ships and where it runs.
   The [transfer audit](docs/IDEAS.md#transfer-decisions) is closed. Reopen
-  a decision with a concrete discrepancy. B23 classification remains open.
+  a decision with a concrete discrepancy. Follow the [B23 issue](https://github.com/odyslam/remorse/issues/44)
+  for model selection. Keep implementation follow-ups in GitHub.
 - Packs, task guidance and evaluation prompts are executable inputs. Verify
   changes on native and WASM. Preserve exact [legacy bindings](docs/LOCAL-DESK.md#roles).
   Keep personal data, research and generated artifacts in ignored `output/`.

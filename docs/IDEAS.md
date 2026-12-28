@@ -1,19 +1,20 @@
 # Capability ledger
 
-**Source transfer is closed.** All inventoried behaviors have a disposition.
-[Transfer decisions](#transfer-decisions) cover the original scope. The
-[system map](ARCHITECTURE.md) locates the implementation and its controls.
-[B23](#model-classification) remains the one open product question. It is
-independent of the completed audit. For measured outcomes, see the
-[evidence overview](#evidence-overview).
+**Source transfer is closed. All 164 capabilities have a disposition.**
+The last open item, [B23](#model-classification), was resolved here by moving
+the model-selection decision to [GitHub issue #44](https://github.com/odyslam/remorse/issues/44).
+The desk continues to use the configured discussion model.
 
-| Scope | Checked | SDK | Excluded | Open | Total |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Foundation | 114 | 3 | 13 | 1 | 131 |
-| Shared spaces | 8 | 0 | 1 | 0 | 9 |
-| Backend portability | 8 | 2 | 1 | 0 | 11 |
-| Optional CRM | 13 | 0 | 0 | 0 | 13 |
-| All capabilities | 143 | 5 | 15 | 1 | 164 |
+See [transfer decisions](#transfer-decisions) for scope, the [system map](ARCHITECTURE.md)
+for implementation and the [evidence overview](#evidence-overview) for measured outcomes.
+
+| Scope | Checked | SDK | Excluded | Resolved via issue | Open | Total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Foundation | 114 | 3 | 13 | 1 | 0 | 131 |
+| Shared spaces | 8 | 0 | 1 | 0 | 0 | 9 |
+| Backend portability | 8 | 2 | 1 | 0 | 0 | 11 |
+| Optional CRM | 13 | 0 | 0 | 0 | 0 | 13 |
+| All capabilities | 143 | 5 | 15 | 1 | 0 | 164 |
 
 Use the [verification map](#verification-map) to find each check. The eight
 [research findings](#non-features-to-preserve) are separate from these counts.
@@ -26,9 +27,12 @@ between an installed contract, a model choosing it successfully and a useful
 outcome for a colleague. [The SDK guide](SDK.md#why-the-current-pins-use-forks)
 identifies the fork changes retained in the tracked SDK subtrees.
 
-**Open** identifies work that still needs a decision or implementation.
-Each open row states what would close it. A passing check on an adjacent
-mechanism does not change its state.
+**Resolved via issue** closes the ledger entry. Follow the linked GitHub
+issue for the remaining decision, acceptance criteria and current status.
+A handoff counts separately from a verified implementation.
+
+**Open** means the ledger still owns an unresolved decision. Each such row
+must state what would close it.
 
 **Checked** means a credential-free check exercises the stated contract.
 The evidence and limits column identifies the host, data and failure modes
@@ -66,7 +70,7 @@ the reproducer and update that ID, its owning guide and its check together.
 
 A checked row covers the behavior and limits in that row. SDK rows reuse a
 nanocode primitive. Exclusions and non-features are deliberate skips.
-[Classification](#model-classification) stays open. Host-specific connectors,
+GitHub tracks [classification](#model-classification). Host-specific connectors,
 desktop presentation and unobservable model internals carry no equivalence claim.
 
 | Behavior | Decision | Verification |
@@ -298,7 +302,7 @@ posts (S09). A new post cannot steer an active space reply.
 
 | ID | Capability | Current behavior | State | Evidence and limits |
 | --- | --- | --- | --- | --- |
-| B23 | Decide when a different model can handle a turn safely and effectively. | [The desk uses the configured discussion model](CLOUDFLARE.md#adaptive-model-routing). The experimental classifier is isolated. | Open | Close when a frozen, independent comparison against the configured model covers ambiguous, high-consequence and long-running turns, demonstrates a worthwhile cost or latency benefit without losing answer quality, continuity or approvals, and an explicit rollout decision is recorded. |
+| B23 | Decide when a different model can handle a turn safely and effectively. | [The desk uses the configured discussion model](CLOUDFLARE.md#adaptive-model-routing). The experimental classifier is isolated. | Resolved via issue | [#44](https://github.com/odyslam/remorse/issues/44) tracks the independent comparison and rollout decision. Earlier trials do not justify enabling automatic selection. |
 
 The reference service's decision logic is unavailable. [Earlier trials](#routing-under-uncertainty)
 measured a substitute on synthetic cases. Its local safety gates, metering and
@@ -606,7 +610,7 @@ tasks, controls and limitations. Scores across these exercises are separate.
 | Did the agent leave weak evidence alone? | [Semantic review](#semantic-memory-review), [larger histories](#memory-across-handoffs), [conflicting evidence](#weak-labels-and-conflicting-evidence), [effective dates](#scope-and-effective-conditions) |
 | Did the model choose well? | [Loop and workflow comparison](#loop-judgment), [communication](#communication-judgment), [task sweeps](#task-sweep-judgment), [private discovery](#private-discovery-and-follow-through) |
 | Did it learn the right method? | [Revisions](#learning-from-repeated-procedure-use), [learning and continuation](#learning-priorities-and-continuation), [reviewed procedure transfer](#routing-transfer-trial) |
-| Can a model switch pay for itself? | [Routing under uncertainty](#routing-under-uncertainty). Experimental results leave [B23](#model-classification) open. |
+| Can a model switch pay for itself? | [Routing under uncertainty](#routing-under-uncertainty). See the [B23 handoff](#model-classification) for the decision criteria. |
 
 ## Research-to-implementation reconciliation
 

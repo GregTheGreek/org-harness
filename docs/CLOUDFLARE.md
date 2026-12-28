@@ -720,8 +720,9 @@ one executor request, preserved history and the pending draft on both plans.
 
 #### Isolated classification experiment
 
-[Classification remains open](IDEAS.md#model-classification). Only the test
-fixture passes a routing configuration to `Chat.create`; the deployed host passes
+The [B23 handoff](IDEAS.md#model-classification) links to the evaluation and
+rollout decision. Only the test fixture passes a routing configuration to
+`Chat.create`. The deployed host passes
 `routing: 'configured'`, and clients cannot choose a model, routing policy or
 reasoning setting per turn.
 

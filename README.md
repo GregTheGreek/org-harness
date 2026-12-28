@@ -28,7 +28,8 @@ the customer message stays pending until someone separately authorizes it.
 **One model loop. The committee declined a second.** Nanocode runs inference and
 recovery. Rust handles organizational decisions. The hosted desk uses the
 [configured model](docs/CLOUDFLARE.md#adaptive-model-routing).
-[Automatic model classification](docs/IDEAS.md#model-classification) remains open.
+Automatic model selection stays off. [Issue #44](https://github.com/odyslam/remorse/issues/44)
+tracks the rollout decision.
 
 New reviewed knowledge defaults to the organization. Active members can
 see [new task summaries and attention results](docs/TASKS.md#organization-work).
