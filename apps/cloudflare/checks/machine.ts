@@ -40,6 +40,8 @@ const stub = {
   drop: undefined as { call: string; before?: boolean } | undefined,
   startExit: undefined as number | undefined,
   stopExit: undefined as number | undefined,
+  /** Whether the agent user has a process running, as the host's `pgrep -u agent` sees it. */
+  agentBusy: false,
 }
 const frame = (flag: number, payload: Uint8Array) => {
   const out = Buffer.alloc(5 + payload.length)
@@ -73,6 +75,10 @@ async function probe(url: string, ref: string) {
       headers: { 'content-type': 'application/x-git-receive-pack-request' }, body: line.split(/(?<=\n)/).map(pkt).join('') + '0000PACK' })).status])
 }
 async function run(vm: Vm, argv: string[]): Promise<{ exitCode: number; stdout: string }> {
+  if (argv[0] === 'pgrep') {
+    Assert.deepEqual(argv, ['pgrep', '-u', 'agent'])
+    return stub.agentBusy ? { exitCode: 0, stdout: '4242\n' } : { exitCode: 1, stdout: '' }
+  }
   // A push runs the host's script as the agent; here it runs as this user with the fixture's agent home.
   if (argv[2] === '-u') {
     Assert.deepEqual(argv.slice(0, 8), ['sudo', '-n', '-u', 'agent', '-H', '--', 'sh', '-c'])
@@ -174,7 +180,7 @@ const server = Http.createServer(async (request, response) => {
   const decoded = frames(body).map(payload => method.requestType.decode(payload))
   // The warm machine's calls go to stub.calls, a fresh machine's to stub.forkCalls.
   const argv = name === 'Exec' ? words(decoded[0]!.command) : []
-  const label = name === 'Exec' ? 'Exec ' + (argv[2] === '-u' ? 'push' : Path.basename(argv[2]!)) : name
+  const label = name === 'Exec' ? 'Exec ' + (argv[0] === 'pgrep' ? 'pgrep' : argv[2] === '-u' ? 'push' : Path.basename(argv[2]!)) : name
   const lockdown = name === 'SetProxyAuth' || name === 'SetSsh' || name === 'SetAutoHibernateTimeout'
   if (name !== 'Whoami' && name !== 'FindElsewhere' && !lockdown) ((name === 'CreateVmFromSnapshot' ? stub.created : decoded[0]?.vmId !== machineId) ? stub.forkCalls : stub.calls).push(label)
   const dropped = stub.drop?.call === stub.calls.at(-1) ? stub.drop : undefined
@@ -571,16 +577,29 @@ try {
   Assert.equal(fourth.attempt!.state.status, 'finished', JSON.stringify(fourth) + Buffer.concat(stub.logs))
   Assert.ok(await seen(/auto-16/))
   Assert.deepEqual(ops(), ['Exec stop', 'HibernateVm', 'WakeVm', 'FsWrite', 'Exec start'])
-  // With no turn for the idle period (5 s here, 5 minutes by default), the machine sleeps by itself and stays with its task.
+  // A process the agent left running, such as a build, keeps the machine awake past the idle period with no turn.
+  stub.agentBusy = true
+  const checked = Date.now() + 20_000
+  while (!stub.calls.includes('Exec pgrep')) {
+    Assert.ok(Date.now() < checked, 'the idle alarm never checked for agent processes')
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+  await new Promise(resolve => setTimeout(resolve, 7_000))
+  Assert.equal((await held())[0]![2], 'Attached')
+  Assert.ok(alive(stub.child), 'the hand stopped while the agent still had a process running')
+  const checks = ops()
+  Assert.ok(checks.length >= 2 && checks.every(call => call === 'Exec pgrep'), checks.join())
+  // Once nothing of the agent runs, the machine sleeps by itself at the next idle check and stays with its task.
+  stub.agentBusy = false
   const deadline = Date.now() + 20_000
   while ((await held())[0]![2] !== 'Hibernated') {
     Assert.ok(Date.now() < deadline, 'the idle machine did not hibernate')
     await new Promise(resolve => setTimeout(resolve, 250))
   }
-  Assert.deepEqual(ops(), ['Exec stop', 'HibernateVm'])
+  Assert.deepEqual(ops(), ['Exec pgrep', 'Exec stop', 'HibernateVm'])
   Assert.deepEqual((await held())[0]!.slice(0, 2), [machineId, first.session])
   await handExited()
-  console.log('PASS a follow-up wakes the task\'s own machine, a dropped hand reconnects at the next turn, and an idle machine sleeps and stays with its task')
+  console.log('PASS a follow-up wakes the task\'s own machine, a dropped hand reconnects at the next turn, a machine still running an agent process stays awake, and an idle machine sleeps and stays with its task')
 
   // A thread without a machine works in its in-process virtual filesystem; it attaches its machine mid-turn and runs commands in that same turn.
   const build = 'Run the build'

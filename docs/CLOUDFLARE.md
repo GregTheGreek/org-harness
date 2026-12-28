@@ -2717,7 +2717,7 @@ the host policy grants root `/home/agent`, 4 sessions, 64 KiB of output per
 call and a 30 s yield. The hand stays off,
 with no route, operation or tools, unless the Worker has all three of:
 `BOXD_API_KEY` (a secret in `host/.secrets.json`), `BOXD_MACHINE`
-(`machine` in the deploy settings: `lease_minutes` up to 60, optional
+(`machine` in the deploy settings: `lease_minutes` up to 1440, optional
 `region`, `idle_seconds`, `template`, `max_machines` and `keep_hours`; an `id`
 or `name` left from the single machine is ignored) and the `LOADER` Worker Loader binding for Code Mode cells.
 
@@ -2813,7 +2813,11 @@ or `name` left from the single machine is ignored) and the `LOADER` Worker Loade
   machine by itself `keep_hours` (default 24) after its last attach, and a
   deleted one leaves the pool at the next attempt to use it.
 - **Idle sleep:** each automatic attachment sleeps after `idle_seconds` (in
-  `machine`, default 300) with no running turn in its task. The machine stays
+  `machine`, default 300) while it is unused: no running turn in its task and
+  no process of the `agent` user, such as a build left running after a turn
+  (`pgrep -u agent`).
+  A failed check counts as unused. Making room for another task skips a
+  machine in use the same way. The machine stays
   with its task, and the next turn wakes it. The `machine/<organization>`
   object's alarm runs the release. A failed release waits another idle
   period and never resends a lost call.

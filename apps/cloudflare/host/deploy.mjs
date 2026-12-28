@@ -36,11 +36,11 @@ async function settings(file = Path.join(root, 'deploy.local.json')) {
   if (value.machine) {
     // Every machine is a copy of the template, so an `id` left from the single machine is accepted and ignored.
     const machine = value.machine, positive = key => machine[key] === undefined || (Number.isSafeInteger(machine[key]) && machine[key] >= 1)
-    if (!Number.isSafeInteger(machine.lease_minutes) || machine.lease_minutes < 1 || machine.lease_minutes > 60 ||
+    if (!Number.isSafeInteger(machine.lease_minutes) || machine.lease_minutes < 1 || machine.lease_minutes > 1440 ||
         !['idle_seconds', 'max_machines', 'keep_hours'].every(positive) ||
         !['id', 'region', 'template'].every(key => machine[key] === undefined || (typeof machine[key] === 'string' && machine[key])) ||
         Object.keys(machine).some(key => !['id', 'region', 'lease_minutes', 'idle_seconds', 'template', 'max_machines', 'keep_hours'].includes(key)))
-      throw new Error('machine needs lease_minutes from 1 to 60, and may name a region, a template and positive whole idle_seconds, max_machines and keep_hours')
+      throw new Error('machine needs lease_minutes from 1 to 1440, and may name a region, a template and positive whole idle_seconds, max_machines and keep_hours')
   }
   return value
 }

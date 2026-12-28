@@ -295,7 +295,7 @@ export class DirectoryObject extends DurableObject<Env> {
     const movable = awake.filter(({ entry }) => entry.key in idle).sort((a, b) => idle[a.entry.key]! - idle[b.entry.key]!)
     for (const { entry, record } of movable) {
       if (count < max) break
-      if (attaching(record) || record.state === 'Attached' && record.session && await Host.session(this.env, record.session).handBusy()) continue
+      if (await this.#inUse(entry, record)) continue
       const released = await this.#lifecycle(entry).release(record.session ? this.#hand(record.session) : null).catch(() => null)
       if (released?.state !== 'Hibernated') continue
       await this.#setIdle(entry.key, null)
@@ -357,13 +357,29 @@ export class DirectoryObject extends DurableObject<Env> {
     const held = (await this.#records()).find(({ record }) => record.session === session)
     if (held && held.entry.key in idle) await this.#setIdle(held.entry.key, Date.now() + this.#settings().idleMs)
   }
+  /**
+   * Whether a machine is in use, so neither idle sleep nor making room may stop it: it is attaching, a turn runs in its session,
+   * or a process the agent started, such as a build left running after the turn, still runs there. Stopping the hand would kill
+   * that process. A check that fails counts as idle, so a broken machine still goes to sleep.
+   */
+  async #inUse(entry: Pooled, record: Machine.Record): Promise<boolean> {
+    if (attaching(record)) return true
+    if (record.state !== 'Attached' || !record.session) return false
+    if (await Host.session(this.env, record.session).handBusy()) return true
+    const where = this.#where()
+    const found = await MachineBoxd.create({ ...where, id: entry.id, wakeMs: where.timeoutMs }).runDetached(['pgrep', '-u', 'agent']).catch(error => {
+      console.error('machine process check failed:', error instanceof Error ? error.message.slice(0, 200) : 'error')
+      return null
+    })
+    return found?.exitCode === 0
+  }
   /** Puts idle automatic attachments to sleep, then deletes machines of ended tasks. A failed release is retried after another idle period; it never resends a lost call. */
   async #idleAlarm(idle: Record<string, number>) {
     const { idleMs } = this.#settings()
     for (const { entry, record } of await this.#records()) {
       const until = idle[entry.key]
       if (until === undefined || Date.now() < until) continue
-      if (attaching(record) || record.state === 'Attached' && record.session && await Host.session(this.env, record.session).handBusy()) {
+      if (await this.#inUse(entry, record)) {
         await this.#setIdle(entry.key, Date.now() + idleMs)
         continue
       }
