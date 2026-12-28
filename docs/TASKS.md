@@ -845,8 +845,9 @@ The thread opens as a chat at `?thread=<task ID>`, under the chat or space that
 started it, and reads, answers, opens and closes as that chat does. The
 numbered options of a pending question show as choices. A turn nobody wrote
 shows only the agent's side, except the first, which shows the task's
-description. Tool calls fold into one line per turn. A follow-up takes text
-only, so the thread's box has no attach button.
+description. Tool calls fold into one line per turn. Its box attaches images
+as a chat's does and sends them as the change's `images`; a message of only
+images shows just them, without the host's "Sent an image." text.
 
 ## Space task decisions
 

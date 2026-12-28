@@ -99,7 +99,7 @@
     if (!hit) return null;
     const {place, task} = hit, origin = place.kind === 'space' ? `space:${place.space}` : task.origin;
     const chat = app.addChat({session: sessionOf(id), kind: 'task', turns: []});
-    chat.title = task.details.title; chat.archived = task.archived;
+    chat.title = task.details.title; chat.archived = task.archived; chat.taskSession = task.session; // its images live under the task's own session
     chat.parent = app.chats().some(c => c.session === origin) ? origin : undefined;
     return chat;
   }
@@ -111,9 +111,9 @@
     if (app.current() !== chat.session) slideIn();
     app.navigate(app.linkOf(chat.session));
   }
-  async function change(place, task, next) {
+  async function change(place, task, next, images = {}) {
     const body = {id: task.id, revision: task.revision, change: next};
-    await app.api(place.kind === 'space' ? {op: 'space_task_change', space: place.space, ...body} : {op: 'tasks', command: {command: 'change', ...body}});
+    await app.api(place.kind === 'space' ? {op: 'space_task_change', space: place.space, ...body, ...images} : {op: 'tasks', command: {command: 'change', ...body}, ...images});
     await act.load(true);
   }
   async function run(place, task, next) {
@@ -127,7 +127,8 @@
     if (!hit) return;
     const {task} = hit, result = await app.api({op: 'task_conversation', session: task.session});
     fetchedAt[chat.session] = Date.now();
-    const turns = result.turns.map(turn => ({...turn, prompt: said(turn.prompt)}));
+    // An image-only message is stored with the host's stand-in text, which no one typed; it shows as just its images.
+    const turns = result.turns.map(turn => ({...turn, prompt: turn.images?.length && /^Sent (an image|\d+ images)\.$/.test(turn.prompt) ? '' : said(turn.prompt)}));
     // A start carries no words; the thread opens with what the task was asked to do, as a chat opens with its first message.
     if (turns[0] && !turns[0].prompt) turns[0].prompt = task.details.description || task.details.title;
     // A question the task asked outside a turn reads as its latest message, so its choices show as buttons.
@@ -255,7 +256,8 @@
     const hit = found(chat);
     if (!hit) throw new Error('This thread is not available.');
     const {place, task} = hit, asked = task.state.status === 'waiting_for_input';
-    await change(place, task, asked ? {command: 'answer', request: task.state.request, answer: job.prompt} : {command: 'followup', message: job.prompt});
+    // With images and no words, the host writes "Sent an image." as the person's text.
+    await change(place, task, asked ? {command: 'answer', request: task.state.request, answer: job.prompt} : {command: 'followup', message: job.prompt}, app.sentImages(job));
   }
   window.threads = {
     open, ensure: id => ensure(id), load, send, fold, actions, archive, blocker,

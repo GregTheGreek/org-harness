@@ -612,7 +612,7 @@ function pictures(urls) {
   }
   return [strip];
 }
-const imageUrls = (chat, ids) => ids?.map(id => isSpaceChat(chat) ? `/images/space/${encodeURIComponent(chat.space)}/${id}` : `/images/chat/${encodeURIComponent(chat.session)}/${id}`);
+const imageUrls = (chat, ids) => ids?.map(id => isSpaceChat(chat) ? `/images/space/${encodeURIComponent(chat.space)}/${id}` : chat.kind === 'task' ? `/images/thread/${encodeURIComponent(chat.taskSession)}/${id}` : `/images/chat/${encodeURIComponent(chat.session)}/${id}`);
 function viewImage(url) {
   const dialog = $('#dialog'), img = node('img'); img.src = url; img.alt = '';
   dialog.dataset.kind = 'image'; dialog.replaceChildren(img); if (!dialog.open) dialog.showModal();
@@ -1101,7 +1101,6 @@ function render(jump = false) {
   const pin = $('#pin'), isPinned = pins.includes(current);
   pin.hidden = !chat || !!parent || isArchived(chat); pin.className = `icon${isPinned ? ' on' : ''}`; pin.title = isPinned ? 'Unpin chat' : 'Pin chat'; pin.setAttribute('aria-pressed', String(isPinned));
   $('#more').hidden = chat?.kind === 'task' ? !window.threads.actions(chat).length : !space && !manageable(chat); if ($('#more').hidden) showMenu(false);
-  $('#attach').hidden = chat?.kind === 'task'; // a thread's follow-up takes text only
 
   const thread = $('#thread'); thread.replaceChildren();
   // Compact rows: one header per run of messages from the same sender within five minutes; later rows show their time on hover.
@@ -1582,7 +1581,7 @@ $('#view-team').addEventListener('click', showTeam);
 $('#me').addEventListener('click', showSettings);
 // The activity view (activity.js) is separate; it reads through this API and opens chats here.
 window.chatApp = {api, markdown, titleOf, chats: () => chats, signedIn: () => !!token, open: openChat, spaces: () => spaces, showSpace, renderSidebar, showSidebar,
-  navigate, linkOf, render, member: () => member, current: () => current, missing: () => missing, ready: () => ready, addChat: chat => { if (!chatOf(chat.session)) chats.push(chat); return chatOf(chat.session); },
+  navigate, linkOf, render, sentImages, member: () => member, current: () => current, missing: () => missing, ready: () => ready, addChat: chat => { if (!chatOf(chat.session)) chats.push(chat); return chatOf(chat.session); },
   where: () => ({session: current, space: chatOf(current)?.space || null})};
 if (!token) problem = 'Open a private desk URL to sign in.';
 if (phone.matches && (linked() || listed())) showSidebar(false);

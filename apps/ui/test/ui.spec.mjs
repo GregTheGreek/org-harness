@@ -1197,6 +1197,24 @@ test('a thread that asked takes the answer, and its menu archives it', async ({ 
   await expect(page.locator('#notice')).toContainText('This thread is archived.')
 })
 
+test('a thread takes images, with or without words, and shows them without the stand-in text', async ({ page, open }) => {
+  await open('/?thread=support-macros')
+  await expect(page.locator('#title')).toHaveText('Draft the support macros')
+  const screen = await page.screenshot()
+  await page.locator('#picker').setInputFiles({ name: 'screen.png', mimeType: 'image/png', buffer: screen })
+  const sent = page.waitForRequest(r => r.url().endsWith('/api') && r.postDataJSON()?.op === 'space_task_change')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  const body = (await sent).postDataJSON()
+  expect(body.change).toEqual({ command: 'followup', message: '' })
+  expect(body.images).toHaveLength(1)
+  expect(body.images[0]).toMatch(/^data:image\/png;base64,/)
+  const mine = thread(page).locator('.msg').filter({ has: page.locator('.msg-image') })
+  await expect(mine.locator('.msg-image img')).toHaveAttribute('src', /^\/images\/thread\/01900000-0000-7000-8000-0000000000b1\/[0-9a-f]{64}$/)
+  expect(await mine.locator('.msg-image img').evaluate(i => i.complete && i.naturalWidth > 0)).toBe(true)
+  await expect(thread(page)).not.toContainText('Sent an image.')
+  await shot(page, 'thread-image')
+})
+
 test("a thread's numbered question offers its options as choices, and a pick answers it", async ({ page, open }) => {
   await open('/?thread=press-list', 'owner', () => control.edit(state => {
     state.spaceTasks['launch-7f3a21'].find(t => t.id === 'press-list').state.question = 'Your call:\n\n1. **Embargo** – trade press gets it under embargo\n2. **Hold** – trade press waits for launch day'

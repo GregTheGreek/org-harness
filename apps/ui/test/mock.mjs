@@ -264,18 +264,18 @@ const handlers = {
     return { id, archived }
   },
   // As the desk's task change: one of the caller's private tasks, at its current revision.
-  tasks: (p, { command }) => {
+  tasks: (p, { command, images }) => {
     const task = (state.tasks[p] || []).find(t => t.id === command.id) || refuse('not found')
     if (command.command !== 'change') refuse('Only change is mocked.', 400)
-    changeTask(p, task, command.revision, command.change)
+    changeTask(p, task, command.revision, command.change, images)
     return { ...task }
   },
   // As the desk's space_task_change: a contributor of an open space, on a task at its revision.
-  space_task_change: (p, { space, id, revision, change }) => {
+  space_task_change: (p, { space, id, revision, change, images }) => {
     const s = spaceOf(space, p)
     if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('access denied')
     const task = (state.spaceTasks[space] || []).find(t => t.id === id) || refuse('not found')
-    changeTask(p, task, revision, change)
+    changeTask(p, task, revision, change, images)
     const { origin, attempt, archived, ...summary } = task
     return { task: { ...summary, account: 'launch' }, worker_admitted: false }
   },
@@ -415,11 +415,16 @@ export async function answer(principal, request) {
 export const control = { reset, refusals: () => refusals, edit: f => f(state), fail: f => faults.push({ times: 1, ...f }), deploy: () => { deploys++ } }
 
 // The task changes the UI sends, as the desk applies them: start, follow-up, answer, accept and cancel.
-function changeTask(p, task, revision, change) {
+// Like the Worker, images ride only on a follow-up or an answer, and stand in for empty text.
+function changeTask(p, task, revision, change, urls) {
   if (task.revision !== revision) refuse('revision conflict')
+  if (urls?.length && !['followup', 'answer'].includes(change?.command)) refuse('Only a follow-up or an answer carries images.', 400)
+  const ids = store(`thread/${task.session}`, urls), filled = ids.length === 1 ? 'Sent an image.' : `Sent ${ids.length} images.`
+  if (ids.length && change.command === 'followup' && !change.message?.trim()) change = { ...change, message: filled }
+  if (ids.length && change.command === 'answer' && !change.answer?.trim()) change = { ...change, answer: filled }
   const status = task.state.status, turns = state.taskTurns[task.session] ||= []
   // As the host's transcript: the person's own words and who said them, and no words for a start.
-  const at = (prompt, s) => turns.push({ request: `t-${task.id}-${turns.length + 1}`, prompt, sender: p, at_ms: Date.now(), state: s })
+  const at = (prompt, s) => turns.push({ request: `t-${task.id}-${turns.length + 1}`, prompt, sender: p, at_ms: Date.now(), state: s, ...withImages(ids) })
   const running = { status: 'running', process: 'p', stage: 'thinking', partial: '', steps: [] }
   if (change?.command === 'start') { if (status !== 'recorded') refuse('invalid input: only recorded tasks start'); task.state = { status: 'running', cause: { kind: 'start', started_by: p } }; at('', running) }
   else if (change?.command === 'followup') {

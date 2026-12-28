@@ -61,6 +61,8 @@ const WORKER_OPS = {
 export const WORKER_FIELDS = {
   conversation_send: [['images', "images = operation.op === 'conversation_send' || operation.op === 'conversation_queue' ? await Images.read(operation.images)"]],
   space_send: [['images', "delete (operation as { images?: unknown }).images"]],
+  space_task_change: [['images', "(op === 'space_task_change' || op === 'tasks') && (operation as { images?: unknown }).images !== undefined"]],
+  tasks: [['images', "(op === 'space_task_change' || op === 'tasks') && (operation as { images?: unknown }).images !== undefined"]],
 }
 
 export function operations() {
