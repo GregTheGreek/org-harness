@@ -296,6 +296,8 @@ struct Execution {
     #[serde(default)]
     refusal: Option<Refusal>,
     #[serde(default)]
+    size_recovery: SizeRecovery,
+    #[serde(default)]
     event: Option<Box<TaskEvent>>,
     /// The native request that runs the turn, when a restart replaced the turn's own ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -306,6 +308,27 @@ impl Execution {
     fn native(&self) -> &RequestId {
         self.native.as_ref().unwrap_or(&self.request)
     }
+
+    fn refuse(&mut self, reason: Refusal) -> bool {
+        if self.refusal.is_none()
+            && matches!(reason, Refusal::Bytes)
+            && matches!(self.size_recovery, SizeRecovery::Ready)
+        {
+            self.size_recovery = SizeRecovery::Pending;
+            true
+        } else {
+            self.refusal = Some(reason);
+            false
+        }
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+enum SizeRecovery {
+    #[default]
+    Unavailable,
+    Ready,
+    Pending,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -629,12 +652,12 @@ pub async fn execute(
         Command::PayloadRefused { process, request } => {
             active(&state, &log, &process, &request, true).await?;
             let run = state.execution.as_mut().ok_or(Error::InvalidRecord)?;
-            if run.event.is_some() || run.requests == 0 || run.refusal.is_some() {
+            if run.requests == 0 || run.refusal.is_some() {
                 return Err(Error::AccessDenied);
             }
-            run.refusal = Some(Refusal::Bytes);
+            let recover = run.refuse(Refusal::Bytes);
             save(&*sql, limits, &state).await?;
-            Ok(json!({"recorded":true}))
+            Ok(json!({"recorded":true,"recover":recover}))
         }
         Command::AttentionDigest {
             target,
@@ -998,6 +1021,15 @@ pub async fn execute(
                             },
                             recovering: recover.is_some(),
                             refusal: None,
+                            // Claude's size recovery replaces all media with placeholders. Never
+                            // substitute a placeholder for an image the member just sent.
+                            size_recovery: if attached == 0
+                                && state.selection.provider == Provider::Claude
+                            {
+                                SizeRecovery::Ready
+                            } else {
+                                SizeRecovery::Unavailable
+                            },
                             event: event.clone(),
                             native: None,
                         });
@@ -1221,9 +1253,13 @@ pub async fn execute(
                         "provider request exceeds admitted host budget".into(),
                     ));
                 }
-                run.refusal = Some(refusal);
+                let recover = run.refuse(refusal);
                 save(&*sql, limits, &state).await?;
-                return Ok(json!({"authorized":false,"reason":refusal.reason()}));
+                let mut result = json!({"authorized":false,"reason":refusal.reason()});
+                if recover {
+                    result["recover"] = json!(true);
+                }
+                return Ok(result);
             }
 
             run.requests += 1;
@@ -1293,6 +1329,12 @@ pub async fn execute(
                         continue;
                     }
                     Some("model.compaction.started") => (Stage::Compacting, ""),
+                    Some("model.compaction.completed") => {
+                        if matches!(run.size_recovery, SizeRecovery::Pending) {
+                            run.size_recovery = SizeRecovery::Unavailable;
+                        }
+                        continue;
+                    }
                     Some("model.call.started") => (Stage::Thinking, ""),
                     _ => continue,
                 };
@@ -1327,6 +1369,8 @@ pub async fn execute(
                     .as_str()
                     .map(str::to_owned)
                     .ok_or(StopReason::Failed)
+            } else if matches!(run.size_recovery, SizeRecovery::Pending) {
+                Err(StopReason::RequestTooLarge)
             } else {
                 Err(StopReason::Failed)
             };

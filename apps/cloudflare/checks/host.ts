@@ -655,6 +655,17 @@ async function verify() {
         return r?.status === 'completed' || undefined
       })
     }
+    // A 413 can shed previous images, but the model must never answer without a new attachment.
+    await api({ op: 'space_send', space: room, request: 'size-old', text: '@agent SPACE_SIZE_TEST' }, member)
+    Assert.equal(await until(async () => {
+      const r = await reply('size-old')
+      Assert.notEqual(r?.status, 'interrupted', JSON.stringify(r))
+      return r?.answer
+    }), 'Continued from summary')
+    const beforePhoto = (await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests
+    await api({ op: 'space_send', space: room, request: 'size-new', text: '@agent SPACE_NEW_IMAGE', images: [png] }, member)
+    Assert.equal(await until(async () => (await reply('size-new'))?.reason), 'request_too_large')
+    Assert.equal((await (await fetch(base + '/__fixture/metrics')).json() as { claudeRequests: number }).claudeRequests, beforePhoto + 1)
     const taskRoom = (await api({ op: 'space_create', name: 'Task room', goal: 'Track launch work' })).id as string
     await api({ op: 'space_member', space: taskRoom, principal: 'member', role: 'contributor' })
     const privateChat = await api({ op: 'session_new', role: 'executive' })

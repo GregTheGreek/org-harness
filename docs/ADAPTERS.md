@@ -411,13 +411,27 @@ budget. Once the last request is in flight, a final answer is still valid.
 The pre-tool guard blocks another tool because there is no request left
 to inspect its result. Earlier writes and pending approvals survive.
 
+Spaces, private chats and task Threads reuse native session history. Each
+request includes tool results from the current reply. The host limits the
+whole encoded request to 2,000,000 bytes, independently of the 200-call budget.
+
+[`Chat.ts`](../apps/cloudflare/src/Chat.ts) caps nanocode's automatic compaction
+window at one token per eight budget bytes (250,000 tokens on the Worker).
+At roughly four bytes per token this leaves half for growth, escaping, signatures
+and images. That estimate never replaces the exact byte check.
+
+On a host size refusal or provider HTTP 413, Claude can summarize once with
+media placeholders and continue. The host skips this fallback for turns with
+new images. Summary and follow-up calls use the original budget and deadline.
+If the summary request itself cannot fit, the turn stops.
+
 | Interrupted reason | What to do |
 | --- | --- |
 | `budget_exhausted` | The next model request exceeded `requests_per_turn`. Inspect existing work. Submit a fresh, scoped message with the interrupted ID in both `after` and `acknowledge` if more work is needed. |
-| `request_too_large` | The host rejected the request size or the provider returned HTTP 413. Inspect earlier effects and [review a clean continuation](LOCAL.md#clean-continuation-after-an-oversized-request). The session and organization objects check the source snapshot and current permissions. Concurrent work can advance the original session. |
+| `request_too_large` | The host or provider rejected the request size and automatic recovery was unavailable or failed. Inspect earlier effects and [review a clean continuation](LOCAL.md#clean-continuation-after-an-oversized-request). The session and organization objects check the source snapshot and current permissions. Concurrent work can advance the original session. |
 | `recovery_required` | A continuation stopped before the host observed native admission or a model request. Inspect native pending state and receipts. Preserve the session for review. |
 
-For local budget refusal the bridge records the cause, then signals
+For terminal local budget refusal the bridge records the cause, then signals
 cancellation while the pinned SDK still owns the active request. The refused
 request never goes to the provider. This avoids the [earlier pending-request
 failure](https://github.com/odyslam/remorse/blob/7a67ec0ca996b747e5be149c0e0563c5104efe03/docs/IDEAS.md#request-limit-recovery). It cannot clear a pre-existing

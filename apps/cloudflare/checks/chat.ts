@@ -215,6 +215,36 @@ try {
      await api(send('exhausted','Cannot reset a persistent budget','resume'),session,'fixture-owner',409)
    }else await api(send('exhausted','Cannot reset a persistent budget',suffix,suffix),session,'fixture-owner',409)
  }
+ if(provider==='claude'){
+   // A long conversation compacts before a model request reaches the byte budget, and one provider 413 compacts and retries.
+   const session='01a29970-b4fd-7569-bbcb-214eb1e7e5c0', request_bytes=160_000
+   await admin({op:'register',scope:owner,binding:binding(session)})
+   await fixture(session,'setup',{binding:binding(session),provider,policy:{request_bytes,requests_per_turn:200}})
+   let after:string|null=null
+   const turn=async (request:string,script:object)=>{
+     await fixture(session,'script',{measured:true,...script})
+     await api(send(request,request.toUpperCase()+' '+'x'.repeat(12_000),after),session)
+     after=request
+     return (await until(v=>v.conversation.turns.at(-1)?.request===request && v.conversation.turns.at(-1).state.status!=='running',session)).conversation.turns.at(-1).state
+   }
+   for(let n=1;n<=10;n++) Assert.equal((await turn('long-'+n,{steps:[null]})).status,'completed')
+   type Measurement = { bytes:number; compact:boolean; summary:boolean; result:boolean }
+   const long:Measurement[]=await fixture(session,'requests')
+   Assert.ok(long.some(r=>r.compact) && long.at(-1)?.summary,'long conversation used a summary')
+   const document={title:'Report',summary:'Test data',kind:'markdown',body:'LARGE_TOOL_RESULT'.padEnd(5000,'x'),evidence:'Synthetic',uncertainty:'Fixture'}
+   Assert.ok((await admin(tool('artifacts_write',{id:'report',expected:null,document},session))).success)
+   const reads=Array.from({length:40},()=>({name:'artifacts_read',input:{id:'report',revision:1}}))
+   Assert.equal((await turn('many-tools',{steps:[...reads,null]})).status,'completed')
+   const all:Measurement[]=await fixture(session,'requests')
+   const calls=all.slice(long.length)
+   Assert.equal(calls.filter(r=>!r.compact).length,reads.length+1)
+   Assert.ok(calls.some(r=>r.compact && r.result),'summarized tool results within the reply')
+   Assert.ok(calls.at(-1)?.summary)
+   for(const r of all) Assert.ok(r.bytes<=request_bytes,'request within byte budget')
+   Assert.equal((await turn('provider-413',{steps:[null,null],tooLarge:1})).status,'completed')
+   Assert.deepEqual(await turn('provider-413-twice',{steps:[null,null],tooLarge:2}),{partial:'',status:'interrupted',reason:'request_too_large'})
+   console.log('PASS long conversation compacts inside the byte budget; one 413 compacts and retries, a second stops '+provider)
+ }
  await fixture(peer,'script',{steps:[{name:'memory_read',input:{id:'shared-rule'}}],revoke:{scope:owner,revision:1,principal:'engineer'}})
  await api(send('revoke','Block after current membership is revoked','peer-first'),peer,'fixture-engineer')
  await new Promise(r=>setTimeout(r,1000))
@@ -228,7 +258,7 @@ try {
  const dbs = files.filter(p=>p.endsWith('.sqlite'))
  let privateRows=0
  for(const file of dbs){const db=new DatabaseSync(Path.join(dir,'storage',file),{readOnly:true});try { const tables=db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as {name:string}[]; if(tables.some(t=>t.name==='org_cloud_host')) { Assert.ok(!tables.some(t=>t.name==='org_conversations'),'chat transcript entered shared organization'); for(const table of tables.filter(t=>t.name.startsWith('org_'))) Assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM '+table.name).all()),/PRIVATE_HOSTED_PROMPT|PEER_PRIVATE_PROMPT/); } if(tables.some(t=>t.name==='org_conversations')) privateRows+=(db.prepare('SELECT COUNT(*) AS n FROM org_conversations').get() as {n:number}).n; } finally{db.close()} }
- Assert.equal(privateRows,5)
+ Assert.equal(privateRows,provider==='claude'?6:5)
  let receipts=0
  for(const file of dbs) {
    const db=new DatabaseSync(Path.join(dir,'storage',file),{readOnly:true})

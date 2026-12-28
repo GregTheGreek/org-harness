@@ -366,7 +366,7 @@ const UNAVAILABLE = {
   failed: () => 'The reply failed to start. Mention @agent again; if it repeats, ask the organization owner to check the host logs.',
 };
 const unavailable = reason => (UNAVAILABLE[reason] || UNAVAILABLE.failed)();
-const REASON = {cancelled: 'You stopped this reply.', failed: 'This reply failed before it finished.', host_restarted: 'The server restarted before this reply finished.', budget_exhausted: 'This reply used up its model request budget.', request_too_large: 'This request was too large for the model.', recovery_required: 'The agent could not recover from an earlier failed reply. Ask the organization owner to check the host logs.'};
+const REASON = {cancelled: 'You stopped this reply.', failed: 'This reply failed before it finished.', host_restarted: 'The server restarted before this reply finished.', budget_exhausted: 'This reply used up its model request budget.', request_too_large: 'The model couldn’t fit this conversation in one request. Try fewer images or less text, or start a new Thread with a short summary.', recovery_required: 'The agent could not recover from an earlier failed reply. Ask the organization owner to check the host logs.'};
 
 // GitHub-flavoured Markdown for chat messages. It builds DOM nodes, so no message can inject markup or raw HTML;
 // links open only http(s) and mailto addresses, and remote images show as links instead of loading.

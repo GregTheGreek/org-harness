@@ -53,6 +53,8 @@ flowchart TD
 
 A private conversation coordinates the same way. Only a Thread it or a Space
 spins off gets a virtual filesystem or a [hand](docs/MACHINES.md#development-machine).
+Hosted Spaces and Threads [summarize older context](docs/ADAPTERS.md#api-admission-and-recovery)
+between replies and during long runs of tool calls.
 
 In the hosted app, ask the agent for two independent jobs in a private
 Thread or a Space. It can [start both](docs/TASKS.md#follow-ups-from-chat) without a click,

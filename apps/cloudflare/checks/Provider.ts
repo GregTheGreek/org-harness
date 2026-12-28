@@ -7,7 +7,7 @@ const sse = (events: [string, unknown][]) =>
     { headers: { 'content-type': 'text/event-stream' } },
   )
 let step = 0
-export function response(code: { name: string; input: unknown } | null, provider = 'claude', answer = 'ok', s = step++) {
+export function response(code: { name: string; input: unknown } | null, provider = 'claude', answer = 'ok', s = step++, tokens = 8) {
   const tool = code !== null
   if (provider === 'antigravity') {
     const part = code ? { functionCall: { name: code.name, args: code.input } } : { text: answer }
@@ -47,7 +47,7 @@ export function response(code: { name: string; input: unknown } | null, provider
           content: [],
           stop_reason: null,
           stop_sequence: null,
-          usage: { input_tokens: 8, output_tokens: 0 },
+          usage: { input_tokens: tokens, output_tokens: 0 },
         },
       },
     ],
@@ -62,6 +62,17 @@ export function response(code: { name: string; input: unknown } | null, provider
         usage: { output_tokens: 4 },
       },
     ],
+    ['message_stop', { type: 'message_stop' }],
+  ])
+}
+
+/** A Claude server-side compaction answer. */
+export function compaction(summary: string, tokens: number) {
+  return sse([
+    ['message_start', { type: 'message_start', message: { id: 'm-compaction', type: 'message', role: 'assistant', model: 'claude-haiku-5-5', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: tokens, output_tokens: 0 } } }],
+    ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'compaction', content: summary, signature: 'fixture' } }],
+    ['content_block_stop', { type: 'content_block_stop', index: 0 }],
+    ['message_delta', { type: 'message_delta', delta: { stop_reason: 'compaction', stop_sequence: null }, usage: { output_tokens: 1 } }],
     ['message_stop', { type: 'message_stop' }],
   ])
 }

@@ -287,6 +287,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (JSON.parse(body).messages?.some((m: { content?: unknown }) => Array.isArray(m.content) && m.content.some((p: { type: string; text?: string }) => p.type === 'text' && p.text === '')))
       throw new Error('Empty text block')
     if (body.includes(passMarker)) return firstPass(body, JSON.parse(body), 'claude')
+    if (body.includes('SPACE_NEW_IMAGE')) return new Response('Oversized', { status: 413 })
+    if (body.includes('SPACE_SUMMARY')) return Provider.response(null, 'claude', 'Continued from summary')
+    if (body.includes('SPACE_SIZE_TEST')) {
+      if (JSON.parse(body).messages.flatMap(imagesOf).length) return new Response('Oversized', { status: 413 })
+      if (!body.includes('[image]')) throw new Error('Expected placeholders for earlier images')
+      return Provider.response(null, 'claude', 'SPACE_SUMMARY')
+    }
     if (body.includes('<task_start>')) {
       const title = body.match(/(?:Space|Private) (?:launch checklist|budget review)/)?.[0]
       if (!title) throw new Error('Unexpected task dispatch')

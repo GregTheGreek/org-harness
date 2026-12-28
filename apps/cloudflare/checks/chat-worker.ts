@@ -11,7 +11,8 @@ export { OrganizationObject, SmallObject } from './worker.ts'
 
 type Env = { COMPARISON?: string; ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; CHATS: DurableObjectNamespace }
 type Setup = { managed?: boolean; binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; routing?: Chat.create.Options['routing']; policy?: Partial<Chat.Policy> }
-type Script = { refuse?: boolean; failConnect?: boolean; answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
+/** `measured` reports input tokens as request bytes / 4 and answers Claude compaction requests. `tooLarge` answers that many requests with 413. */
+type Script = { measured?: boolean; tooLarge?: number; refuse?: boolean; failConnect?: boolean; answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
 function compared(organization: Session.Organization): Session.Organization {
   return { async execute(input) {
     const result = await organization.execute(input)
@@ -80,7 +81,11 @@ export class ChatObject extends DurableObject<Env> {
           const plan = await this.ctx.storage.get<Script>('fixtureScript')
           if (!live && !plan?.steps.length) throw new Error('Fixture script exhausted')
           const requests = await this.ctx.storage.get<unknown[]>('fixtureRequests') ?? []
-          requests.push(JSON.parse(await new Response(request.body as BodyInit).text()))
+          const text = await new Response(request.body as BodyInit).text()
+          const wire = JSON.parse(text)
+          // A long run's full requests together exceed a single storage value.
+          requests.push(plan?.measured ? { bytes: request.length, compact: wire.compaction?.type === 'summarize',
+            summary: text.includes('SCRIPTED_SUMMARY'), result: text.includes('LARGE_TOOL_RESULT') } : wire)
           await this.ctx.storage.put('fixtureRequests', requests)
           if (live) {
             if (this.pending) throw new Error('Overlapping requests')
@@ -101,6 +106,13 @@ export class ChatObject extends DurableObject<Env> {
             } }), init)
           }
           if (!plan) throw new Error('Missing script')
+          const tokens = plan.measured ? Math.ceil(request.length / 4) : 8
+          if (plan.measured && wire.compaction?.type === 'summarize') return Provider.compaction('SCRIPTED_SUMMARY ' + requests.length, 100)
+          if (plan.tooLarge) {
+            plan.tooLarge--
+            await this.ctx.storage.put('fixtureScript', plan)
+            return Response.json({ type: 'error', error: { type: 'request_too_large', message: 'Request exceeds the maximum allowed number of bytes.' } }, { status: 413 })
+          }
           const step = plan.steps.shift()!
           const answer = plan.verdict ?? plan.answer
           failConnect = !!plan.failConnect
@@ -108,7 +120,7 @@ export class ChatObject extends DurableObject<Env> {
           await this.ctx.storage.put('fixtureScript', plan)
           if (plan.revoke) await this.organization().execute({ op: 'member', ...plan.revoke, membership: { status: 'revoked' } })
           if (plan.refuse) return new Response('Request declined', { status: 400 })
-          const response = Provider.response(step, input.provider, answer, requests.length - 1)
+          const response = Provider.response(step, input.provider, answer, requests.length - 1, tokens)
           if (!plan.slow) return response
           const body = await response.text()
           const marker = input.provider === 'claude' ? 'event: content_block_stop' : 'event: response.output_item.done'

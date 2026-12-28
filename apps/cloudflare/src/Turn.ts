@@ -11,7 +11,8 @@ export function configuration(configuration: Contracts.AgentConfiguration, sessi
 export function dispatch(options: dispatch.Options): Contracts.RuntimeOptions['dispatch'] {
   return async (request, signal, timing) => {
     await options.check()
-    await options.charge(request.length)
+    const refusal = await options.charge(request.length)
+    if (refusal instanceof Response) return refusal
     const response = await options.send(request, AbortSignal.any([signal, options.signal]), timing, options.check)
     try { await options.check(); return response }
     catch (error) { await response.body?.cancel(); throw error }
@@ -23,6 +24,7 @@ export declare namespace dispatch {
     send: ProviderDispatch
     signal: AbortSignal
     check(): Promise<void>
+    /** A refusal response goes back to the native loop without sending the request. */
     charge(bytes: number): unknown
   }
 }

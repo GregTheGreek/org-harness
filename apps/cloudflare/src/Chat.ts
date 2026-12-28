@@ -79,21 +79,26 @@ export async function create(options: create.Options) {
     let inputRecorded = false
     let resolutions: unknown
     let procedure: readonly string[] | undefined
+    // Claude recognizes this error even when the upstream 413 had no structured body.
+    const tooLarge = () => Response.json({ type: 'error', error: { type: 'request_too_large', message: 'Request size limit exceeded.' } }, { status: 413 })
+    const refused = async (response: Response) => {
+      await response.body?.cancel()
+      if ((command('payload_refused') as { recover: boolean }).recover) return tooLarge()
+      job.abort.abort()
+      throw job.abort.signal.reason
+    }
     const send: Turn.ProviderDispatch = async (request, signal, timing, before) => {
       const observeInitial = (input.event || resolutions || input.research) && !inputRecorded
       if ((!inputs && !observeInitial && !procedure && !job.observeCorrection) || request.subagent) {
         const response = await options.dispatch(request, signal, timing, before)
-        if (!input.event && !request.subagent && response.status === 413) command('payload_refused')
+        if (!request.subagent && response.status === 413) return refused(response)
         return response
       }
       const bytes = request.body instanceof Uint8Array ? request.body : new Uint8Array(await new Response(request.body).arrayBuffer())
       const response = await options.dispatch({ ...request, body: bytes }, signal, timing, before)
+      if (response.status === 413) return refused(response)
       try {
         const body = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
-        if (!input.event && response.status === 413) {
-          command('payload_refused')
-          return response
-        }
         if (inputs && response.status >= 200 && response.status < 300) {
           try {
             const recorded = command('turn_inputs', { input: { ...inputs, images: input.images ?? [], body, status: response.status } }) as { recorded: boolean }
@@ -219,6 +224,9 @@ export async function create(options: create.Options) {
         },
         configuration: {
           ...Turn.configuration({ ...base, model: route.model }, identity.session), ...connection.configuration, scope: identity.session, hedge: input.hedge,
+          // Compact before a model request reaches the host byte budget. A token is about 4 bytes of request JSON, and
+          // half the budget stays free for escaping, thinking signatures and images, which cost bytes but few tokens.
+          auto_compact_window_tokens: Math.min(base.auto_compact_window_tokens ?? Infinity, Math.ceil(options.policy.request_bytes / 8)),
           ...(bound.transcript ? { inherited_transcript: bound.transcript } : {}),
           tools,
           ...(resume_model ? { resume_model } : {}),
@@ -241,9 +249,10 @@ export async function create(options: create.Options) {
           } },
           dispatch: Turn.dispatch({ send, signal: job.abort.signal, check,
             charge(bytes) {
-              const result = command('dispatch', { bytes, terminal: true }) as { authorized: true } | { authorized: false; reason: string }
+              const result = command('dispatch', { bytes, terminal: true }) as { authorized: true } | { authorized: false; reason: string; recover?: boolean }
               if (result.authorized === true) return
               if (result.authorized !== false || !result.reason) throw new Error('Dispatch admission unconfirmed')
+              if (result.recover === true) return tooLarge()
               job.abort.abort()
               job.abort.signal.throwIfAborted()
             } }),
