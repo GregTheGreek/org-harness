@@ -48,6 +48,7 @@ const HOSTED = {
   'conversation.host.model': ['string', 'apps/cloudflare/host/Worker.ts', 'enabled: true, backend: setup.provider, model: (result.host.routing as { model: string } | undefined)?.model ?? setup.model,'],
   'snapshot.models': ['object', 'apps/cloudflare/host/Worker.ts', 'snapshot.models = { available: await Model.available('],
   'snapshot.models.available': ['array', 'apps/cloudflare/host/Worker.ts', "snapshot.models = { available: await Model.available(env, who.principal === 'owner')"],
+  'snapshot.models.personal': ['boolean', 'apps/cloudflare/host/Worker.ts', 'env.CHATGPT_RELAY && { personal: true }'],
   'snapshot.models.providers': ['array', 'apps/cloudflare/host/Worker.ts', 'roles, providers: Model.providers(env) }'],
   'snapshot.models.providers[]': ['string', 'apps/cloudflare/host/Model.ts', "export function providers(env: Env): PlanTransport.Route['provider'][]"],
   'snapshot.models.available[]': ['string', 'apps/cloudflare/host/Model.ts', 'export async function available(env: Env, owner: boolean): Promise<string[]>'],

@@ -27,16 +27,18 @@ export async function start(env: Env, who: Member, space: string, message: { req
   try {
     // An open reply that cannot settle yet makes the organization answer `busy`.
     await settle(env, who, space).catch(error => console.error('space reply not settled:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
-    const { chat } = await Host.roles(env)
-    const signedIn = await model(env, chat)
+    const { chat } = await Host.roles(env, who.principal)
+    const selection = Model.selection(env, chat, who.principal)
+    const signedIn = await model(env, chat, selection.chatgpt)
     if (signedIn) return await refuse(signedIn)
     await Host.organization(env).execute({ op: 'initialize', owner: Host.owner(env) })
-    // A session keeps its model, so a new chat model starts the space's next reply in a new session.
+    // Even the same model needs a new session when the sender's personal account changes.
     const current = ok(await agent({ op: 'session' })) as Setup['binding'] | null
-    const fresh = current !== null && (await Host.session(env, current.session).provision({ binding: current, provider: Model.providerOf(chat), model: chat })).model !== chat
+    const pinned = current && await Host.session(env, current.session).provision({ binding: current, ...selection })
+    const fresh = pinned && (pinned.model !== chat || pinned.chatgpt !== selection.chatgpt)
     const opened = ok(await agent({ op: 'start', request: message.request, seq: message.seq, ...(fresh ? { fresh } : {}) })) as { binding?: Setup['binding']; prompt?: string; text?: string }
     if (!opened.binding || opened.prompt === undefined) return
-    const { stub, identity } = await session(env, opened.binding, chat)
+    const { stub, identity } = await session(env, opened.binding, selection)
     // A space holds no development machine: its agent hands shell work to tasks, which each get their own and reach it through
     // the host's origin.
     const turns = await read(stub, identity)
@@ -147,10 +149,9 @@ function ok(reply: TeamReply): unknown {
 }
 
 /** The space's session object, provisioned with `model` when it is new. An existing session keeps its own model. */
-async function session(env: Env, binding: Setup['binding'], model?: string) {
+async function session(env: Env, binding: Setup['binding'], selection?: ReturnType<typeof Model.selection>) {
   const stub = Host.session(env, binding.session)
-  const chosen = model ?? (await Host.roles(env)).chat
-  await stub.provision({ binding, provider: Model.providerOf(chosen), model: chosen })
+  if (selection) await stub.provision({ binding, ...selection })
   return { stub, identity: { scope: binding.context.scope, session: binding.session } }
 }
 
@@ -160,12 +161,13 @@ async function read(stub: ReturnType<typeof Host.session>, identity: { scope: Se
 }
 
 /** Null when the provider of the chat model is signed in, else why the agent cannot answer. */
-async function model(env: Env, chat: string): Promise<Refusal | null> {
+async function model(env: Env, chat: string, chatgpt?: string): Promise<Refusal | null> {
   const provider = Model.providerOf(chat)
+  if (provider === 'codex' && env.CHATGPT_RELAY && !chatgpt) return 'no_model'
   let state: string | undefined
   try {
     state = Model.method(env, provider) === 'key' ? ((await Model.keys(env).models()).includes(chat) ? 'authenticated' : 'signed_out')
-      : (await Model.account(env).status())[provider]?.state
+      : (await Model.account(env, provider).status())[provider]?.state
   }
   catch { return 'model_unconfirmed' }
   if (state === 'authenticated') return null

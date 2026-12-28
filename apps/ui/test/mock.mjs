@@ -100,7 +100,7 @@ function snapshot(principal) {
     // The hosted Worker sets `foreground`; see Worker.ts teamApi.
     foreground: { enabled: true, backend: state.roles.chat.startsWith('gpt-') ? 'codex' : 'claude', model: state.roles.chat },
     // The hosted Worker adds the models its plan serves and the one each role uses.
-    models: { available: member.owner ? available() : MODELS, roles: { ...state.roles }, providers: ['claude', 'codex'] },
+    models: { available: member.owner ? available() : MODELS, roles: { ...state.roles }, personal: !!state.relay, providers: ['claude', 'codex'] },
     model_review: { enabled: false }, reviewed_copies: state.endorsed?.[principal] || [], spaces, task_attempts: [], task_worker: { enabled: false }, tasks: [],
     visible_attention: member.owner ? Object.values(state.attention).filter(a => a.state.status === 'open').map(a => a.id) : [] }
 
@@ -372,7 +372,7 @@ const handlers = {
       if (Object.keys(roles).sort().join() !== 'chat,decision,hand' || Object.values(roles).some(m => !available().includes(m))) refuse('Pick a model the plan serves for each role.', 400)
       state.roles = { ...roles }
     }
-    return { available: available(), roles: { ...state.roles }, providers: ['claude', 'codex'] }
+    return { available: available(), roles: { ...state.roles }, personal: !!state.relay, providers: ['claude', 'codex'] }
   },
   space_stop: (p, { space, request }) => {
     const m = spaceOf(space, p).messages.find(m => m.request === request && m.reply?.status === 'running') || refuse('This reply is no longer running.')

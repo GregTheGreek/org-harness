@@ -29,6 +29,7 @@ export type Env = {
   GITHUB_APP_PRIVATE_KEY?: string
   RELAY_SECRET?: string
   RELAY_URL?: string
+  CHATGPT_RELAY?: Parameters<typeof import('nanocode-ts/plans/cloudflare/container').relay>[0]
   /** For example `https://team.cloudflareaccess.com`. */
   ACCESS_ISSUER: string
   ACCESS_AUDIENCE: string
@@ -53,7 +54,7 @@ export type Env = {
 }
 
 export type Member = { principal: string; project: string }
-export type Setup = { binding: Chat.create.Options['binding']; provider: string; model: string }
+export type Setup = { binding: Chat.create.Options['binding']; provider: string; model: string; chatgpt?: string }
 /** One admitted task turn, as the organization returned it. */
 /** `sender` is the member the turn runs as: who started the task, or the member of a private task. */
 export type Admitted = { binding: Setup['binding'] & { context: { task: string } }; event: unknown; attempt: unknown; request: string; prompt: string; sender?: string }
@@ -198,8 +199,8 @@ export function github(env: Env) {
 }
 
 /** The model each role uses on this host: the owner's choice, else the default. */
-export async function roles(env: Env): Promise<Model.Roles> {
-  return Model.roles(env, await directory(env).modelRoles())
+export async function roles(env: Env, principal?: string): Promise<Model.Roles> {
+  return Model.roles(env, await directory(env).modelRoles(!!env.CHATGPT_RELAY && principal === 'owner'))
 }
 
 export function spaceQueue(env: Env, space: string) {

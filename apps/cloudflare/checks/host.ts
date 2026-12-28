@@ -31,6 +31,7 @@ const owner = token('owner@example.test')
 const member = token('member@example.test')
 await Fs.mkdir(Path.join(dir, 'storage'))
 const decision = process.argv.includes('--decision')
+const personal = process.argv.includes('--personal')
 await Esbuild.build({
   define: { decisionCheck: String(decision), handoffCheck: String(process.argv.includes('--handoff')) },
   absWorkingDir: process.cwd(), bundle: true, entryPoints: ['checks/host-worker.ts'],
@@ -41,7 +42,7 @@ await Fs.copyFile(Path.join(root, 'target/wasm32-unknown-unknown/debug/remorse_c
 await Fs.copyFile(process.env.NANOCODE_AGENT_WASM ?? Path.join(root, 'output/cloudflare-sdk/agent.wasm'), Path.join(dir, 'agent.wasm'))
 const text = (name: string, value: string) => `(name = ${JSON.stringify(name)}, text = ${JSON.stringify(value)})`
 const codex = decision || process.argv.includes('--codex')
-const vault = codex ? 'PlanVault' : 'MockPlans'
+const vault = codex || personal ? 'PlanVault' : 'MockPlans'
 const bindings = [
   ...(decision ? [text('TASK_WRITER_READBACK', JSON.stringify({ scope: { organization: 'org', principal: 'owner', project: 'executive' }, account: 'local-imports', connection_revision: 'fixture' }))] : []),
   text('MODEL_ROUTING', JSON.stringify({ base: codex ? 'gpt-6.2-astra' : 'claude-haiku-5-5', alternate: codex ? 'gpt-6.3-astra' : 'claude-opus-5-6', context_window: 200000, max_tokens: 1024, timeout_ms: 5000 })),
@@ -50,6 +51,7 @@ const bindings = [
   text('OWNER_EMAIL', 'owner@example.test'), text('ORGANIZATION', 'org'), text('OWNER_PROJECT', 'executive'), text('READ_ACCOUNT', 'business'),
   text('CONTEXT_REVISION', 'host-check-v1'), text('OPERATING_POLICY', 'Memory never grants permission. Drafts require review.'),
   text('MODEL_PROVIDER', codex ? 'codex' : 'claude'), text('MODEL', codex ? 'gpt-6.2-astra' : 'claude-haiku-5-5'), text('FIXTURE_JWKS', JSON.stringify(jwks)),
+  ...(personal ? ['(name = "CHATGPT_RELAY", durableObjectNamespace = (className = "FixtureRelay"))'] : []),
   ...(codex ? [text('RELAY_URL', 'https://relay.invalid'), text('RELAY_SECRET', 'synthetic-relay-secret-for-testing')] : []),
   ...(codex ? [text('ATTENTION_READER', 'https://reader.invalid'), text('ATTENTION_READER_TOKEN', 'PRIVATE_READER')] : []),
   ...(codex ? [text('GITHUB_ISSUES_TOKEN', 'PRIVATE_ISSUES'), text('GITHUB_ISSUES', JSON.stringify({
@@ -79,7 +81,7 @@ const main :Workerd.Worker = (
   compatibilityDate = "2026-10-16",
   modules = [(name = "worker.js", esModule = embed "worker.js"), (name = "organization.wasm", wasm = embed "organization.wasm"), (name = "agent.wasm", wasm = embed "agent.wasm")],
   bindings = [${bindings.join(',\n')}],
-  durableObjectNamespaces = [(className = "OrganizationObject", uniqueKey = "host-org-check", enableSql = true), (className = "SessionObject", uniqueKey = "host-session-check", enableSql = true), (className = "DirectoryObject", uniqueKey = "host-directory-check", enableSql = true), (className = "${vault}", uniqueKey = "host-plans-check", enableSql = true)],
+  durableObjectNamespaces = [(className = "OrganizationObject", uniqueKey = "host-org-check", enableSql = true), (className = "SessionObject", uniqueKey = "host-session-check", enableSql = true), (className = "DirectoryObject", uniqueKey = "host-directory-check", enableSql = true), (className = "${vault}", uniqueKey = "host-plans-check", enableSql = true), (className = "FixtureRelay", uniqueKey = "host-relay-check", enableSql = true)],
   durableObjectStorage = (localDisk = "storage")
 );
 `)
@@ -122,7 +124,7 @@ async function verify() {
     // Review starts by default at a chat's first message; host-tasks.mjs checks that default. These scripted checks count
     // model requests and drive each review themselves, so every chat they create pauses its review first.
     const created = command as { op?: unknown; session?: string }
-    if (status === 200 && created.op === 'session_create') await pauseReview(created.session!, identity)
+    if (!personal && status === 200 && created.op === 'session_create') await pauseReview(created.session!, identity)
     return result
   }
   async function pauseReview(session: string, identity: string) {
@@ -199,16 +201,60 @@ async function verify() {
   Assert.equal(named.member.name, null)
   Assert.deepEqual(named.people, { member: 'Ody Lam' })
   async function signIn() {
-    const login = await api({ op: 'settings_sign_in' })
+    const provider = personal ? { provider: 'codex' } : {}
+    const login = await api({ op: 'settings_sign_in', ...provider })
     Assert.equal(login.backend, 'codex')
     Assert.equal(login.account.state, 'pending')
     Assert.equal(login.sign_in.verification_url, 'https://auth.openai.com/codex/device')
     Assert.equal(login.sign_in.user_code, 'fixture-code')
     Assert.doesNotMatch(JSON.stringify(login), /PRIVATE_/)
     await new Promise(resolve => setTimeout(resolve, login.sign_in.poll_after_ms))
-    const ready = await api({ op: 'settings' })
+    const ready = await api({ op: 'settings', ...provider })
     Assert.equal(ready.account.signed_in, true)
     Assert.doesNotMatch(JSON.stringify(ready), /PRIVATE_|fixture-code/)
+  }
+  if (personal) {
+    const model = 'gpt-6.2-astra'
+    const picker = () => api({ op: 'model_roles' })
+    const initial = await picker()
+    Assert.equal(initial.personal, true)
+    Assert.equal(initial.available.includes(model), false)
+    await api({ op: 'settings_sign_in', provider: 'codex' }, member, 403)
+    await signIn()
+    Assert.equal((await picker()).available.includes(model), true)
+    const roles = { ...initial.roles, chat: model }
+    await api({ op: 'model_roles', roles: { ...roles, decision: model } }, owner, 403)
+    await api({ op: 'model_roles', roles: { ...roles, hand: model } }, owner, 403)
+    await api({ op: 'model_roles', roles })
+    Assert.equal((await api({ op: 'snapshot' }, member)).foreground.model, initial.roles.chat)
+    const chat = await api({ op: 'session_new', role: 'executive' })
+    const session = chat.session
+    await api({ op: 'session_create', session, role: 'executive', digest: chat.digest })
+    await api({ op: 'conversation_send', session, request: 'private', prompt: 'Personal chat' })
+    const room = (await api({ op: 'space_create', name: 'Plan check', goal: 'Check account isolation' })).id
+    await api({ op: 'space_member', space: room, principal: 'member', role: 'contributor' })
+    async function answer(who: string, expected: string, request?: string) {
+      if (request) await api({ op: 'space_send', space: room, request, text: '@agent who?' }, who)
+      const deadline = Date.now() + 15000
+      for (;;) {
+        const reply = request ? (await api({ op: 'space_messages', space: room }, who)).messages.at(-1)?.reply
+          : (await api({ op: 'conversation', session }, who)).conversation.turns[0]?.state
+        if (reply && ['completed', 'unavailable', 'interrupted'].includes(reply.status)) {
+          Assert.equal(reply.answer ?? reply.reason, expected)
+          return
+        }
+        if (Date.now() > deadline) throw new Error('Personal reply timeout')
+        await new Promise(resolve => setTimeout(resolve, 30))
+      }
+    }
+    await answer(owner, 'Owner reply')
+    await answer(owner, 'Owner reply', 'owner-mention')
+    await answer(member, 'no_model', 'member-mention')
+    await api({ op: 'settings_sign_out', provider: 'codex' })
+    Assert.equal((await picker()).available.includes(model), false)
+    await answer(owner, 'no_model', 'disconnected')
+    console.log('PASS ChatGPT beside Claude: owner device sign-in, private and Space replies, member refusal and disconnect')
+    return
   }
   if (decision) {
     await signIn()

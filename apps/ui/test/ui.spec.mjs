@@ -1107,6 +1107,8 @@ test('ChatGPT device sign-in enables GPT chat with Claude signed out', async ({ 
   await shot(page, 'openai-device')
   control.edit(state => { state.openai = true })
   await dialog.getByLabel('Chat').selectOption('gpt-6.3-astra')
+  await expect(dialog.getByLabel('Decision').locator('option[value^="gpt-"]')).toHaveCount(0)
+  await expect(dialog.getByLabel('Hand').locator('option[value^="gpt-"]')).toHaveCount(0)
   await expect(page.locator('#model')).toContainText('gpt-6.3-astra')
   await page.reload()
   await expect(page.locator('#model')).toContainText('gpt-6.3-astra')

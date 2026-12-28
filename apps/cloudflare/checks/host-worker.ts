@@ -4,6 +4,7 @@ import * as Issues from '../host/GitHub.ts'
 import * as Host from '../host/Host.ts'
 import * as Session from '../src/Session.ts'
 import { DurableObject } from 'cloudflare:workers'
+import { secret } from 'nanocode-ts/plans/cloudflare/container'
 import { handoffStep } from './handoff-provider.ts'
 import * as Provider from './Provider.ts'
 import Worker, { DirectoryObject as HostedDirectory, SessionObject as HostedSession, OrganizationObject as HostedOrganization, type Env } from '../host/Worker.ts'
@@ -18,6 +19,18 @@ declare const handoffCheck: boolean
 
 type FixtureEnv = Env & { FIXTURE_JWKS: string }
 type PlanFixture = { status: unknown; unavailable?: boolean; delay_ms?: number }
+
+/** The private binding receives the SDK relay request. Stand in for Docker and ChatGPT only. */
+export class FixtureRelay extends DurableObject<FixtureEnv> {
+  override async fetch(request: Request) {
+    if (request.method !== 'POST' || request.url !== 'http://relay.internal/backend-api/codex/responses' ||
+        request.headers.get('chatgpt-account-id') !== 'PRIVATE_ACCOUNT' ||
+        request.headers.get('authorization') !== 'Bearer PRIVATE_TOKEN' ||
+        request.headers.get('x-nanocode-relay-secret') !== await secret(this.env.PLAN_SECRET) ||
+        (await request.json<{ model: string }>()).model !== 'gpt-6.2-astra') throw new Error('Incorrect private relay request')
+    return Provider.response(null, 'codex', 'Owner reply')
+  }
+}
 
 export class OrganizationObject extends HostedOrganization {
   #missWatch = false

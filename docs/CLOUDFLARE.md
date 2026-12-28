@@ -102,7 +102,7 @@ flowchart TD
 | `DIRECTORY` by `standing/organization/principal/project/assignment` | One [recurring assignment](SCHEDULING.md#standing-assignments) with an independent wake and run identity. |
 | `DIRECTORY` by `machine/organization` or `github/organization` | Separate machine lifecycle and per-member push connections. A machine assignment does not select a GitHub identity. |
 | `SESSIONS` by organization and session | [Session runtime](../apps/cloudflare/host/SessionObject.ts) for a private thread, space turn or task. Native gates, intake, receipts, eligible review and [one physical alarm](REVIEW.md#one-alarm-per-private-session). An authorized history query reads the target's own log. |
-| `PLANS` for the organization | [SDK vault and transport](../apps/cloudflare/host/Model.ts) for the owner's configured plan. No model credential belongs in an organization tool result. |
+| `PLANS` for the organization or `chatgpt/organization/owner` | The [SDK vault](../apps/cloudflare/host/Model.ts) seals the host plan and the owner's private ChatGPT connection separately. No model credential belongs in an organization tool result. |
 
 A transaction protects one object's storage. Across objects, reconcile by
 the original request, revision and receipt. A missing reply cannot prove a
@@ -397,16 +397,31 @@ plan family or a stale agent receipt blocks packaging.
 
 ### Connect OpenAI beside Claude
 
-Keep `modelProvider` set to `claude`. Without a relay, the owner opens **Model**,
+For the owner's personal ChatGPT plan, keep `modelProvider` set to `claude`
+and add `"chatgptRelay": true` to the runner's `apps/cloudflare/host/deploy.local.json`.
+Omit `relayUrl`. The runner needs Docker with Linux amd64 build support, the `cf`
+CLI with Containers support and permission to publish Cloudflare Containers.
+The next release builds the SDK relay and binds one private container to the
+Worker. It derives its own secret from the existing `PLAN_SECRET`. No API key,
+new Worker secret or public relay hostname is needed. Container usage can incur charges.
+
+Open **Model → Connect ChatGPT**, copy the device code and choose **Open ChatGPT**.
+Approve the code on OpenAI's site. Back in **Model**, pick a GPT model for **Chat**.
+Only the owner's new private Threads and Space replies use that selection.
+Other members keep the shared model. The personal connection does not run Decision,
+Hand or automatic private review. Existing sessions never switch between the
+personal plan and an API key. Start a new Thread when changing connection type.
+
+Without a relay, the owner opens **Model**,
 enters an OpenAI API key and picks a GPT model for **Chat**. No new Worker
 secret is required. The host checks the key against `api.openai.com/v1/models`,
 seals it with the existing `PLAN_SECRET` and stores it in the directory. It
 never returns the key and sends it only to `api.openai.com`.
 
-For ChatGPT device sign-in instead, configure `relayUrl` and `RELAY_SECRET`
-as above. The relay carries inference requests because chatgpt.com refuses
-direct requests from Workers. The owner chooses **Connect ChatGPT** and enters
-the one-time code on OpenAI's site.
+Hosts already using an external relay retain their existing `relayUrl` and
+`RELAY_SECRET` configuration and host-wide roles. Do not combine these settings
+with `chatgptRelay`. The relay carries inference requests because chatgpt.com
+refuses direct requests from Workers.
 
 The Chat model applies to new private Threads and the next Space reply. Existing
 private Threads keep their model. Disconnecting removes GPT from the choices

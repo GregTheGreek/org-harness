@@ -8,7 +8,8 @@ export { PlanVault } from 'nanocode-ts/plans/cloudflare'
 type Env = PlanTransport.route.Env & { PLANS: DurableObjectNamespace; DIRECTORY: DurableObjectNamespace; ORGANIZATION: string }
 
 const vault = Cloudflare.durable<Env>(env => env.PLANS)
-export const account = (env: Env) => vault(env, env.ORGANIZATION)
+export const account = (env: Env, provider?: string) =>
+  vault(env, env.CHATGPT_RELAY && provider === 'codex' ? `chatgpt/${env.ORGANIZATION}/owner` : env.ORGANIZATION)
 
 /** What each model role drives. `hand` is for turns that have the development hand attached. */
 export type Roles = { chat: string; decision: string; hand: string }
@@ -39,10 +40,17 @@ export async function available(env: Env, owner: boolean): Promise<string[]> {
   if (owner && extra) {
     // PlanVault.signedIn caches the pre-login result across a device exchange.
     if ('key' in extra) for (const model of await keys(env).models()) models.add(model)
-    else if ((await account(env).status().catch(() => null))?.codex.state === 'authenticated')
+    else if ((await account(env, 'codex').status().catch(() => null))?.codex.state === 'authenticated')
       for (const model of offered.codex) models.add(model)
   }
   return [...models]
+}
+
+export function selection(env: Env, model: string, principal: string) {
+  const provider = providerOf(model)
+  const personal = env.CHATGPT_RELAY && provider === 'codex'
+  if (personal && principal !== 'owner') throw new Error('ChatGPT is only available to the owner')
+  return { provider, model, ...(personal ? { chatgpt: principal } : {}) }
 }
 
 /**
@@ -103,6 +111,10 @@ export function keys(env: Env) {
 }
 export type Keys = ReturnType<typeof keys>
 
-export function dispatch(env: Env) {
-  return PlanTransport.create({ account: () => account(env), routes: PlanTransport.routes(env), key: () => keys(env).read() })
+export function dispatch(env: Env, chatgpt?: string) {
+  // Never switch a pinned session between the owner's plan and an organization key.
+  const routes = PlanTransport.routes(env).filter(route => chatgpt
+    ? chatgpt === 'owner' && env.CHATGPT_RELAY && route.provider === 'codex'
+    : !env.CHATGPT_RELAY || route.provider !== 'codex')
+  return PlanTransport.create({ account: () => account(env, chatgpt ? 'codex' : undefined), routes, key: () => keys(env).read() })
 }

@@ -122,11 +122,24 @@ export class DirectoryObject extends DurableObject<Env> {
     }
   }
   /** The owner's model choice for each role. Unset roles use defaults. */
-  async modelRoles(): Promise<Partial<Model.Roles>> {
-    return await this.ctx.storage.get<Partial<Model.Roles>>('modelRoles') ?? {}
+  async modelRoles(personal = false): Promise<Partial<Model.Roles>> {
+    const roles = await this.ctx.storage.get<Partial<Model.Roles>>('modelRoles') ?? {}
+    const chat = personal && await this.ctx.storage.get<string>('ownerChat')
+    return chat ? { ...roles, chat } : roles
   }
   async setModelRoles(roles: Model.Roles): Promise<void> {
-    await this.ctx.storage.put('modelRoles', roles)
+    if (!this.env.CHATGPT_RELAY) return this.ctx.storage.put('modelRoles', roles)
+    // Preserve the team's chat model while the owner uses their own plan.
+    await this.ctx.storage.transaction(async tx => {
+      if (roles.chat.startsWith('gpt-')) {
+        const shared = await tx.get<Partial<Model.Roles>>('modelRoles')
+        await tx.put('ownerChat', roles.chat)
+        await tx.put('modelRoles', { ...shared, decision: roles.decision, hand: roles.hand })
+      } else {
+        await tx.delete('ownerChat')
+        await tx.put('modelRoles', roles)
+      }
+    })
   }
   /** The owner's OpenAI API key, sealed by Model.keys. */
   async openaiKey(): Promise<{ sealed: string; models: string[] } | null> {

@@ -317,7 +317,7 @@ export class SessionObject extends DurableObject<Env> {
             return result
           },
         } }, false),
-        dispatch: Model.dispatch(this.env),
+        dispatch: Model.dispatch(this.env, setup.chatgpt),
         beforeTurn: async (request, resumed) => {
           if (!resumed) return
           if (prior?.turn?.request !== request) throw new Error('Lost turn context')
@@ -380,7 +380,7 @@ export class SessionObject extends DurableObject<Env> {
   }
   #reviewer() {
     return this.#review ??= this.#setup().then(setup => Review.create({
-      ...this.#options(setup), dispatch: Model.dispatch(this.env), schedule: this.#schedule,
+      ...this.#options(setup), dispatch: Model.dispatch(this.env, setup.chatgpt), schedule: this.#schedule,
       related: () => this.#related(setup.binding),
       evidence: read => Host.session(this.env, read.session).reviewEvidence(read),
     })).catch(error => { this.#review = undefined; throw error })
@@ -439,6 +439,8 @@ export class SessionObject extends DurableObject<Env> {
    */
   async converse(identity: Chat.Identity, command: Chat.Command, options: { origin?: string; sender?: string | undefined; images?: Images.Image[] } = {}) {
     if (command.op === 'send') {
+      const { chatgpt } = await this.#setup()
+      if (chatgpt && chatgpt !== options.sender) throw new Error('ChatGPT account does not match the sender')
       this.#origin = options.origin
       this.#sender = options.sender
       // A failed read leaves the agent told the sender is not connected; github_push still checks the real connection.
@@ -475,7 +477,9 @@ export class SessionObject extends DurableObject<Env> {
   /** Every private chat is reviewed with Host.reviewPolicy unless someone set its review explicitly. A review left incomplete
    * resumes at the next message. Automatic windows renew without resetting the cursor or attempt IDs. */
   async #reviewByDefault(identity: Chat.Identity) {
-    const { binding } = await this.#setup()
+    const { binding, chatgpt } = await this.#setup()
+    // A personal plan needs an explicit opt-in for background review.
+    if (chatgpt) return
     // A space's agent shares this method; task turns never send through it, and the review refuses task sessions anyway.
     if (spaceId(binding.context.scope)) return
     const mode = await this.ctx.storage.get<'on' | 'explicit' | 'paused'>('reviewDefault')

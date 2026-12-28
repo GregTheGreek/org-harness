@@ -1292,7 +1292,7 @@ function renderOpenai(body) {
     deviceCode(section, o.sign_in);
     act('Cancel sign-in', () => openaiCommand('settings_sign_out'));
   } else if (o && openaiConfirm) {
-    section.append(node('p', undefined, 'Disconnect OpenAI for everyone?'));
+    section.append(node('p', undefined, models.personal ? 'Disconnect your ChatGPT account?' : 'Disconnect OpenAI for everyone?'));
     act('Disconnect', () => openaiCommand('settings_sign_out'), true); act('Keep connected', () => { openaiConfirm = false; renderPlan(); });
   } else if (o && signedIn) act('Disconnect', () => { openaiConfirm = true; renderPlan(); });
   else if (o && o.method === 'key') {
@@ -1329,12 +1329,13 @@ function renderPlan() {
     const roles = node('div', 'roles');
     for (const [key, label] of [['chat', 'Chat'], ['decision', 'Decision'], ['hand', 'Hand']]) {
       const row = node('label', 'role', label), pick = node('select');
-      const groups = Object.groupBy(models.available, name => name.startsWith('gpt-') ? 'OpenAI' : 'Claude');
+      const available = models.personal && key !== 'chat' ? models.available.filter(name => !name.startsWith('gpt-')) : models.available;
+      const groups = Object.groupBy(available, name => name.startsWith('gpt-') ? 'OpenAI' : 'Claude');
       for (const [group, names] of Object.entries(groups)) {
         const parent = Object.keys(groups).length > 1 ? node('optgroup') : pick; if (parent !== pick) { parent.label = group; pick.append(parent); }
         for (const name of names) { const option = node('option', undefined, name); option.value = name; parent.append(option); }
       }
-      if (!models.available.includes(models.roles[key])) {
+      if (!available.includes(models.roles[key])) {
         const pinned = node('option', undefined, models.roles[key]); pinned.disabled = true; pick.append(pinned);
       }
       pick.value = models.roles[key]; pick.disabled = planBusy || openaiBusy;

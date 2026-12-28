@@ -20,6 +20,9 @@ async function settings(file = Path.join(root, 'deploy.local.json')) {
   if ('modelRouting' in value || 'MODEL_ROUTING' in value)
     console.warn('Automatic model selection is paused. The Worker uses the conversation model. Remove modelRouting from the host settings.')
   if ('relaySecret' in value || 'RELAY_SECRET' in value) throw new Error('Put RELAY_SECRET in host/.secrets.json only')
+  if ('chatgptRelay' in value && typeof value.chatgptRelay !== 'boolean') throw new Error('chatgptRelay must be a boolean')
+  if (value.chatgptRelay && (value.modelProvider !== 'claude' || value.relayUrl))
+    throw new Error('The private ChatGPT relay requires a Claude host without relayUrl')
   if ('attentionReaderToken' in value || 'ATTENTION_READER_TOKEN' in value) throw new Error('Put ATTENTION_READER_TOKEN in host/.secrets.json only')
   if ('attentionReader' in value) {
     const url = new URL(value.attentionReader)
@@ -60,13 +63,17 @@ const variables = value => ({
 const objects = { ORGANIZATIONS: 'OrganizationObject', SESSIONS: 'SessionObject', DIRECTORY: 'DirectoryObject', PLANS: 'PlanVault' }
 
 /** Bundles `Worker.ts` and copies both WASM modules into `dir`. */
-async function bundle(dir, { profile = 'release' } = {}) {
+async function bundle(dir, { profile = 'release', chatgptRelay } = {}) {
   const esbuild = createRequire(Path.join(harness, 'apps/cloudflare/package.json'))('esbuild')
   await Fs.mkdir(dir, { recursive: true })
   await esbuild.build({
     absWorkingDir: root,
     bundle: true,
-    entryPoints: [Path.join(root, 'Worker.ts')],
+    ...(chatgptRelay ? { stdin: { resolveDir: root, contents: `
+      export { default } from './Worker.ts'
+      export * from './Worker.ts'
+      export { RelayContainer } from 'nanocode-ts/plans/cloudflare/container'
+    ` } } : { entryPoints: [Path.join(root, 'Worker.ts')] }),
     plugins: [{ name: 'harness-wasm', setup(build) {
       build.onResolve({ filter: /(organization|agent)\.wasm$/ }, args => ({ path: './' + Path.basename(args.path), external: true }))
     } }, Ui.plugin],
@@ -85,18 +92,39 @@ async function pack(value, options = {}) {
   const out = Path.join(root, '.cloudflare/output/v1')
   await Fs.rm(out, { recursive: true, force: true })
   const dir = Path.join(out, 'workers/default')
-  await bundle(Path.join(dir, 'bundle'), options)
+  await bundle(Path.join(dir, 'bundle'), { ...options, chatgptRelay: value.chatgptRelay })
   const env = {}
   for (const [name, text] of Object.entries(variables(value))) env[name] = { type: 'text', value: text }
   for (const [name, exportName] of Object.entries(objects)) env[name] = { type: 'durable-object', worker: value.name, exportName }
+  const exports = Object.fromEntries(Object.values(objects).map(name => [name, { type: 'durable-object', storage: 'sqlite' }]))
+  if (value.chatgptRelay) {
+    // cf --prebuilt takes a local image tag. Only the SDK's relay files enter the Docker build context.
+    const name = `${value.name}-chatgpt`, localReference = `${name}:relay`
+    const context = await Fs.mkdtemp(Path.join(root, '.cloudflare/relay-'))
+    try {
+      await Fs.mkdir(Path.join(context, 'dist/plans/relay'), { recursive: true })
+      for (const file of ['relay.Dockerfile', 'dist/plans/relay/Relay.js', 'dist/plans/relay/main.js'])
+        await Fs.copyFile(Path.join(harness, 'vendor/nanocode-ts', file), Path.join(context, file))
+      ChildProcess.execFileSync('docker', ['build', '--platform', 'linux/amd64', '-t', localReference, '-f', 'relay.Dockerfile', '.'],
+        { cwd: context, stdio: 'inherit' })
+    } finally {
+      await Fs.rm(context, { recursive: true, force: true })
+    }
+    const container = Path.join(out, 'containers/chatgpt')
+    await Fs.mkdir(container, { recursive: true })
+    await Fs.writeFile(Path.join(container, 'container.config.json'), JSON.stringify({
+      name, image: { localReference }, maxInstances: 1, instanceType: 'lite', observability: { enabled: false },
+    }, null, 1))
+    env.CHATGPT_RELAY = { type: 'durable-object', worker: value.name, exportName: 'RelayContainer' }
+    exports.RelayContainer = { type: 'durable-object', storage: 'sqlite', container: name }
+  }
   // Code Mode cells for the development hand's tools.
   if (value.machine) env.LOADER = { type: 'worker-loader' }
   await Fs.writeFile(Path.join(out, 'config.json'), JSON.stringify({ buildContext: { isPreview: false } }, null, 1))
   await Fs.writeFile(Path.join(dir, 'worker.config.json'), JSON.stringify({
     // The Worker is reachable only on the hostname that Access protects: no workers.dev URL, no preview URLs.
     name: value.name, compatibilityDate: '2026-10-16', workersDev: false, previewUrls: false, domains: [value.hostname],
-    observability: { enabled: true }, env,
-    exports: Object.fromEntries(Object.values(objects).map(name => [name, { type: 'durable-object', storage: 'sqlite' }])),
+    observability: { enabled: true }, env, exports,
     manifest: { type: 'complete', mainModule: 'worker.js', modules: { 'worker.js': { type: 'esm' }, 'agent.wasm': { type: 'wasm' }, 'organization.wasm': { type: 'wasm' } } },
   }, null, 1))
   return out

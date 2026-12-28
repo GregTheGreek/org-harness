@@ -21,7 +21,7 @@ await esbuild.build({ absWorkingDir: root, stdin: {
   build.onResolve({filter:/\/Model\.ts$/},()=>({path:'model',namespace:'mock'}))
   build.onResolve({filter:/^harness:ui$/},()=>({path:'ui',namespace:'mock'}))
   build.onLoad({filter:/.*/,namespace:'mock'},args=>({contents: {
-    cloudflare: 'export class DurableObject {constructor(ctx,env){this.ctx=ctx;this.env=env}} export class RpcTarget {}',
+    cloudflare: 'export class DurableObject {constructor(ctx,env){this.ctx=ctx;this.env=env}} export class RpcTarget {} export class WorkerEntrypoint {}',
     wasm: 'export default globalThis.organizationModule',
     ui: 'export default {}',
     chat: 'export async function create(options){globalThis.chatCount++; return globalThis.createChat(options)}',

@@ -32,6 +32,15 @@ export function route(env: route.Env): Route {
 export function routes(env: route.Env): [Route, ...Route[]] {
   const host = route(env)
   if (host.provider !== 'claude') return [host]
+  const container = env.CHATGPT_RELAY
+  if (container) {
+    if (env.RELAY_URL) throw new Error('Choose one ChatGPT relay')
+    // Only workerd can load the Container module. The same route validator runs in Node at packaging time.
+    return [host, { provider: 'codex', relay: { async fetch(request) {
+      const { relay } = await import('nanocode-ts/plans/cloudflare/container')
+      return relay(container, { secret: env.PLAN_SECRET }).fetch(request)
+    } } }]
+  }
   return [host, env.RELAY_URL ? { provider: 'codex', relay: relay(env) } : { provider: 'codex', key: true }]
 }
 
@@ -53,6 +62,7 @@ export declare namespace route {
     readonly PLAN_SECRET: string
     readonly RELAY_SECRET?: string
     readonly RELAY_URL?: string
+    readonly CHATGPT_RELAY?: Parameters<typeof import('nanocode-ts/plans/cloudflare/container').relay>[0]
   }
 }
 
