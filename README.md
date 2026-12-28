@@ -62,6 +62,15 @@ subject to [worker capacity](docs/SCHEDULING.md#hosted-execution).
 Asking to track work for later leaves it idle. New reviewed notes default
 to the organization. Personal preferences stay private. See [audiences](docs/ACCESS.md#memory-audiences).
 
+## SDK source
+
+Edit `vendor/nanocode` and `vendor/nanocode-ts` directly and commit changes
+with the application. Native and WASM builds use `vendor/nanocode` directly;
+Cloudflare imports `vendor/nanocode-ts`. No submodule initialization or SDK
+fork push is required. Use `scripts/sdk-upstream check` to inspect upstream
+updates and `scripts/sdk-upstream update` to merge them locally. Follow the
+[update and conflict workflow](docs/SDK.md#updating-upstream) before pushing.
+
 ## How it works
 
 The two hosts share one [Rust team API](crates/README.md#naming).

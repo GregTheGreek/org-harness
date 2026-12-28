@@ -7,7 +7,7 @@ const root = Url.fileURLToPath(new URL('..', import.meta.url))
 const args = process.argv.slice(2)
 if (args.length > 1) throw new Error('Usage: node scripts/check-patches.ts [sdk-directory]')
 
-const sdk = Path.resolve(args[0] ?? Path.join(root, '../nanocodex'))
+const sdk = Path.resolve(args[0] ?? Path.join(root, '../nanocode'))
 const pin: { revision: string } = JSON.parse(
   Fs.readFileSync(Path.join(root, 'sdk-revision.json'), 'utf8'),
 )

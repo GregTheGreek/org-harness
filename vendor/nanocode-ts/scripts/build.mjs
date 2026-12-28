@@ -30,7 +30,7 @@ const nightlyFlags = nightly
   : [];
 const sysroot = nightly ?? spawnSync("rustc", ["--print", "sysroot"], { encoding: "utf8" }).stdout.trim();
 console.log("wasm Rust toolchain: " + (nightly ? "nightly (build-std + panic=immediate-abort)" : "default"));
-const remap = [[resolve("."), "/nanocode-ts"], [resolve("../nanocodex"), "/nanocodex"], [process.env.CARGO_HOME || join(homedir(), ".cargo"), "/cargo"], [sysroot, "/rust"]]
+const remap = [[resolve("."), "/nanocode-ts"], [resolve("../nanocode"), "/nanocodex"], [process.env.CARGO_HOME || join(homedir(), ".cargo"), "/cargo"], [sysroot, "/rust"]]
   .filter(([from]) => from)
   .map(([from, to]) => "--remap-path-prefix=" + from + "=" + to);
 const targetFeatures = "+simd128,+bulk-memory,+nontrapping-fptoint,+sign-ext,+mutable-globals,+multivalue,+reference-types,+extended-const,+relaxed-simd";
@@ -125,10 +125,10 @@ function directory(path) {
     else if (file.isFile()) include(child);
   }
 }
-for (const file of ["Cargo.toml", "Cargo.lock", "scripts/build.mjs", "src/wasm/prelude.js", "../nanocodex/Cargo.toml", "../nanocodex/Cargo.lock"]) include(file);
-for (const root of [".", "../nanocodex"]) for (const name of ["rust-toolchain", "rust-toolchain.toml", ".cargo/config", ".cargo/config.toml", "build.rs"]) if (existsSync(join(root, name))) include(join(root, name));
+for (const file of ["Cargo.toml", "Cargo.lock", "scripts/build.mjs", "src/wasm/prelude.js", "../nanocode/Cargo.toml", "../nanocode/Cargo.lock"]) include(file);
+for (const root of [".", "../nanocode"]) for (const name of ["rust-toolchain", "rust-toolchain.toml", ".cargo/config", ".cargo/config.toml", "build.rs"]) if (existsSync(join(root, name))) include(join(root, name));
 for (const file of readdirSync("src", { recursive: true }).filter(file => file.endsWith(".rs") || /^wasm[\\/].*\.js$/.test(file)).sort()) include(join("src", file));
-directory("../nanocodex/crates");
+directory("../nanocode/crates");
 const compiler = spawnSync("rustc", [...toolchainArgs, "--version", "--verbose"], { encoding: "utf8" });
 if (compiler.error) throw compiler.error;
 if (compiler.status !== 0) process.exit(compiler.status ?? 1);

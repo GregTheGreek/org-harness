@@ -23,16 +23,16 @@ SDK and application changes can share an ordinary remorse commit.
 record the last imported commits. These pins describe ancestry, not the complete source after local
 edits. The remorse commit and actual SDK tree IDs identify the integrated build.
 
-The tracked `vendor/nanocodex` symlink points to `nanocode`. It preserves the
-wrapper's upstream relative paths without a second Rust copy. Cargo excludes
-the SDK workspaces from the application workspace. The native build, agent WASM
-and application WASM all consume the same Rust source.
+The wrapper's Cargo manifest and build scripts point directly to `../nanocode`.
+Cargo excludes the SDK workspaces from the application workspace. The native
+build, agent WASM and application WASM all consume the same Rust source. There
+is no `vendor/nanocodex` alias.
 
 `scripts/bootstrap` and `scripts/bootstrap-cloudflare` acquire locked Cargo and
 npm dependencies only. They never clone, reset or update SDK source. Neither accepts a source argument.
 
 `scripts/verify-sdk` checks imported ancestry, ordinary tracked source, the
-compatibility symlink and the wrapper's `sdk-revision.json` against the Rust pin.
+direct Cargo paths and the wrapper's `sdk-revision.json` against the Rust pin.
 Full Git history is required for ancestry verification; do not use shallow clones.
 Stage new SDK source files before building. Tracked edits are supported, including
 unstaged edits. Source marked `assume-unchanged` or `skip-worktree` is rejected.

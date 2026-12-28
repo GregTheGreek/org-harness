@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory(prefix='sdk-subtrees-', dir=root/'output') as t
     for name in ('nanocode', 'nanocode-ts'):
         source = state/name
         init(source)
-        (source/'Cargo.toml').write_text(f'[package]\nname="{name}"\n')
+        (source/'Cargo.toml').write_text(f'[package]\nname="{name}"\n' + ('[dependencies]\nnanocode={path="../nanocode/crates/nanocode"}\n' if name == 'nanocode-ts' else ''))
         (source/'content').write_text('base\n')
         (source/'.gitignore').write_text('/output/\n')
         if name == 'nanocode-ts':
@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(prefix='sdk-subtrees-', dir=root/'output') as t
         run(app, 'git', 'subtree', 'add', f'--prefix=vendor/{name}', revision)
         (app/f'{name}.rev').write_text(revision+'\n')
         commit(app, 'record import')
-    (app/'vendor/nanocodex').symlink_to('nanocode')
+    (app/'Cargo.toml').write_text('[workspace]\n[workspace.dependencies]\nnanocode={path="vendor/nanocode/crates/nanocode"}\n')
     commit(app, 'share native and WASM source')
 
     def script(name, *args, ok=True, extra=None):
@@ -87,8 +87,8 @@ with tempfile.TemporaryDirectory(prefix='sdk-subtrees-', dir=root/'output') as t
     run(state, 'git', 'clone', '-q', '--no-local', str(app), str(clone))
     run(clone, str(clone/'scripts/verify-sdk'))
     assert not (clone/'vendor/nanocode/.git').exists()
-    assert (clone/'vendor/nanocodex').resolve() == clone/'vendor/nanocode'
-    assert git(clone, 'ls-files', '--stage', 'vendor/nanocodex').startswith('120000 ')
+    assert not (clone/'vendor/nanocodex').exists()
+    assert '../nanocode/crates/nanocode' in (clone/'vendor/nanocode-ts/Cargo.toml').read_text()
 
     artifact = app/'output/agent.wasm'
     artifact.parent.mkdir()
@@ -124,11 +124,19 @@ with tempfile.TemporaryDirectory(prefix='sdk-subtrees-', dir=root/'output') as t
     assert source()['sdk_tree'] != original['sdk_tree']
     content.chmod(0o644)
     alias = app/'vendor/nanocodex'
-    alias.unlink()
-    alias.symlink_to('../elsewhere')
+    alias.symlink_to('nanocode')
     assert script('verify-sdk', ok=False).returncode != 0
     alias.unlink()
-    alias.symlink_to('nanocode')
+    manifest = app/'vendor/nanocode-ts/Cargo.toml'
+    saved_manifest = manifest.read_text()
+    manifest.write_text(saved_manifest.replace('../nanocode/', '../nanocodex/'))
+    assert script('verify-sdk', ok=False).returncode != 0
+    manifest.write_text(saved_manifest)
+    application_manifest = app/'Cargo.toml'
+    saved_application_manifest = application_manifest.read_text()
+    application_manifest.write_text(saved_application_manifest.replace('vendor/nanocode/', '.deps/nanocode/'))
+    assert script('verify-sdk', ok=False).returncode != 0
+    application_manifest.write_text(saved_application_manifest)
     wrapper = app/'vendor/nanocode-ts/sdk-revision.json'
     saved = wrapper.read_text()
     wrapper.write_text(json.dumps({'revision': '0'*40}))

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
@@ -42,11 +43,31 @@ for name in ('nanocode', 'nanocode-ts'):
     require(not git('ls-files', '--others', '--exclude-standard', '--', f'vendor/{name}'),
             f'stage new files in vendor/{name} before building; generated files must be ignored')
     revisions[name] = revision
-alias = root/'vendor/nanocodex'
-require(alias.is_symlink() and os.readlink(alias) == 'nanocode', 'vendor/nanocodex must link to nanocode')
-require(git('ls-files', '--stage', '--', 'vendor/nanocodex').startswith('120000 '),
-        'vendor/nanocodex must be a tracked symlink')
-require(alias.resolve() == (root/'vendor/nanocode').resolve(), 'native and WASM must share one Rust tree')
+require(not (root/'vendor/nanocodex').exists() and not (root/'vendor/nanocodex').is_symlink(),
+        'vendor/nanocodex is obsolete; use vendor/nanocode directly')
+require(not git('ls-files', '--', 'vendor/nanocodex'), 'remove the tracked vendor/nanocodex alias')
+def source_path(filename, entry):
+    path = entry.get('path')
+    return isinstance(path, str) and (root/filename).parent.joinpath(path).resolve().is_relative_to(root/'vendor/nanocode')
+
+
+def check_dependencies(filename, table):
+    for name, entry in table.items():
+        if name.startswith('nanocode'):
+            require(isinstance(entry, dict) and source_path(filename, entry),
+                    f'{filename}: {name} must resolve under vendor/nanocode')
+
+
+application = tomllib.loads((root/'Cargo.toml').read_text())
+check_dependencies('Cargo.toml', application['workspace']['dependencies'])
+manifest_path = 'vendor/nanocode-ts/Cargo.toml'
+manifest = tomllib.loads((root/manifest_path).read_text())
+check_dependencies(manifest_path, manifest.get('dependencies', {}))
+for target in manifest.get('target', {}).values():
+    check_dependencies(manifest_path, target.get('dependencies', {}))
+for name, entry in manifest.get('patch', {}).get('crates-io', {}).items():
+    require(isinstance(entry, dict) and source_path(manifest_path, entry),
+            f'{manifest_path}: patch {name} must resolve under vendor/nanocode')
 wrapper = json.loads((root/'vendor/nanocode-ts/sdk-revision.json').read_text())
 require(wrapper['revision'] == revisions['nanocode'], 'wrapper SDK revision must match nanocode.rev')
 

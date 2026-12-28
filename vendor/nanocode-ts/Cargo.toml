@@ -84,21 +84,21 @@ local-cells = ["code-mode", "nanocode/local-cells"]
 heap-count = ["agents"]
 
 [dependencies]
-nanocode = { path = "../nanocodex/crates/nanocode", optional = true, default-features = false }
+nanocode = { path = "../nanocode/crates/nanocode", optional = true, default-features = false }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-nanocode-board = { path = "../nanocodex/crates/runtime/board", optional = true }
-nanocode-code-mode = { path = "../nanocodex/crates/runtime/code-mode", optional = true }
-nanocode-durability-core = { path = "../nanocodex/crates/core/durability", optional = true }
-nanocode-partitions = { path = "../nanocodex/crates/core/partitions", optional = true }
-nanocode-platform = { path = "../nanocodex/crates/core/platform", optional = true }
-nanocode-sync = { path = "../nanocodex/crates/core/sync", optional = true }
-nanocode-http = { path = "../nanocodex/crates/core/http", optional = true }
-nanocode-turnlog = { path = "../nanocodex/crates/core/turnlog", optional = true }
-nanocode-tool-host = { path = "../nanocodex/crates/runtime/tool-host", optional = true }
+nanocode-board = { path = "../nanocode/crates/runtime/board", optional = true }
+nanocode-code-mode = { path = "../nanocode/crates/runtime/code-mode", optional = true }
+nanocode-durability-core = { path = "../nanocode/crates/core/durability", optional = true }
+nanocode-partitions = { path = "../nanocode/crates/core/partitions", optional = true }
+nanocode-platform = { path = "../nanocode/crates/core/platform", optional = true }
+nanocode-sync = { path = "../nanocode/crates/core/sync", optional = true }
+nanocode-http = { path = "../nanocode/crates/core/http", optional = true }
+nanocode-turnlog = { path = "../nanocode/crates/core/turnlog", optional = true }
+nanocode-tool-host = { path = "../nanocode/crates/runtime/tool-host", optional = true }
 memchr = { version = "2", optional = true }
-nanocode-gatelog = { path = "../nanocodex/crates/core/gatelog", optional = true }
-nanocode-zstd = { path = "../nanocodex/crates/core/zstd", optional = true }
+nanocode-gatelog = { path = "../nanocode/crates/core/gatelog", optional = true }
+nanocode-zstd = { path = "../nanocode/crates/core/zstd", optional = true }
 futures-channel = { version = "0.3.31", optional = true }
 futures-executor = { version = "0.3.31", optional = true }
 futures-util = { version = "0.3.31", optional = true }
@@ -212,18 +212,18 @@ opt-level = 3
 opt-level = "s"
 
 [patch.crates-io]
-graviola = { path = "../nanocodex/crates/patches/graviola" }
-itoa = { path = "../nanocodex/crates/core/itoa" }
-memchr = { path = "../nanocodex/crates/core/memchr" }
-rustls = { path = "../nanocodex/crates/patches/rustls" }
-rustls-pki-types = { path = "../nanocodex/crates/patches/rustls-pki-types" }
-rustls-platform-verifier = { path = "../nanocodex/crates/patches/rustls-platform-verifier" }
-rustls-webpki = { path = "../nanocodex/crates/patches/rustls-webpki" }
-serde = { path = "../nanocodex/crates/patches/serde" }
-serde_core = { path = "../nanocodex/crates/patches/serde_core" }
-serde_derive = { path = "../nanocodex/crates/core/serde-derive" }
-serde_json = { path = "../nanocodex/crates/patches/serde_json" }
-unicode-normalization = { path = "../nanocodex/crates/core/unicode-normalization" }
+graviola = { path = "../nanocode/crates/patches/graviola" }
+itoa = { path = "../nanocode/crates/core/itoa" }
+memchr = { path = "../nanocode/crates/core/memchr" }
+rustls = { path = "../nanocode/crates/patches/rustls" }
+rustls-pki-types = { path = "../nanocode/crates/patches/rustls-pki-types" }
+rustls-platform-verifier = { path = "../nanocode/crates/patches/rustls-platform-verifier" }
+rustls-webpki = { path = "../nanocode/crates/patches/rustls-webpki" }
+serde = { path = "../nanocode/crates/patches/serde" }
+serde_core = { path = "../nanocode/crates/patches/serde_core" }
+serde_derive = { path = "../nanocode/crates/core/serde-derive" }
+serde_json = { path = "../nanocode/crates/patches/serde_json" }
+unicode-normalization = { path = "../nanocode/crates/core/unicode-normalization" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(nanocode_gates_only)', 'cfg(nanocode_claude_codex_only)', 'cfg(nanocode_claude_only)', 'cfg(nanocode_codex_only)'] }

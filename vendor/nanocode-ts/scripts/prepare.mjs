@@ -64,7 +64,7 @@ function unpack(bytes, source) {
 
 function buildable() {
   const cargo = spawnSync('cargo', ['--version'], { cwd: root, stdio: 'ignore' })
-  return cargo.status === 0 && existsSync(join(root, '..', 'nanocodex', 'Cargo.toml'))
+  return cargo.status === 0 && existsSync(join(root, '..', 'nanocode', 'Cargo.toml'))
 }
 
 if (current(dist, print)) {
@@ -98,7 +98,7 @@ if (current(dist, print)) {
         print +
         ' (' +
         source +
-        ' not found) and no Rust toolchain with ../nanocodex to build it. node scripts/release.mjs publishes ' +
+        ' not found) and no Rust toolchain with ../nanocode to build it. node scripts/release.mjs publishes ' +
         tag(print) +
         ' from a commit with these Rust inputs; pin a commit whose release exists, or set NANOCODE_TS_WASM_URL to a nanocode-wasm tarball.',
     )

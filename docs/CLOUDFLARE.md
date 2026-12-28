@@ -168,8 +168,7 @@ runs the SDK's own `build:ts`, then builds application WASM and the SDK's `front
 agent WASM with Antigravity and Pi enabled. The host imports package exports.
 The [boundary check](../apps/cloudflare/checks/boundaries.mjs) verifies the package location and catches deep imports and
 direct inbox driving in the application. The agent
-build reads the SDK through `vendor/nanocodex`, a tracked symlink to
-`vendor/nanocode`. Native and WASM builds share one Rust tree. The wrapper's
+build reads `vendor/nanocode` directly. Native and WASM builds share one Rust tree. The wrapper's
 `sdk-revision.json` must match the imported baseline in `nanocode.rev`.
 `scripts/verify-cloudflare-sdk` checks ancestry, metadata and actual source tree IDs.
 Tracked local SDK edits are supported; stage new files before building.

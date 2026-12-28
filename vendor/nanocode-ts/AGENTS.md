@@ -20,7 +20,7 @@ These principles come from nanocodexyz/nanocode's `AGENTS.md` and apply to every
 
 ## Project Principles
 
-- nanocode-ts compiles the nanocode Rust SDK (`../nanocodex`, pinned in `sdk-revision.json`) into one WebAssembly module, and hosts it from TypeScript in any runtime that instantiates WebAssembly: Cloudflare Workers, Node, Deno, and browsers. A host repository writes only TypeScript and builds no Rust.
+- nanocode-ts compiles the nanocode Rust SDK (`../nanocode`, pinned in `sdk-revision.json`) into one WebAssembly module, and hosts it from TypeScript in any runtime that instantiates WebAssembly: Cloudflare Workers, Node, Deno, and browsers. In Remorse, native and WebAssembly builds use the same vendored Rust tree.
 - Generic agent, durability, turn, and event logic belongs in the SDK. Host-agnostic bridge glue belongs in the root modules, each platform's runtime and wiring in its adapter folder, and an application's own tools, models, authorization policy, pages, and commands in the host repository.
 - Send models only the SDK's native prompts and tool text. nanocode-ts defines no system or developer instructions, workspace instructions, or tool description overrides. `instructions` stays an option for hosts.
 - Host-agnostic modules use only the standard web platform types: no Node APIs, no `@cloudflare/workers-types`, no Durable Object types. Hosts supply platform capabilities through the contracts in `Contracts.ts` or take an adapter's.

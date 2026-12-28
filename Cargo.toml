@@ -12,7 +12,7 @@ members = [
     "apps/local",
     "apps/cloudflare/bridge",
 ]
-exclude = ["vendor/nanocode", "vendor/nanocode-ts", "vendor/nanocodex"]
+exclude = ["vendor/nanocode", "vendor/nanocode-ts"]
 resolver = "2"
 
 [workspace.package]

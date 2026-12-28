@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { writeFileSync, mkdirSync } from 'node:fs'
 
-const BIN = process.env.CODE_MODE_BIN ?? '../nanocodex/target/release/examples/code_mode'
+const BIN = process.env.CODE_MODE_BIN ?? '../nanocode/target/release/examples/code_mode'
 const N = 50
 const cells = {
   empty: 'text(1)',
