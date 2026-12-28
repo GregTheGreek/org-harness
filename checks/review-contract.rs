@@ -163,7 +163,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let who = json!({"scope":scope,"session":"source"});
     let policy = json!({"interval_ms":60000,"timeout_ms":60000,"attempts":4,"requests":4,"requests_per_attempt":2,"request_bytes":4096,"page_gates":100,"page_bytes":500000,"proposals":4});
     missing_range(sql.clone()).await?;
-    let recall = recall::verify(sql.clone()).await?;
+    let recall = Box::pin(recall::verify(sql.clone())).await?;
     let source: remorse::SessionBinding = serde_json::from_value(binding.clone())?;
     remorse::SessionRegistry::open(sql.clone())
         .await?

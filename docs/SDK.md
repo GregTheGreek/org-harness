@@ -19,6 +19,14 @@ The source lives in [`vendor/nanocode`](../vendor/nanocode) and
 A normal clone includes both. There are no submodules or nested repositories.
 SDK and application changes can share an ordinary remorse commit.
 
+The Rust subtree includes upstream through `b9e809b5fd91890bd5488c0f0e1202d36b9bba92`.
+The TypeScript subtree includes upstream through `6c7052afcde6b83c63ca5120838db9a599571964`
+and retains the later fork changes. Both retain the local lifecycle and request
+bindings. The Rust update changes gate-event cursor numbering. Cursors from a
+previous SDK build do not name positions in the new numbering; resume at zero.
+The upstream format defaults are unchanged. A source update and local checks do
+not establish compatibility with production state or an older rollback build.
+
 [`nanocode.rev`](../nanocode.rev) and [`nanocode-ts.rev`](../nanocode-ts.rev)
 record the last imported commits. These pins describe ancestry, not the complete source after local
 edits. The remorse commit and actual SDK tree IDs identify the integrated build.
@@ -297,7 +305,7 @@ arbitrary crashes during tools or compaction.
    [host](CLOUDFLARE.md#ownership). Inspect the API and license at the revision
    you intend to install.
 2. For Rust or wrapper changes, check `sdk-revision.json`, both subtrees,
-   the compatibility symlink and both import revision files together. Keep [Cargo overrides](../Cargo.toml)
+   direct vendored paths and both import revision files together. Keep [Cargo overrides](../Cargo.toml)
    and the [compiler wrapper](../.cargo/config.toml). Acquire dependencies
    separately from offline checks. Rebuild both WASM modules.
 3. Run [native and Worker checks](../README.md#verify). Exercise refusal,
