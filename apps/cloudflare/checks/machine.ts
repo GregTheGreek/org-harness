@@ -116,7 +116,7 @@ async function run(vm: Vm, argv: string[]): Promise<{ exitCode: number; stdout: 
 async function answer(name: string, request: Record<string, any>[]): Promise<unknown[]> {
   if (name === 'Whoami') return [{ userId: 'fixture', displayName: 'fixture' }]
   if (name === 'CreateVmFromSnapshot') {
-    Assert.equal(request[0]!.snapshot, 'org-harness-template')
+    Assert.equal(request[0]!.snapshot, 'remorse-template')
     Assert.equal(request[0]!.isolated, true)
     // Named and labelled for the owner (owner@example.test) and the task, so the boxd dashboard shows whom each machine serves.
     Assert.match(request[0]!.name, /^owner-[0-9a-f]{6}$/)

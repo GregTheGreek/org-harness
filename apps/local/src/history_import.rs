@@ -285,20 +285,19 @@ pub fn run(root: &Path, member: &str, session: Option<&str>) -> Result<()> {
     {
         return Err("set HISTORY_IMPORT_AUTHORIZE=copy-retained-user-prompts-for-review to authorize copying retained user prompts into private review sources".into());
     }
-    let policy: Policy = serde_json::from_slice(&std::fs::read(
-        root.join(crate::service::files(root)?.config),
-    )?)?;
+    let policy: Policy =
+        serde_json::from_slice(&std::fs::read(root.join(crate::service::CONFIG))?)?;
     let member = PrincipalId::new(member)?;
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(crate::service::files(root)?.lock))?;
+        .open(root.join(crate::service::LOCK))?;
     lock.try_lock()
         .map_err(|_| "stop the server or operator before importing history")?;
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
-        let sql = Arc::new(Sqlite::exclusive(&root.join(crate::service::files(root)?.database), Synchronous::Full)?);
+        let sql = Arc::new(Sqlite::exclusive(&root.join(crate::service::DATABASE), Synchronous::Full)?);
         let result: Result<()> = async {
             if let Some(session) = session {
                 let session = SessionId::new(session)?;

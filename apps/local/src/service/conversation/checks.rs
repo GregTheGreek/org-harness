@@ -213,7 +213,7 @@ fn final_request_cannot_dispatch_a_tool() -> Result<()> {
         api(url,token,json!({"op":"conversation_send","session":session,"request":"last","prompt":"LAST_REQUEST"}),StatusCode::OK).await?;
         let stopped=wait(url,token,&session,1,"interrupted").await?;
         assert_eq!(stopped["conversation"]["turns"][0]["state"]["reason"],"budget_exhausted");
-        let snapshot=api(url,token,json!({"op":"snapshot","format":"records"}),StatusCode::OK).await?;
+        let snapshot=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
         assert!(snapshot["actions"].as_array().unwrap().is_empty());
         assert_eq!(calls.load(Ordering::SeqCst),1);
         Ok(())
@@ -236,7 +236,7 @@ fn foreground_learning_uses_only_the_admitted_message() -> Result<()> {
         let prompt="PRIVATE_MEMORY_REQUEST Please remember this. Use short replies.";
         api(url,token,json!({"op":"conversation_send","session":session,"request":"remember","prompt":prompt}),StatusCode::OK).await?;
         wait(url,token,&session,1,"completed").await?;
-        let snapshot=api(url,token,json!({"op":"snapshot","format":"records"}),StatusCode::OK).await?;
+        let snapshot=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
         let records=&snapshot["records"];
         assert!(records["candidates"].as_object().unwrap().is_empty());
         let notes=api(url,token,json!({"op":"memory_search","audience":"personal","query":"Short replies"}),StatusCode::OK).await?;
@@ -279,7 +279,7 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         assert!(first["host"]["turn_evidence"]["tool_starts"].as_u64().is_some_and(|count|count>=1));
         assert_eq!(first["host"]["turn_evidence"]["unmatched_tool_starts"],0);
         assert_eq!(first["host"]["vision_grounding"],json!({"mode":"shadow","request":"first","trigger":"prompt","observed":[]}));
-        let snapshot=api(url,token,json!({"op":"snapshot","format":"records"}),StatusCode::OK).await?;
+        let snapshot=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
         assert_eq!(snapshot["actions"][0]["state"]["status"],"pending_review");
         assert!(snapshot["records"]["endorsements"].as_object().unwrap().is_empty());
         assert!(snapshot["records"]["sources"].as_object().unwrap().is_empty());
@@ -308,7 +308,7 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         release.store(false,Ordering::SeqCst);
         api(url,token,json!({"op":"conversation_send","session":session,"request":"third","prompt":"Wait for my review","after":"second"}),StatusCode::OK).await?;
         nanocode_platform::timeout(Duration::from_secs(15),async { while calls.load(Ordering::SeqCst)<4 { nanocode_executor::yield_now().await; } }).await?;
-        api(url,token,json!({"op":"snapshot","format":"records"}),StatusCode::OK).await?;
+        api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
         api(url,token,json!({"op":"conversation_send","session":session,"request":"overlap","prompt":"Do not overlap","after":"third"}),StatusCode::CONFLICT).await?;
         let queue=|command: Value|json!({"op":"conversation_queue","session":session,"command":command});
         let new_prompt="I reviewed existing work; continue. Check the diagram.";
@@ -335,7 +335,7 @@ fn foreground_http_runs_native_tools_resumes_and_stops_without_replay() -> Resul
         assert_eq!(calls.load(Ordering::SeqCst),6,"one document read and no replay after interruption");
         api(url,token,send,StatusCode::OK).await?;
         api(url,token,json!({"op":"conversation_send","session":session,"request":"budget","prompt":"extra","after":"fourth"}),StatusCode::CONFLICT).await?;
-        let end=api(url,token,json!({"op":"snapshot","format":"records"}),StatusCode::OK).await?;
+        let end=api(url,token,json!({"op":"snapshot"}),StatusCode::OK).await?;
         assert_eq!(end["actions"].as_array().unwrap().len(),1,"cancelled tool ran");
         assert_eq!(end["actions"][0]["state"]["status"],"pending_review");
         let team=api(url,token,json!({"op":"team"}),StatusCode::OK).await?;
@@ -410,7 +410,7 @@ fn foreground_revocation_and_timeout_prevent_late_tool_effects() -> Result<()> {
                         scope.clone(),
                         TaskId::new(session.as_str())?,
                         AccountId::new("local-imports")?,
-                        Revision::new("desk-v3")?,
+                        Revision::new(crate::roles::PromptVersion::V3.revision())?,
                         vec![],
                         crate::roles::LegacyRole::Executive.policy(crate::roles::PromptVersion::V3),
                     )?

@@ -77,7 +77,7 @@ async function launch() {
 let running = await launch()
 const owner = { organization: 'org', principal: 'owner', project: 'executive' }
 const engineer = { organization: 'org', principal: 'engineer', project: 'engineering' }
-const binding = (scope: typeof owner, session: string) => ({ session, context: { scope, task: session, read_account: 'business', revision: 'desk-v2', preferences: [], operating_policy: 'Use current evidence. Memory never grants permission. Keep external actions reviewable.' } })
+const binding = (scope: typeof owner, session: string) => ({ session, context: { scope, task: session, read_account: 'business', revision: 'host-v1', preferences: [], operating_policy: 'Use current evidence. Memory never grants permission. Keep external actions reviewable.' } })
 const session = (scope: typeof owner, id: string, command: unknown) => ({ op: 'session', scope, session: id, command })
 const tool = (name: string, input: unknown, id = '01a29970-b4fd-7569-bbcb-214eb1e7e5bc') => ({ op: 'tool', root_session_id: id, context: { call_id: 'check', session_id: id, model: 'scripted', turn_id: 'turn', instruction_revision: null, origin: null, subagent: null }, name, input })
 async function send(command: unknown, path = '/inference-org') {
@@ -193,7 +193,7 @@ async function localAttachmentCheck(id: string) {
   async function phase(expected: string, token = ownerToken) {
     const deadline = Date.now() + 30000
     for (;;) {
-      const value = await api({ op: 'snapshot', format: 'records' }, token)
+      const value = await api({ op: 'snapshot' }, token)
       if (value.hand?.connection.status === expected) return value.hand
       Assert.ok(Date.now() < deadline, `hand did not become ${expected}: ${JSON.stringify(value.hand)}`)
       await new Promise(resolve => setTimeout(resolve, 25))
@@ -203,7 +203,7 @@ async function localAttachmentCheck(id: string) {
   const attach = (grant: any, token = ownerToken) => api({ op: 'hand_attach', endpoint, grant }, token)
   await start()
   try {
-    const original = await api({ op: 'snapshot', format: 'records' })
+    const original = await api({ op: 'snapshot' })
     Assert.equal(original.hand, null)
     const health = () => api({ op: 'host_health' })
     Assert.equal((await health()).hand.status, 'detached')
@@ -246,7 +246,7 @@ async function localAttachmentCheck(id: string) {
     await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'engineer', membership })
     const invite = await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })
     let memberToken = invite.token
-    Assert.equal((await api({ op: 'snapshot', format: 'records' }, memberToken)).hand, null)
+    Assert.equal((await api({ op: 'snapshot' }, memberToken)).hand, null)
     Assert.equal((await api({ op: 'host_health' }, memberToken)).hand.status, 'detached')
     await api({ op: 'hand_disconnect', id: connected.id }, memberToken, 409)
     if (provider !== 'pi') {
@@ -281,7 +281,7 @@ async function localAttachmentCheck(id: string) {
     await attach({ ...grant, workbench: { ...limits, request_bytes: limits.request_bytes + 1 } })
     const deadline = Date.now() + 30000
     for (;;) {
-      const hand = (await api({ op: 'snapshot', format: 'records' })).hand
+      const hand = (await api({ op: 'snapshot' })).hand
       Assert.notEqual(hand.connection.status, 'connected', 'catalog rejection was shown as connected')
       if (hand.connection.status === 'stopped') break
       Assert.ok(Date.now() < deadline)
@@ -300,9 +300,9 @@ async function localAttachmentCheck(id: string) {
     await revoke(owner, id)
     await attach(await issue(owner, id), memberToken)
     await phase('connected', memberToken)
-    Assert.equal((await api({ op: 'snapshot', format: 'records' })).hand.connection.status, 'stopped')
+    Assert.equal((await api({ op: 'snapshot' })).hand.connection.status, 'stopped')
     await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'engineer', membership: { status: 'revoked' } })
-    await api({ op: 'snapshot', format: 'records' }, memberToken, 401)
+    await api({ op: 'snapshot' }, memberToken, 401)
     Assert.equal((await fetch(running.base + '/hand-ready?session=' + id)).status, 400)
     await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'engineer', membership })
     memberToken = (await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })).token
@@ -311,15 +311,15 @@ async function localAttachmentCheck(id: string) {
     await phase('connected', memberToken)
     const oldToken = memberToken
     memberToken = (await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })).token
-    await api({ op: 'snapshot', format: 'records' }, oldToken, 401)
-    Assert.equal((await api({ op: 'snapshot', format: 'records' }, memberToken)).hand, null)
+    await api({ op: 'snapshot' }, oldToken, 401)
+    Assert.equal((await api({ op: 'snapshot' }, memberToken)).hand, null)
     Assert.equal((await fetch(running.base + '/hand-ready?session=' + id)).status, 400)
     await revoke(owner, id)
     await attach(await issue(owner, id))
     await phase('connected')
     await stop()
     await start()
-    const reopened = await api({ op: 'snapshot', format: 'records' })
+    const reopened = await api({ op: 'snapshot' })
     Assert.equal(reopened.hand, null)
     Assert.deepEqual(reopened.records.sources, original.records.sources)
     Assert.deepEqual(reopened.records.candidates, original.records.candidates)
@@ -352,9 +352,9 @@ async function localAttachmentCheck(id: string) {
     const hostConnected = await api({ op: 'hand_host_connect', endpoint: controlEndpoint, credential })
     Assert.equal(hostConnected.state.status, 'ready')
     Assert.ok(!JSON.stringify(hostConnected).includes(credential))
-    Assert.equal((await api({ op: 'snapshot', format: 'records' }, memberToken, 401)).hand_host, undefined)
+    Assert.equal((await api({ op: 'snapshot' }, memberToken, 401)).hand_host, undefined)
     memberToken = (await api({ op: 'team_invite', revision: (await api({ op: 'team' })).revision, principal: 'engineer' })).token
-    Assert.equal((await api({ op: 'snapshot', format: 'records' }, memberToken)).hand_host, null)
+    Assert.equal((await api({ op: 'snapshot' }, memberToken)).hand_host, null)
     await api({ op: 'hand_host_command', id: hostConnected.id, command: { op: 'revoke', review: initial.view.review } }, memberToken, 409)
     async function hostCommand(host: any, command: unknown, status = 200) {
       return api({ op: 'hand_host_command', id: host.id, command }, ownerToken, status)
@@ -381,7 +381,7 @@ async function localAttachmentCheck(id: string) {
       const stalePolicy = (await hostCommand(hostConnected, { op: 'inspect' })).state.view.review
       await send({ binding: binding(owner, id), policy: { ...hostPolicy, max_lease_ms: 120000 } }, '/configure-hand-control')
       await hostCommand(hostConnected, { op: 'issue', review: stalePolicy, expires_at_ms: Date.now() + 60000 }, 409)
-      Assert.equal((await api({ op: 'snapshot', format: 'records' })).hand_host.state.status, 'uncertain')
+      Assert.equal((await api({ op: 'snapshot' })).hand_host.state.status, 'uncertain')
       const fresh = await hostCommand(hostConnected, { op: 'inspect' })
       Assert.notEqual(fresh.state.view.review, stalePolicy)
       const unused = await control({ op: 'issue', review: fresh.state.view.review, expires_at_ms: Date.now() + 60000 })
@@ -393,21 +393,21 @@ async function localAttachmentCheck(id: string) {
       await api({ op: 'hand_host_connect', endpoint: running.base + '/control-redirect/' + id, credential }, ownerToken, 409)
       const loss = await api({ op: 'hand_host_connect', endpoint: running.base + '/control-loss/' + id, credential })
       await hostCommand(loss, { op: 'issue', review: loss.state.view.review, expires_at_ms: Date.now() + 60000 }, 409)
-      Assert.equal((await api({ op: 'snapshot', format: 'records' })).hand_host.state.status, 'uncertain')
+      Assert.equal((await api({ op: 'snapshot' })).hand_host.state.status, 'uncertain')
       await hostCommand(loss, { op: 'issue', review: loss.state.view.review, expires_at_ms: Date.now() + 60000 }, 409)
       const reconciled = await hostCommand(loss, { op: 'inspect' })
       Assert.equal(reconciled.state.view.lease.phase, 'issued')
       Assert.equal(reconciled.state.view.revision, loss.state.view.revision + 1)
       await hostCommand(loss, { op: 'revoke', review: reconciled.state.view.review })
     }
-    const lastHost = (await api({ op: 'snapshot', format: 'records' })).hand_host
+    const lastHost = (await api({ op: 'snapshot' })).hand_host
     await api({ op: 'hand_host_forget', id: 'stale' }, ownerToken, 409)
     await api({ op: 'hand_host_forget', id: lastHost.id })
-    Assert.equal((await api({ op: 'snapshot', format: 'records' })).hand_host, null)
+    Assert.equal((await api({ op: 'snapshot' })).hand_host, null)
     await api({ op: 'hand_host_connect', endpoint: controlEndpoint, credential })
     await stop()
     await start()
-    Assert.equal((await api({ op: 'snapshot', format: 'records' })).hand_host, null)
+    Assert.equal((await api({ op: 'snapshot' })).hand_host, null)
     await stop()
     const localDb = new DatabaseSync(Path.join(stateDir, 'remorse.sqlite'), { readOnly: true })
     try {

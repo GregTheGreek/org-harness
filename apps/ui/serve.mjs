@@ -1,13 +1,10 @@
 // Local preview: serves this folder and forwards POST /api to a running local server.
 // Usage: node apps/ui/serve.mjs [STATE_DIR] [PORT]. The server stays headless; this file is only a dev server.
 import http from 'node:http'
-import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-if (!process.argv[2] && existsSync('output/local') && existsSync('output/desk'))
-  throw new Error('Multiple local workspaces found. Pass a state directory explicitly.')
-const state = process.argv[2] || (existsSync('output/desk') ? 'output/desk' : 'output/local')
+const state = process.argv[2] || 'output/local'
 const port = Number(process.argv[3] || 8790)
 const server = new URL((await readFile(join(state, 'local-url.txt'), 'utf8')).trim())
 const files = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'],

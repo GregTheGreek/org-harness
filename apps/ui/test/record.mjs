@@ -42,7 +42,7 @@ try {
   await api(as.maya, { op: 'profile_set', name: ' ' })
 
   // A document whose import suggests a memory, then saved memories in two audiences.
-  const snap = await api(owner, { op: 'snapshot', format: 'records' })
+  const snap = await api(owner, { op: 'snapshot' })
   await api(owner, { op: 'change', revision: snap.records.revision, command: { op: 'import', id: 'handbook', title: 'Handbook', content: '# Review procedure\nCheck current records before changing them.\n- [ ] Review the latest record' } })
   const note = (audience, id, kind) => ({ op: 'memory_write', audience, id, expected: null, request: `${id}-write`, at_ms: 1700000000000, title: id, summary: 'Reusable operating knowledge', document: 'Details', kind,
     review: audience === 'personal' ? null : { evidence: 'Reviewed operating procedure', uncertainty: 'Point in time' } })
@@ -109,7 +109,7 @@ try {
   if (toggle) await api(owner, { op: 'workflow_set', id: toggle.id, enabled: !toggle.control.enabled, revision: toggle.control.revision })
   await api(owner, { op: 'workflows' })
   await api(owner, { op: 'organization_work', before: null })
-  for (const token of [owner, as.maya]) { await api(token, { op: 'activity' }); await api(token, { op: 'snapshot', format: 'records' }) }
+  for (const token of [owner, as.maya]) { await api(token, { op: 'activity' }); await api(token, { op: 'snapshot' }) }
   await api(owner, { op: 'settings' }, { status: 200 }).catch(() => null)
 
   // Refusals: the UI shows `error`.

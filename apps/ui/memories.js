@@ -41,7 +41,7 @@
   async function load() {
     try {
       // Hosts without chat review or connection learning refuse those reads; they then add no suggestions.
-      const [snapshot, sessions, learning] = await Promise.all([api({op: 'snapshot', format: 'records'}), api({op: 'sessions'}).catch(() => ({entries: []})),
+      const [snapshot, sessions, learning] = await Promise.all([api({op: 'snapshot'}), api({op: 'sessions'}).catch(() => ({entries: []})),
         api({op: 'connection_learning', control: {op: 'read'}}).catch(() => null)]);
       sample = learning?.status === 'review' && learning.review.proposal.observation && learning.review.memory?.status === 'editing' ? learning : null;
       records = snapshot.records; membership = snapshot.member?.membership || null; me = snapshot.member?.principal || ''; people = snapshot.people || {};

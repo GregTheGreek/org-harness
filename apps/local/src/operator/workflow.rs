@@ -344,7 +344,7 @@ fn native_operator_reopens_a_legacy_binding_without_rewriting_its_policy() -> Re
                     policy.scope.clone(),
                     TaskId::new("legacy-session")?,
                     AccountId::new("local-imports")?,
-                    Revision::new("desk-v1")?,
+                    Revision::new(PromptVersion::V1.revision())?,
                     vec![],
                     LegacyRole::Executive.policy(PromptVersion::V1),
                 )?,
@@ -363,7 +363,7 @@ fn native_operator_reopens_a_legacy_binding_without_rewriting_its_policy() -> Re
             let seed_calls = Arc::new(AtomicU64::new(0));
             let runtime = remorse::compose_claude(
                 &binding,
-                client(Phase::Revise, calls.clone(), "desk-v1")?
+                client(Phase::Revise, calls.clone(), PromptVersion::V1.revision())?
                     .with_transport(SeedModel(seed_calls.clone())),
                 ClaudeModel::Haiku55,
                 Thinking::Low,
@@ -394,7 +394,7 @@ fn native_operator_reopens_a_legacy_binding_without_rewriting_its_policy() -> Re
                 Some(binding.session().clone()),
                 remorse::RoleId::new("executive")?,
                 "Tighten the existing draft".into(),
-                client(Phase::Revise, calls.clone(), "desk-v1")?,
+                client(Phase::Revise, calls.clone(), PromptVersion::V1.revision())?,
                 ClaudeModel::Haiku55,
                 NonZeroU32::new(128).unwrap(),
                 run::policy(15_000, policy.request_bytes.get())?,

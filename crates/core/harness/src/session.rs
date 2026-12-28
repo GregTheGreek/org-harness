@@ -5,20 +5,19 @@ pub use recall::RecallPage;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_harness_sessions (session_id TEXT PRIMARY KEY, binding TEXT NOT NULL)";
-/// Session IDs that can never be bound again: a deleted space's sessions, and since
-/// private chats became deletable, a deleted chat's session too. The name predates that.
-const RETIRED: &str = "CREATE TABLE IF NOT EXISTS org_retired_space_sessions (session_id TEXT PRIMARY KEY, scope TEXT NOT NULL)";
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_session_bindings (session_id TEXT PRIMARY KEY, binding TEXT NOT NULL)";
+/// Deleting a private chat or a space permanently retires its session IDs.
+const RETIRED: &str = "CREATE TABLE IF NOT EXISTS org_retired_sessions (session_id TEXT PRIMARY KEY, scope TEXT NOT NULL)";
 const ARCHIVED: &str =
     "CREATE TABLE IF NOT EXISTS org_archived_sessions (session_id TEXT PRIMARY KEY)";
-const INSERT: &str = "INSERT INTO org_harness_sessions (session_id, binding) SELECT $1,$2 WHERE NOT EXISTS (SELECT 1 FROM org_retired_space_sessions WHERE session_id=$1) ON CONFLICT (session_id) DO NOTHING";
-const SELECT: &str = "SELECT binding FROM org_harness_sessions WHERE session_id = $1";
-const LIST: &str = "SELECT binding FROM org_harness_sessions ORDER BY session_id";
+const INSERT: &str = "INSERT INTO org_session_bindings (session_id, binding) SELECT $1,$2 WHERE NOT EXISTS (SELECT 1 FROM org_retired_sessions WHERE session_id=$1) ON CONFLICT (session_id) DO NOTHING";
+const SELECT: &str = "SELECT binding FROM org_session_bindings WHERE session_id = $1";
+const LIST: &str = "SELECT binding FROM org_session_bindings ORDER BY session_id";
 const RECOVERY: &str = "CREATE TABLE IF NOT EXISTS org_session_recoveries (
     source TEXT NOT NULL, request TEXT NOT NULL, destination TEXT NOT NULL UNIQUE,
     PRIMARY KEY(source,request))";
 const CLAIM: &str = "INSERT INTO org_session_recoveries(source,request,destination)
-    VALUES ($1,$2,(SELECT session_id FROM org_harness_sessions WHERE session_id=$3 AND binding=$4))
+    VALUES ($1,$2,(SELECT session_id FROM org_session_bindings WHERE session_id=$3 AND binding=$4))
     ON CONFLICT(source,request) DO UPDATE SET destination=CASE
         WHEN org_session_recoveries.destination=excluded.destination THEN excluded.destination END";
 const FORMAT: u32 = 1;
@@ -51,7 +50,7 @@ impl SessionRegistry {
         })?;
         let mut statements = vec![
             SqlStatement {
-                sql: "INSERT INTO org_session_starts (session_id, state) SELECT $1, 'prepared' WHERE NOT EXISTS (SELECT 1 FROM org_harness_sessions WHERE session_id = $1) AND NOT EXISTS (SELECT 1 FROM org_retired_space_sessions WHERE session_id = $1) ON CONFLICT(session_id) DO NOTHING",
+                sql: "INSERT INTO org_session_starts (session_id, state) SELECT $1, 'prepared' WHERE NOT EXISTS (SELECT 1 FROM org_session_bindings WHERE session_id = $1) AND NOT EXISTS (SELECT 1 FROM org_retired_sessions WHERE session_id = $1) ON CONFLICT(session_id) DO NOTHING",
                 params: vec![binding.session().as_str()],
             },
             SqlStatement {
@@ -152,7 +151,7 @@ impl SessionRegistry {
         }
         let scope = serde_json::to_string(scope)?;
         let query =
-            "SELECT session_id FROM org_retired_space_sessions WHERE scope=$1 ORDER BY session_id";
+            "SELECT session_id FROM org_retired_sessions WHERE scope=$1 ORDER BY session_id";
         let rows = self
             .sql
             .run(
@@ -244,7 +243,7 @@ impl SessionRegistry {
                         SqlAccess::Read,
                         "org_session_retired",
                         &[SqlStatement {
-                            sql: "SELECT 1 FROM org_retired_space_sessions WHERE session_id = $1 AND scope = $2",
+                            sql: "SELECT 1 FROM org_retired_sessions WHERE session_id = $1 AND scope = $2",
                             params: vec![session.as_str(), &encoded],
                         }],
                     )
@@ -274,7 +273,7 @@ impl SessionRegistry {
             )
             .await?;
         let mut statements = vec![SqlStatement {
-            sql: "INSERT INTO org_retired_space_sessions (session_id,scope) VALUES ($1,$2) ON CONFLICT(session_id) DO NOTHING",
+            sql: "INSERT INTO org_retired_sessions (session_id,scope) VALUES ($1,$2) ON CONFLICT(session_id) DO NOTHING",
             params: vec![session.as_str(), &encoded],
         }];
         for sql in [
@@ -284,7 +283,7 @@ impl SessionRegistry {
             "DELETE FROM org_conversations WHERE session = $1",
             "DELETE FROM org_tool_questions WHERE session = $1",
             "DELETE FROM org_deferred_reads WHERE session_id = $1",
-            "DELETE FROM org_harness_sessions WHERE session_id = $1",
+            "DELETE FROM org_session_bindings WHERE session_id = $1",
         ] {
             statements.push(SqlStatement {
                 sql,
@@ -334,6 +333,7 @@ impl SessionRegistry {
         Ok(sessions)
     }
     pub async fn open(sql: Arc<dyn Sql>) -> Result<Self, Error> {
+        crate::migration::apply(sql.as_ref()).await?;
         let schema = [
             SCHEMA,
             RETIRED,

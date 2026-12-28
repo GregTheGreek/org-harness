@@ -33,7 +33,7 @@ export async function verifyToolQuestions({api, owner, editor, restart}: Host) {
     }
     throw new Error('Tool question did not change state')
   }
-  await api({op: 'snapshot', format: 'records'}, editor)
+  await api({op: 'snapshot'}, editor)
   const session = await open()
   const {id, ticket, state} = await wait(session, true)
   Assert.equal(ticket.tool, 'request_member_input')

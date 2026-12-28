@@ -56,7 +56,7 @@ pub(crate) async fn run_with_chat(
 ) -> Result<()> {
     let foreground_enabled = chat.is_some();
     let sql = Arc::new(Sqlite::exclusive(
-        &root.join(crate::service::files(root)?.database),
+        &root.join(crate::service::DATABASE),
         Synchronous::Full,
     )?);
     let token = token();
@@ -95,7 +95,7 @@ pub(crate) async fn run_with_chat(
             .await
             {
                 Ok(Some((token, op, answer))) => {
-                    let snapshot = matches!(op, Operation::Snapshot { .. });
+                    let snapshot = matches!(op, Operation::Snapshot {});
                     let workflows = matches!(op, Operation::Workflows {});
                     let result = match team.authenticate(&token).await {
                         Ok(principal) => {
@@ -234,7 +234,7 @@ pub(crate) async fn run_with_chat(
     nanocode_executor::fs::rename(&marker, root.join("local-url.txt")).await?;
     writeln!(
         std::io::stdout(),
-        "Harness API: {url}\nState: {}\nLocal-only JSON API; no browser UI. {} Keep this connection descriptor private. Ctrl-C stops the service; state survives.",
+        "Remorse local API: {url}\nState: {}\nLocal-only JSON API; no browser UI. {} Keep this connection descriptor private. Ctrl-C stops the service; state survives.",
         root.display(),
         if automatic {
             "Model work explicitly enabled; inspect the snapshot for foreground/task/review limits."

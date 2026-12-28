@@ -60,7 +60,7 @@ def request(op=None, headers=None, status=200, method='POST', path='/api', raw=N
 
 
 def snapshot():
-    return request({'op':'snapshot', 'format': 'records'})
+    return request({'op':'snapshot'})
 
 
 def as_member(member_token, op, status=200):

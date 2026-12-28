@@ -268,7 +268,7 @@ mod tests {
             Some((RoleId::new("ops.v2").unwrap(), 3))
         );
         for other in [
-            "desk-v3",
+            "host-v1",
             "task-v1",
             "role2.0.x",
             "role2.01.x",

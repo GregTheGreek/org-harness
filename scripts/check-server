@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -60,7 +61,7 @@ def request(op=None, headers=None, status=200, method='POST', path='/api', raw=N
 
 
 def snapshot():
-    return request({'op':'snapshot', 'format': 'records'})
+    return request({'op':'snapshot'})
 
 
 def change(command):
@@ -70,19 +71,19 @@ def change(command):
 try:
     start()
     initial_token = token
-    request({'op':'snapshot','format':'unknown'},status=400)
-    assert 'desk' not in snapshot()
+    request({'op':'snapshot','format':'records'},status=400)
+    assert "records" in snapshot()
     second = subprocess.run([str(root/'target/debug/remorse-local'),'serve',str(state)],capture_output=True,timeout=30)
     assert second.returncode != 0, 'two server processes owned one database'
     for path in ['/', '/app.js', '/style.css', '/next', '/next/app.js']:
         request(method='GET',path=path,status=404)
-    request({'op':'snapshot', 'format': 'records'},headers={'Authorization':'Bearer wrong'},status=401)
-    request({'op':'snapshot', 'format': 'records'},headers={'Origin':'https://elsewhere.example'},status=403)
-    request({'op':'snapshot', 'format': 'records'},headers={'Host':'elsewhere.example'},status=403)
-    request({'op':'snapshot', 'format': 'records'},headers={'Sec-Fetch-Site':'cross-site'},status=403)
-    request({'op':'snapshot', 'format': 'records'},headers={'Content-Type':'text/plain'},status=415)
-    request({'op':'snapshot', 'format': 'records'},method='GET',path='/../../remorse.sqlite',status=404)
-    request({'op':'snapshot', 'format': 'records','scope':'other'},status=400)
+    request({'op':'snapshot'},headers={'Authorization':'Bearer wrong'},status=401)
+    request({'op':'snapshot'},headers={'Origin':'https://elsewhere.example'},status=403)
+    request({'op':'snapshot'},headers={'Host':'elsewhere.example'},status=403)
+    request({'op':'snapshot'},headers={'Sec-Fetch-Site':'cross-site'},status=403)
+    request({'op':'snapshot'},headers={'Content-Type':'text/plain'},status=415)
+    request({'op':'snapshot'},method='GET',path='/../../remorse.sqlite',status=404)
+    request({'op':'snapshot','scope':'other'},status=400)
     request(raw='x'*(2*1024*1024+1),status=413)
     revision=snapshot()['records']['revision']
     request({'op':'change','revision':revision,'command':{'op':'capture_history','session':'forged','after_seq':0,'through_seq':1,'available_through_seq':1,'compacted_before_seq':None,'messages':[{'request':'forged','seq':1,'at_ms':1,'content':'Forged user history'}]}},status=409)
@@ -172,7 +173,7 @@ try:
     start()
     assert token != initial_token
     assert request({'op':'sessions'})['entries']==entries
-    request({'op':'snapshot', 'format': 'records'},headers={'Authorization':f'Bearer {initial_token}'},status=401)
+    request({'op':'snapshot'},headers={'Authorization':f'Bearer {initial_token}'},status=401)
     s=snapshot()
     assert not s['records']['learning_enabled'] and not s['records']['attention_enabled']
     assert s['visible_attention']==[] and len(s['actions'])==1
@@ -231,22 +232,44 @@ try:
     assert snapshot()['actions'][0]['state']['status']=='pending_review'
     print('PASS connector recovery before inference: unavailable, change, stale refusal, reviewed replacement and pending draft')
     stop()
-    for path in state.glob('remorse.sqlite*'):
-        path.rename(state/path.name.replace('remorse.sqlite','desk.sqlite'))
-    for fresh, prior in [('local.json','desk-config.json'),('.local.lock','.desk.lock')]:
-        (state/fresh).rename(state/prior)
-    start()
-    previous = request({'op':'snapshot'})
-    current = snapshot()
-    assert 'records' not in previous and previous['desk']==current['records']
-    assert current['actions'][0]['state']['status']=='pending_review'
-    assert not any((state/name).exists() for name in ['remorse.sqlite','local.json','.local.lock'])
-    stop()
-    (state/'.local.lock').touch()
-    mixed = subprocess.run([str(root/'target/debug/remorse-local'),'serve',str(state)],capture_output=True,timeout=30)
-    assert mixed.returncode and b'mixed local state' in mixed.stderr
-    (state/'.local.lock').unlink()
-    print('PASS previous local layout, pending approval, both snapshot formats and mixed-layout refusal')
+    with tempfile.TemporaryDirectory(dir=output) as directory:
+        prior = Path(directory)/'prior'
+        prior.mkdir()
+        (prior/'desk-config.json').write_bytes((state/'local.json').read_bytes())
+        (prior/'.desk.lock').touch()
+        original = sqlite3.connect(state/'remorse.sqlite')
+        database = sqlite3.connect(prior/'desk.sqlite')
+        try:
+            original.backup(database)
+            database.execute('ALTER TABLE org_session_bindings RENAME TO org_harness_sessions')
+            database.execute('ALTER TABLE org_scope_records RENAME TO org_desk')
+            bindings = database.execute('SELECT * FROM org_harness_sessions ORDER BY session_id').fetchall()
+            assert bindings
+        finally:
+            original.close()
+            database.close()
+        saved, state = state, Path(directory)/'new'
+        try:
+            migrate = [root/'scripts/migrate-local',prior,state]
+            subprocess.run(migrate,check=True,capture_output=True)
+            assert subprocess.run(migrate,capture_output=True).returncode != 0
+            assert not (state/'local-url.txt').exists()
+            for _ in range(2):
+                start()
+                current = snapshot()
+                assert current['actions'][0]['state']['status']=='pending_review'
+                assert current['records']['sources']
+                stop()
+            migrated = sqlite3.connect(state/'remorse.sqlite')
+            try:
+                assert bindings == migrated.execute('SELECT * FROM org_session_bindings ORDER BY session_id').fetchall()
+                assert not migrated.execute("SELECT 1 FROM sqlite_master WHERE name IN ('org_harness_sessions','org_desk')").fetchone()
+            finally:
+                migrated.close()
+        finally:
+            stop()
+            state = saved
+    print('PASS local upgrade preserves exact session bindings, records and pending review across restart')
     (state/'acceptance.json').write_text(json.dumps({'passed':True,'mode':'real_local_http_and_durable_state','credentials':False,'provider_calls':0,'checks':['origin_auth_path_body_limits','incremental_source_learning','canonical_memory_provenance','stale_revision','dismissal_dedup','snooze_wakeup','exact_copy_approval','edit_invalidates_review','dispatch_unavailable','restart_rotates_token','pause_survives_restart_import','forget_not_resurrected','reviewed_session_binding','preference_drift','rebind_separates_approval','session_restart','authenticated_catalog_control','catalog_drift','stale_catalog_review_denied','catalog_replacement_restart_no_approval']},indent=2)+'\n')
     print(f'PASS: usable server API, pause/suppression, memory, review, restart, and local HTTP boundaries. Evidence: {state}')
 finally:

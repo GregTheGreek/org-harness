@@ -32,6 +32,13 @@ pub(crate) use remorse_team::api::now;
 use std::path::Path;
 
 #[cfg(not(target_family = "wasm"))]
+pub(crate) const DATABASE: &str = "remorse.sqlite";
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const CONFIG: &str = "local.json";
+#[cfg(not(target_family = "wasm"))]
+pub(crate) const LOCK: &str = ".local.lock";
+
+#[cfg(not(target_family = "wasm"))]
 pub fn run(
     root: &Path,
     review: Option<crate::review::Config>,
@@ -52,11 +59,10 @@ pub(crate) fn run_with_chat(
     tasks: Option<crate::task_worker::Launch>,
     chat: Option<conversation::Launch>,
 ) -> Result<()> {
-    let layout = files(root)?;
-    let config = root.join(layout.config);
+    let config = root.join(CONFIG);
     if root.exists() && !config.exists() {
         for entry in std::fs::read_dir(root)? {
-            if entry?.file_name() != layout.lock {
+            if entry?.file_name() != LOCK {
                 return Err(
                     "use an empty dedicated state directory, or an existing local workspace".into(),
                 );
@@ -74,7 +80,7 @@ pub(crate) fn run_with_chat(
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(layout.lock))?;
+        .open(root.join(LOCK))?;
     ownership
         .try_lock()
         .map_err(|error| format!("local workspace is already open or cannot be locked: {error}"))?;
@@ -94,42 +100,4 @@ pub(crate) fn run_with_chat(
         .enable_all()
         .build()?
         .block_on(server::run_with_chat(root, policy, review, tasks, chat))
-}
-
-#[cfg(not(target_family = "wasm"))]
-pub(crate) struct Files {
-    pub config: &'static str,
-    pub database: &'static str,
-    pub lock: &'static str,
-}
-
-#[cfg(not(target_family = "wasm"))]
-pub(crate) fn files(root: &Path) -> Result<Files> {
-    let current = Files {
-        config: "local.json",
-        database: "remorse.sqlite",
-        lock: ".local.lock",
-    };
-    let previous = Files {
-        config: "desk-config.json",
-        database: "desk.sqlite",
-        lock: ".desk.lock",
-    };
-    let present = |layout: &Files| -> std::io::Result<bool> {
-        for name in [layout.config, layout.database, layout.lock] {
-            if root.join(name).try_exists()? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
-    if !present(&previous)? {
-        return Ok(current);
-    }
-    if present(&current)? {
-        return Err(
-            "mixed local state layouts; select a single workspace before opening it".into(),
-        );
-    }
-    Ok(previous)
 }

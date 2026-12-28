@@ -79,7 +79,7 @@ Use `remorse` for Rust integrations and `remorse-local` for the command line.
 | Where you are working | Start here |
 | --- | --- |
 | Hosted application | The [Cloudflare Worker](docs/CLOUDFLARE.md#host-worker) serves the [client](docs/CLIENT.md) and authenticated `POST /api`. Check [reads that can start work](docs/CLOUDFLARE.md#reads-that-can-start-work) before inspecting a live installation. See [client coverage](docs/UI-GAPS.md) for missing controls. |
-| Local development | `scripts/serve` starts the [local server](docs/LOCAL.md#choose-a-mode) on loopback. Model execution needs separate consent. See [backend setup](docs/BACKENDS.md#local-setup). |
+| Local development | `scripts/serve` starts the [local server](docs/LOCAL.md#choose-a-mode) on loopback. [Upgrade existing state](docs/LOCAL.md#local-state) before switching versions. Model execution needs separate consent. See [backend setup](docs/BACKENDS.md#local-setup). |
 | Custom integration | [Adapters](docs/ADAPTERS.md) expose narrower contracts. Use the [route matrix](docs/CLOUDFLARE.md#worker-and-adapter-coverage) to distinguish them from installed endpoints. |
 
 | Change | Owning references |

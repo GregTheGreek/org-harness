@@ -29,7 +29,7 @@ use std::{
 pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_tasks (scope TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,record TEXT NOT NULL,PRIMARY KEY(scope,id))";
 const OUTBOX: &str = "CREATE TABLE IF NOT EXISTS org_task_outbox (scope TEXT NOT NULL,id TEXT NOT NULL,revision TEXT NOT NULL,event TEXT NOT NULL,delivered TEXT NOT NULL,PRIMARY KEY(scope,id,revision))";
 const SAVE: &str = "INSERT INTO org_tasks (scope,id,revision,record) SELECT $1,$2,$3,$4 WHERE $5 = '0' OR EXISTS (SELECT 1 FROM org_tasks WHERE scope = $1 AND id = $2 AND revision = $5) ON CONFLICT(scope,id) DO UPDATE SET revision = excluded.revision,record = excluded.record WHERE org_tasks.revision = $5 RETURNING record";
-const PROPOSE: &str = "INSERT INTO org_tasks (scope,id,revision,record) SELECT $1,$2,$3,$4 WHERE EXISTS (SELECT 1 FROM org_desk WHERE scope=$1 AND revision=$5) ON CONFLICT(scope,id) DO NOTHING RETURNING record";
+const PROPOSE: &str = "INSERT INTO org_tasks (scope,id,revision,record) SELECT $1,$2,$3,$4 WHERE EXISTS (SELECT 1 FROM org_scope_records WHERE scope=$1 AND revision=$5) ON CONFLICT(scope,id) DO NOTHING RETURNING record";
 const EVENT: &str = "INSERT INTO org_task_outbox (scope,id,revision,event,delivered) SELECT $1,$2,$3,$4,'no' WHERE EXISTS (SELECT 1 FROM org_tasks WHERE scope = $1 AND id = $2 AND revision = $3 AND record = $5) ON CONFLICT(scope,id,revision) DO NOTHING";
 const ARCHIVED: &str = "CREATE TABLE IF NOT EXISTS org_archived_tasks (scope TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(scope,id))";
 const READ: &str = "SELECT record FROM org_tasks WHERE scope = $1 AND id = $2";
@@ -315,7 +315,10 @@ impl ScopedTasks {
         let revision = task.revision.to_string();
         let (sql, base) = match guard {
             Guard::Task(expected) => (SAVE, expected.to_string()),
-            Guard::Records(expected) => (PROPOSE, expected.to_string()),
+            Guard::Records(expected) => {
+                crate::migration::apply(self.sql.as_ref()).await?;
+                (PROPOSE, expected.to_string())
+            }
         };
         let encoded = serde_json::to_string(&task)?;
         let encoded_event = event

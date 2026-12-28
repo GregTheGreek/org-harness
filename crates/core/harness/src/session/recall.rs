@@ -5,11 +5,11 @@ use std::num::{NonZeroU32, NonZeroUsize};
 
 pub(super) const INDEX: &str = "CREATE TABLE IF NOT EXISTS org_session_recall (scope TEXT NOT NULL, account TEXT NOT NULL, prepared INTEGER NOT NULL, session_id TEXT NOT NULL, PRIMARY KEY(scope,account,prepared,session_id))";
 pub(super) const PROGRESS: &str = "CREATE TABLE IF NOT EXISTS org_session_backfill (id INTEGER PRIMARY KEY, through_id TEXT NOT NULL, last_id TEXT NOT NULL)";
-pub(super) const START: &str = "INSERT INTO org_session_backfill (id,through_id,last_id) VALUES (1,'',COALESCE((SELECT MAX(session_id) FROM org_harness_sessions),'')) ON CONFLICT(id) DO NOTHING";
+pub(super) const START: &str = "INSERT INTO org_session_backfill (id,through_id,last_id) VALUES (1,'',COALESCE((SELECT MAX(session_id) FROM org_session_bindings),'')) ON CONFLICT(id) DO NOTHING";
 const PAGE: &str = "SELECT session_id FROM org_session_recall WHERE scope=$1 AND account=$2 AND prepared=CAST($3 AS INTEGER) AND session_id>$4 ORDER BY session_id LIMIT CAST($5 AS INTEGER)";
 const LEGACY: [&str; 2] = [
-    "SELECT session_id,CAST(length(CAST(binding AS BLOB)) AS TEXT) FROM org_harness_sessions WHERE session_id>$1 AND session_id<=$2 ORDER BY session_id LIMIT CAST($3 AS INTEGER)",
-    "SELECT session_id,CAST(octet_length(binding) AS TEXT) FROM org_harness_sessions WHERE session_id>$1 AND session_id<=$2 ORDER BY session_id LIMIT CAST($3 AS INTEGER)",
+    "SELECT session_id,CAST(length(CAST(binding AS BLOB)) AS TEXT) FROM org_session_bindings WHERE session_id>$1 AND session_id<=$2 ORDER BY session_id LIMIT CAST($3 AS INTEGER)",
+    "SELECT session_id,CAST(octet_length(binding) AS TEXT) FROM org_session_bindings WHERE session_id>$1 AND session_id<=$2 ORDER BY session_id LIMIT CAST($3 AS INTEGER)",
 ];
 
 pub(super) fn index<'a>(
@@ -18,7 +18,7 @@ pub(super) fn index<'a>(
     encoded: &'a str,
 ) -> SqlStatement<'a> {
     SqlStatement {
-        sql: "INSERT INTO org_session_recall (scope,account,prepared,session_id) SELECT $1,$2,CASE WHEN EXISTS (SELECT 1 FROM org_session_starts WHERE session_id=$3) THEN 1 ELSE 0 END,session_id FROM org_harness_sessions WHERE session_id=$3 AND binding=$4 ON CONFLICT DO NOTHING",
+        sql: "INSERT INTO org_session_recall (scope,account,prepared,session_id) SELECT $1,$2,CASE WHEN EXISTS (SELECT 1 FROM org_session_starts WHERE session_id=$3) THEN 1 ELSE 0 END,session_id FROM org_session_bindings WHERE session_id=$3 AND binding=$4 ON CONFLICT DO NOTHING",
         params: vec![
             scope,
             binding.context().read_account().as_str(),

@@ -271,11 +271,7 @@ fn source_pass_is_idempotent_and_reminders_are_real_state() -> Result<()> {
             },
         })
         .await?;
-        let snapshot = b
-            .handle(Operation::Snapshot {
-                format: Some(backend::SnapshotFormat::Records),
-            })
-            .await?;
+        let snapshot = b.handle(Operation::Snapshot {}).await?;
         assert_eq!(
             snapshot["visible_attention"],
             serde_json::json!(["reminder"])
@@ -289,11 +285,7 @@ fn source_pass_is_idempotent_and_reminders_are_real_state() -> Result<()> {
             },
         })
         .await?;
-        let snapshot = b
-            .handle(Operation::Snapshot {
-                format: Some(backend::SnapshotFormat::Records),
-            })
-            .await?;
+        let snapshot = b.handle(Operation::Snapshot {}).await?;
         assert_eq!(snapshot["visible_attention"], serde_json::json!([]));
         assert_eq!(b.records.load().await?.attention.len(), 1);
         Ok(())
@@ -321,11 +313,7 @@ fn attention_drafts_share_canonical_identity_without_claiming_task_completion() 
         };
         b.handle(draft()).await?;
         b.handle(draft()).await?;
-        let snapshot = b
-            .handle(Operation::Snapshot {
-                format: Some(backend::SnapshotFormat::Records),
-            })
-            .await?;
+        let snapshot = b.handle(Operation::Snapshot {}).await?;
         assert_eq!(snapshot["actions"].as_array().unwrap().len(), 1);
         assert_eq!(snapshot["actions"][0]["task"], "agenda");
         assert_eq!(snapshot["visible_attention"], serde_json::json!(["agenda"]));
@@ -334,11 +322,7 @@ fn attention_drafts_share_canonical_identity_without_claiming_task_completion() 
             revision: 1,
         })
         .await?;
-        let snapshot = b
-            .handle(Operation::Snapshot {
-                format: Some(backend::SnapshotFormat::Records),
-            })
-            .await?;
+        let snapshot = b.handle(Operation::Snapshot {}).await?;
         assert_eq!(
             snapshot["reviewed_copies"],
             serde_json::json!(["task-agenda"])
@@ -489,7 +473,7 @@ fn deliverable_api_edits_exact_revisions_without_approval_or_memory_publication(
         assert_eq!(old["document"],document);
         let page=b.handle(invoke(serde_json::json!({"op":"artifact_list"}))?).await?;
         assert_eq!(page["entries"].as_array().unwrap().len(),1);
-        let snapshot=b.handle(Operation::Snapshot { format: Some(backend::SnapshotFormat::Records) }).await?;
+        let snapshot=b.handle(Operation::Snapshot {}).await?;
         assert_eq!(snapshot["actions"],serde_json::json!([]));
         assert!(snapshot["records"]["sources"].as_object().unwrap().is_empty());
         assert!(snapshot["records"]["candidates"].as_object().unwrap().is_empty());
@@ -838,7 +822,7 @@ fn catalog_controls_review_the_exact_replacement_without_rebinding_or_publicatio
                 p.scope.clone(),
                 TaskId::new("legacy-catalog")?,
                 AccountId::new("local-imports")?,
-                Revision::new("desk-v3")?,
+                Revision::new(crate::roles::PromptVersion::V3.revision())?,
                 vec![],
                 crate::roles::LegacyRole::Executive.policy(crate::roles::PromptVersion::V3),
             )?
@@ -962,14 +946,7 @@ fn workflows_list_real_triggers_and_persist_only_their_switches() -> Result<()> 
         let policy = Policy::local()?;
         let owner = policy.scope.principal().clone();
         let mut team = team::Team::open(sql.clone(), policy.clone(), "owner-token".into()).await?;
-        let snapshot = team
-            .handle(
-                &owner,
-                Operation::Snapshot {
-                    format: Some(backend::SnapshotFormat::Records),
-                },
-            )
-            .await?;
+        let snapshot = team.handle(&owner, Operation::Snapshot {}).await?;
         team.handle(
             &owner,
             Operation::Change {

@@ -88,8 +88,10 @@ task quotas across private Threads and Spaces.
   co-author.
 - **Pool:** each task that needs a machine gets a fresh copy of the
   configured `template` snapshot and keeps it until the task ends.
-  Set `machine.template` to the snapshot you provisioned. If omitted, the
-  [host](../apps/cloudflare/host/Host.ts) keeps the original pool name. No other task or chat uses it. A dropped or failed attachment is
+  The [host](../apps/cloudflare/host/Host.ts) and `scripts/boxd-template` both
+  default to `remorse-template`. For an existing pool, set `machine.template`
+  and pass `--template` with its provisioned name before upgrading.
+  No other task or chat uses it. A dropped or failed attachment is
   settled and started again on the same machine, and so is an attachment
   whose grant would expire within the next turn (10 minutes, or half the lease
   when that is shorter), since an expired lease refuses every hand call. At most `max_machines`

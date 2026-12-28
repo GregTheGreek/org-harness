@@ -15,11 +15,21 @@ select the matching subcommand. A new workspace defaults to `output/local`.
 It holds `local.json`, `remorse.sqlite` and the process lock. Keep the entire
 directory together, including any SQLite journal files.
 
-On upgrade, pass the same state directory to the server and preview. The
-launchers recognize a previous default directory and require a choice if
-both exist. The server uses existing files and locks in place. Read the
-new `local-url.txt` on each start. Run `scripts/setup` to rewrite older chat
-settings and supply per-run consent separately.
+Use the same directory for the server and preview. Read `local-url.txt` on
+each start. If `local.json` and `remorse.sqlite` already exist, keep that
+directory. The [Rust schema upgrade](ADAPTERS.md#storage-upgrades) runs on open.
+
+For a workspace that predates these filenames, stop the old server and
+back up the directory. Use [`scripts/migrate-local`](../scripts/migrate-local)
+once. Without arguments it copies the old default workspace to `output/local`.
+For a custom location, run `scripts/migrate-local SOURCE NEW_DIRECTORY`.
+The destination must be new. The copy includes committed SQLite changes,
+runtime files and settings. Sign in through the new server URL. Keep the
+original offline so the two copies cannot act on the same pending work.
+
+The launcher reads `REMORSE_ENV_FILE` or `.env`. Recheck `REMORSE_CHAT_MEMBER`
+and `REMORSE_CHAT_MAX_TURNS_PER_PROCESS` with [setup](BACKENDS.md#interactive-setup-and-checks).
+Supply `REMORSE_CHAT_AUTHORIZE` separately for each authorized run.
 
 ## Choose a mode
 
@@ -61,7 +71,7 @@ descriptor = Path.home() / "remorse-local" / "local-url.txt"
 url = urllib.parse.urlsplit(descriptor.read_text().strip())
 token = urllib.parse.parse_qs(url.fragment)["token"][0]
 connection = http.client.HTTPConnection(url.netloc, timeout=10)
-connection.request("POST", "/api", json.dumps({"op": "snapshot", "format": "records"}), {
+connection.request("POST", "/api", json.dumps({"op": "snapshot"}), {
     "Authorization": "Bearer " + token, "Content-Type": "application/json",
 })
 response = connection.getresponse()
@@ -75,9 +85,8 @@ print("Snapshot received")
 PYTHON
 ```
 
-Request `"format": "records"` to get `snapshot.records`. Omitting the format
-keeps the original response key for existing clients. Both forms apply the
-same membership and payload limits.
+Both hosts accept `{"op":"snapshot"}`. Read the caller's scoped sources,
+learning candidates, attention and endorsements from `snapshot.records`.
 
 All GET routes return 404. Restart rotates credentials. The owner issues
 member credentials through `team_invite`. See [membership](ORGANIZATION-MEMORY.md#use-it).

@@ -37,7 +37,7 @@ def check(provider, provider_env, authorize, authorize_url, forged_status, crede
         status, page = api({'op': 'settings'})
         assert status == 200 and page['provider'] == provider and page['chat_waiting'] and not page['account']['signed_in'] and page['sign_in'] == {'state': 'idle'}, page
         assert api({'op': 'settings'}, 'not-a-member')[0] == 401
-        assert api({'op': 'snapshot', 'format': 'records'})[1]['foreground'] == {'enabled': False}
+        assert api({'op': 'snapshot'})[1]['foreground'] == {'enabled': False}
         revision = api({'op': 'team'})[1]['revision']
         assert api({'op':'team_set','revision':revision,'principal':'peer','membership':{'status':'active','project':'executive','project_access':'read','organization_access':'read'}})[0] == 200
         revision = api({'op': 'team'})[1]['revision']

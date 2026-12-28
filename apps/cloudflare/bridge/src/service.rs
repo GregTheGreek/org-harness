@@ -44,7 +44,6 @@ impl From<Limits> for BrainLimits {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
-    #[serde(alias = "desk")]
     Workspace {
         scope: Scope,
         choices: Vec<remorse::records::hosted::Choice>,

@@ -168,13 +168,7 @@ async fn api(url: &str, token: &str, op: Value, expected: StatusCode) -> Result<
 async fn wait_state(url: &str, token: &str, status: &str) -> Result<Value> {
     nanocode_platform::timeout(Duration::from_secs(15), async {
         loop {
-            let snapshot = api(
-                url,
-                token,
-                json!({"op":"snapshot","format":"records"}),
-                StatusCode::OK,
-            )
-            .await?;
+            let snapshot = api(url, token, json!({"op":"snapshot"}), StatusCode::OK).await?;
             if let Some(task) = snapshot["tasks"].as_array().and_then(|tasks| tasks.first())
                 && task["state"]["status"] == status
                 && !snapshot["task_worker"]["active"].as_bool().unwrap_or(true)
@@ -207,7 +201,7 @@ fn server_serves_http_during_inference_and_automatically_resumes_answer_and_due_
         let created = api(url, token, json!({"op":"tasks","command":{"command":"create","id":"release","role":"executive","details":{"title":"Review release","rationale":"Resolve evidence","description":"No sends."}}}), StatusCode::OK).await?;
         api(url, token, json!({"op":"tasks","command":{"command":"change","id":"release","revision":created["revision"],"change":{"command":"start"}}}), StatusCode::OK).await?;
         nanocode_platform::timeout(Duration::from_secs(15), async { while calls.load(Ordering::SeqCst) == 0 { nanocode_executor::yield_now().await; } }).await?;
-        let during = api(url, token, json!({"op":"snapshot","format":"records"}), StatusCode::OK).await?;
+        let during = api(url, token, json!({"op":"snapshot"}), StatusCode::OK).await?;
         assert_eq!(during["task_worker"]["active"], true);
         assert_eq!(during["task_attempts"][0]["state"]["status"], "reserved");
         let receipt = json!({"op":"tasks","command":{"command":"event_receipt","id":"release","revision":during["task_attempts"][0]["revision"]}});
@@ -223,13 +217,13 @@ fn server_serves_http_during_inference_and_automatically_resumes_answer_and_due_
         let outcome = wait_state(url, token, "reviewable").await?;
         assert_eq!(outcome["binding"]["session"], created["binding"]["session"]);
         assert_eq!(calls.load(Ordering::SeqCst), 6);
-        let end = api(url, token, json!({"op":"snapshot","format":"records"}), StatusCode::OK).await?;
+        let end = api(url, token, json!({"op":"snapshot"}), StatusCode::OK).await?;
         assert_eq!(end["task_worker"]["turns_remaining"], 0);
         assert_eq!(end["task_worker"]["requests_attempted"], 6);
         assert_eq!(end["task_attempts"][0]["state"]["status"], "finished");
         assert!(end["actions"].as_array().unwrap().is_empty());
         api(url, token, json!({"op":"tasks","command":{"command":"change","id":"release","revision":outcome["revision"],"change":{"command":"accept"}}}), StatusCode::OK).await?;
-        assert_eq!(api(url, token, json!({"op":"snapshot","format":"records"}), StatusCode::OK).await?["tasks"][0]["state"]["status"], "completed");
+        assert_eq!(api(url, token, json!({"op":"snapshot"}), StatusCode::OK).await?["tasks"][0]["state"]["status"], "completed");
         drop(server);
         Ok(())
     }))

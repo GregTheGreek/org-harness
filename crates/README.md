@@ -89,13 +89,13 @@ The [system map](../docs/ARCHITECTURE.md#decision-map) traces calls between them
 
 | Source root | Responsibility | Modules |
 | --- | --- | --- |
-| [core](core/harness/src) | Contracts, errors and immutable identity | `lib` `error` `identity` `context` `session` |
+| [core](core/harness/src) | Contracts, errors and immutable identity | `lib` `error` `identity` `context` `session` `migration` |
 | [core](core/harness/src) | Audience, grants, shared posts and workspace records | `organization` `spaces` `records` |
 | [core](core/harness/src) | Recall, reusable instructions and model context | `memory` `preferences` `procedures` `roles` `catalog` `prompt` `routing` |
 | [core](core/harness/src) | Turns, evidence and work state | `conversation` `evidence` `tasks` `actions` `artifacts` `planning` `work_history` |
 | [runtime](runtime/harness/src) | Tool assembly, guard policy and capability checks | `lib` `brain` `prompt` `catalog` `tools` |
 | [runtime](runtime/harness/src) | Scoped reads, writes and review | `memory` `history` `evidence` `artifact_tools` `action_tools` |
-| [runtime](runtime/harness/src) | Task intake, action relay and server composition | `tasks` `continuation` `planning` `records` `spaces` |
+| [runtime](runtime/harness/src) | Task intake, action relay and scoped records | `tasks` `continuation` `planning` `records` `spaces` |
 | [Team commands](runtime/team/src) | Portable command surface and installed behavior | `lib` `api` `roles` `workflows` |
 | [Team commands](runtime/team/src) | Reservation, quota, scheduling and alarm policy | `task` `alarm` |
 | [nanocode](integrations/nanocode/src) | Guarded backend installation and projections | `lib` `hand` `history` |

@@ -26,9 +26,8 @@ struct Import {
 }
 
 pub fn run(root: &Path, member: &str, manifest: &Path) -> Result<()> {
-    let policy: crate::service::Policy = serde_json::from_slice(&std::fs::read(
-        root.join(crate::service::files(root)?.config),
-    )?)?;
+    let policy: crate::service::Policy =
+        serde_json::from_slice(&std::fs::read(root.join(crate::service::CONFIG))?)?;
     let bytes = policy.workspace_bytes.get();
     let import: Import = serde_json::from_str(&read(manifest, bytes)?)?;
     let sources = import
@@ -46,12 +45,12 @@ pub fn run(root: &Path, member: &str, manifest: &Path) -> Result<()> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(crate::service::files(root)?.lock))?;
+        .open(root.join(crate::service::LOCK))?;
     lock.try_lock()
         .map_err(|_| "stop the server before importing private CRM context")?;
     let member = PrincipalId::new(member)?;
     nanocode_executor::Builder::new_current_thread().enable_all().build()?.block_on(async {
-        let sql=Arc::new(Sqlite::open(&root.join(crate::service::files(root)?.database),Synchronous::Full)?);
+        let sql=Arc::new(Sqlite::open(&root.join(crate::service::DATABASE),Synchronous::Full)?);
         let directory=OrganizationStore::open(sql.clone(),policy.scope,policy.workspace_bytes).await?;
         let access=directory.load().await?.access(&member)?;
         let scope=access.scope().clone();

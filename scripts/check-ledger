@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 import json
 import re
+import subprocess
 import tomllib
 
 root = Path(__file__).resolve().parents[1]
@@ -127,10 +128,24 @@ members = [manifest(root / path) for path in manifest(root)["workspace"]["member
 packages = {member["package"]["name"] for member in members}
 for package in packages:
     require(package == "remorse" or package.startswith("remorse-"), f"unexpected workspace package {package}")
-for path in ("crates", "apps/local/src", "apps/cloudflare/src", "scripts"):
-    for item in (root / path).rglob("*"):
-        require(not re.search(r"(^|[-_.])(org[-_]harness|desk)([-_.]|$)", item.name, re.I),
-                f"use the current name for {item.relative_to(root)}")
+retired_name = re.compile(r"org[-_ .]?harness|(?<![a-z])desks?(?![a-z])|org_retired_space_sessions", re.I)
+upgrade_files = {
+    "crates/core/harness/src/migration.rs", "crates/runtime/team/src/roles.rs",
+    "scripts/migrate-local", "scripts/serve", "scripts/check-server", "apps/cloudflare/checks/run.ts",
+    "scripts/check-ledger",
+}
+files = subprocess.check_output(
+    ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":!vendor"],
+    cwd=root, text=True,
+)
+for name in files.split("\0"):
+    require(not retired_name.search(name), f"use the current name for {name}")
+    item = root / name
+    if item.is_symlink() or not item.is_file() or name in upgrade_files:
+        continue
+    data = item.read_bytes()
+    if b"\0" not in data:
+        require(not retired_name.search(data.decode()), f"use the current package, command or API name in {name}")
 edges = set()
 for member in members:
     name = member["package"]["name"]
@@ -197,9 +212,6 @@ def check_target(file, target, *, base=None):
 
 
 def check_examples(file, source):
-    for line in source.splitlines():
-        if re.search(r"org[-_]harness|(?<![a-z])desks?(?![a-z])", line, re.I):
-            raise SystemExit(f"ledger: {file.name} use the current package, command or API name in {line.strip()[:100]!r}")
     for script in re.findall(r"(?<![\w/.-])scripts/[\w-]+(?:\.[\w-]+)*", source):
         require((root / script).is_file(), f"{file.name} missing script {script}")
     for package in re.findall(r"\bcargo [^`\n]*? -p ([\w-]+)", source):

@@ -177,7 +177,7 @@ fn registry_rejects_unknown_format_and_invalid_stored_context() -> Result {
             sql.transaction(
                 "corrupt_fixture",
                 &[SqlStatement {
-                    sql: "UPDATE org_harness_sessions SET binding = $1",
+                    sql: "UPDATE org_session_bindings SET binding = $1",
                     params: vec![&encoded],
                 }],
             )

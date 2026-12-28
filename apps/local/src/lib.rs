@@ -222,7 +222,7 @@ fn main_result() -> Result<()> {
             std::fs::write(root.join("hand/source.json"), fixture::SOURCE)?;
             writeln!(
                 std::io::stdout(),
-                "ORG HARNESS · composition scenario\n{}\n",
+                "Remorse · composition scenario\n{}\n",
                 if live.is_some() {
                     "LIVE paid model requests; synthetic source only. No provider-send tools. Request/output/byte limits are not a dollar cap."
                 } else {

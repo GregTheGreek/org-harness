@@ -277,7 +277,7 @@ async fn task_quota_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     for _ in 0..2 {
         team.task_finish(&owner, &binding, &attempt, None).await?;
     }
-    let snapshot = call(&mut team, &owner, json!({"op":"snapshot","format":"records"})).await?;
+    let snapshot = call(&mut team, &owner, json!({"op":"snapshot"})).await?;
     assert_eq!(snapshot["task_worker"]["quota"]["turns"], 1);
     assert_eq!(snapshot["task_worker"]["quota"]["requests"], 1);
     assert_eq!(snapshot["task_attempts"][1]["state"]["status"], "failed");
@@ -1443,7 +1443,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
         binding
     );
     assert_eq!(
-        team.handle(&owner, Operation::Snapshot { format: Some(remorse_team::api::backend::SnapshotFormat::Records) }).await?["hand"],
+        team.handle(&owner, Operation::Snapshot {}).await?["hand"],
         Value::Null
     );
     assert_eq!(

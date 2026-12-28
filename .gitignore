@@ -13,8 +13,7 @@
 *.db
 *.db-*
 /auth.json
-/local-state/
-/desk-state/
+/*-state/
 
 # Host Worker: local settings hold emails, and the vault key is a secret. Build output and CLI caches are generated.
 /apps/cloudflare/host/deploy.local.json

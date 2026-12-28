@@ -76,7 +76,7 @@ hibernate() {
 quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 configure() {
-  case "$host" in ''|*[!A-Za-z0-9.-]*|.*|*.|*..*) echo '--host must be the bare host origin, such as harness.example.com' >&2; exit 2 ;; esac
+  case "$host" in ''|*[!A-Za-z0-9.-]*|.*|*.|*..*) echo '--host must be the bare host origin, such as remorse.example.com' >&2; exit 2 ;; esac
   case "$host" in *.*) ;; *) echo '--host must be a fully qualified hostname' >&2; exit 2 ;; esac
   list=$host,github.com,api.github.com,codeload.github.com,objects.githubusercontent.com
   list=$list,static.rust-lang.org,crates.io,index.crates.io,static.crates.io,registry.npmjs.org

@@ -35,9 +35,8 @@ impl TaskBindingFactory for PinnedBindingFactory {
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn run(root: &Path, member: &str) -> Result<()> {
-    let policy: Policy = serde_json::from_slice(&std::fs::read(
-        root.join(crate::service::files(root)?.config),
-    )?)?;
+    let policy: Policy =
+        serde_json::from_slice(&std::fs::read(root.join(crate::service::CONFIG))?)?;
     let mut input = String::new();
     std::io::stdin()
         .take(
@@ -57,7 +56,7 @@ pub(crate) fn run(root: &Path, member: &str) -> Result<()> {
         .build()?
         .block_on(async {
             let sql = Arc::new(Sqlite::exclusive(
-                &root.join(crate::service::files(root)?.database),
+                &root.join(crate::service::DATABASE),
                 Synchronous::Full,
             )?);
             let result = apply(&policy, sql.clone(), &member, command, service::now()?).await;
@@ -80,7 +79,7 @@ fn lock(root: &Path) -> Result<std::fs::File> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(crate::service::files(root)?.lock))?;
+        .open(root.join(crate::service::LOCK))?;
     lock.try_lock().map_err(|error| {
         format!("stop the server and other operators before accessing tasks: {error}")
     })?;
@@ -136,9 +135,8 @@ impl InboxHost for Quiet {
 pub(crate) fn run_live(root: &Path, member: &str, task: &str) -> Result<()> {
     let config = operator::Config::from_env()?;
     let client = config.client()?;
-    let policy: Policy = serde_json::from_slice(&std::fs::read(
-        root.join(crate::service::files(root)?.config),
-    )?)?;
+    let policy: Policy =
+        serde_json::from_slice(&std::fs::read(root.join(crate::service::CONFIG))?)?;
     let member = PrincipalId::new(member)?;
     let task = TaskId::new(task)?;
     let _lock = lock(root)?;
@@ -155,7 +153,7 @@ pub(crate) fn run_live(root: &Path, member: &str, task: &str) -> Result<()> {
         .build()?
         .block_on(async {
             let sql = Arc::new(Sqlite::exclusive(
-                &root.join(crate::service::files(root)?.database),
+                &root.join(crate::service::DATABASE),
                 Synchronous::Full,
             )?);
             let result: Result<()> = async {

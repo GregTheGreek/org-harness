@@ -151,7 +151,7 @@ const sortChats = () => chats.sort((a, b) => (b.turns.at(-1)?.at_ms || 0) - (a.t
 
 async function loadChats(quiet = false) {
   try {
-    const [snapshot, page] = await Promise.all([api({op: 'snapshot', format: 'records'}), api({op: 'sessions'})]);
+    const [snapshot, page] = await Promise.all([api({op: 'snapshot'}), api({op: 'sessions'})]);
     host = snapshot.foreground || {enabled: false}; member = snapshot.member?.principal || ''; owner = snapshot.member?.owner === true;
     names = snapshot.people || {}; email = snapshot.member?.email || ''; models = snapshot.models || null;
     window.heartbeatView?.identify(snapshot);

@@ -23,7 +23,7 @@ set -eu
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 usage() { sed -n '6,9p' "$0" | sed 's/^# //' >&2; exit 2; }
-template=org-harness-template from='' rev='' copy='' dry='' authorize=''
+template=remorse-template from='' rev='' copy='' dry='' authorize=''
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --rev) rev=${2:?}; shift 2 ;;

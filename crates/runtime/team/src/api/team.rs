@@ -1504,7 +1504,7 @@ impl Team {
                 .await
             }
             op => {
-                let snapshot = matches!(op, Operation::Snapshot { .. });
+                let snapshot = matches!(op, Operation::Snapshot {});
                 let tasks = if snapshot {
                     Some(
                         Box::pin(crate::task::apply(

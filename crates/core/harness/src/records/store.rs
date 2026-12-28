@@ -4,9 +4,9 @@ use crate::{AccountId, Scope};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
 use std::{num::NonZeroUsize, sync::Arc};
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_desk (scope TEXT PRIMARY KEY, revision TEXT NOT NULL, record TEXT NOT NULL)";
-const READ: &str = "SELECT record FROM org_desk WHERE scope = $1";
-const SAVE: &str = "WITH args(scope,base,revision,record) AS (VALUES ($1,$2,$3,$4)) INSERT INTO org_desk (scope,revision,record) SELECT scope,revision,record FROM args WHERE (base = '0' AND NOT EXISTS (SELECT 1 FROM org_desk d WHERE d.scope = args.scope)) OR EXISTS (SELECT 1 FROM org_desk d WHERE d.scope = args.scope AND d.revision = args.base) ON CONFLICT(scope) DO UPDATE SET revision = excluded.revision, record = excluded.record WHERE org_desk.revision = (SELECT base FROM args) RETURNING revision";
+const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS org_scope_records (scope TEXT PRIMARY KEY, revision TEXT NOT NULL, record TEXT NOT NULL)";
+const READ: &str = "SELECT record FROM org_scope_records WHERE scope = $1";
+const SAVE: &str = "WITH args(scope,base,revision,record) AS (VALUES ($1,$2,$3,$4)) INSERT INTO org_scope_records (scope,revision,record) SELECT scope,revision,record FROM args WHERE (base = '0' AND NOT EXISTS (SELECT 1 FROM org_scope_records d WHERE d.scope = args.scope)) OR EXISTS (SELECT 1 FROM org_scope_records d WHERE d.scope = args.scope AND d.revision = args.base) ON CONFLICT(scope) DO UPDATE SET revision = excluded.revision, record = excluded.record WHERE org_scope_records.revision = (SELECT base FROM args) RETURNING revision";
 
 #[derive(Clone)]
 pub struct RecordStore {
@@ -23,6 +23,7 @@ impl RecordStore {
         account: AccountId,
         max_bytes: NonZeroUsize,
     ) -> Result<Self, Error> {
+        crate::migration::apply(sql.as_ref()).await?;
         sql.run(
             SqlAccess::Schema,
             "records.schema",

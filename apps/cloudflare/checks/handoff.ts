@@ -27,7 +27,7 @@ export async function handoff({ api, owner, editor, restart, readback, conversat
     await api({ op: 'session_create', session, digest, role }, who)
     return session
   }
-  await api({ op: 'snapshot', format: 'records' }, editor)
+  await api({ op: 'snapshot' }, editor)
   const catalog = { execution: { provider: 'codex', model: 'gpt-6.2-astra' }, capabilities: [], accounts: [], procedures: [], selected: [] }
   const procedure = { id: 'weekly', revision: 'v1', title: 'Weekly report', required: [], description: 'Review current figures', instructions: 'Use the supplied period and figures. Mark absent inputs as unknown.' }
   await api({ op: 'catalog_replace', expected: null, catalog: { ...catalog, procedures: [procedure] } })

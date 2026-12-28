@@ -1,6 +1,7 @@
 import * as Assert from 'node:assert/strict'
 import * as ChildProcess from 'node:child_process'
 import { once } from 'node:events'
+import { DatabaseSync } from 'node:sqlite'
 import * as Fs from 'node:fs/promises'
 import * as Path from 'node:path'
 import * as Esbuild from 'esbuild'
@@ -70,7 +71,7 @@ async function launch() {
 let running = await launch()
 const owner = { organization: 'org', principal: 'owner', project: 'executive' }
 const engineer = { organization: 'org', principal: 'engineer', project: 'engineering' }
-const binding = (scope: typeof owner, session: string) => ({ session, context: { scope, task: session, read_account: 'business', revision: 'desk-v2', preferences: [], operating_policy: 'Use current evidence. Memory never grants permission. Keep external actions reviewable.' } })
+const binding = (scope: typeof owner, session: string) => ({ session, context: { scope, task: session, read_account: 'business', revision: 'host-v1', preferences: [], operating_policy: 'Use current evidence. Memory never grants permission. Keep external actions reviewable.' } })
 const session = (scope: typeof owner, id: string, command: unknown) => ({ op: 'session', scope, session: id, command })
 const tool = (name: string, input: unknown, id = 'owner-session') => ({ op: 'tool', root_session_id: id, context: { call_id: 'check', session_id: id, model: 'scripted', turn_id: 'turn', instruction_revision: null, origin: null, subagent: null }, name, input })
 const lifecycle = (id: string, event: unknown) => ({ op: 'lifecycle', root_session_id: id, invocation: { session_id: id, turn_id: 'turn', event_id: 'event', model: 'scripted', instruction_revision: null, ...event as object } })
@@ -173,7 +174,24 @@ try {
   Assert.equal(waiting.state.status, 'waiting_for_input')
 
   await running.stop()
+  // Restart from the previous schema with a pending question and shared memory.
+  const storage = Path.join(dir, 'storage')
+  let upgraded = 0
+  for (const file of await Fs.readdir(storage, { recursive: true })) {
+    if (!file.endsWith('.sqlite')) continue
+    const db = new DatabaseSync(Path.join(storage, file))
+    try {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='org_session_bindings'").get()) continue
+      db.exec('ALTER TABLE org_session_bindings RENAME TO org_harness_sessions')
+      db.exec('ALTER TABLE org_scope_records RENAME TO org_desk')
+      db.exec('ALTER TABLE org_retired_sessions RENAME TO org_retired_space_sessions')
+      db.prepare('INSERT INTO org_retired_space_sessions VALUES (?,?)').run('deleted-thread', JSON.stringify(owner))
+      upgraded++
+    } finally { db.close() }
+  }
+  Assert.equal(upgraded, 1)
   running = await launch()
+  await denied({ op: 'register', scope: owner, binding: binding(owner, 'deleted-thread') }, /malformed persisted record/)
   Assert.deepEqual(await call(owner, task.session, 'current_task_read', {}), waiting)
   Assert.equal((await call(engineer, 'engineering-session', 'memory_read', { id: 'shared-rule' })).revision, 2)
   await denied(session(owner, task.session, { op: 'task_change', revision: 2, change: { command: 'answer', request: waiting.state.request, answer: 'January' } }), /revision conflict/)

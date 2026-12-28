@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 const SAVE: &str = "INSERT INTO org_deferred_reads(session_id,request,revision,record)
-    SELECT $1,$2,$3,$4 WHERE EXISTS (SELECT 1 FROM org_harness_sessions WHERE session_id=$1)
+    SELECT $1,$2,$3,$4 WHERE EXISTS (SELECT 1 FROM org_session_bindings WHERE session_id=$1)
     AND EXISTS (SELECT 1 FROM org_catalog WHERE scope=$5 AND account=$6 AND revision=$7)
     AND EXISTS (SELECT 1 FROM org_directory WHERE scope=$8 AND revision=$9)
     AND ($10='0' OR EXISTS (SELECT 1 FROM org_deferred_reads WHERE session_id=$1 AND request=$2 AND revision=$10))

@@ -73,7 +73,7 @@ try:
     start()
     task({'command':'create','id':'release','role':'executive','details':{'title':'Review release','rationale':'Resolve scope','description':'Imported evidence only. No sending.'}})
     assert read()['state']['status']=='recorded'
-    snapshot=api({'op':'snapshot', 'format': 'records'})
+    snapshot=api({'op':'snapshot'})
     assert snapshot['tasks'][0]['details']['title']=='Review release'
     assert snapshot['task_worker']=={'enabled':False}
     assert snapshot['task_attempts']==[]

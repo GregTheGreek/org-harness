@@ -2,9 +2,6 @@
 # gitignored .env at the repository root. Variables already in the environment
 # win. Disclosure authorizations and retention opt-ins are per-run consent, so
 # the file may not set them.
-if [ -z "${REMORSE_ENV_FILE+x}" ] && [ -n "${ORG_HARNESS_ENV_FILE:-}" ]; then
-    REMORSE_ENV_FILE=$ORG_HARNESS_ENV_FILE
-fi
 if [ -f "${REMORSE_ENV_FILE:-.env}" ]; then
     n=0
     while IFS= read -r line || [ -n "$line" ]; do
@@ -30,11 +27,4 @@ if [ -f "${REMORSE_ENV_FILE:-.env}" ]; then
         esac
         eval "[ -n \"\${$key+set}\" ]" || export "$key=$value"
     done <"${REMORSE_ENV_FILE:-.env}"
-fi
-
-if [ -z "${REMORSE_CHAT_MEMBER+x}" ] && [ -n "${DESK_CHAT_MEMBER+x}" ]; then
-    export REMORSE_CHAT_MEMBER="$DESK_CHAT_MEMBER"
-fi
-if [ -z "${REMORSE_CHAT_MAX_TURNS_PER_PROCESS+x}" ] && [ -n "${DESK_CHAT_MAX_TURNS_PER_PROCESS+x}" ]; then
-    export REMORSE_CHAT_MAX_TURNS_PER_PROCESS="$DESK_CHAT_MAX_TURNS_PER_PROCESS"
 fi

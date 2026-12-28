@@ -76,7 +76,7 @@ async function launch() {
 let running = await launch()
 const owner = { organization: 'org', principal: 'owner', project: 'executive' }
 const engineer = { organization: 'org', principal: 'engineer', project: 'engineering' }
-const binding = (scope: typeof owner, session: string) => ({ session, context: { scope, task: session, read_account: 'business', revision: 'desk-v2', preferences: [], operating_policy: 'Use current evidence. Memory never grants permission. Keep external actions reviewable.' } })
+const binding = (scope: typeof owner, session: string) => ({ session, context: { scope, task: session, read_account: 'business', revision: 'host-v1', preferences: [], operating_policy: 'Use current evidence. Memory never grants permission. Keep external actions reviewable.' } })
 const session = (scope: typeof owner, id: string, command: unknown) => ({ op: 'session', scope, session: id, command })
 const tool = (name: string, input: unknown, id = '01a29970-b4fd-7569-bbcb-214eb1e7e5bc') => ({ op: 'tool', root_session_id: id, context: { call_id: 'check', session_id: id, model: 'scripted', turn_id: 'turn', instruction_revision: null, origin: null, subagent: null }, name, input })
 const lifecycle = (id: string, event: unknown) => ({ op: 'lifecycle', root_session_id: id, invocation: { session_id: id, turn_id: 'turn', event_id: 'event', model: 'scripted', instruction_revision: null, ...event as object } })
@@ -416,7 +416,7 @@ try {
       principal, request: { kind: 'operation', operation },
     }, '/inference-org?team')
     const change = async (command: object) => {
-      const revision = (await team({ op: 'snapshot', format: 'records' })).ok.records.revision
+      const revision = (await team({ op: 'snapshot' })).ok.records.revision
       const result = await team({ op: 'change', revision, command })
       Assert.ok(result.ok, result.error)
     }

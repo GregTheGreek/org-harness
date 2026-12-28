@@ -30,12 +30,6 @@ pub struct Backend {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SnapshotFormat {
-    Records,
-}
-
-#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpaceLearning {
     Read {},
@@ -296,9 +290,7 @@ pub enum Operation {
         revision: u64,
         principal: PrincipalId,
     },
-    Snapshot {
-        format: Option<SnapshotFormat>,
-    },
+    Snapshot {},
     /// Sets the caller's own display name. An empty name clears it.
     ProfileSet {
         name: String,
@@ -653,7 +645,7 @@ impl Backend {
             | Operation::SpaceMessages { .. }
             | Operation::SpaceSend { .. }
             | Operation::SpaceStop { .. } => Err(Error::AccessDenied.into()),
-            Operation::Snapshot { format } => {
+            Operation::Snapshot {} => {
                 let state =
                     automatic::settle_pending(&self.records, &self.memory, None, self.max_bytes)
                         .await?;
@@ -687,11 +679,7 @@ impl Backend {
                         reviewed_copies.push(action.id.clone());
                     }
                 }
-                let key = match format {
-                    Some(SnapshotFormat::Records) => "records",
-                    None => "desk",
-                };
-                let result = json!({(key):state,"actions":actions,"reviewed_copies":reviewed_copies,"visible_attention":visible,"now_ms":super::now()?,"background_error":self.background_error,"delivery":"disconnected","mode":"local_rules","max_bytes":self.max_bytes.get()});
+                let result = json!({"records":state,"actions":actions,"reviewed_copies":reviewed_copies,"visible_attention":visible,"now_ms":super::now()?,"background_error":self.background_error,"delivery":"disconnected","mode":"local_rules","max_bytes":self.max_bytes.get()});
                 self.budget(&result)?;
                 Ok(result)
             }

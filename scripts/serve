@@ -4,12 +4,9 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
 . scripts/load-env
 state=${1:-output/local}
-if [ -z "${1:-}" ] && [ -d output/desk ]; then
-    if [ -d output/local ]; then
-        echo 'Multiple local workspaces found. Pass a state directory explicitly.' >&2
-        exit 2
-    fi
-    state=output/desk
+if [ -z "${1:-}" ] && [ ! -d output/local ] && [ -d output/desk ]; then
+    echo 'Stop the old server and run scripts/migrate-local before starting the default workspace.' >&2
+    exit 2
 fi
 scripts/verify-sdk
 cargo build --locked --offline -p remorse-local

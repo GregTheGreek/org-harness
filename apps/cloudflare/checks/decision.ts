@@ -51,7 +51,7 @@ export async function verifyDecision({ api, owner, member, editor, legal, accoun
   const lookup = { op: 'memory_read', audience: note.audience, id: note.id }
   const plan = { op: 'artifact_read', id: 'release-plan', revision: 2 }
   const preview = { op: 'copy_preview', id: 'release-update', revision: 2 }
-  for (const identity of [editor, legal, accounts]) await api({ op: 'snapshot', format: 'records' }, identity)
+  for (const identity of [editor, legal, accounts]) await api({ op: 'snapshot' }, identity)
   const roster = await api({ op: 'team' })
   await api({ op: 'team_set', revision: roster.revision, principal: 'editor',
     membership: { ...roster.members.editor, organization_access: 'write' } })
@@ -167,7 +167,7 @@ export async function verifyDecision({ api, owner, member, editor, legal, accoun
     'DENIED_BODY_WITHHOLD', 'RELEASE_PLAYBOOK', 'team@example.test', 'Wednesday', 'Tuesday', 'release-update']
   Assert.deepEqual(await inspect(forbidden), { requests: 4, leaked: false })
   Assert.deepEqual(await inspect(['Friday target']), { requests: 4, leaked: true })
-  for (const value of [canonical, file, await api({ op: 'snapshot', format: 'records' }, member), await api({ op: 'conversation', session: peer }, member)])
+  for (const value of [canonical, file, await api({ op: 'snapshot' }, member), await api({ op: 'conversation', session: peer }, member)])
     for (const marker of forbidden) Assert.ok(!JSON.stringify(value).includes(marker), 'Private material in member state: ' + marker)
   for (const name of await Fs.readdir(Path.join(dir, 'storage/host-org-check'))) {
     const data = await Fs.readFile(Path.join(dir, 'storage/host-org-check', name))
@@ -212,7 +212,7 @@ export async function verifyDecision({ api, owner, member, editor, legal, accoun
   Assert.equal(external.send_authorized, false)
   Assert.equal(external.preview.message.destination.recipient, 'customer@example.test')
   Assert.match(external.preview.message.body, /targeting Friday, subject to legal review and a rollback plan/)
-  const customerWork = await api({ op: 'snapshot', format: 'records' }, accounts)
+  const customerWork = await api({ op: 'snapshot' }, accounts)
   Assert.equal(customerWork.actions.length, 1)
   Assert.equal(customerWork.actions[0].state.status, 'pending_review')
   Assert.equal(customerWork.task_attempts.length, 0)
@@ -227,7 +227,7 @@ export async function verifyDecision({ api, owner, member, editor, legal, accoun
   Assert.deepEqual(await api({ op: 'artifact_read', id: plan.id }), revised)
   Assert.deepEqual(await api(preview), edited)
   Assert.deepEqual(await api(lookup), canonical)
-  const snapshot = await api({ op: 'snapshot', format: 'records' })
+  const snapshot = await api({ op: 'snapshot' })
   Assert.equal(snapshot.actions.length, 1)
   Assert.equal(snapshot.actions[0].state.status, 'pending_review')
   Assert.equal(snapshot.task_attempts.length, 0)
@@ -296,7 +296,7 @@ async function verifyAction({ api, owner, member, editor, restart, readback, rep
   const id = 'verify-copy'
   const task = (command: object) => api({ op: 'tasks', command: { id, ...command } })
   const settled = (status: string) => until(async () => {
-    const page = await api({ op: 'snapshot', format: 'records' })
+    const page = await api({ op: 'snapshot' })
     if (!page.task_worker.active) return task({ command: 'read' })
   }, value => value?.state.status === status)
   const recorded = await task({ command: 'create', role: 'executive', details: {
@@ -326,7 +326,7 @@ async function verifyAction({ api, owner, member, editor, restart, readback, rep
   Assert.equal(actionInput.worker, 'finished')
   Assert.equal((await readback(result)).ok.duplicate, true)
   Assert.deepEqual(await task({ command: 'read' }), done)
-  Assert.equal((await api({ op: 'snapshot', format: 'records' })).task_worker.quota.turns, 2)
+  Assert.equal((await api({ op: 'snapshot' })).task_worker.quota.turns, 2)
   console.log('PASS readback: exact result, duplicate race, two settled turns on one task, outcome awaits human acceptance')
 
   const arm = { command: 'watch_reply', action: copy.id, verified_revision: receipts[0].ok.verified_revision, expires_at_ms: Date.now() + 60_000 }
@@ -365,6 +365,6 @@ async function verifyAction({ api, owner, member, editor, restart, readback, rep
   Assert.equal(earlier.model_input, 'model_responded')
   Assert.equal((await reply(receipt)).ok.duplicate, true)
   Assert.deepEqual(await task({ command: 'read' }), followup)
-  Assert.equal((await api({ op: 'snapshot', format: 'records' })).task_worker.quota.turns, 3)
+  Assert.equal((await api({ op: 'snapshot' })).task_worker.quota.turns, 3)
   console.log('PASS reply: private exact receipt, cancelled and stale watches, restart, one continuation awaiting human acceptance')
 }

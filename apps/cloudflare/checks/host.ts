@@ -147,7 +147,7 @@ async function verify() {
   Assert.equal(signedOut.account.signed_in, false)
   Assert.equal(signedOut.chat_waiting, true)
   Assert.equal(signedOut.chat_error, null)
-  const snapshot = await api({ op: 'snapshot', format: 'records' })
+  const snapshot = await api({ op: 'snapshot' })
   Assert.deepEqual(snapshot.foreground, { enabled: true, backend: codex ? 'codex' : 'claude', model: codex ? 'gpt-6.2-astra' : 'claude-haiku-5-5' })
   Assert.equal(snapshot.member.principal, 'owner')
   Assert.equal(snapshot.member.owner, true)
@@ -164,7 +164,7 @@ async function verify() {
   await signIns(null)
   await api({ op: 'settings' }, token('stranger@example.test'), 403)
   await api({ op: 'teammate_sign_ins', email: 'member@example.test' }, owner, 400)
-  const memberSnapshot = await api({ op: 'snapshot', format: 'records' }, member)
+  const memberSnapshot = await api({ op: 'snapshot' }, member)
   await api({ op: 'attention', control: { op: 'read' } }, member, 403)
   await signIns(today)
   await api({ op: 'teammate_sign_ins' }, member, 403)
@@ -193,9 +193,9 @@ async function verify() {
   await api({ op: 'profile_set', name: 'Mallory', principal: 'owner' }, member, 409)
   await api({ op: 'profile_set', name: 'Stranger' }, token('stranger@example.test'), 403)
   Assert.equal((await api({ op: 'profile_set', name: 'Greg' })).name, 'Greg')
-  Assert.deepEqual((await api({ op: 'snapshot', format: 'records' }, member)).people, { member: 'Ody Lam', owner: 'Greg' })
+  Assert.deepEqual((await api({ op: 'snapshot' }, member)).people, { member: 'Ody Lam', owner: 'Greg' })
   Assert.equal((await api({ op: 'profile_set', name: ' ' })).name, null)
-  const named = await api({ op: 'snapshot', format: 'records' })
+  const named = await api({ op: 'snapshot' })
   Assert.equal(named.member.name, null)
   Assert.deepEqual(named.people, { member: 'Ody Lam' })
   async function signIn() {
@@ -262,7 +262,7 @@ async function verify() {
   Assert.deepEqual((await api({ op: 'artifact_inspect', id: reference.id, revision: 1 })).link, { url: reference.document.body, fetched: false, verified: false })
   console.log('PASS private binary inspection, exact downloads, unverified link, peer and malformed upload denial')
   const files = { op: 'session_files', role: 'executive', session: '01a29970-b4fd-7569-bbcb-215300000099', attachments: ['private-brief'] }
-  const importBrief = async (content: string) => api({ op: 'change', revision: (await api({ op: 'snapshot', format: 'records' }, member)).records.revision,
+  const importBrief = async (content: string) => api({ op: 'change', revision: (await api({ op: 'snapshot' }, member)).records.revision,
     command: { op: 'import', id: 'private-brief', title: 'Private brief', content } }, member)
   await importBrief('MEMBER_FILE_FIRST')
   await api(files, owner, 409)
@@ -277,7 +277,7 @@ async function verify() {
   Assert.equal((await api(createWithFiles, member)).created, true)
   Assert.equal((await api(createWithFiles, member)).created, true)
   await api({ ...createWithFiles, attachments: ['other'] }, member, 409)
-  Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot', format: 'records' })), /MEMBER_FILE_/)
+  Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' })), /MEMBER_FILE_/)
   console.log('PASS hosted private file selection, cross-member denial, stale review and idempotent creation')
   // Spaces: two signed-in people chat through the shared Rust team handler. Posting runs no model.
   type Message = { seq: number; sender: string; text: string }
@@ -288,7 +288,7 @@ async function verify() {
   // The space's manager picks teammates from a list. A sign-in email names the same teammate; a wrong one says so.
   // A configured teammate who never signed in can be added; one the owner revoked is neither offered nor admitted.
   await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'gone', membership: { status: 'revoked' } })
-  Assert.deepEqual((await api({ op: 'snapshot', format: 'records' }, member)).spaces[0].candidates, ['ody', 'owner'])
+  Assert.deepEqual((await api({ op: 'snapshot' }, member)).spaces[0].candidates, ['ody', 'owner'])
   const addAs = (principal: string, status = 409) => api({ op: 'space_member', space, principal, role: 'contributor' }, member, status)
   Assert.match((await addAs('ody@github.test')).error, /^Nobody in this organization signs in as ody@github\.test\. Check the address/)
   Assert.match((await addAs('Ody Slam')).error, /is not a member name\. Pick a teammate from the list/)
@@ -300,14 +300,14 @@ async function verify() {
   const ody = token('ody@example.test')
   await addAs('Ody@Example.test', 200)
   Assert.equal((await api({ op: 'team' })).members.ody.status, 'active')
-  const odyView = (await api({ op: 'snapshot', format: 'records' }, ody)).spaces
+  const odyView = (await api({ op: 'snapshot' }, ody)).spaces
   Assert.deepEqual(odyView.map((s: { id: string; role: string; can_manage: boolean; candidates: string[] }) => [s.id, s.role, s.can_manage, s.candidates]), [[space, 'contributor', false, []]])
-  Assert.deepEqual((await api({ op: 'snapshot', format: 'records' }, member)).spaces[0].candidates, ['owner'])
+  Assert.deepEqual((await api({ op: 'snapshot' }, member)).spaces[0].candidates, ['owner'])
   await api({ op: 'space_member', space, principal: 'owner', role: 'contributor' }, ody, 409)
   await api({ op: 'space_member', space, principal: 'ody', role: null }, member)
-  Assert.deepEqual((await api({ op: 'snapshot', format: 'records' }, ody)).spaces, [])
+  Assert.deepEqual((await api({ op: 'snapshot' }, ody)).spaces, [])
   await api({ op: 'space_messages', space }, ody, 409)
-  await api({ op: 'snapshot', format: 'records' }, token('gone@example.test'), 401)
+  await api({ op: 'snapshot' }, token('gone@example.test'), 401)
   console.log('PASS hosted space invites: picker lists signed-in and configured teammates, email resolves, wrong address and revoked member refused with guidance')
   await api({ op: 'space_member', space, principal: 'owner', role: 'contributor' }, member)
   await api({ op: 'space_task_change', space, id: 'plan', revision: 1, change: { command: 'start' } }, member, 409)
@@ -384,9 +384,9 @@ async function verify() {
   }
   Assert.deepEqual(await api(spaceCatalog, owner), { sessions: [], next: null })
   await api({ op: 'space_stop', space, request: 'h3' }, member, 409)
-  Assert.deepEqual((await api({ op: 'snapshot', format: 'records' })).spaces.map((s: { id: string }) => s.id), [space])
+  Assert.deepEqual((await api({ op: 'snapshot' })).spaces.map((s: { id: string }) => s.id), [space])
   await api({ op: 'space_messages', space }, token('stranger@example.test'), 403)
-  const archive = { op: 'archive_space', id: space, revision: (await api({ op: 'snapshot', format: 'records' }, member)).spaces[0].revision, archived: true }
+  const archive = { op: 'archive_space', id: space, revision: (await api({ op: 'snapshot' }, member)).spaces[0].revision, archived: true }
   const archived = await api(archive, member)
   await api(archive, member, 409)
   await api(queue, member, 409)
@@ -426,7 +426,7 @@ async function verify() {
   await api({ op: 'team_set', revision: (await api({ op: 'team' })).revision, principal: 'member', membership: team.members.member })
   await api({ op: 'space_member', space, principal: 'owner', role: null }, member)
   await api({ op: 'space_messages', space }, owner, 409)
-  Assert.deepEqual((await api({ op: 'snapshot', format: 'records' })).spaces, [])
+  Assert.deepEqual((await api({ op: 'snapshot' })).spaces, [])
   await api(readShared, owner, 409)
   await api(spaceCatalog, owner, 409)
   await api(confirmed, owner, 409)
@@ -622,7 +622,7 @@ async function verify() {
     const roles = (await api({ op: 'model_roles' })).roles
     Assert.deepEqual(roles, { chat: 'claude-haiku-5-5', decision: 'claude-haiku-5-5', hand: 'claude-haiku-5-5' })
     Assert.deepEqual((await api({ op: 'model_roles', roles: { ...roles, chat: 'claude-sonnet-5-5' } })).roles, { ...roles, chat: 'claude-sonnet-5-5' })
-    Assert.equal((await api({ op: 'snapshot', format: 'records' }, member)).foreground.model, 'claude-sonnet-5-5')
+    Assert.equal((await api({ op: 'snapshot' }, member)).foreground.model, 'claude-sonnet-5-5')
     const sessions = (await api({ op: 'space_history', space: room }, member)).sessions.length
     for (const request of ['c4', 'c5']) {
       await api({ op: 'space_send', space: room, request, text: '@agent and now?' }, member)
@@ -752,12 +752,12 @@ async function verify() {
     await api({ op: 'conversation', session: own.session }, owner, 409)
     await api({ op: 'session_create', session: own.session, role: 'executive', digest: own.digest }, owner, 409)
     Assert.equal(((await api({ op: 'sessions' })).entries as { session: string }[]).some(e => e.session === own.session), false)
-    const deleteRoom = { op: 'delete_space', id: room, revision: ((await api({ op: 'snapshot', format: 'records' })).spaces as { id: string; revision: number }[]).find(s => s.id === room)!.revision }
+    const deleteRoom = { op: 'delete_space', id: room, revision: ((await api({ op: 'snapshot' })).spaces as { id: string; revision: number }[]).find(s => s.id === room)!.revision }
     await api(deleteRoom, member, 409)
     const deleted = await api(deleteRoom) as { sessions: string[] }
     Assert.equal(deleted.sessions.length, sessions + 1)
     Assert.deepEqual(await api(deleteRoom), deleted)
-    Assert.equal(((await api({ op: 'snapshot', format: 'records' }, member)).spaces as { id: string }[]).some(s => s.id === room), false)
+    Assert.equal(((await api({ op: 'snapshot' }, member)).spaces as { id: string }[]).some(s => s.id === room), false)
     for (const path of [`/images/chat/${own.session}/${sha(jpeg)}`, `/images/space/${room}/${sha(png)}`]) Assert.equal((await picture(path)).status, 404)
     await configure({ claude: { state: 'signed_out' } })
     console.log('PASS hosted Claude plan: private reply and explicit space @agent reply on the same plan, each with its images as image blocks that only its readers can open, private chat kept out of the space, a failed reply leaves the next mention answerable, a reply still starting reads as starting, a new chat model starts a new space session, then both deleted by their owner only')
@@ -977,7 +977,7 @@ async function verify() {
       const roles = (await api({ op: 'model_roles' })).roles
       Assert.deepEqual(roles, { chat: 'gpt-6.2-astra', decision: 'gpt-6.2-astra', hand: 'gpt-6.2-astra' })
       await api({ op: 'model_roles', roles: { ...roles, chat: 'gpt-unknown' } }, owner, 400)
-      Assert.deepEqual((await api({ op: 'snapshot', format: 'records' }, member)).models, { available: ['gpt-6.2-astra'], roles })
+      Assert.deepEqual((await api({ op: 'snapshot' }, member)).models, { available: ['gpt-6.2-astra'], roles })
       console.log('PASS hosted first pass: every message read, addressed ones and chatter quiet, one sent during a reply passed after it, marked reply answered on the decision model, quiet space memory lifecycle, owner-only role models')
       await api({ op: 'space_stop', space: room, request: 's6' }, member, 409)
       await api({ op: 'space_messages', space: room }, token('stranger@example.test'), 403)
@@ -1025,7 +1025,7 @@ async function verify() {
     async function settled(status: string) {
       const deadline = Date.now() + 30000
       for (;;) {
-        const page = await api({ op: 'snapshot', format: 'records' })
+        const page = await api({ op: 'snapshot' })
         const attempt = page.task_attempts[0]
         Assert.notEqual(attempt?.state.status, 'failed', JSON.stringify(attempt))
         if (!page.task_worker.active && page.tasks[0]?.state.status === status) {
@@ -1043,7 +1043,7 @@ async function verify() {
     }
     const question = await settled('waiting_for_input')
     Assert.equal(question.state.question, 'Which release?')
-    Assert.equal((await api({ op: 'snapshot', format: 'records' }, member)).task_attempts.length, 0)
+    Assert.equal((await api({ op: 'snapshot' }, member)).task_attempts.length, 0)
     await task({ command: 'change', revision: question.revision, change: { command: 'answer', request: question.state.request, answer: 'Release A' } })
     const scheduled = await settled('waiting_for_followup')
     const lookup = { op: 'memory_search', audience: 'personal', query: 'selection' }
@@ -1094,7 +1094,7 @@ async function verify() {
     Assert.equal(paused.alarm_ms, null)
     Assert.equal((await ack(false)).next, null)
     Assert.equal(paused.pending.length, 1)
-    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot', format: 'records' }, member)), /Keep drafts private for review|without sending anything/)
+    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Keep drafts private for review|without sending anything/)
     console.log('PASS private review alongside task alarms: opt-in, source isolation, pending-only proposal, premature approval rejected and pause')
     Assert.deepEqual(await (await fetch(base + '/__fixture/codex-metrics')).json(), { relayed: 3, taskRequests: 16, reviewRequests: 5, blockedFetches: 0 })
     await restartedSpace?.()
@@ -1139,13 +1139,13 @@ async function verify() {
     Assert.deepEqual(await api(current), changed)
     Assert.equal((await api(readOriginal, member)).contributor, 'owner')
     Assert.equal((await api(readShared, member)).contributor, 'member')
-    const copyState = await api({ op: 'snapshot', format: 'records' })
+    const copyState = await api({ op: 'snapshot' })
     Assert.ok(copyState.reviewed_copies.includes(initialDraft.id))
     Assert.equal(copyState.records.endorsements[initialDraft.id].digest, changed.preview.payload_digest)
     Assert.equal(copyState.actions.find((item: { id: string }) => item.id === initialDraft.id).state.status, 'pending_review')
-    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot', format: 'records' }, member)), /Edited private copy|edited@example.test/)
+    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Edited private copy|edited@example.test/)
     const newer = await api({ ...current, op: 'revise', body: 'Another revision', recipient: 'edited@example.test' })
-    Assert.ok(!(await api({ op: 'snapshot', format: 'records' })).reviewed_copies.includes(initialDraft.id))
+    Assert.ok(!(await api({ op: 'snapshot' })).reviewed_copies.includes(initialDraft.id))
     const latest = { ...see, revision: newer.revision }
     const dismissed = await api({ ...latest, op: 'dismiss_action', reason: 'No longer needed' })
     await api({ ...latest, revision: dismissed.revision }, owner, 409)
@@ -1182,10 +1182,10 @@ async function verify() {
     const outcome = await task({ command: 'read', id: 'watch' })
     Assert.equal(outcome.state.status, 'reviewable')
     Assert.equal(outcome.state.summary, 'Signal received. Evidence still needs verification.')
-    const quota = (await api({ op: 'snapshot', format: 'records' })).task_worker.quota
+    const quota = (await api({ op: 'snapshot' })).task_worker.quota
     Assert.equal(quota.turns, 6)
     Assert.equal(quota.requests, 19)
-    Assert.equal((await api({ op: 'snapshot', format: 'records' }, member)).task_worker?.quota, undefined)
+    Assert.equal((await api({ op: 'snapshot' }, member)).task_worker?.quota, undefined)
     console.log('PASS host quota across private sessions and process restart')
     console.log('PASS host event: authenticated one-shot watch, peer and mismatched ID denied, one alarm turn, no automatic acceptance')
     console.log('PASS private copy review: edited destination and body, stale and peer rejection, restart, invalidation, dismissal and no send')
@@ -1203,12 +1203,12 @@ async function verify() {
     await pauseReview(followup.session, member)
     await api({ op: 'conversation_send', session: followup.session, request: 'proposal', prompt: 'Propose a schedule check from my brief' }, member)
     await completed(0, followup.session, member)
-    const inbox = await api({ op: 'snapshot', format: 'records' }, member)
+    const inbox = await api({ op: 'snapshot' }, member)
     Assert.equal(inbox.tasks.length, 1)
     Assert.equal(inbox.tasks[0].state.status, 'recorded')
     Assert.match(inbox.tasks[0].details.rationale, /private-brief at revision 2/)
     Assert.equal(inbox.task_attempts.length, 0)
-    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot', format: 'records' })), /Check timeline/)
+    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' })), /Check timeline/)
     {
       const morning = (command: object, status = 200) => api({ op: 'morning', command }, member, status)
       const today = { command: 'today', date: '2026-12-23' }
@@ -1223,10 +1223,10 @@ async function verify() {
       Assert.doesNotMatch(JSON.stringify(await api({ op: 'morning', command: today })), /Already tracked|Check timeline/)
       await morning({ command: 'restore', revision: muted.revision, id })
       Assert.equal((await morning(today)).suggestions[0].id, id)
-      Assert.equal((await api({ op: 'snapshot', format: 'records' }, member)).tasks[0].state.status, 'recorded')
+      Assert.equal((await api({ op: 'snapshot' }, member)).tasks[0].state.status, 'recorded')
     }
     console.log('PASS hosted member-only unstarted follow-up, private planning dismissal, stale denial and restore')
-    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot', format: 'records' }, member)), /Inspect authorized context/)
+    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Inspect authorized context/)
     Assert.deepEqual(await review({ op: 'read' }), paused)
     const recent = (command: object) => api({op:'memory_review',session:fresh.session,command})
     const unreviewed = await recent({op:'read'})
@@ -1275,7 +1275,7 @@ async function verify() {
       await task({ id, command: 'change', revision: active.revision, change: { command: 'cancel', reason: 'Withdrawn during dispatch' } })
       await fetch(endpoint, { method: 'POST' })
       for (;;) {
-        const snapshot = await api({ op: 'snapshot', format: 'records' })
+        const snapshot = await api({ op: 'snapshot' })
         if (!snapshot.task_worker.active) {
           Assert.equal(snapshot.task_attempts.find((attempt: { task: string }) => attempt.task === id).state.status, 'failed')
           Assert.equal(snapshot.task_worker.quota.requests, 21)
@@ -1326,7 +1326,7 @@ async function verify() {
     await api({ ...recovery, session: files.session }, owner, 409)
     await api({ op: 'conversation_send', session: source.session, request: 'source', prompt: 'Reconcile the launch brief with current evidence. STAGING_REVIEW_DONE The staging checklist was already reviewed. No duplicate task please.' })
     await completed(0, source.session)
-    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot', format: 'records' }, member)), /Friday|SOURCE_ONLY_SENTINEL/)
+    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Friday|SOURCE_ONLY_SENTINEL/)
     for (const name of await Fs.readdir(Path.join(dir, 'storage/host-org-check'))) {
       const storage = await Fs.readFile(Path.join(dir, 'storage/host-org-check', name))
       for (const marker of ['SOURCE_ONLY_SENTINEL','STALE_BODY_WITHHOLD','DENIED_BODY_WITHHOLD','PRIVATE_ISSUES']) Assert.equal(storage.includes(marker), false)
@@ -1340,7 +1340,7 @@ async function verify() {
     const enable = { op: 'enable', revision: pausedAttention.revision, pin: health.catalog.pin,
       policy: { attempts: 2, interval_ms: 1000, timeout_ms: 30000, pages: 2, page_items: 3, request_bytes: 500000 } }
     await attention({ ...enable, pin: { ...health.catalog.pin, revision: 2 } }, 409)
-    const beforeAttention = await api({ op: 'snapshot', format: 'records' })
+    const beforeAttention = await api({ op: 'snapshot' })
     Assert.equal((await attention(enable)).status, 'scheduled')
     const attentionDeadline = Date.now() + 35000
     let receipt = await attention(readAttention)
@@ -1360,13 +1360,13 @@ async function verify() {
     Assert.equal(receipt.execution.task.status, 'recorded')
     Assert.equal(receipt.execution.task.attempt, null)
     Assert.deepEqual(receipt.execution.actions, [])
-    const afterAttention = await api({ op: 'snapshot', format: 'records' })
+    const afterAttention = await api({ op: 'snapshot' })
     const suggested = afterAttention.tasks.find((task: { binding: { context: { task: string } } }) => task.binding.context.task === receipt.handoff.task)
     Assert.equal(suggested.state.status, 'recorded')
     Assert.match(suggested.details.rationale, /issues\/9/)
     Assert.equal(afterAttention.tasks.length, beforeAttention.tasks.length + 1)
     Assert.deepEqual(afterAttention.task_attempts, beforeAttention.task_attempts)
-    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot', format: 'records' }, member)), /Verify issue schedule/)
+    Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Verify issue schedule/)
     console.log('PASS hosted attention: private metadata checkpoint, one fresh Codex turn, unstarted task, unchanged pass quiet')
     const proposed = receipt.handoff.task
     const activate = { command: 'change', id: proposed, revision: suggested.revision, change: { command: 'start' } }
@@ -1374,7 +1374,7 @@ async function verify() {
     Assert.equal((await task(activate)).state.cause.started_by, 'owner')
     const executionDeadline = Date.now() + 30000
     for (;;) {
-      const snapshot = await api({ op: 'snapshot', format: 'records' })
+      const snapshot = await api({ op: 'snapshot' })
       const latest = snapshot.task_attempts.find((attempt: { task: string }) => attempt.task === proposed)
       if (latest && latest.state.status !== 'reserved') {
         Assert.equal(latest.state.status, 'finished', JSON.stringify(latest))
@@ -1428,7 +1428,7 @@ async function verify() {
     const changedDigest = await waitAttention()
     Assert.equal(changedDigest.status, 'incomplete')
     Assert.equal(changedDigest.requests, quietDigest.requests + 1)
-    Assert.equal((await api({ op: 'snapshot', format: 'records' })).tasks.length, afterAttention.tasks.length)
+    Assert.equal((await api({ op: 'snapshot' })).tasks.length, afterAttention.tasks.length)
     for (const name of await Fs.readdir(Path.join(dir, 'storage/host-org-check'))) {
       const storage = await Fs.readFile(Path.join(dir, 'storage/host-org-check', name))
       Assert.equal(storage.includes('STAGING_REVIEW_DONE'), false)
@@ -1467,7 +1467,7 @@ async function verify() {
     Assert.deepEqual(recovered.handoff, receipt.handoff)
     Assert.equal(recovered.requests, interrupted.requests)
     Assert.equal(recovered.attempts, interrupted.attempts)
-    Assert.equal((await api({ op: 'snapshot', format: 'records' })).tasks.length, afterAttention.tasks.length)
+    Assert.equal((await api({ op: 'snapshot' })).tasks.length, afterAttention.tasks.length)
     Assert.equal((await attention({ op: 'pause', revision: recovered.revision })).status, 'paused')
     console.log('PASS attention SIGKILL after dispatch: durable checkpoint, expired occurrence, no replay or new task')
     const learn = (control: unknown, status = 200) => api({ op: 'connection_learning', control }, owner, status)
@@ -1526,7 +1526,7 @@ async function verify() {
       await learn({ op: 'edit_memory', revision: next.revision, copy }, 409)
     }
     Assert.equal((await learn({ op: 'discard', revision: next.revision })).status, 'idle')
-    Assert.equal((await api({ op: 'snapshot', format: 'records' })).tasks.length, afterAttention.tasks.length)
+    Assert.equal((await api({ op: 'snapshot' })).tasks.length, afterAttention.tasks.length)
     const guided = await api({ op: 'session_new', role: 'executive' })
     await api({ op: 'session_create', session: guided.session, role: 'executive', digest: guided.digest })
     await api({ op: 'conversation_send', session: guided.session, request: 'guide', prompt: 'Exercise the reviewed release guide' })
@@ -1542,7 +1542,7 @@ async function verify() {
       await api({ op: 'session_create', session: asked.session, role: 'executive', digest: asked.digest })
       await api({ op: 'conversation_send', session: asked.session, request: 'remember-private', prompt })
       await completed(0, asked.session)
-      const { records } = await api({ op: 'snapshot', format: 'records' })
+      const { records } = await api({ op: 'snapshot' })
       Assert.ok(!Object.values(records.candidates).some(c => (c as { source: string }).source === 'turn-remember-private'))
       Assert.equal((await api({ op: 'memory_search', audience: 'personal', query: 'Thursdays' })).entries.length, 1)
       Assert.equal((await api({ op: 'memory_search', audience: 'personal', query: 'Thursdays' }, member)).entries.length, 0)
@@ -1580,7 +1580,7 @@ async function verify() {
         policy: { ...enable.policy, attempts: 1, feeds: { accounts: [{ account: 'one', drafts: true }, { account: 'two' }] } } }
       const links = [{ primary: { account: 'one', thread: 'alpha', id: 'msg3' }, other: { account: 'two', id: 'msg3' } }]
       const before = await attention(readAttention)
-      const actionsBefore = (await api({ op: 'snapshot', format: 'records' })).actions.length
+      const actionsBefore = (await api({ op: 'snapshot' })).actions.length
       await attention({ ...grant, policy: { ...grant.policy, feeds: { ...grant.policy.feeds, links } } })
       const closed = await waitAttention()
       Assert.equal(closed.last.outcome, 'quiet')
@@ -1589,14 +1589,14 @@ async function verify() {
       await attention({ ...grant, revision: closed.revision, policy: { ...grant.policy, page_items: 4 } })
       const changed = await waitAttention()
       Assert.equal(changed.last.reason, 'source_changed_during_review', JSON.stringify(changed))
-      Assert.equal((await api({ op: 'snapshot', format: 'records' })).actions.length, actionsBefore)
+      Assert.equal((await api({ op: 'snapshot' })).actions.length, actionsBefore)
       await attention({ ...grant, revision: changed.revision })
       const proposed = await waitAttention()
       Assert.equal(proposed.last.outcome, 'drafted', JSON.stringify(proposed))
       Assert.equal(proposed.last.send_authorized, false)
       Assert.doesNotMatch(JSON.stringify(proposed), /PRIVATE_|FEED_REQUEST|CLOSED_OTHER_REQUEST/)
       const id = proposed.last.action
-      const action = (await api({ op: 'snapshot', format: 'records' })).actions.find((a: { id: string }) => a.id === id)
+      const action = (await api({ op: 'snapshot' })).actions.find((a: { id: string }) => a.id === id)
       const { envelope, ...destination } = action.message.destination
       Assert.deepEqual({ ...action.message, destination }, { account: 'one', destination: { kind: 'addressed_reply', conversation: 'alpha', parent_message: 'msg3' }, body: 'Which date works?' })
       Assert.deepEqual(envelope.source.to, ['records'])
@@ -1604,7 +1604,7 @@ async function verify() {
       Assert.deepEqual(envelope.cc, [])
       Assert.doesNotMatch(JSON.stringify(action), /PRIVATE_QUOTED_HISTORY/)
       Assert.equal(action.state.status, 'pending_review')
-      Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot', format: 'records' }, member)), /Which date works/)
+      Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Which date works/)
       await api({ op: 'revise_reply', id, revision: 1, body: 'My reply', recipient: 'elsewhere' }, owner, 409)
       const edited = await api({ op: 'revise_reply', id, revision: 1, body: 'My reply' })
       Assert.deepEqual(edited.message.destination, action.message.destination)
@@ -1635,7 +1635,7 @@ async function verify() {
       Assert.equal(recorded.last.outcome, 'proposed', JSON.stringify(recorded))
       Assert.equal(recorded.execution.task.status, 'recorded')
       Assert.equal(recorded.execution.task.attempt, null)
-      Assert.match(JSON.stringify((await api({ op: 'snapshot', format: 'records' })).tasks), /inbox:msg5/)
+      Assert.match(JSON.stringify((await api({ op: 'snapshot' })).tasks), /inbox:msg5/)
       await attention({ ...grant, revision: recorded.revision, policy: { ...grant.policy, page_items: 6 } })
       const unavailable = await waitAttention()
       Assert.equal(unavailable.status, 'incomplete')
@@ -1660,7 +1660,7 @@ async function verify() {
       Assert.equal(joint.last.actions.length, 2)
       Assert.equal(joint.last.actions[0], joint.last.action)
       Assert.doesNotMatch(JSON.stringify(joint), /priority|PAIR_REVIEW/)
-      const batch = (await api({ op: 'snapshot', format: 'records' })).actions
+      const batch = (await api({ op: 'snapshot' })).actions
       const routes = joint.last.actions.map((key: string) => {
         const row = batch.find((a: { id: string }) => a.id === key)
         Assert.equal(row.state.status, 'pending_review')
@@ -1669,7 +1669,7 @@ async function verify() {
       })
       Assert.deepEqual(routes.sort(), ['one', 'two'])
       Assert.equal(batch.find((a: { id: string }) => a.id === joint.last.action).message.body, 'Earlier priority')
-      Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot', format: 'records' }, member)), /Earlier priority|Next priority/)
+      Assert.doesNotMatch(JSON.stringify(await api({ op: 'snapshot' }, member)), /Earlier priority|Next priority/)
       await api({ op: 'dismiss_action', id: joint.last.action, revision: 1, reason: 'Resolved' })
       await attention({ ...grant, revision: joint.revision, policy: pair })
       const again = await waitAttention()
@@ -1700,7 +1700,7 @@ async function verify() {
       const visible = await api({ op: 'organization_work' }, member)
       Assert.equal(visible.attention[0].outcome, 'needs_attention')
       Assert.equal(JSON.stringify(visible).includes(choice.session), false)
-      Assert.equal((await api({ op: 'snapshot', format: 'records' })).actions.length, batch.length)
+      Assert.equal((await api({ op: 'snapshot' })).actions.length, batch.length)
       await attention({ ...grant, revision: noticed.revision, policy: watch })
       const unchanged = await waitAttention()
       Assert.equal(unchanged.last.outcome, 'quiet')
@@ -1833,7 +1833,7 @@ async function verify() {
         feeds: { accounts: [{ account: 'one' }], mode: { kind: 'tasks', limit: 2, labels: ['ops'] } } } }
       await attention({ ...sweep, policy: { ...sweep.policy,
         feeds: { ...sweep.policy.feeds, accounts: [{ account: 'one', drafts: true }] } } }, 409)
-      const priorWork = await api({ op: 'snapshot', format: 'records' })
+      const priorWork = await api({ op: 'snapshot' })
       await attention(sweep)
       const forecast = await waitAttention()
       Assert.equal(forecast.last.outcome, 'proposed', JSON.stringify(forecast))
@@ -1867,7 +1867,7 @@ async function verify() {
       Assert.equal(afterAdoption.execution.task.status, 'recorded')
       Assert.equal(afterAdoption.execution.task.attempt, null)
       Assert.equal(afterAdoption.execution.task.revision, 1)
-      const present = await api({ op: 'snapshot', format: 'records' })
+      const present = await api({ op: 'snapshot' })
       Assert.deepEqual(present.task_attempts, priorWork.task_attempts)
       Assert.deepEqual(present.actions, priorWork.actions)
       console.log('PASS hosted task sweep, scoped suggestion, private briefing and owner adoption without execution')

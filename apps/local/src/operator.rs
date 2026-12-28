@@ -102,9 +102,8 @@ impl Config {
 pub fn run(root: &Path, member: &str, session: &str, role: &str) -> Result<()> {
     let config = Config::from_env()?;
     let client = config.client()?;
-    let policy: Policy = serde_json::from_slice(&std::fs::read(
-        root.join(crate::service::files(root)?.config),
-    )?)?;
+    let policy: Policy =
+        serde_json::from_slice(&std::fs::read(root.join(crate::service::CONFIG))?)?;
     let mut prompt = String::new();
     std::io::stdin()
         .take(u64::try_from(policy.request_bytes.get())?.saturating_add(1))
@@ -129,7 +128,7 @@ pub fn run(root: &Path, member: &str, session: &str, role: &str) -> Result<()> {
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join(crate::service::files(root)?.lock))?;
+        .open(root.join(crate::service::LOCK))?;
     lock.try_lock()
         .map_err(|_| "stop the server or other operator before starting this operator")?;
     writeln!(
@@ -204,7 +203,7 @@ pub(crate) async fn turn(
     record_user_turns: bool,
 ) -> Result<()> {
     let sql = Arc::new(Sqlite::exclusive(
-        &root.join(crate::service::files(root)?.database),
+        &root.join(crate::service::DATABASE),
         Synchronous::Full,
     )?);
     let result = turn_open(
@@ -371,7 +370,8 @@ pub(crate) fn execute_open(
                 binding.authorize(&scope)?;
                 if binding.context().revision().as_str() != "task-v1"
                     && remorse::roles::parse_pin(binding.context().revision()).is_none()
-                    && !(binding.context().revision().as_str() == "desk-v3"
+                    && !(binding.context().revision().as_str()
+                        == crate::roles::PromptVersion::V3.revision()
                         && binding.context().catalog().is_some())
                 {
                     return Err("unsupported task policy version".into());

@@ -148,7 +148,7 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             operation,
             space_writers,
         } => {
-            snapshot = matches!(*operation, Operation::Snapshot { .. });
+            snapshot = matches!(*operation, Operation::Snapshot {});
             team.handle_with_space_writers(&command.principal, *operation, space_writers.as_deref())
                 .await
         }

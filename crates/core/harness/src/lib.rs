@@ -7,6 +7,7 @@ mod error;
 pub mod evidence;
 mod identity;
 pub mod memory;
+mod migration;
 pub mod organization;
 pub mod planning;
 pub mod preferences;

@@ -44,6 +44,17 @@ It never automatically retries a command or an external effect.
 See [backend policy](BACKENDS.md) for the shared Rust policy and current native
 adapter limits. The connected inference entrypoint supports Claude, Codex, Antigravity and Pi.
 
+## Storage upgrades
+
+Back up each store before upgrading and stop older writers. The first open
+of a session registry or record store runs the [Rust migration](../crates/core/harness/src/migration.rs)
+through nanocode SQL. It renames the existing tables to `org_session_bindings`,
+`org_scope_records` and `org_retired_sessions` in one transaction. IDs retired by
+a private chat or Space deletion stay unavailable. It preserves the stored bytes,
+including [pinned instructions](LOCAL.md#roles), revisions and approval state.
+A name collision aborts the transaction. Restore a consistent backup before
+retrying. To roll back, pair the earlier binary with its pre-upgrade backup.
+
 ## Behavioral endpoints
 
 `session.manifest` returns the registered Rust tool definitions and the same

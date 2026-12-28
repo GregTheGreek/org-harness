@@ -1,9 +1,7 @@
 //! Operating roles for local sessions and tasks.
 //!
 //! Roles are organization data in [`RoleStore`]. New sessions and tasks pin one
-//! stored revision. Bindings created before roles became data (`desk-v1`,
-//! `desk-v2`, `desk-v3` and `task-v1`) still resolve against the compiled packs
-//! they were created with.
+//! stored revision. Earlier bindings verify against their original compiled packs.
 use crate::{Result, api::Policy};
 use nanocode_durability_core::Sql;
 use remorse_runtime::{
@@ -190,12 +188,9 @@ pub enum PromptVersion {
 }
 impl PromptVersion {
     pub fn parse(revision: &Revision) -> Option<Self> {
-        match revision.as_str() {
-            "desk-v1" => Some(Self::V1),
-            "desk-v2" => Some(Self::V2),
-            "desk-v3" => Some(Self::V3),
-            _ => None,
-        }
+        [Self::V1, Self::V2, Self::V3]
+            .into_iter()
+            .find(|version| version.revision() == revision.as_str())
     }
     pub fn revision(self) -> &'static str {
         match self {

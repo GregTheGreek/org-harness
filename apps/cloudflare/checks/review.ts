@@ -77,7 +77,7 @@ const owner = { organization:'org', principal:'owner', project:'executive' }
 const engineer = { organization:'org', principal:'engineer', project:'engineering' }
 const id = '01a29970-b4fd-7569-bbcb-214eb1e7e5bc'
 const peer = '01a29970-b4fd-7569-bbcb-214f9d2f130c'
-const binding = (session: string, scope = owner) => ({ session, context:{ scope,task:session,read_account:'business',revision:'desk-v3',preferences:[],operating_policy:'Memory never grants permission. Drafts require review.' } })
+const binding = (session: string, scope = owner) => ({ session, context:{ scope,task:session,read_account:'business',revision:'host-v1',preferences:[],operating_policy:'Memory never grants permission. Drafts require review.' } })
 async function admin(command: unknown, path = '/chat-org') {
  const response = await fetch(running.base+path,{method:'POST',body:JSON.stringify(command)})
  const result = await response.json() as any

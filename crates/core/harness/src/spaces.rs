@@ -948,7 +948,7 @@ pub async fn purge(
     let notes = serde_json::to_string(&MemorySpace::project(space))?;
     let mut statements: Vec<SqlStatement<'_>> = [
         "DELETE FROM org_catalog WHERE scope = $1",
-        "DELETE FROM org_desk WHERE scope = $1",
+        "DELETE FROM org_scope_records WHERE scope = $1",
         "DELETE FROM org_actions WHERE scope = $1",
         "DELETE FROM org_action_input WHERE scope = $1",
         "DELETE FROM org_action_outbox WHERE scope = $1",
@@ -984,13 +984,13 @@ pub async fn purge(
     }
     for session in &sessions {
         statements.push(SqlStatement{
-            sql:"INSERT INTO org_retired_space_sessions (session_id,scope) SELECT $1,$2 WHERE EXISTS (SELECT 1 FROM org_harness_sessions WHERE session_id=$1)",
+            sql:"INSERT INTO org_retired_sessions (session_id,scope) SELECT $1,$2 WHERE EXISTS (SELECT 1 FROM org_session_bindings WHERE session_id=$1)",
             params:vec![session.as_str(),&scope],
         });
         for sql in [
             "DELETE FROM org_session_starts WHERE session_id = $1",
             "DELETE FROM org_session_recall WHERE session_id = $1",
-            "DELETE FROM org_harness_sessions WHERE session_id = $1",
+            "DELETE FROM org_session_bindings WHERE session_id = $1",
             "DELETE FROM org_space_turns WHERE session = $1",
             "DELETE FROM org_space_steers WHERE session = $1",
             "DELETE FROM org_conversations WHERE session = $1",

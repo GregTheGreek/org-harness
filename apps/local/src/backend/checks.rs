@@ -172,7 +172,7 @@ fn enabled_native_backends_refresh_memory_and_resume_without_switching_backends(
                                 policy.scope.clone(),
                                 remorse::TaskId::new(id.as_str())?,
                                 AccountId::new("local-imports")?,
-                                remorse::Revision::new("desk-v3")?,
+                                remorse::Revision::new(crate::roles::PromptVersion::V3.revision())?,
                                 vec![],
                                 crate::roles::LegacyRole::Executive
                                     .policy(crate::roles::PromptVersion::V3),
@@ -740,7 +740,7 @@ fn server_foreground_http_supports_every_other_enabled_native_backend() -> Resul
                 }).await??;
             }
             assert_eq!(script.round.load(Ordering::SeqCst),4);
-            assert!(api(json!({"op":"snapshot","format":"records"})).await?["actions"].as_array().unwrap().is_empty());
+            assert!(api(json!({"op":"snapshot"})).await?["actions"].as_array().unwrap().is_empty());
             drop(server);
         }
         Ok(())
