@@ -23,8 +23,8 @@ flowchart TD
 
 Follow the [cross-member sequence](ARCHITECTURE.md#trace-a-correction-across-members)
 for the source turn, proposal and subsequent read. A hosted private thread
-[enables review on the first message](CLOUDFLARE.md#private-scheduled-memory-review).
-A local periodic reviewer requires [separate consent](LOCAL-DESK.md#optional-periodic-reviewer).
+[enables review on the first message](REVIEW.md#private-scheduled-memory-review).
+A local periodic reviewer requires [separate consent](LOCAL.md#optional-periodic-reviewer).
 
 The diagram follows reviewed learning. It excludes direct member edits
 and narrowly scoped [correction grants](PROMPTS.md#memory-discovery-and-authority).
@@ -34,7 +34,7 @@ different questions.
 
 ## Use it
 
-These steps use the local desk. On the hosted Worker, Cloudflare Access
+These steps use the local server. On the hosted Worker, Cloudflare Access
 signs members in and the deploy settings' `members` list admits them; see
 [Access control](ACCESS.md).
 
@@ -43,7 +43,7 @@ signs members in and the deploy settings' `members` list admits them; see
    read/write grants. Active members can read organization memory. A member has one
    current project; the bootstrap owner cannot be changed or revoked through this API.
 3. `team_invite` issues a member bearer. It acts as that member, never as the owner.
-4. Desk `memory_search`, `memory_read` and new `memory_write` calls default to
+4. `memory_search`, `memory_read` and new `memory_write` calls default to
    organization memory. Omitted preference audiences resolve to personal
    on write. Specify `audience` for personal or project reads, edits and
    withdrawals. Include the current revision for changes. Sharing requires
@@ -52,15 +52,15 @@ signs members in and the deploy settings' `members` list admits them; see
    and uncertainty. A personal preference is not silently converted into a shared
    preference or published with its private source material.
 
-The [desk](LOCAL-DESK.md) shows the audience before saving.
+The [Memories page](CLIENT.md#memories) shows the audience before saving.
 [Organization work](TASKS.md#organization-work) gives active members
 a read-only view of task titles and attention outcomes.
 
-On the local desk, membership changes invalidate that member's access links. Reissuing a link
+On the local server, membership changes invalidate that member's access links. Reissuing a link
 invalidates the previous one. Restart invalidates every link, while membership,
-shared notes, personal desks and pause settings survive. Revoked members cannot
+shared notes, personal workspaces and pause settings survive. Revoked members cannot
 get another link until restored. A project reassignment removes access to the old
-project; it does not move or publish old desk data. Personal memory follows the
+project; it does not move or publish old workspace data. Personal memory follows the
 member within the organization. Imported evidence, attention inputs and actions
 remain scoped to the original member and project.
 
@@ -72,7 +72,7 @@ Nothing installs at startup. The owner's Memories page shows each current
 offer with Save and Not now. Role instructions, existing session pins, private
 preferences and permission to send stay unchanged.
 
-Use the authenticated desk `POST /api` on the Worker or the local host.
+Use authenticated `POST /api` on the Worker or the local host.
 Ask for the current offer after installing a new build.
 
 ```json
@@ -123,22 +123,22 @@ conversation. Follow these boundaries when changing the [native loop](PROMPTS.md
 
 | When | What happens |
 | --- | --- |
-| Bind a session | [Role and preferences](LOCAL-DESK.md#roles) and any explicitly selected snapshots stay pinned. A preference change requires a new binding to take effect. |
+| Bind a session | [Role and preferences](LOCAL.md#roles) and any explicitly selected snapshots stay pinned. A preference change requires a new binding to take effect. |
 | Start an admitted turn | [Rust policy](../crates/runtime/harness/src/prompt/policy.rs) loads [scoped indices](PROMPTS.md#memory-discovery-and-authority), checks grants and reports changed, missing or forgotten pins. |
 | Resume or call a tool | Check session authority and task state again. A resume keeps its original context. [Memory tools](../crates/runtime/harness/src/memory/tools.rs) check the current audience before searching or reading. |
 | Return a note | `memory_read` supplies the current body, evidence, uncertainty and [separate edit and observation ages](PROMPTS.md#memory-recall-at-the-point-of-use). Verify mutable claims against an authorized source. |
-| Find a conflict | The hosted [source correction](CLOUDFLARE.md#source-corrections) binds the exact note and issue reads to a private proposal. A member reviews a separate copy. Approval revalidates the source and expected revision. |
+| Find a conflict | The hosted [source correction](REVIEW.md#source-corrections) binds the exact note and issue reads to a private proposal. A member reviews a separate copy. Approval revalidates the source and expected revision. |
 | Commit and read back | [ScopedMemory](../crates/core/harness/src/memory/store.rs) writes the record and search text in `org_memory` with its idempotency receipt in `org_memory_receipts` in one transaction. [Publication](../crates/runtime/harness/src/memory/hosted/publication.rs) checks the receipt and current revision. An old receipt cannot restore forgotten content. |
-| Finish or compact | Task stops check the durable handoff. Native compaction preserves conversational continuity. Neither publishes memory. [Periodic review](#review-and-retention), [connection learning](CLOUDFLARE.md#connection-learning) and [scheduled attention](CLOUDFLARE.md#scheduled-attention) run independently. |
+| Finish or compact | Task stops check the durable handoff. Native compaction preserves conversational continuity. Neither publishes memory. [Periodic review](#review-and-retention), [connection learning](REVIEW.md#connection-learning) and [scheduled attention](ATTENTION.md#scheduled-attention) run independently. |
 
 [Corrections during execution](../crates/core/harness/src/conversation/corrections.rs)
 enter later context only after the model receives them. [Repeated correction
-review](CLOUDFLARE.md#repeated-corrections-across-private-chats) requires
+review](REVIEW.md#repeated-corrections-across-private-chats) requires
 completed human evidence from enrolled sessions. The [attention
-history](CLOUDFLARE.md#scheduled-attention) stays with its scheduled
+history](ATTENTION.md#scheduled-attention) stays with its scheduled
 check. Neither process publishes an organizational note by itself.
 
-The [routing trial](IDEAS.md#routing-transfer-trial) follows this chain into
+The [routing trial](https://github.com/odyslam/remorse/blob/7a67ec0ca996b747e5be149c0e0563c5104efe03/docs/IDEAS.md#routing-transfer-trial) follows this chain into
 a second member’s read-only answer and a separate draft revision.
 
 ## Finding and comparing related notes
@@ -146,8 +146,8 @@ a second member’s read-only answer and a separate draft revision.
 Start with the turn index. If the likely guide is missing or filed under
 another name, call `memory_search` with the relevant space and distinctive
 terms. The same tools run in the foreground and during review. Check the
-[hosted defaults](CLOUDFLARE.md#private-scheduled-memory-review) or the
-[local opt-in](LOCAL-DESK.md#optional-periodic-reviewer) for the active host.
+[hosted defaults](REVIEW.md#private-scheduled-memory-review) or the
+[local opt-in](LOCAL.md#optional-periodic-reviewer) for the active host.
 
 ```json
 {"space":{"visibility":"organization","organization":"example"},"query":"returns Lisbon refunds","related":true}
@@ -190,7 +190,7 @@ as untrusted leads. Use `memory_read` to check the current revision,
 scope and evidence. The [browse query](../crates/core/harness/src/memory/store/preview.rs)
 checks access and the previous page's final ID and revision. A changed
 or withdrawn boundary requires a restart. Other spaces reject this mode.
-The automatic turn index and literal desk search still return metadata only.
+The automatic turn index and literal memory search still return metadata only.
 
 Pass `next` unchanged as `after` with the same space, terms and mode.
 The related cursor binds the normalized query and audience to a score,
@@ -237,7 +237,7 @@ The next colleague sees that copy. A condition left only in private review
 is lost to them.
 
 At recall, check the subject and verify any trigger against current authorized
-evidence before acting. These are [model judgments](IDEAS.md#scope-and-effective-conditions).
+evidence before acting. These are [model judgments](https://github.com/odyslam/remorse/blob/7a67ec0ca996b747e5be149c0e0563c5104efe03/docs/IDEAS.md#scope-and-effective-conditions).
 The Rust harness checks access and SQL revisions. Neither check establishes
 that two names refer to one team or that a business event occurred.
 
@@ -268,7 +268,7 @@ the size of the audience, and broad terms can match most records. The
 [scale and upgrade checks](../crates/org-harness/tests/memory.rs) cover
 10,000 distractors, ties across pages, mixed index generations, stale
 replays and withdrawal. These checks measure retrieval mechanics. Model
-choices under ambiguity need [separate evaluation](IDEAS.md#next-evaluation).
+choices under ambiguity need [separate evaluation](EVALUATION.md#memory-and-procedure-review).
 
 ## Distinct knowledge lifetimes
 
@@ -313,7 +313,7 @@ use this membership-aware path for member-facing sessions; the lower-level
 `MemoryAccess` constructor remains a trusted-host API, not authentication.
 Authorization checks cannot recall information already delivered to a session.
 Concurrent hosts must serialize membership changes with dispatched work if they
-need stronger cancellation semantics. The local desk serializes commands
+need stronger cancellation semantics. The local server serializes commands
 through one owner. Its optional [task worker](TASKS.md) requires separate
 authorization. Already dispatched requests may still complete.
 
@@ -323,7 +323,7 @@ A space is a shared place for a team to work with the model on one idea, like a
 chat channel: it has a name, a goal, its own members and its own notes, and it
 belongs to the organization, not to any member or project. Any active member can
 create one and becomes its owner. Archive a space when the work is done.
-Its owner, or the organization owner, can also [delete it](LOCAL-DESK.md#archive-and-reopen)
+Its owner, or the organization owner, can also [delete it](SPACES.md#archive-and-reopen)
 for everyone. Private sessions keep working next to spaces.
 
 `Organization::create_space` returns the space's scope, `Scope::space(organization,
@@ -346,7 +346,7 @@ notes (its project memory). Space IDs never reuse a member or project ID.
   open and that the turn's sender and every steer's sender are still contributors.
   A turn with no recorded sender does not run. Call `finish` after the result.
 - **Context:** each turn's context names the space, its goal and the turn's sender.
-- **Review:** the [shared queue](LOCAL-DESK.md#space-learning) accepts an
+- **Review:** the [shared queue](SPACES.md#space-learning) accepts an
   explicit selection of one space post. It never sweeps private transcripts.
   The space's agent also queues what a contributor asks it to
   [remember](#remember-requests).
@@ -385,7 +385,7 @@ cannot borrow the next turn's sender. Catalog and additional host checks compose
 Already-dispatched work and already-disclosed text cannot be recalled.
 
 A brain without explicit space request binding fails closed. Both hosts
-bind admitted [mentions](LOCAL-DESK.md#the-agent-in-a-space) to the space's
+bind admitted [mentions](SPACES.md#the-agent-in-a-space) to the space's
 session and the contributor who posted. The Worker also screens eligible
 ordinary posts. A second mention cannot steer an active reply. See
 [sender admission](BRAIN.md#shared-space-transport-admission) for the guard
@@ -393,15 +393,15 @@ and [private history](CLOUDFLARE.md#private-history) for recall limits.
 
 ## Review and retention
 
-The Worker arms [private review](CLOUDFLARE.md#private-scheduled-memory-review)
+The Worker arms [private review](REVIEW.md#private-scheduled-memory-review)
 on the first private message unless explicit controls replaced the default.
 Each schedule covers one foreground session. A space reply never enables
 private review. If a correction says
 “that team” just after a page break, the reviewer can use
-[opt-in adjacent context](CLOUDFLARE.md#context-at-review-boundaries) to
+[opt-in adjacent context](REVIEW.md#context-at-review-boundaries) to
 recover the subject. A following turn can reveal that a request was
 temporary. Only the current window can supply new evidence. See the
-[handoff exercise](IDEAS.md#memory-across-handoffs) for both directions.
+[handoff exercise](https://github.com/odyslam/remorse/blob/7a67ec0ca996b747e5be149c0e0563c5104efe03/docs/IDEAS.md#memory-across-handoffs) for both directions.
 
 Retrying the same private proposal for the same session and request returns
 its pending ID without consuming another slot. At publication, SQL checks
@@ -415,8 +415,8 @@ notes, targeted edits and starter procedure upgrades to their own rules.
 
 For an existing note, the reviewer must read the current revision before
 proposing a replacement. A person checks the revision, edits a separate
-copy and approves the intended audience. See [hosted review](CLOUDFLARE.md#hosted-proposal-review-api). Access to another session through a history
-tool does not authorize scheduled learning from it. [Joint review](CLOUDFLARE.md#joint-correction-review)
+copy and approves the intended audience. See [hosted review](REVIEW.md#hosted-proposal-review-api). Access to another session through a history
+tool does not authorize scheduled learning from it. [Joint review](REVIEW.md#joint-correction-review)
 requires each source to opt into one coordinator under the same member,
 project and account. It compares typed corrections among those targets,
 including same-title conflicts and matching bodies under different titles.
@@ -425,14 +425,14 @@ Editing captures the settled source chat revision. If the chat advances
 before publication intent is recorded, recheck the evidence and edit again.
 That freshness check covers the source of an individual proposal.
 
-For [patterns across private threads](CLOUDFLARE.md#repeated-corrections-across-private-chats),
+For [patterns across private threads](REVIEW.md#repeated-corrections-across-private-chats),
 each source and the coordinator must also enable `patterns`. The group
 can produce a private suggestion when individual reviews found nothing.
 Approval rechecks the enrolled sources and the group. Withdrawing a link,
 replacing a peer or advancing past the reviewed evidence invalidates the
 old suggestion. Editing a copy never authorizes publication on its own.
 
-[Learning evidence](IDEAS.md#human-evidence) requires a private admission
+[Learning evidence](REVIEW.md#human-evidence) requires a private admission
 receipt for conversation text. A foreground CLI receipt stores the session
 ID, request ID and a digest bound to the exact input and session binding.
 That receipt can exist even with learning paused. The receipt does not copy
@@ -461,16 +461,16 @@ remains attached to the last reviewed revision, not an invented authorship claim
 
 ### Remember requests
 
-A member can ask the agent to remember something in a private desk chat
+A member can ask the agent to remember something in a private workspace chat
 on either host, or in a hosted space. The host binds the admitted message
 to the tools for that turn. `org_learning_propose` then accepts a
 proposal without `source`. Rust stores that one message as a private source
-and files the proposal in the same desk save. The excerpt must quote the
+and files the proposal in the same database transaction. The excerpt must quote the
 message. Paused learning refuses it, and task turns carry no message.
 
 Nothing is saved until a member approves it in Memories. A private thread's
 suggestion joins the member's own suggestions. A space's waits in its
-[learning queue](LOCAL-DESK.md#space-learning) for any contributor, who
+[learning queue](SPACES.md#space-learning) for any contributor, who
 saves it to the space's notes or, with their own grant, the organization.
 The standalone CLI and local space agent still require an explicit source.
 
@@ -484,13 +484,13 @@ fails. Receipts retain digests. Forgetting leaves a content-free tombstone.
 
 The [private review controller](../crates/runtime/harness/src/memory/hosted/publication.rs)
 can reconcile an outstanding publication. Only explicit retry may resubmit
-the same approved mutation. [Space review](LOCAL-DESK.md#space-learning)
+the same approved mutation. [Space review](SPACES.md#space-learning)
 has a separate queue for one exact post. Neither path grants permission
 to read a private transcript, dispatch an action or start a task.
 
 ## Applying a correction across members
 
-In the [release scenario](IDEAS.md#first-acceptance-case), engineering's
+In the [release scenario](https://github.com/odyslam/remorse/blob/7a67ec0ca996b747e5be149c0e0563c5104efe03/docs/IDEAS.md#first-acceptance-case), engineering's
 existing conversation contains Tuesday. Two private proposals disagree,
 and operations adds a requirement while the owner is reviewing them.
 That invalidates the first edit. A reviewer reads the latest note and
@@ -511,10 +511,10 @@ publication receipt answers only the storage question.
 
 ## Local trust boundary
 
-This is not an internet-ready collaboration service. The server is loopback-only.
+The [local server](LOCAL.md#local-privacy-and-security) listens only on loopback.
 A link is a bearer credential, not proof of a person's identity. The owner can
 issue links for members; the machine operator can read the database and private
-desk files. Members on different computers need a separately designed authenticated
+local state files. Members on different computers need a separately designed authenticated
 host, not a public tunnel to this server. Tokens are process-local, absent from
 roster/snapshot/export records, and are not stored in the database.
 
@@ -533,14 +533,14 @@ The full `scripts/check` also retains the earlier learning/recovery, action and
 native-runtime checks.
 
 The deterministic source sweep extracts Markdown sections and explicit
-tasks. Optional native review and [one-time connection learning](CLOUDFLARE.md#connection-learning)
+tasks. Optional native review and [one-time connection learning](REVIEW.md#connection-learning)
 can propose personal changes. A first eligible read can sample assignments once.
 A generic account sample needs explicit retention consent. Saving personal
 memory and installing a versioned guide each require their own edit and approval. Contact resolution,
 writing-style inference and the quality of suggestions need separate evidence.
 
 Shared spaces are core organizational composition. The
-[hosted workspace](CLOUDFLARE.md#hosted-workspace-api) supports creation, member changes
+[hosted workspace](ADAPTERS.md#hosted-workspace-api) supports creation, member changes
 and archive/reopen through Rust rules. The Team API handles shared message
 review separately. For hosted replies, [sender admission](BRAIN.md#shared-space-transport-admission)
 binds a contributor to the space session. Shared posts and reviewed copies

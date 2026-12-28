@@ -363,6 +363,7 @@
  "snapshot.tasks[].revision": "number",
  "snapshot.tasks[].state": "object",
  "snapshot.tasks[].state.question": "string?",
+ "snapshot.tasks[].state.reason": "string?",
  "snapshot.tasks[].state.request": "string?",
  "snapshot.tasks[].state.status": "string",
  "snapshot.tasks[].state.summary": "string?",

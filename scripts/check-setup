@@ -79,7 +79,7 @@ def steps(backend='1',method='2',secret=key,requests='1',chat='n',member='owner'
                (r'Output tokens per request[^\r\n]*: ','1'),
                (r'Bytes per request[^\r\n]*: ','1048576'),
                (r'Timeout per turn[^\r\n]*: ','1000'),
-               (r'Desk chat\?[^\r\n]*: ',chat)]
+               (r'Foreground chat\?[^\r\n]*: ',chat)]
     if chat=='y': result += [(r'Member[^\r\n]*: ',member),(r'Chat turns per process[^\r\n]*: ','1')]
     result += [(r'Task worker\?[^\r\n]*: ','n'),(r'Memory reviewer\?[^\r\n]*: ','n')]
     if backend in ['1','2'] and method=='1': result += [(r'Sign in now\?[^\r\n]*: ','n')]

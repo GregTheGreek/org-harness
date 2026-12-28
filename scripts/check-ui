@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fast UI-only check: apps/ui against the mock desk in apps/ui/test, with no Rust or Worker build.
+# Fast UI-only check: apps/ui against the mock API in apps/ui/test, with no Rust or Worker build.
 # Installs Playwright, its Chromium and WebKit once; WebKit may also need `npx playwright install-deps webkit`. Extra arguments go to `playwright test`, such as -g "workflows".
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

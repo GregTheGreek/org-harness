@@ -1,0 +1,200 @@
+# Threads and Spaces in the client
+
+The [Worker](CLOUDFLARE.md#host-worker) serves [apps/ui](../apps/ui).
+For a UI change start with [the browser tests](#test-the-ui-without-rust).
+For a host change trace the command through [Worker.ts](../apps/cloudflare/host/Worker.ts)
+and [the Rust operation enum](../crates/runtime/desk/src/desk/backend.rs).
+See [client coverage limits](UI-GAPS.md) before adding a control.
+
+## Preview the chat UI
+
+Start the [local API](LOCAL.md#connect-without-a-ui) first. Use the same
+state directory with `node apps/ui/serve.mjs STATE_DIR [PORT]`. The preview
+serves the static client on loopback and forwards `POST /api` to the local API.
+Keep the printed URL private. Stop both processes when done.
+
+| Surface | Implementation | Authoritative state |
+| --- | --- | --- |
+| Private Threads and Spaces | [app.js](../apps/ui/app.js) | [Conversations](LOCAL.md#foreground-conversation-api), [space messages](SPACES.md#spaces) |
+| Tracked Threads | [threads.js](../apps/ui/threads.js) | [Thread reads, answers and follow-ups](TASKS.md#a-tasks-thread) |
+| Activity and side panel | [activity.js](../apps/ui/activity.js) | [Task origin and state](#activity) |
+| Scheduled work | [workflows.js](../apps/ui/workflows.js) | [Workflows](#workflows) |
+| Knowledge | [memories.js](../apps/ui/memories.js) | [Memories](#memories) |
+
+Use the [module index](../crates/README.md#module-index) for supporting files.
+Check owner, member and viewer states when changing visible actions.
+Only the authenticated host can authorize an operation.
+
+## Test the UI without Rust
+
+`scripts/check-ui` checks `apps/ui` against a mock API,
+with no Rust toolchain or Worker build. It installs Playwright, Chromium and
+WebKit once. Tests tagged `@touch` also run on an emulated iPhone in WebKit.
+To click through by hand, run `node apps/ui/test/mock.mjs [PORT]` and open the
+URL it prints. `#token=owner` signs in as the owner. `maya` is a member,
+`sam` is a viewer in the Launch space and `newcomer` has no chats or spaces yet.
+
+The mock serves the same top-level files as the Worker and simulates
+`POST /api`. Chat is on, and `@agent` mentions in
+spaces get replies; a message that says "table" gets a reply in rich Markdown. Its fixtures cover private threads, spaces with members and
+`@agent` replies, a viewer and an archived space, workflows, activity, memories,
+teammates, display names, and failed, refused and empty states. The browser tests in
+`apps/ui/test/ui.spec.mjs` save one screenshot per main state to
+`output/ui-test/screens`.
+
+The mock checks each request against a
+variant and its fields in the Rust `Operation` enum, which the mock reads from
+source. A request outside that contract fails the test.
+`apps/ui/test/record.mjs` drives the real local server as an owner and a member
+and records the shape of each reply, field paths and types only, in
+`recorded-shapes.json`. The contract test requires every mock reply to fit that
+shape, every turn state to match the Rust `TurnState`, and each field only the
+hosted Worker adds to still appear in `Worker.ts`. `scripts/check` reruns the
+recording and fails when the server's replies change shape.
+
+Use the fast check for changes inside `apps/ui`. Run the full checks as well when
+a change touches Rust, the Worker or the bridge, or makes the UI send a new op or
+read a new field. After a reply changes shape, rerun
+`node apps/ui/test/record.mjs` with a fresh `cargo build -p org-harness-local`
+and update `apps/ui/test/fixtures.mjs`. The recording runs without model
+credentials, so agent reply text, `memory_review` and `connection_learning`
+are not recorded. The mock refuses those two ops as a host without them does.
+
+## Workflows
+
+The Workflows page (`apps/ui/workflows.js`) lists every trigger the server runs for
+the signed-in member: what starts it, what it does, its status and recent runs.
+Learning and follow-ups from imported sources run by default, so the page has
+no switch. `workflow_set` stays in the API. The list comes from `crates/runtime/desk/src/workflows.rs`,
+which reads each trigger's own store and schedules nothing itself.
+
+| Operation | Who | Result |
+| --- | --- | --- |
+| `{"op":"workflows"}` | any member | `workflows` for this member, and `now_ms` |
+| `{"op":"workflow_set","id":"source-learning","enabled":false,"revision":1}` | any member, own workspace | the `change` reply; `revision` is the toggle's `control.revision` |
+
+Each workflow has a `status` of `on`, `paused` (switched off), `off` (the server
+started without it), `failing` or `template`, and a `control`. The page labels
+both `paused` and `off` as Off; the details say why. Only `toggle` controls persist a change: learning
+and follow-ups from imported sources, stored as the member's settings. A
+stale revision is refused. The task worker and periodic memory review show
+`launch`: the server's start command decides them. Runs come from task attempts
+(retained) and the latest source pass (latest only); the periodic reviewer keeps
+no run history.
+
+Ticket fixes, dependency advisories and CRM or BD intake are `template` entries.
+No integration exists for them, so they have no control, never run and refuse
+`workflow_set`.
+
+The [hosted attention series](ATTENTION.md#scheduled-attention) also checks
+`source-attention` before each source read and model dispatch. Turning it
+off invalidates the series. Enabling it again leaves the previous grant
+invalid. The hosted [one-time sample](REVIEW.md#connection-learning)
+uses `source-learning` as a stop switch. Pausing invalidates outstanding
+samples and proposals. Enabling the switch cannot authorize a generic
+account sample. An eligible [assignment read](REVIEW.md#connection-learning)
+can start the one-time default.
+The local server has no connected-source alarm or sampling transport.
+
+## Memories
+
+The Memories page (`apps/ui/memories.js`) shows the signed-in member's suggested
+memories, what is saved in each audience they can read, and a form to write one.
+It uses only existing operations, so the server applies its usual access, review and
+revision checks. The hosted Worker's `POST /api` runs the same operations, so the
+page works unchanged behind Cloudflare Access.
+
+| Action | Operation |
+| --- | --- |
+| Suggestions from imported documents | `snapshot`: current `desk.candidates` that are proposed, saving or blocked |
+| Save one privately, shared or as an update | `change` with `accept_learning`, `accept_shared_learning` or `accept_correction` at `desk.revision` |
+| Dismiss one | `change` with `dismiss_learning` |
+| Suggestions from hosted threads | `memory_review` `read` for each private session from `sessions` |
+| Save one | `memory_review` `edit` with the reviewed copy, then a separate `approve` |
+| Dismiss one, or check and retry an unconfirmed save | `memory_review` `dismiss`, `reconcile` or `retry_publication` |
+| Suggestions from spaces | `space_learning` `read` for each open space where the member contributes |
+| Save one to the space or organization, or dismiss it | `space_learning` `review` with `accept_shared_learning`, `accept_correction` or `dismiss_learning` |
+| Suggestion from connected work | `connection_learning` `read`: the review's `observation` |
+| Save it | `connection_learning` `edit_memory`, then `approve_memory` |
+| List saved memories | `memory_search` with an empty query for each readable audience, and `space_learning` `notes` for each of those spaces |
+| Show, edit or forget one | `memory_read`, `memory_write` with `expected`, `memory_forget` |
+| Write a memory | `memory_write` with a new ID; shared notes include `review` |
+| Procedure upgrades, owner only | `guidance_preview` for each [starter procedure](ORGANIZATION-MEMORY.md#starter-procedures); Save sends `guidance_approve` with the owner's evidence and uncertainty. Not now hides that offer on this device |
+| Follow-ups from imported documents | `snapshot`: `visible_attention` items from a source; Done and Dismiss send `change` with `attention` `resolve` or `dismiss` |
+
+Hosted private thread review starts on the first message. Loading Memories
+also requests [connection learning](REVIEW.md#connection-learning).
+That read can trigger the first assignment sample. An owner snapshot can
+arm [attention](CLOUDFLARE.md#reads-that-can-start-work). The page sends
+no explicit enable or pause.
+
+For a new note the form selects **Organization** and **Reference** when
+the member can publish there. Otherwise it starts on **Only me**.
+Chat suggestions keep their private starting audience. The picker offers
+only audiences the member can write. A hosted member added from `MEMBERS`
+can share to their project and read organization memory. For direct API
+calls see [audience defaults](ORGANIZATION-MEMORY.md#what-crosses-a-boundary).
+Edit and Forget appear only on audiences the member can write. Preferences stay
+personal. Shared saves and edits ask for the member's own evidence and what could
+be wrong. A private save from a chat starts from the chat excerpt and the agent's
+uncertainty, which the member can change under **Edit before saving**; a shared
+copy never starts from the excerpt. A connected-work observation stays private, and
+the workspace records the sampled items as its evidence. Its guide suggestion is a
+procedure, not a memory, so this page neither shows it nor discards the sample.
+
+The page has no manual button to request another pass. On the Worker,
+[loading the page can start sampling](CLOUDFLARE.md#reads-that-can-start-work).
+The local server shows only document suggestions. Forgetting removes the memory itself, not the documents, chats or samples
+it came from.
+
+## Activity
+
+The [organization listing](TASKS.md#organization-work) is a separate API.
+Activity and the side panel show a member's own tasks and those in their
+Spaces. Open a tracked Thread to answer, follow up or review the outcome.
+
+The Activity view (`activity.js`) shows the work agents started. It reads the
+`activity` operation, which returns the caller's private tasks and the tasks of
+each space they belong to now, grouped by place. Membership is rechecked on every
+read, so a member removed from a space stops seeing its tasks and a revoked member
+gets nothing. Each entry has the task's details, lifecycle state, latest run
+receipt and `origin`: the session that recorded it with `create_task`, or null for
+tasks recorded by hand, delegated by a host or recorded before origins were kept.
+The view nests a task under its origin chat, or under the task whose own session
+recorded it, and draws no other parent. It shows no transcripts or model reasoning.
+Open it from the rail, or from a chat or space header, which filters it to that
+chat or space. A Space task's origin opens the Space chat. The side panel
+groups work under Running, Waiting, Done, Cancelled and Archived. A cancelled
+task appears only under Cancelled, with the reason in its details. Cancelled
+and Archived start collapsed.
+
+The client refreshes Activity when a chat reply settles and checks more often
+while chats or tasks are active. Queued work already has a start event and
+waits for a worker. Only recorded work needs Start. The panel reads receipts
+and never starts tasks by polling.
+
+A thread shows the panel of its root chat or space, so its work stays with
+that conversation. The panel toggle remembers the member's choice. Below
+1100px the rail and sidebar drawer take its place.
+
+`archive_task` moves a task out of the lists, or back: one of the caller's own
+private tasks, or, with `space`, a task of an open space they contribute to.
+Viewers and archived spaces are refused. Each `activity` entry reports
+`archived`. The mark changes nothing else: the task keeps its lifecycle, runs
+and sub-tasks, and an agent can still advance it. The client drops an archived
+task and everything under it from Running, Waiting, Done, Cancelled and the counts, and
+lists it under Archived in Activity and the panel beside the chat, where it
+unarchives. In Activity, each place's Archived group is a heading that opens and closes it; it starts closed, and the choice is kept in this browser. Tasks have no delete: their events, runs and sub-task links have no
+erasure path, and a space's tasks go only when the space is deleted.
+
+```json
+{"op":"archive_task","space":"planning","id":"plan","archived":true}
+```
+
+A not-started task shows Start beside archive, in the panel and in its Activity
+details, wherever archive shows: the member's private tasks and the tasks of an
+open space they contribute to. Start sends the task change `start` (in a space,
+`space_task_change`), which records the member as `started_by`; the task then
+lists under Running and the hosted scheduler runs it as that member. In [chat and spaces](TASKS.md#follow-ups-from-chat), a request to do work
+can launch several independent threads without a click. A request to track
+work for later leaves the threads idle.

@@ -181,6 +181,27 @@ def slug(title):
     return re.sub(r"[^\w -]", "", title.strip().lower()).replace(" ", "-")
 
 
+def check_target(file, target, *, base=None):
+    name, _, anchor = target.partition("#")
+    path = (base or file.parent) / name if name else file
+    require(path.exists(), f"{file.name} missing target {target}")
+    if anchor and path.suffix == ".md":
+        headings = re.findall(r"^#+ (.*)$", path.read_text(), re.M)
+        require(anchor in {slug(title) for title in headings}, f"{file.name} missing heading {target}")
+
+
+def check_examples(file, source):
+    prose = re.sub(r"^ *```.*?^ *``` *$", "", source, flags=re.M | re.S)
+    prose = re.sub(r"`[^`\n]+`|\]\([^)]+\)", "", prose)
+    for line in prose.splitlines():
+        if re.search(r"\b(?:org-harness|desks?)\b", line, re.I):
+            raise SystemExit(f"ledger: {file.name} use product terms or quote the identifier in {line.strip()[:100]!r}")
+    for script in re.findall(r"(?<![\w/.-])scripts/[\w-]+(?:\.[\w-]+)*", source):
+        require((root / script).is_file(), f"{file.name} missing script {script}")
+    for package in re.findall(r"\bcargo [^`\n]*? -p ([\w-]+)", source):
+        require(package in packages, f"{file.name} unknown workspace package {package}")
+
+
 architecture = root / "docs/ARCHITECTURE.md"
 views = architecture.read_text().partition("\n## Diagram index\n")[2].split("\n## ")[0]
 locations = {((architecture.parent / path).resolve() if path else architecture, anchor)
@@ -205,17 +226,21 @@ for file in [readme, root / "AGENTS.md", layout, *guides, *sorted(root.glob("che
             json.loads(example)
         except json.JSONDecodeError as error:
             raise SystemExit(f"ledger: {file.name} invalid JSON example {example[:40]!r}: {error}") from error
+    check_examples(file, source)
     for target in re.findall(r"\]\(([^()\s]+)\)", source):
-        if "://" in target or target.startswith("mailto:"):
-            continue
-        name, _, anchor = target.partition("#")
-        path = file.parent / name if name else file
-        require(path.exists(), f"{file.name} missing target {target}")
-        if anchor and path.suffix == ".md":
-            headings = re.findall(r"^#+ (.*)$", path.read_text(), re.M)
-            slugs = {slug(title) for title in headings}
-            require(anchor in slugs, f"{file.name} missing heading {target}")
+        if "://" not in target and not target.startswith("mailto:"):
+            check_target(file, target)
+            links += 1
+
+# Source references are repository-relative. The offline showcase uses browser-relative paths.
+for name in ("apps/local/src/lib.rs", "apps/ui/test/record.mjs", ".env.example", "scripts/boxd-setup"):
+    for target in re.findall(r"docs/[\w-]+\.md(?:#[\w-]+)?", (root / name).read_text()):
+        check_target(root / name, target, base=root)
         links += 1
+showcase = root / "assets/brand/index.html"
+for target in re.findall(r'href="([^"]+\.md(?:#[\w-]+)?)"', showcase.read_text()):
+    check_target(showcase, target)
+    links += 1
 
 missing_views = sorted(f"{file.relative_to(root)}#{heading}" for file, heading in set(diagrams) ^ locations)
 require(not missing_views, f"diagram index mismatch: {missing_views}")

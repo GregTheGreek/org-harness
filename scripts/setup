@@ -72,7 +72,7 @@ preflight() { # preflight PROVIDER -> 0 when the configuration and credential lo
     ) >"$work/preflight.log" 2>&1
 }
 
-printf '\n%sorg-harness setup%s\n' "$b" "$r"
+printf '\n%sremorse setup%s\n' "$b" "$r"
 printf '%sWrites .env (gitignored). Never writes consent: you pass that per run.%s\n\n' "$d" "$r"
 
 printf '%s1. Backend%s\n' "$b" "$r"
@@ -123,7 +123,7 @@ echo
 
 printf '%s4. Optional features%s\n' "$b" "$r"
 chat= tasks= review=
-if confirm 'Desk chat?' "$([ -n "${DESK_CHAT_MEMBER:-}" ] && echo y || echo n)"; then
+if confirm 'Foreground chat?' "$([ -n "${DESK_CHAT_MEMBER:-}" ] && echo y || echo n)"; then
     chat=1
     ask chat_member '  Member' "${DESK_CHAT_MEMBER:-owner}"
     number chat_turns '  Chat turns per process' "${DESK_CHAT_MAX_TURNS_PER_PROCESS:-20}"
@@ -225,12 +225,13 @@ else
 fi
 rm -f "$work/preflight.log"
 
+printf 'The examples use ~/remorse-local. If you have existing state, use its directory.\n\n'
 start_command() { # start_command SCRIPT CHAT TASKS REVIEW
     printf '%s  OPERATOR_AUTHORIZE=workspace-data-to-%s \\\n' "$c" "$provider"
     [ -z "$2" ] || printf '  DESK_CHAT_AUTHORIZE=workspace-data-to-%s \\\n' "$provider"
     [ -z "$3" ] || printf '  TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-%s \\\n' "$provider"
     [ -z "$4" ] || printf '  AUTOREVIEW_AUTHORIZE=periodic-workspace-data-to-%s \\\n' "$provider"
-    printf '    scripts/%s ~/org-harness-desk%s\n\n' "$1" "$r"
+    printf '    scripts/%s ~/remorse-local%s\n\n' "$1" "$r"
 }
 if [ -n "$tasks" ] && [ -n "$review" ]; then script=desk-auto-tasks
 elif [ -n "$tasks" ]; then script=desk-tasks
@@ -244,11 +245,11 @@ if [ -z "$signed" ] && { [ -n "$tasks" ] || [ -n "$review" ]; }; then
         printf 'Until then, start chat only and use settings_sign_in as the owner.\n\n'
         start_command desk-chat 1 '' ''
     fi
-    printf '%sAfter sign-in, start the full desk:%s\n\n' "$b" "$r"
+    printf '%sAfter sign-in, start the selected services.%s\n\n' "$b" "$r"
     start_command "$script" "$chat" "$tasks" "$review"
 elif [ "$script" = desk ]; then
-    printf '%sDone. Start the desk with chat disabled.%s\n\n%s  env -u DESK_CHAT_AUTHORIZE scripts/desk ~/org-harness-desk%s\n\n' "$b" "$r" "$c" "$r"
+    printf '%sDone. Start the local server with chat disabled.%s\n\n%s  env -u DESK_CHAT_AUTHORIZE scripts/desk ~/remorse-local%s\n\n' "$b" "$r" "$c" "$r"
 else
-    printf '%sDone. Start the desk, giving consent for this run:%s\n\n' "$b" "$r"
+    printf '%sDone. Start the local server with consent for this run.%s\n\n' "$b" "$r"
     start_command "$script" "$chat" "$tasks" "$review"
 fi

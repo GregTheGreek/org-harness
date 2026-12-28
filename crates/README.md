@@ -9,8 +9,9 @@ for the runtime view and [the decision map](../docs/ARCHITECTURE.md#decision-map
 ## Workspace dependencies
 
 Arrows point from a package to a direct dependency in this workspace.
-Names omit `org-harness-`. The facade is `org-harness`, and `crm_core`
-denotes `org-harness-crm-core`. Only the native local host selects CRM.
+The diagrams abbreviate the Cargo names in the table below. Use the full
+package name with `cargo check -p`. The `desk` node owns portable Team commands
+used by both hosts. Only the native local host selects CRM.
 External SDK and development dependencies are outside this diagram.
 
 ```mermaid
@@ -25,7 +26,7 @@ flowchart TD
 ```
 
 The host packages above select the reusable libraries below. Both hosts
-depend directly on the workbench as well as on the shared desk.
+depend directly on the workbench as well as on the shared server.
 
 ```mermaid
 flowchart TD
@@ -49,7 +50,7 @@ flowchart TD
 
 [`scripts/check-ledger`](../scripts/check-ledger) compares these arrows with
 the member manifests. [`scripts/check-foundation`](../scripts/check-foundation)
-checks the actual dependency boundary on both targets, including the desk's
+checks the actual dependency boundary on both targets, including the server's
 isolation from provider adapters.
 
 ## Source map
@@ -58,14 +59,14 @@ isolation from provider adapters.
 | --- | --- | --- |
 | [`org-harness-core`](core/harness/src) | Identity, session snapshots, scoped records, persistence, revisions and transitions | [Memory](../docs/ORGANIZATION-MEMORY.md), [actions](../docs/ACTIONS.md), [tasks](../docs/TASKS.md) |
 | [`org-harness-runtime`](runtime/harness/src) | Brain, native guard policy, discovery, history, review and typed tools | [Composition](../docs/BRAIN.md), [prompts](../docs/PROMPTS.md) |
-| [`org-harness-desk`](runtime/desk/src) | Team commands, roles, spaces, catalog review, task and alarm decisions | [Local API](../docs/LOCAL-DESK.md), [hosted controls](../docs/CLOUDFLARE.md#worker-and-adapter-coverage) |
+| [`org-harness-desk`](runtime/desk/src) | Team commands, roles, spaces, catalog review, task and alarm decisions | [Local API](../docs/LOCAL.md), [hosted controls](../docs/CLOUDFLARE.md#worker-and-adapter-coverage) |
 | [`org-harness-nanocode`](integrations/nanocode/src) | Guarded backend composition, hand definitions and public-text projection | [Backend support](../docs/BACKENDS.md) |
-| [`org-harness-claude`](backends/claude/src) | Claude-specific compatibility entry points | [SDK hooks](../docs/SDK.md#why-the-current-pins-use-forks) |
+| [`org-harness-claude`](backends/claude/src) | Claude-specific compatibility entry points | [SDK hooks](../docs/SDK.md#sdk-extensions) |
 | [`org-harness-workbench`](integrations/workbench/src) | Offline scratch computation, bounded file transfer and attachment control | [Workbench](../docs/WORKBENCH.md), [deliverables](../docs/DELIVERABLES.md) |
 | [`org-harness-crm-core`](workflows/crm-core/src) | Optional collection, day coverage, plan and receipt contracts | [CRM evidence](../docs/CRM.md#confirmed-complete-day-summaries-and-writer-handoff) |
 | [`org-harness-crm`](workflows/crm/src) | Source, tool and designated writer adapters | [CRM recovery](../docs/CRM.md#recovery) |
 | [`org-harness`](org-harness/src/lib.rs) | Public re-exports. Keep existing paths stable. | [Integration tests](org-harness/tests) |
-| [`org-harness-local`](../apps/local/src) | Native SQLite host, loopback API, credentials, budgets and workers | [Mode selection](../docs/LOCAL-DESK.md#choose-a-mode) |
+| [`org-harness-local`](../apps/local/src) | Native SQLite host, loopback API, credentials, budgets and workers | [Mode selection](../docs/LOCAL.md#choose-a-mode) |
 | [`org-harness-cloudflare`](../apps/cloudflare/bridge/src) | Portable endpoints and WASM command decoding | [Cloudflare ownership](../docs/CLOUDFLARE.md#ownership) |
 
 ## Module index
@@ -78,20 +79,20 @@ The [system map](../docs/ARCHITECTURE.md#decision-map) traces calls between them
 | Source root | Responsibility | Modules |
 | --- | --- | --- |
 | [core](core/harness/src) | Contracts, errors and immutable identity | `lib` `error` `identity` `context` `session` |
-| [core](core/harness/src) | Audience, grants, shared posts and desk records | `organization` `spaces` `desk` |
+| [core](core/harness/src) | Audience, grants, shared posts and workspace records | `organization` `spaces` `desk` |
 | [core](core/harness/src) | Recall, reusable instructions and model context | `memory` `preferences` `procedures` `roles` `catalog` `prompt` `routing` |
 | [core](core/harness/src) | Turns, evidence and work state | `conversation` `evidence` `tasks` `actions` `artifacts` `planning` `work_history` |
 | [runtime](runtime/harness/src) | Tool assembly, guard policy and capability checks | `lib` `brain` `prompt` `catalog` `tools` |
 | [runtime](runtime/harness/src) | Scoped reads, writes and review | `memory` `history` `evidence` `artifact_tools` `action_tools` |
-| [runtime](runtime/harness/src) | Task intake, action relay and desk composition | `tasks` `continuation` `planning` `desk` `spaces` |
-| [desk](runtime/desk/src) | Portable command surface and installed behavior | `lib` `desk` `roles` `workflows` |
-| [desk](runtime/desk/src) | Reservation, quota, scheduling and alarm policy | `task` `alarm` |
+| [runtime](runtime/harness/src) | Task intake, action relay and server composition | `tasks` `continuation` `planning` `desk` `spaces` |
+| [Team commands](runtime/desk/src) | Portable command surface and installed behavior | `lib` `desk` `roles` `workflows` |
+| [Team commands](runtime/desk/src) | Reservation, quota, scheduling and alarm policy | `task` `alarm` |
 | [nanocode](integrations/nanocode/src) | Guarded backend installation and projections | `lib` `hand` `history` |
 | [claude](backends/claude/src) | Claude compatibility adapter | `lib` `prompt` |
 | [workbench](integrations/workbench/src) | Hand protocol, leases and execution | `lib` `hand` `control` `scratch` `development` `artifacts` |
 | [crm-core](workflows/crm-core/src) | Optional evidence and intended writes | `lib` `collection` `day` `semantic` `plan` `store` |
 | [crm](workflows/crm/src) | Optional workflow adapters | `lib` `source` `day` `semantic` `tools` `attio` |
-| [org-harness](org-harness/src) | Public facade | `lib` |
+| [Facade](org-harness/src) | Public facade | `lib` |
 | [local](../apps/local/src) | Native host entry, configuration and sign-in | `main` `lib` `desk` `backend` `model` `live` `roles` `context` |
 | [local](../apps/local/src) | Interactive, periodic and attached execution | `operator` `task` `task_worker` `review` `history_import` `ephemeral` |
 | [local](../apps/local/src) | Files, local hands and optional workflow | `attachment` `hand` `hand_attach` `crm` |

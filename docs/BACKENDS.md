@@ -23,8 +23,8 @@ one for a session. Routed children inherit the guard and remain subject to its r
 | --- | --- | --- |
 | Local Rust application | Claude, Codex, Antigravity or Pi with an explicit route | [Local setup](#local-setup) and [per-run consent](#per-run-consent) |
 | Host Worker | Claude directly or Codex through the plan relay | [Configure a plan](CLOUDFLARE.md#configure-a-plan) |
-| Custom Cloudflare adapter | Four guarded backends with a matching WASM module and host transport | [Session binding](CLOUDFLARE.md#connect-native-inference) and [hand limits](WORKBENCH.md#deployment-boundary) |
-| Local evaluation | Scripted Codex and Claude by default. A separate live command uses a local ChatGPT plan. | [Nanoeval](SDK.md#offline-nanoeval) |
+| Custom Cloudflare adapter | Four guarded backends with a matching WASM module and host transport | [Session binding](ADAPTERS.md#connect-native-inference) and [hand limits](WORKBENCH.md#deployment-boundary) |
+| Local evaluation | Scripted Codex and Claude by default. A separate live command uses a local ChatGPT plan. | [Nanoeval](EVALUATION.md#offline-nanoeval) |
 
 An adapter check establishes which hooks run. Credentials, model availability
 and permission to disclose a particular workspace are separate decisions.
@@ -49,7 +49,7 @@ execution, tool dispatch and the next model round, including after tools return.
 This table covers adapters. The [host Worker](CLOUDFLARE.md#worker-and-adapter-coverage)
 enables Claude and Codex, with [private history](CLOUDFLARE.md#private-history)
 in foreground chat. The Worker restart check uses scripted Codex. Eligible tasks can use an optional
-[development machine](CLOUDFLARE.md#development-machine). Chat and space
+[development machine](MACHINES.md#development-machine). Chat and space
 replies hand shell work to a task.
 
 | Backend | Native Rust loop | Local WASM/workerd with scripted provider |
@@ -62,7 +62,7 @@ replies hand shell work to a task.
 Run `scripts/check-cloudflare` for all four compiled backends, without live credentials.
 The optional Cloudflare computation hand requires Code Mode hand calls: Claude,
 Codex and Antigravity pass; Pi is rejected at setup before inference. This does not
-disable Pi organizational tools or the native local-desk hand. See [attachment](CLOUDFLARE.md#authenticated-computation-hand).
+disable Pi organizational tools or the native local server hand. See [attachment](ADAPTERS.md#authenticated-computation-hand).
 New task sessions use UUIDv7 identifiers accepted by Codex. Repeated task requests keep
 the canonical stored session, including older non-UUID sessions. Old sessions are not
 silently migrated to a different backend.
@@ -88,7 +88,7 @@ The adapter adds policy separately from each backend's upstream prompt.
 | `pi` | `OPENAI_API_KEY` and an OpenAI model on the Responses route | `openai` |
 
 Unsupported backends, routes, models and missing credentials fail during setup.
-Other nanocode credential routes need a bounded host adapter before this desk enables them.
+Other nanocode credential routes need a bounded host adapter before this server enables them.
 There is no automatic provider or account fallback.
 
 For Codex subscription authentication, set `OPERATOR_AUTH_FILE` to an existing Codex `auth.json`.
@@ -102,8 +102,8 @@ If the browser runs on another machine, paste the final callback URL into the co
 The command writes to `OPERATOR_AUTH_FILE` when set, otherwise to nanocode's own file.
 It makes no model request and does not enable a backend or authorize disclosure.
 
-The local desk owner can also sign in through the JSON `settings_sign_in` command. It uses the same SDK flow and file.
-A desk whose chat is configured for a ChatGPT subscription starts without chat when the file is absent.
+The local server owner can also sign in through the JSON `settings_sign_in` command. It uses the same SDK flow and file.
+A server whose chat is configured for a ChatGPT subscription starts without chat when the file is absent.
 After `settings_sign_in` completes, chat can start under its configured limits
 without a restart. Reauthentication replaces the credential. The owner can
 remove it and disable this thread with `settings_sign_out`.
@@ -129,7 +129,7 @@ under the same model, byte, token and request limits. `scripts/setup` offers bot
 
 ### Codex operator example
 
-The following example assumes the local binary has been built and the desk
+The following example assumes the local binary has been built and the server
 stopped. The final command sends workspace data to the provider. Use a
 dedicated authentication file if you want to isolate other clients. Direct
 binary calls read the process environment. Only the launcher scripts load
@@ -149,7 +149,7 @@ export OPERATOR_TIMEOUT_MS=120000
 
 target/debug/org-harness-local --operator-preflight
 printf '%s\n' 'Inspect the imported notes and prepare a draft. Do not send.' |
-  scripts/operator /path/to/desk-state owner new executive
+  scripts/operator /path/to/state-state owner new executive
 )
 ```
 
@@ -180,23 +180,23 @@ its own choice for that process.
 
 | Process or feature | Additional environment for that invocation |
 | --- | --- |
-| [Standalone operator](LOCAL-DESK.md#standalone-operator) or [one task turn](TASKS.md#local-task-api) | No further model consent. Stop the desk to release its lock. |
-| [Foreground chat](LOCAL-DESK.md#foreground-conversation-api) | `DESK_CHAT_AUTHORIZE=workspace-data-to-PROVIDER`, member and turn budget |
+| [Standalone operator](LOCAL.md#standalone-operator) or [one task turn](TASKS.md#local-task-api) | No further model consent. Stop the server to release its lock. |
+| [Foreground chat](LOCAL.md#foreground-conversation-api) | `DESK_CHAT_AUTHORIZE=workspace-data-to-PROVIDER`, member and turn budget |
 | [Task worker](TASKS.md#local-task-api) | `TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-PROVIDER`, member, turn and request budgets |
-| [Periodic review](LOCAL-DESK.md#optional-periodic-reviewer) | `AUTOREVIEW_AUTHORIZE=periodic-workspace-data-to-PROVIDER`, member, cadence, recheck and attempt budget |
+| [Periodic review](LOCAL.md#optional-periodic-reviewer) | `AUTOREVIEW_AUTHORIZE=periodic-workspace-data-to-PROVIDER`, member, cadence, recheck and attempt budget |
 | Capture new CLI prompts for review | `OPERATOR_RECORD_USER_TURNS=review-explicit-user-prompts` |
-| [Copy a retained page](LOCAL-DESK.md#retained-foreground-history) without inference | `HISTORY_IMPORT_AUTHORIZE=copy-retained-user-prompts-for-review` alone |
+| [Copy a retained page](LOCAL.md#retained-foreground-history) without inference | `HISTORY_IMPORT_AUTHORIZE=copy-retained-user-prompts-for-review` alone |
 | Copy retained pages during authorized review | `AUTOREVIEW_IMPORT_HISTORY=retained-member-operator-prompts` |
 
 Use command-scoped assignments. Unset inherited chat consent before starting a
-desk that should serve only deterministic commands. A login supplies credentials
+server that should serve only deterministic commands. A login supplies credentials
 only. Each mode still needs its own authorization, and none grants approval to
 send, publish shared knowledge or accept a task.
 
 ## Subscription evaluation
 
-The [live Codex comparison](SDK.md#live-codex-comparison) is separate from
-desk setup. Nanoeval reads the current Codex ChatGPT login in a local process.
+The [live Codex comparison](EVALUATION.md#live-codex-comparison) is separate from
+server setup. Nanoeval reads the current Codex ChatGPT login in a local process.
 Nanocode plan egress validates the destination. Expired or rejected credentials
 stop that request. There is no API-key fallback or automatic sign-in.
 `scripts/check-eval` needs neither this login nor a provider endpoint.
@@ -207,20 +207,13 @@ Synthetic native checks cover foreground memory refresh/reopen, task questions/a
 The existing Claude checks cover drafts, publication boundaries, revocation, budgets and failure recovery.
 Local WASM/workerd checks cover all four backends. This is not exhaustive crash or compaction parity.
 
-A bounded synthetic live Codex subscription check created an unapproved draft, then hit its request limit before a final response.
-An explicit continuation after restart read corrected memory and revised the same draft to revision 2, still pending review.
-Both attempts count. Nothing was sent or accepted. This does not establish general model quality or live verification of other providers.
-
-An earlier SDK-wide run reported a malformed macOS proc-macro library, recovery/parity
-assertions and memory-budget failures. The compared recovery/parity cases and all
-16 memory-gate verdicts reproduced on its pre-change baseline; the guard mutation
-canaries passed. This is historical evidence, not a fresh green or red SDK verdict.
-The pinned SDK still needs its separate full release gate. Application fixtures do
-not close that gate, cloud deployment or production acceptance.
+For past model runs, see the [evidence index](IDEAS.md#evidence-overview).
+The SDK has its own release gates. App checks cover the installed interfaces.
+Verify live sign-in, deployment and acceptance separately.
 
 See [backend coverage](IDEAS.md#backend-portability) and [SDK responsibilities](IDEAS.md#scope-decisions).
 
-## Local setup and checks
+## Interactive setup and checks
 
 `scripts/setup` asks for an enabled backend, credentials, limits and optional local
 features. Model defaults come from the pinned Rust SDK. It validates a private
@@ -236,7 +229,7 @@ present, without a model request. `--operator-preflight` additionally requires a
 loaded credential. Both retain the per-run disclosure authorization check. Neither
 proves that a key, model, subscription or live provider request will be accepted.
 Settings status uses SDK-owned credential reads without a joined helper thread
-on the desk loop. The subscription endpoint retains exact request-budget checks.
+on the local event loop. The subscription endpoint retains exact request-budget checks.
 ChatGPT Settings distinguishes a missing credential file from invalid/unreadable
 storage, returning redacted unavailable status instead of false signed-out status.
 See the [diagnostic boundary](IDEAS.md#credential-diagnostic-boundary); no automatic

@@ -1,6 +1,6 @@
 # Drafts, approval and external effects
 
-The [local desk](LOCAL-DESK.md) and [host Worker](CLOUDFLARE.md#worker-and-adapter-coverage)
+The [local server](LOCAL.md) and [host Worker](CLOUDFLARE.md#worker-and-adapter-coverage)
 let people inspect, edit, endorse and dismiss message drafts. Neither ships
 a general message sender. A host with a writer can use the Rust contract below.
 The optional [CRM writer](CRM.md#recovery) has its own plan and receipt.
@@ -14,26 +14,26 @@ The optional [CRM writer](CRM.md#recovery) has its own plan and receipt.
 | Accept task work | [Task revision and supporting evidence](TASKS.md#lifecycle) | The task becomes completed. No message leaves the system. |
 | Publish a lesson | [Audience, text, evidence and uncertainty](ORGANIZATION-MEMORY.md#review-and-retention) | A separate reviewed memory changes. Draft and task state stay independent. |
 
-A [space writer](LOCAL-DESK.md#space-writers) needs a host grant for that
+A [space writer](SPACES.md#space-writers) needs a host grant for that
 space account. Both Team APIs record the contributor. Neither exposes a
 space send route. For private work, [discover drafts](PROMPTS.md#draft-awareness)
 by metadata, then read the current ID before revising. Keep its destination.
 
-[Connected attention](CLOUDFLARE.md#connected-account-reader) can prepare
+[Connected attention](ATTENTION.md#connected-account-reader) can prepare
 pending replies across threads. A single check saves the decisions,
 drafts and outbox events atomically. Every draft needs its own review.
 Only the counts and outcome appear in [organization work](TASKS.md#organization-work).
 The owner can edit just the wording
 through `{"op":"revise_reply","id":"draft","revision":1,"body":"New wording"}`.
 The account, conversation and parent stay fixed. A reply on the exact
-parent, a linked closure or a change in [supporting evidence](CLOUDFLARE.md#connected-account-reader)
+parent, a linked closure or a change in [supporting evidence](ATTENTION.md#connected-account-reader)
 can expire an untouched suggestion on a later complete check. An
 owner edit or copy endorsement preserves it for review. A prior action
 against the same account, thread and parent suppresses duplicate outreach.
 
 ## Addressed replies
 
-A [trusted reader](CLOUDFLARE.md#connected-account-reader) can add
+A [trusted reader](ATTENTION.md#connected-account-reader) can add
 `participants` to a message entry. The reader parses provider headers and
 resolves identities before returning one token per participant. Resolve
 the owner's aliases to the account's exact `self_identity` in `event.author`.
@@ -83,7 +83,7 @@ this selection.
 
 For each attachment, inspect a private [artifact revision](WORKBENCH.md#private-artifact-revisions)
 with `artifact_inspect`. Include its `filename` and the `account`, `id`,
-`revision` and `body_digest` from `info`. The desk reads that exact revision
+`revision` and `body_digest` from `info`. The server reads that exact revision
 and rejects mismatches. The action stores the reference only. Private action
 discovery returns thread metadata. Open the current draft to see recipients
 and attachment references.
@@ -161,10 +161,10 @@ originating session and task. It survives a change of session within that scope.
 
 ## Private action updates
 
-A private desk chat receives a bounded `resolved_events` block. Paging
+A private workspace chat receives a bounded `resolved_events` block. Paging
 selects verified results first, followed by [reply or expiry](#private-conversation-reply-watches)
 and then dismissals. A dismissal
-stays quiet until the next turn. In the hosted desk, the trusted readback
+stays quiet until the next turn. In the Worker, the trusted readback
 adapter also signals the [originating session](CLOUDFLARE.md#automatic-status-updates)
 after verification. An idle completed conversation can resume on that signal.
 Busy conversations wait for settlement and give queued human input priority.
@@ -246,7 +246,7 @@ session ID. The host derives its private task key.
 ```
 
 [Portable Rust](../crates/core/harness/src/actions/reply_watch.rs) rechecks
-membership through the desk, the session binding, catalog, writer route,
+membership through the server, the session binding, catalog, writer route,
 approved action and the [same reply evidence](../crates/core/harness/src/tasks/reply.rs)
 used for tasks. The provider timestamp must fall inside the armed window and
 the first observation must arrive before expiry. Retry an uncertain callback
@@ -287,11 +287,11 @@ retain the same acknowledgment rule.
 
 The action-event demo relays every revision to expose recovery behavior. It does
 not wire provider reply watchers, production action-event wake coalescing or an
-external sender. The local worker and [hosted task executor](TASKS.md#hosted-execution)
-support durable questions and one-shot timers. Set [`TASK_QUOTA`](TASKS.md#hosted-task-quota)
+external sender. The local worker and [hosted task executor](SCHEDULING.md#hosted-execution)
+support durable questions and one-shot timers. Set [`TASK_QUOTA`](SCHEDULING.md#hosted-task-quota)
 to bound automatic turns and provider requests across eligible member and space tasks.
 Each private hosted session uses one alarm for chat continuation, reply
-deadlines, task recovery and [memory review](CLOUDFLARE.md#private-scheduled-memory-review).
+deadlines, task recovery and [memory review](REVIEW.md#private-scheduled-memory-review).
 Recurring external actions still require separate scheduling and approval.
 
 ## Verify

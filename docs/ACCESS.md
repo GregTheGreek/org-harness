@@ -33,7 +33,7 @@ flowchart TD
    project. The host derives identity from sign-in. A turn uses its reviewed
    binding. Dedicated controls such as `model_roles` and `catalog_replace`
    configure future selections. Distinguish the [installed Worker routes](CLOUDFLARE.md#worker-and-adapter-coverage)
-   from the [workspace adapter](CLOUDFLARE.md#hosted-workspace-api).
+   from the [workspace adapter](ADAPTERS.md#hosted-workspace-api).
 
 ## Roles
 
@@ -47,7 +47,7 @@ flowchart TD
 
 Agent role instructions (`executive`, `business-development`) are a
 separate concept: they set how the agent operates, not what a person may do.
-Only the owner edits them. See [Roles](LOCAL-DESK.md#roles).
+Only the owner edits them. See [Roles](LOCAL.md#roles).
 
 ## Workspaces and spaces
 
@@ -60,7 +60,7 @@ Only the owner edits them. See [Roles](LOCAL-DESK.md#roles).
   are not in. Each post rechecks current space and organization membership,
   so removed or revoked members lose the history at once. A refused space
   operation answers 409 without saying whether the space exists. See
-  [Spaces](LOCAL-DESK.md#spaces) and [Shared spaces](ORGANIZATION-MEMORY.md#shared-spaces).
+  [Spaces](SPACES.md#spaces) and [Shared spaces](ORGANIZATION-MEMORY.md#shared-spaces).
 - **Space scope.** The reserved [principal and project](../crates/core/harness/src/identity.rs)
   are `space:<id>`. The [account](../crates/runtime/desk/src/desk/spaces.rs)
   is `space-<id>`. Each space has its own drafts, tasks, documents, imports,
@@ -91,7 +91,7 @@ silently turned into a shared one.
 - Space work cannot use a member's private connected account to approve or
   send. Draft approval needs a host grant to the space's scope.
 - A space task runs in its own admitted session. The scheduler rechecks
-  [the contributor who directed it](TASKS.md#hosted-execution). Private thread
+  [the contributor who directed it](SCHEDULING.md#hosted-execution). Private thread
   review and members' private source connections stay outside this session.
 
 ## Development machine
@@ -110,7 +110,7 @@ silently turned into a shared one.
 - A machine is deleted when its task completes, is cancelled or is archived.
 - The hand connects with a one-use grant on `/hand/<session>`, which
   Access bypasses; the route answers 404 unless the machine is attaching or
-  attached to that exact session. See [Development machine](CLOUDFLARE.md#development-machine).
+  attached to that exact session. See [Development machine](MACHINES.md#development-machine).
 
 ## GitHub pushes
 
@@ -122,7 +122,7 @@ silently turned into a shared one.
 - A private task runs as its member. A space task uses the latest attributed
   start, answer or follow-up. Only an eligible task machine can push.
 - Commits are signed by the Remorse Harness bot, with the member as
-  co-author, and show GitHub's Verified badge. A GitHub ruleset blocks force pushes. See [GitHub pushes](CLOUDFLARE.md#github-pushes).
+  co-author, and show GitHub's Verified badge. A GitHub ruleset blocks force pushes. See [GitHub pushes](MACHINES.md#github-pushes).
 
 ## Model plan and connected accounts
 
@@ -131,7 +131,7 @@ silently turned into a shared one.
 - Connected accounts come from a trusted read-only reader the operator
   configures. The owner can review and pin the catalog. [Default reads](CLOUDFLARE.md#reads-that-can-start-work)
   for attention or connection learning can populate an empty catalog. A catalog entry
-  alone grants no authority to read or send. See the [reader contract](CLOUDFLARE.md#connected-account-reader).
+  alone grants no authority to read or send. See the [reader contract](ATTENTION.md#connected-account-reader).
 
 ## Known limits
 

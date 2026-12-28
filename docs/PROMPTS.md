@@ -73,8 +73,8 @@ action are separate events. Follow the request ID through these checks.
 | [Task stop](#attached-tasks) | A still-running attached task blocks a normal stop. Record a question, supported wait or reviewable outcome. A private thread can finish directly. |
 | [Final response](../apps/cloudflare/bridge/src/chat.rs) | Settle the current request from its native report. Text deltas, a model call ending, an empty question header or suggested replies alone cannot finish a conversation. A question with content hands control to the person. |
 | [Stop and failure](../apps/local/src/desk/conversation.rs) | A stop accepted before settlement wins over late output. A hosted reply may resume within its original budget and deadline. An unconfirmed correction blocks restart. Check the receipt after interruption, budget exhaustion or a size refusal. Silence never promotes partial text to an answer. |
-| [Continuation](#session-continuity) | A later human message can use interrupted intent or a pending question as history. Reconcile uncertain effects before continuing. An oversized request needs a [reviewed handoff](LOCAL-DESK.md#clean-continuation-after-an-oversized-request). |
-| [Scheduled work](CLOUDFLARE.md#scheduled-attention) | Review and attention have separate grants, budgets and cursors. A quiet check can finish without inference. A failed pass cannot advance the successful check time. |
+| [Continuation](#session-continuity) | A later human message can use interrupted intent or a pending question as history. Reconcile uncertain effects before continuing. An oversized request needs a [reviewed handoff](LOCAL.md#clean-continuation-after-an-oversized-request). |
+| [Scheduled work](ATTENTION.md#scheduled-attention) | Review and attention have separate grants, budgets and cursors. A quiet check can finish without inference. A failed pass cannot advance the successful check time. |
 
 An ordinary answer has no mandatory second model grading it. The private
 observations below diagnose where execution stopped. Use the
@@ -83,7 +83,7 @@ check what the next turn can recall.
 
 ## Measuring the contribution of context
 
-The [Codex comparison](SDK.md#live-codex-comparison) varies the two application
+The [Codex comparison](EVALUATION.md#live-codex-comparison) varies the two application
 inputs together. The control has empty project instructions and no added
 context on successful guard calls. The harness supplies both. Native prompts,
 tools, identities and blocking decisions stay in place. Only the isolated test
@@ -135,7 +135,7 @@ changes the model prompt, blocks a turn or confers approval.
 
 ### Confirmed member time
 
-Use the authenticated desk's `member_clock` operation to read, confirm or
+Use the authenticated server's `member_clock` operation to read, confirm or
 clear a zone for your current organization, member and project. The client
 supplies no identity. An unset clock starts at revision zero. Only confirm
 a zone the member chose. No model tool can change this setting.
@@ -225,7 +225,7 @@ If an authorized revision is due, update and verify the same file. Leave
 unrelated files and read-only questions alone. This guides model judgment.
 It does not compare document meaning automatically or force a write.
 
-The [hosted guard](CLOUDFLARE.md#api-admission-and-recovery) supplies the
+The [hosted guard](ADAPTERS.md#api-admission-and-recovery) supplies the
 available request count at turn start. On acknowledged continuation it also
 asks for reconciliation of current records and receipts. These instructions
 stay separate from user input and shared memory.
@@ -260,7 +260,7 @@ oversized inputs before inference. It never follows a file path or URL.
 The Rust adapter admits at most one model request and returns `{"answer":"…"}`
 on stdout. Treat this answer as private and potentially verbatim.
 
-The disposable nanocode session has no durable desk, tools, prior conversation,
+The disposable nanocode session has no durable workspace, tools, prior conversation,
 organization memory, learnable history or effect authority. The input and answer
 are absent from the harness database. The caller controls stdin and stdout.
 The Worker currently submits through a durable gate log. Do not route transient
@@ -268,7 +268,7 @@ file bytes through that path.
 
 ### Selected documents
 
-A [session selection](LOCAL-DESK.md#select-private-documents) pins each imported
+A [session selection](LOCAL.md#select-private-documents) pins each imported
 document's ID, revision and Nanocode digest of its source record. Only the
 ID and revision enter the stable attachment list. The turn hook checks the
 member, account and current import. Captured conversation turns cannot be
@@ -325,7 +325,7 @@ and Pi instructions. It does not replace the upstream system prompt. Changing th
 policy requires a new local operator session. The public session binding and
 SDK persisted formats are unchanged; optional catalog pins are application context fields.
 
-[Role pins](LOCAL-DESK.md#roles) select the stored role revision and
+[Role pins](LOCAL.md#roles) select the stored role revision and
 shared policy version. The [verifier](../crates/runtime/desk/src/roles.rs)
 reconstructs both exactly. Treat [legacy packs](../packs/legacy) as
 compatibility inputs. Never concatenate old and new role instructions.
@@ -398,11 +398,11 @@ admission/recovery boundary must still reauthorize provider dispatch.
 ## Memory discovery and authority
 
 `assemble_turn_context` reads the bound member's current directory grant and
-local desk, then one index page per allowed organization, project and personal
+local server, then one index page per allowed organization, project and personal
 audience. Access is the intersection of the originally supplied memory grant and
 current membership; an expanded directory grant does not silently expand an
 existing source. The host must supply the `ScopedMemory`, never a model-selected
-principal. Directory and desk revisions are rechecked after assembly. A detected
+principal. Directory and workspace revisions are rechecked after assembly. A detected
 change fails; no stale fallback is injected.
 
 Each page carries its exact audience, note revisions, titles, summaries,
@@ -461,10 +461,10 @@ revision, also fails. Incomplete reviews and mismatched identities are refused.
 `pinned_memory: []` means the binding selected no memory. An absent field means the
 context source supplied no review, not that selected memory is current.
 
-This is a turn-context notice, not an in-place prompt edit or a desk preference
+This is a turn-context notice, not an in-place prompt edit or a member preference
 migration. Plain `preferences` strings and selected procedure definitions have no
 live backing record and are not compared. Hosts explicitly choose the selected
-notes through `assemble_context`; the desk does not automatically pin all memories.
+notes through `assemble_context`; the server does not automatically pin all memories.
 Use a new explicitly selected binding to change pinned context. Forgetting a note
 cannot remove already-retained prompt text from a private transcript or provider.
 Neither drift nor a new session approves an action or publishes private knowledge.
@@ -597,7 +597,7 @@ in session history. A full read can disclose the body to the authorized model.
 
 Hosts supplying a complete list can still use `TurnContext::with_account_actions`.
 The model’s `actions_list`, `actions_read` and pages use the pinned account.
-Host desk snapshots can span authorized accounts. Full reads have their
+Host workspace snapshots can span authorized accounts. Full reads have their
 own byte budgets.
 
 `actions_dismiss` exposes the existing canonical withdrawal operation to the

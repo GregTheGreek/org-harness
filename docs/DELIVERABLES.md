@@ -20,7 +20,7 @@ what still needs checking. A file ID alone grants no access.
 
 ## Evidence boundary
 
-Session artifacts are scoped work products. [Nanoeval](SDK.md#offline-nanoeval)
+Session artifacts are scoped work products. [Nanoeval](EVALUATION.md#offline-nanoeval)
 stores observations and check receipts under the host's ignored output directory.
 They do not enter the artifact store, shared memory or publication queue.
 A generated answer or an evaluation pass cannot replace artifact revision
@@ -38,7 +38,7 @@ The model should include the artifact ID and revision in its final handoff or ta
 A digest confirms the stored bytes, not factual correctness or business success.
 Evidence and uncertainty fields are author-supplied claims, not independently verified citations.
 
-The desk also supports manual creation and exact-revision editing without model calls.
+The server also supports manual creation and exact-revision editing without model calls.
 Exports remain private unless explicitly shared outside the harness.
 
 ## Boundaries
@@ -105,7 +105,7 @@ The Cloudflare session manifest exposes the same model tools. The example
 Worker authenticates Team commands with Access. There is no public download
 gateway.
 Local workspace export includes current versions only.
-Stop the desk and back up its complete state directory to preserve every revision.
+Stop the server and back up its complete state directory to preserve every revision.
 Deletion and revision pruning are not implemented.
 [Selected imports](PROMPTS.md#selected-documents) and saved text artifacts
 survive restart as references. The [workbench](WORKBENCH.md#private-artifact-revisions)
@@ -180,7 +180,7 @@ and link records use format 2. Upgrade readers before enabling them.
 
 ## Space documents
 
-Use the authenticated Team API on the local desk or Worker. For example, create
+Use the authenticated Team API on the local server or Worker. For example, create
 a document in a space where you are a contributor, then inspect the exact revision.
 
 ```json
@@ -208,7 +208,7 @@ draft or accepts a task.
 
 Credential-free checks cover revision conflicts, concurrent writers, lost acknowledgments, restart recovery, pagination, byte limits and private scope isolation.
 Portable tool checks cover membership revocation and separation from actions and memory.
-The local desk API checks manual revision and readback.
+The local server API checks manual revision and readback.
 
 The Cloudflare suite drives write, read and post-restart revision through all four compiled native backend loops.
 These providers are scripted.

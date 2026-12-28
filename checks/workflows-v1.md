@@ -1,6 +1,6 @@
 # Organizational workflows v1
 
-Run `scripts/check-eval workflows-v1` with the standard [offline setup](../docs/SDK.md#offline-nanoeval).
+Run `scripts/check-eval workflows-v1` with the standard [offline setup](../docs/EVALUATION.md#offline-nanoeval).
 The original seven tasks remain the default. This suite has its own frozen
 task tree. Both use Nanoeval and the local workerd host.
 

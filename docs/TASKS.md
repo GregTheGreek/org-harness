@@ -1,23 +1,27 @@
 # Attached tasks
 
+For automatic dispatch from a private Thread or Space, see [follow-ups
+from chat](#follow-ups-from-chat). For a task that stays idle, check
+[hosted scheduling](SCHEDULING.md#hosted-execution) or the [local worker](#local-task-api).
+
 A task binds one scope, account, session and operating policy. It runs
 through nanocode's native inbox. Determine which path created it before
 changing role inheritance.
 
 | Creation path | What the new task pins |
 | --- | --- |
-| [Independent desk command](../crates/runtime/desk/src/task.rs) | The selected [stored role revision](LOCAL-DESK.md#roles) at creation. |
+| [Independent command](../crates/runtime/desk/src/task.rs) | The selected [stored role revision](LOCAL.md#roles) at creation. |
 | [Hosted model tool](../apps/cloudflare/bridge/src/service.rs) | The factory copies the parent context with a new task ID. The child gets a separate session. |
 | [Local operator](../apps/local/src/operator.rs) with a catalog or space | The same context-copy rule, including selected procedures and preference pins. |
 | Local operator without a catalog or space | [`for_tasks`](../crates/runtime/desk/src/roles.rs) preserves a stored role pin. A legacy compiled binding resolves the latest saved revision of that role for a new child. |
 
 Existing tasks retain their original bindings. Editing a role cannot rewrite
-an active task. See [legacy bindings](LOCAL-DESK.md#roles).
+an active task. See [legacy bindings](LOCAL.md#roles).
 
 ## Organization work
 
 Use the `organization_work` tool in a member session or send
-`{"op":"organization_work"}` to the authenticated desk. The first page
+`{"op":"organization_work"}` to the authenticated server. The first page
 includes current tasks and recent attention outcomes for the organization.
 
 - `entries` contains the member, task ID, title, status and revision for
@@ -29,7 +33,7 @@ includes current tasks and recent attention outcomes for the organization.
   A quiet check leaves previous outcomes available. A draft count describes
   that check only. A `needs_attention` result identifies a check that
   surfaced a personal decision, commitment or blocker. Only the owner
-  can read the [private inbox](CLOUDFLARE.md#selected-private-sessions)
+  can read the [private inbox](ATTENTION.md#selected-private-sessions)
   and mute or restore an item.
 - The cursors are independent. A null next cursor ends that listing.
   Each call checks current membership, allowed project scopes and the
@@ -51,7 +55,7 @@ duplicate IDs, pagination, legacy data and revocation.
 
 ## Review-only work
 
-For [task sweeps](CLOUDFLARE.md#task-sweeps), the same `recorded` lifecycle
+For [task sweeps](ATTENTION.md#task-sweeps), the same `recorded` lifecycle
 starts with a revision-bound suggestion. Use `list_tasks` with
 `{"search":{"review_only":true}}` to see pending suggestions within the
 current account. The compact page marks them `review_only: true`.
@@ -62,7 +66,7 @@ references and handoff details stay out of `organization_work`.
 
 ### Preparing for upcoming work
 
-Use a read-only [attention grant](CLOUDFLARE.md#connected-account-reader) to
+Use a read-only [attention grant](ATTENTION.md#connected-account-reader) to
 ask what changed before a scheduled decision, handoff or meeting. Supply
 this `feeds` selection inside the owner's policy, with enough pages for
 each account and a review interval that reaches the preparation window.
@@ -134,7 +138,7 @@ changes, certify the description or grant execution authority.
 
 A group organizes one member's tasks in the current project and read account.
 Grouping leaves the task binding, execution state, sharing and approvals
-unchanged. The desk accepts the following envelope. The model tool
+unchanged. The server accepts the following envelope. The model tool
 `task_groups` takes just the inner `request`.
 
 ```json
@@ -182,7 +186,7 @@ OPERATOR_AUTHORIZE=workspace-data-to-openai \
 TASK_WORKER_AUTHORIZE=periodic-workspace-data-to-openai \
 TASK_WORKER_MEMBER=owner TASK_WORKER_MAX_TURNS_PER_PROCESS=10 \
 TASK_WORKER_MAX_REQUESTS_PER_PROCESS=60 \
-  scripts/desk-tasks "$HOME/org-harness-desk"
+  scripts/desk-tasks "$HOME/remorse-local"
 ```
 
 Operator request, output, byte and timeout limits apply to each turn.
@@ -198,15 +202,15 @@ can resume the task without a manual command. The API stays responsive and
 reports the selected member's worker budgets, active session and attempts.
 Other members cannot read those private records.
 
-`scripts/desk-auto-tasks` also requires the [reviewer's consent and limits](LOCAL-DESK.md#optional-periodic-reviewer).
-The two workers have independent budgets. All [desk modes](LOCAL-DESK.md#choose-a-mode)
+`scripts/desk-auto-tasks` also requires the [reviewer's consent and limits](LOCAL.md#optional-periodic-reviewer).
+The two workers have independent budgets. All [local modes](LOCAL.md#choose-a-mode)
 can separately enable foreground chat. Ordinary `scripts/desk` runs neither
 automatic worker.
 
 The separate foreground `scripts/task-run STATE_DIR MEMBER TASK_ID` remains
-available with explicit operator authorization and limits. Stop the desk first:
+available with explicit operator authorization and limits. Stop the server first:
 this separate process requires the same exclusive workspace lock. It runs one
-queued continuation and exits. No automatic worker runs after the desk process ends.
+queued continuation and exits. No automatic worker runs after the local server process ends.
 
 ## Tracking work from an operator turn
 
@@ -252,7 +256,7 @@ details conflict instead of overwriting. Different sessions or request IDs can
 duplicate work. List and reconcile first. Use the [creation path](#attached-tasks)
 to determine which role revision the task will use.
 The task records the calling session as its origin in the same transaction, so
-the desk's `activity` read can show which chat or task started it. Tasks created
+the server's `activity` read can show which chat or task started it. Tasks created
 another way have no origin.
 
 | Request on first creation | Result |
@@ -294,7 +298,7 @@ Use `org_sources_read` and `list_tasks` before `propose_followup`. Supply
 `source`, `revision`, a specific verbatim `excerpt` and `details` with the title,
 rationale and execution description. Name the deliverable and how to verify it.
 Only current imports from the same private account qualify. A stale document
-pin, captured conversation, missing passage, paused source attention or a desk
+pin, captured conversation, missing passage, paused source attention or a server
 change during creation blocks the proposal.
 
 The result includes a task summary and a status. `proposed` means the task is
@@ -466,7 +470,7 @@ When a private thread or a space reply needs one fact, the model can call
 `request_member_input` with `question` and optional `choices`. In a space,
 the question goes to the member whose message started the reply.
 The hosted session persists the question before waiting. The existing turn
-deadline still applies. A reply resumes the waiting tool in that turn. The [chat client](LOCAL-DESK.md#preview-the-chat-ui)
+deadline still applies. A reply resumes the waiting tool in that turn. The [chat client](CLIENT.md#preview-the-chat-ui)
 shows the question inside the running reply and answers it with the commands below.
 
 1. Send the following authenticated request to `POST /api`. Inspect the
@@ -548,7 +552,7 @@ existing worker limits and execution authorization.
 Pass the waiting revision to `notify` with the same two opaque identifiers.
 This is an authenticated owner operation. A provider adapter must independently
 verify its input before delivering a signal on behalf of that owner. Never give
-a webhook caller the desk token. No public webhook receiver is installed.
+a webhook caller the local API token. No public webhook receiver is installed.
 
 ```json
 {"op":"tasks","command":{"command":"notify","id":"watch","revision":2,"source":"tracker","event":"release-1"}}
@@ -608,7 +612,7 @@ has a connected writer, use `wait_for_current_task_action` with the running
 task’s `revision`, pending `action` ID and `action_revision`. The tool binds
 the current member, session, task, account, writer connection revision and canonical payload digest.
 Only the existing writer can review, dispatch or reconcile. No sender ships
-with the desk. Ask for help if the required capability is missing.
+with the server. Ask for help if the required capability is missing.
 
 The automatic local worker and the hosted task session accept a trusted
 `TASK_WRITER_READBACK` setting. Leave it unset unless the host actually
@@ -630,7 +634,7 @@ Rust integrations pass a `ReadbackRoute` to `TaskTools::with_readback` or
    The [Worker callback](CLOUDFLARE.md#verified-writer-results) is private.
    The [writer](../crates/core/harness/src/actions/writer.rs) validates the
    receipt and readback. An identical retry returns `duplicate: true`.
-2. On a desk tick or Worker alarm, [Rust](../crates/core/harness/src/tasks/action.rs)
+2. On a server tick or Worker alarm, [Rust](../crates/core/harness/src/tasks/action.rs)
    checks the canonical verified action and its human review against the wait.
    Only a finished attempt with an unchanged catalog pin can resume.
    Missing, failed or reserved attempts need settlement or explicit recovery. Pending copy, endorsement, edits, dismissal, dispatch,
@@ -658,7 +662,7 @@ Use the task store to construct a wait instead of creating a struct literal.
 
 Use this when a task needs to know whether a particular outgoing message
 received a direct reply. The task stays private. An installed adapter must
-authenticate and deliver the observation. The desk has no inbox poller.
+authenticate and deliver the observation. The server has no inbox poller.
 
 1. Wait for the [verified action](#verified-action-waits) turn to finish.
    Read the task and the action. Use the current task revision, the same
@@ -698,7 +702,7 @@ before persisting the new task and event variants.
 
 Task records use independent format-1 SQL tables. Automatic execution has a separate
 scoped attempt table; it retains the latest reserved/finished/failed event revision
-per task. Existing desk and nanocode state
+per task. Existing server and nanocode state
 formats do not change. The native inbox uses the task's existing session ID.
 
 Starts, answers, due check-ins, matching notifications and explicit follow-ups
@@ -725,9 +729,9 @@ active work. Native inbox state and
 canonical task/draft state remain the recovery evidence. Failed turns can leave a
 useful question, draft or outcome; inspect those before giving new instructions.
 
-A single worker owns admission for its selected member. Its desk `tick` and `admit`
+A single worker owns admission for its selected member. Its server `tick` and `admit`
 API calls explicitly reject concurrent manual inbox access. Task state changes and
-questions remain usable. Ordinary desk/CLI admission remains unchanged when this
+questions remain usable. Ordinary server/CLI admission remains unchanged when this
 worker is absent. On timeout the host shuts down the native runtime and local hand;
 shutdown is awaited before the worker can start another task. Teardown can exceed
 the turn's execution window. A dispatched request or admitted tool cannot be unsent.
@@ -742,13 +746,13 @@ external delivery provider or deployed cloud service is included.
 The credential-free interface accepts one JSON command on stdin:
 
 ```sh
-scripts/task /path/to/desk-state owner <<'JSON'
+scripts/task /path/to/state-state owner <<'JSON'
 {"command":"create","id":"release-review","role":"executive","details":{"title":"Review the release","rationale":"Resolve readiness before launch","description":"Inspect imported evidence and prepare a reviewable outcome. Do not send anything."}}
 JSON
-scripts/task /path/to/desk-state owner <<'JSON'
+scripts/task /path/to/state-state owner <<'JSON'
 {"command":"change","id":"release-review","revision":1,"change":{"command":"start"}}
 JSON
-scripts/task /path/to/desk-state owner <<'JSON'
+scripts/task /path/to/state-state owner <<'JSON'
 {"command":"read","id":"release-review"}
 JSON
 ```
@@ -770,19 +774,16 @@ For a human follow-up after inspecting an outcome or failed turn:
 ```
 
 `change` also accepts `accept`, `cancel` with `reason`, and the typed task
-operations exposed by the desk. Identities come from the authenticated member and
+operations exposed by the server. Identities come from the authenticated member and
 stored binding, never from model-supplied task or account overrides.
 
 ## Follow-ups from chat
 
-On the hosted Worker, a Space or chat is a coordination layer that spins off
-threads; people see tasks as threads, and the tools and API keep the `task`
-names. A chat or space reply never runs shell work. It hands the work to a
-thread. Each thread runs in its own session and works either in its own
-[virtual filesystem](CLOUDFLARE.md#development-machine) or on a dedicated
-[development machine](CLOUDFLARE.md#development-machine) it attaches. The
-agent checks `list_tasks` first. A request to do the work is sufficient to
-start it. The person need not say “start now”.
+On the Worker the agent handles a request in a [Thread or Space](../README.md#terminology).
+It delegates shell work to a tracked Thread. Each task runs in its own
+session with a [virtual filesystem or a dedicated machine](MACHINES.md#development-machine).
+The agent checks `list_tasks` first. A request to do the work is sufficient
+to start it. The person need not say “start now”.
 
 - Give each independent job its own `create_task` call with a distinct
   `request_id` and `start: true`. Keep dependent steps in one thread.
@@ -793,7 +794,7 @@ start it. The person need not say “start now”.
 
 Dispatch every requested job before replying. Read each returned state and
 tell the person which threads started, which were updated and which stayed
-idle. A running state admits work to the queue. The [scheduler](#hosted-execution)
+idle. A running state admits work to the queue. The [scheduler](SCHEDULING.md#hosted-execution)
 decides when a worker can take it.
 
 `follow_up_task` acts like a person steering the task. A running, waiting or
@@ -807,7 +808,7 @@ the thread itself (`space_task_change` with `followup`); viewers cannot.
 A follow-up to a running task makes its current turn stop at the next model
 request, because the task moved to a newer event. That attempt ends as failed,
 and the task's next turn reads the follow-up in the same session. The host
-runs independent [task turns in parallel](#hosted-execution). A follow-up never
+runs independent [task turns in parallel](SCHEDULING.md#hosted-execution). A follow-up never
 runs beside an earlier turn of its own task. If the earlier turn still settles
 when the follow-up is admitted, the session runs it next.
 
@@ -872,7 +873,7 @@ Other changes are `start` for an unstarted task, `followup` with a `message`,
 `reason`. Each command must
 match the current revision, space account and task state. The task records who
 started, followed up, answered or accepted. The response contains the task summary and
-`worker_admitted: false`. The [scheduler](#hosted-execution) handles an eligible
+`worker_admitted: false`. The [scheduler](SCHEDULING.md#hosted-execution) handles an eligible
 event later. The [portable contract](../checks/desk-contract.rs) checks
 follow-up attribution and refuses viewers. These controls cannot submit a worker outcome, grant an account or
 authorize a send.
@@ -909,285 +910,10 @@ Model tool timestamps use nonnegative safe JavaScript integer milliseconds. Inte
 floating-point JSON from Code Mode retains its exact value. Fractional, negative
 and unsafe timestamp values fail before mutation.
 
-Questions and outcome text display as plain text in the desk. They never execute
+Questions and outcome text display as plain text in the server. They never execute
 HTML or source instructions. Local host operators can access the database and
 choose members. This is not hosted member authentication.
 
 Credential-free checks exercise scripted model decisions through the real native
 runtime, Code Mode, SQL inbox and process reopening. They verify mechanics, not
 live model quality, external-source coverage or full end-to-end equivalence.
-
-### Hosted execution
-
-[Scheduled attention](CLOUDFLARE.md#scheduled-attention) can create a
-`recorded` task. Review its evidence and start the current revision explicitly.
-A task using GitHub needs [task reads](CLOUDFLARE.md#github-issues) in its
-pinned account. Every hosted dispatch rechecks the catalog before charging
-quota. A catalog replacement during a turn also prevents a late success at
-settlement, even if the same account reconnects before restart. Reconcile
-any uncertain effect separately.
-
-The [host Worker](CLOUDFLARE.md#host-worker) runs eligible member and space
-tasks without an open client. An admitted start, delegation,
-answer, matching one-shot notification or follow-up produces the event that can
-authorize a new turn.
-
-When `create_task` or `follow_up_task` succeeds with a running task, the
-[Rust bridge](../apps/cloudflare/bridge/src/service.rs) tags the tool reply
-with `task_ready`. The [session](../apps/cloudflare/host/SessionObject.ts)
-wakes the directory after the write commits, while the parent conversation
-can still be dispatching work. The end of the chat turn wakes it again in
-case a notification was lost. Both wakes use the same reservation checks.
-
-1. The directory arms a retry before calling `Team::task_pass_parallel` with
-   the host's limit. Without a development machine pool, two independent
-   tasks can run at once. With a pool, the limit is its `max_machines`.
-   These slots are shared across private threads and spaces. Rust checks the
-   configured owner and current membership. The local and hosted workers use
-   the same revision check to select runnable work. The hosted pass commits the
-   reservation, outbox acknowledgment and nanocode `WakeIndex` changes together
-   in the organization's SQL transaction. Each organization owns a dedicated
-   index. An idle pass indexes waiting sessions by follow-up time or reply deadline. Each
-   reservation indexes the deadline for its request. While a slot is free, the
-   pass reserves the next runnable task that has no reservation, and the
-   directory runs another pass at once after each start.
-2. Only a `start` reply permits a handoff. Rust builds the same stable request,
-   event and prompt as the local inbox. The private session records the exact
-   handoff, marks it sent before inference and drives the SDK inbox. The host
-   accepts no manual inbox ticks or admissions. A successful pass replaces the
-   retry alarm with the indexed deadline, preserving an earlier concurrent wake.
-3. At the guard, tool and provider boundaries, Rust checks current membership,
-   binding, nonterminal state, latest event and the exact reserved revision.
-   The execution timeout starts at reservation. Reopening a session cannot
-   grant another full timeout. Only a human follow-up or an answer can continue
-   after an interrupted task conversation. Timers cannot acknowledge it.
-4. `Team::task_finish` accepts an identical retry of the original reservation
-   and outcome. The private session retains its settlement until confirmed and
-   then acknowledges the exact request. A cancelled or late turn cannot count
-   as successful. Human acceptance remains separate from a reviewable result.
-
-If the directory loses the admission reply, the next pass sees the existing
-reservation. It returns `waiting` until the saved deadline, then `settle` with
-the original event from the outbox. Even a newer follow-up cannot replace that
-event during recovery. The session fences delayed startup and retries only
-settlement. Inspect drafts, native history and effect receipts before starting
-a new follow-up on an uncertain attempt. Expiry never proves an effect failed.
-
-The local workerd check runs the Codex path with synthetic provider responses
-through delegation, a durable question, an authenticated answer, a timed
-follow-up, a reviewable outcome and owner acceptance. A separate authenticated
-notification resumes an armed task once and returns a reviewable result.
-Another signed request cancels a running task after its tool read, during the
-second provider dispatch. The late response leaves the task cancelled and
-the attempt failed. No further request is charged.
-
-The [portable schedule check](../checks/desk-contract.rs) advances time past
-three simultaneous deadlines and reopens the hosted desk twice. A task cancelled
-before admission stays cancelled. Cancellation after reservation allows only
-settlement of that handoff. The surviving task runs once, and the wake index
-returns to idle. This covers one-shot schedules in native and WASM fixtures.
-The separate standing assignment below starts a fresh session for each run.
-Recovery on a deployed host remains unverified.
-
-### Standing assignments
-
-In an ordinary private thread, ask for a recurring report by name, procedure,
-local time and number of runs. The model can inspect the member's schedule
-with `standing_list` and use `standing_propose` to prepare a revision-checked
-preview. Listing defaults to the policy page size. A smaller `limit` and an
-`after` cursor are optional. A proposal binds two revisions.
-
-- `assignment` identifies the schedule. Use its current `revision` from
-  `standing_list` or zero for a new assignment.
-- `procedure` identifies a tool-free catalog entry. Copy that procedure's
-  revision into `expected`. Describe the work in `instruction`.
-
-Supply a five-field cron, a run count and any approved source accounts.
-The host supplies the confirmed clock, catalog pin and per-run bounds.
-A nonexistent local time is skipped and the earlier occurrence wins on a
-repeated hour.
-
-Read the pending assignment through the owner control below before confirming.
-The model gets dates, budget and warnings. Only the authenticated member can
-submit the approval proof. Pause active work before requesting a revision.
-`standing_retire` checks the proposed target and revision and leaves the
-assignment unchanged until the owner revokes it. No helper, task turn or
-space can use these chat controls.
-
-A member can schedule a private, read-only report from an approved catalog
-procedure. Use authenticated `POST /api` with the same `assignment` name
-throughout. The name belongs to the signed-in member and project. The host
-supplies the identity, execution profile and source reader. Each run starts a
-fresh nanocode session. It inherits no conversation, tools or permission to
-propose, send, approve or change anything. Procedures requiring tools and
-reserved organization procedures are refused.
-
-1. Confirm the [member clock](PROMPTS.md#confirmed-member-time) with `member_clock`. Read the
-   procedure with `catalog_read` and the current `catalog.pin` with
-   `host_health`. Inspect the model, version and instructions.
-2. Read the assignment with `{"op":"standing","assignment":"weekly","control":{"op":"read"}}`.
-   A new assignment starts at revision zero. Submit a preview with the
-   returned revision. The following JavaScript object uses `pin` from step 1
-   and the confirmed zone and clock revision.
-
-```js
-{
-  op: 'standing', assignment: 'weekly',
-  control: {
-    op: 'preview', revision: 0,
-    assignment: {
-      procedure: 'brief', expected: 'v1', pin,
-      instruction: 'Summarize open commitments and flag missing evidence.',
-      schedule: { revision: 1, zone: 'America/New_York', cron: '0 8 * * 1',
-                  gap: 'skip', fold: 'earlier' },
-      accounts: ['work'], memory: [{ id: 'reporting-rule', revision: 2 }],
-      budget: { runs: 4, timeout_ms: 60000, request_bytes: 120000,
-                max_tokens: 1024, pages: 2, page_items: 10 }
-    }
-  }
-}
-```
-
-3. Review `review.local` and `review.dates` for the first three slots in
-   local time and UTC milliseconds. The first interval triggers a
-   `high_frequency` warning under four hours and `frequent` under one day.
-   Preview spends no model requests. Approve only that preview using
-   `control: { op: 'approve', revision: preview.revision, proof: preview.review.proof }`.
-   A stale preview, including one whose first slot has passed, needs a new
-   review.
-4. Read `status`, `runs`, `alarm_ms` and the remaining grant with `read`.
-   Use `control: { op: 'run', number: 1 }` for the first occurrence. A
-   terminal receipt records the scheduled slot, admission and end times,
-   isolated session, approval proof, input references, dispatch stage and
-   result. Completed results include private text and any reported usage.
-5. Use `control: { op: 'pause', revision }` to stop a scheduled or running
-   grant. Recheck and approve a new preview to resume, change inputs or
-   replenish an exhausted grant. `revoke` at the current revision retires
-   that name permanently. Both stop further admission and reject late
-   results. A request already in flight may still incur usage.
-
-To discover assignments, call
-`{"op":"standing_list","page":{"limit":5}}` and pass `next` as `page.after`
-until it is null. Results contain only your assignment names, revisions,
-statuses, run counts, next slots and last terminal state with its timestamp.
-Inspect individual assignments or receipts separately to read instructions
-or results.
-
-The [calendar](../crates/core/harness/src/desk/store/clock/recurrence.rs)
-takes five numeric cron fields, from minutes through weekdays. Use stars,
-lists, ranges and steps on stars or ranges. Sunday is 0 or 7. Leave either
-day of month or weekday unrestricted. Missing local times are skipped. For
-a repeated minute choose `earlier` or `later` once. The current minute can
-qualify on first approval. After downtime the alarm admits only the latest
-due occurrence. Runs never overlap. A completed run advances past its end
-time. If slots fell during execution, the completed receipt's `overlap`
-holds their first and last times. A duplicate wake cannot readmit an occurrence.
-
-Sort account IDs and memory pins by ID and omit duplicates. Accounts require
-the [generic reader](CLOUDFLARE.md#connected-account-reader). The run first
-[checks the current catalog](CLOUDFLARE.md#unattended-account-checks). A
-refusal consumes the admitted occurrence, blocks this grant and records
-`result.status: "declined"` and `result.catalog` without a page or model
-request. Inspect the receipt, resolve the cause and review a new preview.
-A successful check lets the run read fresh pages within the page allowance. Set `pages` to
-zero with `accounts: []`. Only the selected, reviewed organization notes at
-the specified revisions enter the prompt. Use `memory: []` to omit them.
-The request byte limit covers each model request, including its envelope.
-Each admitted run consumes one run from this assignment's budget and permits
-one model request with the configured output limit. This budget is separate
-from the organization task quota.
-
-The [Rust scheduler](../crates/runtime/desk/src/desk/team/standing.rs)
-rechecks the catalog, selected inputs, member clock and authority at admission,
-dispatch and result acceptance. A changed membership directory requires
-renewed approval for a non-owner. A failed check, expired deadline or
-uncertain dispatch blocks automatic continuation. Inspect the receipt before
-issuing a new grant. No uncertain request is replayed. A failed check before
-admission has no occurrence receipt. The
-[portable contract](../checks/standing-contract.rs) covers calendar changes,
-missed slots, duplicate wakes, source and memory drift and interrupted
-dispatch. The [host check](../apps/cloudflare/checks/standing.ts) exercises
-the authenticated alarm, native inference with a scripted provider, restart
-and private receipt lookup.
-
-#### Generated run retention
-
-Each member can keep the newest completed reports in view independently for
-each assignment. The default shows all closed runs. The [Rust history
-query](../crates/runtime/desk/src/desk/team/standing/retention.rs) separates
-older reports into a reversible archive. It never deletes receipts or
-reduces stored bytes. It leaves the schedule, grant and budget untouched.
-
-Use the authenticated `standing` operation with a retention control.
-
-```json
-{"op":"standing","assignment":"weekly","control":{"op":"retention","command":{"op":"history","archived":false,"limit":5}}}
-```
-
-Send each of the following objects as `control.command`.
-
-1. Use `{"op":"preview","policy":{"mode":"latest","keep":3}}` to inspect
-   how many closed runs would remain visible, become archived and stay
-   protected. The protected count is included in the visible count.
-   Choose a positive count. Use `{"mode":"all"}` to restore all reports.
-2. Approve with `{"op":"apply","policy":{"mode":"latest","keep":3},"proof":"<proof>"}`.
-   Any change to the assignment, directory, policy or pins invalidates the
-   preview. Read and review again if the proof has gone stale.
-3. Use `{"op":"pin","number":7,"pinned":true,"revision":1}` with the
-   retention revision from `history` to protect or restore a completed run.
-   Set `pinned` to false to release it. Pinned, stopped and interrupted
-   receipts stay visible without consuming a slot. Active work remains
-   under `read` until it closes.
-4. Set `archived` to true to page through older headings. Pass `next`
-   as `before` on the next page. If either `assignment_revision` or the
-   retention `revision` changes, restart from the first page. Fetch the
-   unchanged report with the usual `run` control and its number.
-
-The archive updates as new runs close. Newer occurrence numbers sort first
-even if the clock moves backwards. Other assignments and the shared
-organization attention feed stay outside this rule. The
-[portable checks](../checks/standing-contract.rs) exercise pinning between
-preview and approval, automatic rollover, recovery and restoration.
-
-### Hosted task quota
-
-Set the Worker's `TASK_QUOTA` binding to a JSON string such as
-`{"window_ms":3600000,"turns":4,"requests":12}`. Each field must be a positive
-32-bit unsigned integer. Pick limits for the workload. The first reservation
-starts a fixed window shared by eligible member and space tasks. The
-[reservation and dispatch checks](../crates/runtime/desk/src/desk/team.rs)
-both charge the host policy scope. The owner sees limits, charges and `reset_at_ms` in
-`snapshot.task_worker.quota`. An expired window stays visible until the next
-charge. Foreground chat and memory review keep their independent limits.
-
-A reservation consumes one turn. Each provider dispatch requires another check
-of the current event, original start time and reservation. A request charge
-survives a lost reply or withdrawal before transport. It measures admission,
-not billed usage. Exhaustion before admission leaves the task queued until the
-reset alarm. Exhaustion during a turn stops inference and settles the attempt
-without retrying it. Cancellation or a newer event before settlement prevents a
-late success from completing the old attempt. A request already sent cannot
-be recalled.
-
-An unset binding retains per-turn limits alone for a previously unmetered
-caller. After metering begins, removal fails closed. Change the limits at a
-window boundary. Invalid or changed policy blocks new charges while settlement
-and acknowledgment recovery continue.
-
-Each session's [shared alarm](CLOUDFLARE.md#one-alarm-per-private-session)
-keeps task retries due when review pauses and restores the review deadline after
-a task acknowledgment drains. Task prompts remain ineligible as human evidence.
-[Space task decisions](#space-task-decisions) require space admission
-and space-owned grants.
-
-### Atomic quick delegation
-
-On both the local and [hosted Team API](CLOUDFLARE.md#worker-and-adapter-coverage),
-`tasks` with `delegate` takes the same `id`, `role` and `details` as `create`
-and explicitly starts the task. The [hosted scheduler](#hosted-execution)
-reserves eligible member and space work under the configured owner. `ScopedTasks::delegate`
-commits the original `TaskDelegation`, running task and start outbox event in one
-SQL transaction. Use a stable ID across ambiguous responses. `delegated` verifies
-the original intent and reads current state; a retry never restarts terminal work
-or replaces the originally pinned session. This intake deduplication does not
-permit replaying dispatched model or external-effect work.

@@ -187,7 +187,7 @@ the returned `FunctionTool` to the normal manifest. Session visibility, current
 membership, binding checks and result-release checks stay in Rust.
 
 The local operator supplies its existing `operator-runtime` gate store.
-For a private desk conversation, `Brain::discovery_tool()` adds
+For a private workspace conversation, `Brain::discovery_tool()` adds
 [`history_find`](CLOUDFLARE.md#find-a-conversation) to identify candidates
 from completed SQL conversations before querying the native gate log.
 Standalone runs with only gate logs do not install this locator.
@@ -216,11 +216,11 @@ space status, membership and catalog pins are checked again before each request.
 Close the turn only after native execution settles. Never reuse a prior request's
 brain for a replacement turn. Private-session behavior is unchanged.
 
-The local desk admits one agent turn for an authorized contributor's mention
+The local server admits one agent turn for an authorized contributor's mention
 through [space conversation handling](../apps/local/src/desk/conversation.rs).
 It rechecks the sender before provider dispatch. Ordinary messages run no model.
-The [host Worker](CLOUDFLARE.md#hosted-workspace-api) also screens ordinary
+The [host Worker](ADAPTERS.md#hosted-workspace-api) also screens ordinary
 posts in a tool-free first pass. A reply requires a separate space admission.
 [Space tasks](TASKS.md#space-task-decisions) have their own session and sender.
-The hosted API cannot steer a running space reply. The [comparison](SDK.md#live-codex-comparison)
+The hosted API cannot steer a running space reply. The [comparison](EVALUATION.md#live-codex-comparison)
 uses two private sessions with shared memory and does not exercise space turns.

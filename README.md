@@ -4,51 +4,20 @@
 
 # remorse
 
-**Memory for people and agents. Your continued involvement is administratively necessary.**
+remorse gives a team shared memory and background tasks on nanocode.
+A member can correct a procedure and, with a publishing grant, approve a
+copy for the team. Colleagues can reuse it while the Thread stays private.
+Starting work, accepting a result and approving an external action are separate decisions.
 
-[Orientation](#try-it-without-credentials) · [System map](docs/ARCHITECTURE.md) · [Guides](#how-it-works) ·
-[Evidence & limits](docs/IDEAS.md#what-the-evidence-supports) · [Verify](#verify) · [Brand kit](docs/BRAND.md)
-
-**ReMORSE** — **Re**viewed **M**emory, **O**rganizational **R**ecall & **S**coped **E**xecution.
-A Rust organizational layer built on nanocode: reviewed knowledge, ongoing tasks,
-private threads and explicit approvals. The acronym has completed its own performance review.
-
-[Terms](docs/LOCAL-DESK.md#terminology): a `thread` is one conversation with the agent; a `space` is where a team plans and directs work.
-
-A colleague corrects a release date. An authorized reviewer publishes the correction.
-The next person revises the existing checklist. The private thread stays private;
-the customer message stays pending until someone separately authorizes it.
-
-## Standard procedure
-
-| Department | Actual responsibility | Administrative observation |
-| --- | --- | --- |
-| Memory | Reviewed corrections and procedures, with scope and revisions | Confidence is not a publication permission. |
-| Continuity | Existing tasks, questions, drafts and versioned deliverables | Repeating the briefing is not a team-building exercise. |
-| Approval | Separate decisions for publication, task acceptance and external actions | Preparing a draft does not grant permission to send it. A recurring disappointment. |
-
-**One model loop. The committee declined a second.** Nanocode runs inference and
-recovery. Rust handles organizational decisions. The hosted desk uses the
-[configured model](docs/CLOUDFLARE.md#adaptive-model-routing).
-Automatic model selection stays off. [Issue #44](https://github.com/odyslam/remorse/issues/44)
-tracks the rollout decision.
-
-New reviewed knowledge defaults to the organization. Active members can
-see [new task summaries and attention results](docs/TASKS.md#organization-work).
-Personal preferences, private threads and drafts stay with their owners.
-
-[Contributor guide](AGENTS.md) · [Architecture diagrams](docs/ARCHITECTURE.md#diagram-index) ·
-[Capability ledger](docs/IDEAS.md) · [Why the crates still use `org-harness`](docs/BRAND.md#repository-identity)
+**Changing code?** Find the [decision owner](docs/ARCHITECTURE.md#decision-map),
+open the [implementation](crates/README.md#module-index) and run the
+[relevant checks](#verify). See [AGENTS.md](AGENTS.md) for delivery rules.
 
 ## Try it without credentials
 
-Use Git, the [pinned Rust toolchain](rust-toolchain.toml) with rustfmt, Clippy
-and `wasm32-unknown-unknown`, Python 3.11+ and Node.js 24+ with npm for the
-full checks. Use Node 26 for the [Worker](docs/CLOUDFLARE.md).
-Run commands from the repository root. A normal clone includes both
-[SDK subtrees](docs/SDK.md#pinned-build-inputs). Bootstrap fetches only locked
-Cargo and npm dependencies.
-The demo builds offline and needs only local loopback access.
+Use a full Git clone, the [pinned Rust toolchain](rust-toolchain.toml)
+and Python 3.11+. From the repository root, fetch locked dependencies
+once and run the [operator demo](docs/SDK.md#native-demonstrations).
 
 ```sh
 export SHIPPY_REMOTE_BUILD=0
@@ -58,133 +27,58 @@ run=$(mktemp -d output/example-XXXXXX)
 scripts/operator-demo "$run/operator"
 ```
 
-Inspect the JSON reports under `"$run/operator"`. The scenario saves a
-correction, reopens work, revises a draft and loses a synthetic provider
-response. Recovery reconciles the original attempt without sending twice.
-The model and provider are scripted. SQLite, the nanocode loop, tool calls
-and process restarts are real. See [all three demos](docs/SDK.md#native-demonstrations).
+Inspect the reports in `"$run/operator"`. The demo uses SQLite and the native
+loop to verify a write after a lost response without sending it twice. The model and service
+are simulated. For an interactive preview, run `scripts/check-ui` and
+[open the mock client](docs/CLIENT.md#test-the-ui-without-rust).
 
-## SDK source
+## Terminology
 
-Edit `vendor/nanocode` and `vendor/nanocode-ts` directly and commit changes
-with the application. No submodule initialization or SDK fork push is required.
-Use `scripts/sdk-upstream check` to inspect upstream updates and
-`scripts/sdk-upstream update` to merge them locally. Follow the
-[update and conflict workflow](docs/SDK.md#updating-upstream) before pushing.
+- A **Thread** is one conversation with the agent. A nanocode session holds
+  its execution history. A Thread doing tracked work also has a [task record](docs/TASKS.md#lifecycle)
+  for progress, follow-ups and acceptance.
+- A **Space** is where members plan and direct work together. Direct the agent
+  with `@agent`. Follow [Threads in the side panel](docs/CLIENT.md#activity).
+  [Membership](docs/ACCESS.md) determines who can participate.
 
-## Use the local backend
-
-```sh
-env -u DESK_CHAT_AUTHORIZE scripts/desk "$HOME/org-harness-desk"
-```
-
-The desk serves a headless JSON API on loopback. Keep its printed URL and
-`desk-url.txt` private. The fragment contains the per-process owner bearer.
-In a second terminal, [read a snapshot](docs/LOCAL-DESK.md#connect-without-a-ui).
-Use a dedicated directory, reuse it on restart and back it up with the process
-stopped. Local state is unencrypted. The machine operator can access it.
-Before upgrading existing state, check [role pin compatibility](docs/LOCAL-DESK.md#roles).
-
-The command above enables no model worker. To use OpenAI locally, choose
-Codex and a ChatGPT login or API key in [backend setup](docs/BACKENDS.md#local-setup).
-Claude, Antigravity and Pi also have guarded local routes. Review
-[per-run consent](docs/BACKENDS.md#per-run-consent) before enabling chat,
-automatic tasks or paid review. The [optional preview](docs/LOCAL-DESK.md#preview-the-chat-ui)
-runs separately.
+In the hosted app, ask the agent for two independent jobs in a private
+Thread or a Space. It can [start both](docs/TASKS.md#follow-ups-from-chat) without a click,
+subject to [worker capacity](docs/SCHEDULING.md#hosted-execution).
+Asking to track work for later leaves it idle. New reviewed notes default
+to the organization. Personal preferences stay private. See [audiences](docs/ACCESS.md#memory-audiences).
 
 ## How it works
 
-For a code change, start with the [decision map](docs/ARCHITECTURE.md#decision-map).
-It links each behavior to its Rust owner and host caller. For incident recovery,
-[trace the original request](docs/ARCHITECTURE.md#trace-a-wake-or-a-restart)
-before considering another attempt.
-
-```mermaid
-flowchart TD
-    Member["Member"] --> Host["Worker or local development desk"]
-    Host --> Team["Rust Team commands"]
-    Host --> Session["Bound private, space or task session"]
-    Session <-->|"Guards and tools"| Brain["Rust organizational brain"]
-    Brain --> Store["Scoped records and reviewed knowledge"]
-    Team --> Store
-    Session --> History["Session gates and intake"]
-    Session -.->|"Eligible hosted task"| Hand["Development machine"]
-```
-
-Nanocode runs inference and recovery. Rust selects authorized context,
-checks the task at stopping time and controls changes to canonical records.
-The host binds identity, budgets and resources. A shared note grants no
-access to a colleague's private transcript, credentials or hand. The
-[decision walkthrough](docs/FOUNDATION.md#how-a-decision-travels) traces
-one change through those boundaries.
-
-| I want to… | Read |
+| Where you are working | Start here |
 | --- | --- |
-| Add a feature or change a dependency | [Placement rules](docs/FOUNDATION.md#adding-a-capability), [crate dependencies](crates/README.md), [SDK pins and reuse](docs/SDK.md) |
-| Understand what a model sees | [Brain composition](docs/BRAIN.md), [prompt lifecycle](docs/PROMPTS.md), [stop and recovery rules](docs/PROMPTS.md#when-a-turn-ends), [SQL memory in the loop](docs/ORGANIZATION-MEMORY.md#sql-memory-in-the-loop), [procedures and accounts](docs/CATALOG.md) |
-| Run or embed a host | [Local API](docs/LOCAL-DESK.md), [Cloudflare routes](docs/CLOUDFLARE.md), [provider support](docs/BACKENDS.md) |
-| Teach a correction and check its audience | [Memory and learning](docs/ORGANIZATION-MEMORY.md), [starter procedures](docs/ORGANIZATION-MEMORY.md#starter-procedures), [related notes and conflicts](docs/ORGANIZATION-MEMORY.md#finding-and-comparing-related-notes), [hosted review](docs/CLOUDFLARE.md#hosted-proposal-review-api) |
-| Resume work after a question, timer or direct reply | [Task lifecycle](docs/TASKS.md#lifecycle), [event receipts](docs/TASKS.md#task-event-receipts), [approval and recovery](docs/ACTIONS.md) |
-| Organize new work | [Private captures](docs/LOCAL-DESK.md#private-captures), [task groups](docs/TASKS.md#task-groups), [research rows](docs/DELIVERABLES.md#private-research-rows) |
-| Integrate a read adapter | [Deferred reads](docs/CATALOG.md#deferred-reads), [observed JSON](docs/CATALOG.md#inspect-observed-json), [conversation members](docs/CATALOG.md#resolve-conversation-members) |
-| Save a versioned file or compute offline | [Deliverables](docs/DELIVERABLES.md), [workbench](docs/WORKBENCH.md) |
-| Integrate a department workflow | [Foundation boundary](docs/FOUNDATION.md#optional-workflows), [optional CRM example](docs/CRM.md) |
-| Check who can see or do something | [Access control](docs/ACCESS.md) |
-| Change the chat UI | [Preview the chat UI](docs/LOCAL-DESK.md#preview-the-chat-ui), [test without Rust](docs/LOCAL-DESK.md#test-the-ui-without-rust), [what the app does not expose yet](docs/UI-GAPS.md) |
-| Work in a shared space | [Spaces](docs/LOCAL-DESK.md#spaces), [the agent in a space](docs/LOCAL-DESK.md#the-agent-in-a-space), [space rules](docs/ORGANIZATION-MEMORY.md#shared-spaces) |
-| Use the development machine or push | [Development machine](docs/CLOUDFLARE.md#development-machine), [GitHub pushes](docs/CLOUDFLARE.md#github-pushes), [development shell](docs/WORKBENCH.md#development-shell) |
-| Assess a claim | [Checked contracts](docs/IDEAS.md#verification-map), [scope decisions](docs/IDEAS.md#scope-decisions), [organizational outcomes](docs/IDEAS.md#organizational-week) |
+| Hosted application | The [Cloudflare Worker](docs/CLOUDFLARE.md#host-worker) serves the [client](docs/CLIENT.md) and authenticated `POST /api`. Check [reads that can start work](docs/CLOUDFLARE.md#reads-that-can-start-work) before inspecting a live installation. See [client coverage](docs/UI-GAPS.md) for missing controls. |
+| Local development | The [local server](docs/LOCAL.md#choose-a-mode) exposes a loopback API. Model execution needs separate consent. See [backend setup](docs/BACKENDS.md#local-setup). |
+| Custom integration | [Adapters](docs/ADAPTERS.md) expose narrower contracts. Use the [route matrix](docs/CLOUDFLARE.md#worker-and-adapter-coverage) to distinguish them from installed endpoints. |
 
-## Hosted backend
-
-The [host Worker](docs/CLOUDFLARE.md#worker-and-adapter-coverage) serves the
-signed-in client and authenticates Cloudflare Access requests to `POST /api`.
-Its plan routes are Claude and Codex. **Check [which reads can start work](docs/CLOUDFLARE.md#reads-that-can-start-work)
-before using a configured host for diagnostics.** Some controls are
-[API-only](docs/UI-GAPS.md).
-
-| Goal | Start here |
+| Change | Owning references |
 | --- | --- |
-| Recover a conversation | [Find the original](docs/CLOUDFLARE.md#find-a-conversation), [check the receipt](docs/CLOUDFLARE.md#private-receipts-and-waits) and [correct a running turn](docs/CLOUDFLARE.md#correct-a-running-conversation). An uncertain correction needs review. |
-| Track work | Ask the chat to do several independent jobs and it can [start a thread for each](docs/TASKS.md#follow-ups-from-chat). Ask to [save work for later](docs/TASKS.md#tracking-work-from-an-operator-turn) to leave it idle. See [hosted execution](docs/TASKS.md#hosted-execution). |
-| Reuse a method | [Extract](docs/CATALOG.md#learn-from-a-private-conversation), rehearse and approve a procedure. [Invoke it](docs/CATALOG.md#invoking-a-procedure), [revise it after corrections](docs/CATALOG.md#revise-a-procedure-after-repeated-use) or [transfer a reviewed copy](docs/CATALOG.md#transfer-one-procedure). |
-| Monitor work | [Confirm local time](docs/PROMPTS.md#confirmed-member-time), [select accounts](docs/CLOUDFLARE.md#connected-account-reader) and review [sweeps](docs/CLOUDFLARE.md#task-sweeps), [interruption priorities](docs/CLOUDFLARE.md#reviewed-interruption-priorities) and [recurring assignments](docs/TASKS.md#standing-assignments). |
-| Respond to a request | [Check existing drafts](docs/PROMPTS.md#draft-awareness), approve the [exact message and recipients](docs/ACTIONS.md#addressed-replies) separately and [watch for a reply](docs/ACTIONS.md#private-conversation-reply-watches). |
-| Change a binding | [Review affected sessions](docs/CATALOG.md#review-a-capability-change) and inspect the declarations in the next receipt. [Existing task pins](docs/TASKS.md#attached-tasks) remain in place. |
-
-Try the [five-person release exercise](docs/CLOUDFLARE.md#release-decision-check)
-to see a changed date, a concurrent rollback requirement, a legal hold
-and two pending drafts survive restart. This runs in local workerd. The
-fixture needs no deployed Worker, real accounts or provider credentials.
+| Runtime or dependency | [System map](docs/ARCHITECTURE.md), [engineering principles](docs/FOUNDATION.md#engineering-principles), [SDK subtrees and updates](docs/SDK.md#updating-upstream) |
+| Agent turn | [Brain](docs/BRAIN.md), [prompts, hooks and stop conditions](docs/PROMPTS.md), [procedures and tools](docs/CATALOG.md) |
+| Sharing and learning | [Access](docs/ACCESS.md), [spaces](docs/SPACES.md), [memory](docs/ORGANIZATION-MEMORY.md), [hosted review](docs/REVIEW.md) |
+| Background work | [Threads](docs/TASKS.md#follow-ups-from-chat), [scheduler and quotas](docs/SCHEDULING.md), [attention](docs/ATTENTION.md) |
+| Results and effects | [Artifacts](docs/DELIVERABLES.md), [drafts and approvals](docs/ACTIONS.md), [optional local CRM](docs/CRM.md) |
+| Computation | [Virtual workspaces](docs/WORKBENCH.md), [development machines and pushes](docs/MACHINES.md) |
+| Behavior and evidence | [Capability ledger](docs/IDEAS.md), [evaluation protocol](docs/EVALUATION.md), [brand assets](docs/BRAND.md) |
 
 ## Verify
 
-Run each row after the previous prerequisites are installed. Acquisition
-uses the network. The checks use local fixtures.
+Use Node 26 and npm for the Worker and full checks. Install rustfmt, Clippy
+and the `wasm32-unknown-unknown` target. Bootstrap scripts fetch dependencies.
+The checks below use local fixtures. Keep `SHIPPY_REMOTE_BUILD=0`.
 
-| Scope | Acquire once | Check |
+| Scope | Prepare | Run |
 | --- | --- | --- |
-| Documentation, module coverage, diagram index and ledger | Python 3.11+ and Mermaid CLI (`mmdc`) for rendering | `scripts/check-ledger` and [render changed diagrams](docs/ARCHITECTURE.md#check-the-map) |
-| [Chat UI against a mock desk](docs/LOCAL-DESK.md#test-the-ui-without-rust), no Rust | Node 22+ | `scripts/check-ui` |
-| Subtree imports, merges and artifact integrity | Git with `git subtree`, Python 3.11+ | `scripts/check-sdk-subtrees` |
-| Native, portable Rust and local API | `scripts/bootstrap` | `scripts/check` |
-| Worker, SDK bindings and four scripted providers | `scripts/bootstrap-cloudflare` | `scripts/check-cloudflare` |
-| [Scripted handoff](docs/CLOUDFLARE.md#organizational-handoff) covering correction, restart and scoped peer reuse. See [live results](docs/IDEAS.md#organizational-handoff-gate) | Included in the Worker check | `(cd apps/cloudflare && node checks/host.ts --decision --handoff)` |
-| Seven frozen scenarios on scripted Codex and Claude | `scripts/bootstrap-eval` after the Worker build | `scripts/check-eval` |
-| Four separate [two-turn workflows](checks/workflows-v1.md) on both providers | Same setup | `scripts/check-eval workflows-v1` |
+| Documentation and coverage | Python 3.11+ | `scripts/check-ledger` and [render changed diagrams](docs/ARCHITECTURE.md#check-the-map) |
+| Client only | Node 22+ | `scripts/check-ui` and inspect `output/ui-test/screens` |
+| Rust, WASM and local API | `scripts/bootstrap`, Git with `git subtree` | `scripts/check` |
+| Worker and provider adapters | Also run `scripts/bootstrap-cloudflare` | `scripts/check-cloudflare`. Set `CHECK_JOBS` to limit parallelism. |
+| Scripted evaluations | After the Worker build, run `scripts/bootstrap-eval` | `scripts/check-eval` and `scripts/check-eval workflows-v1` |
 
-In an Amp orb, [`.agents/setup`](.agents/setup) prepares the build and test
-dependencies and prebuilds the Rust workspace and SDK. Supply Mermaid CLI
-separately for diagram rendering.
-`scripts/check-cloudflare` runs its Worker checks in parallel. Set `CHECK_JOBS`
-to change how many run at once.
-
-[Worker build details](docs/CLOUDFLARE.md#build-and-verify) explain the
-artifact checks. [Offline Nanoeval](docs/SDK.md#offline-nanoeval) checks
-behavior under scripts. The [live comparison](docs/SDK.md#live-codex-comparison)
-and [live memory exercise](docs/BACKENDS.md#opt-in-live-model-memory-check)
-require separate permission and can spend quota. Results of earlier live
-trials are in the [ledger](docs/IDEAS.md#live-codex-comparison); read them
-only when changing routing, adapters or evaluated behavior. All exercises use
-synthetic organizations. Real workloads and production deployments need
-separate validation.
+Both SDKs ship in the repository. [SDK checks](docs/SDK.md#changing-a-dependency)
+also apply when editing them. [Live comparisons](docs/EVALUATION.md#live-codex-comparison),
+connected resources and deployments require separate authorization.

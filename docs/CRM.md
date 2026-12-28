@@ -1,6 +1,6 @@
 # Source-to-CRM notes
 
-This workflow is optional. [Organizational evaluations](SDK.md#live-codex-comparison)
+This workflow is optional. [Organizational evaluations](EVALUATION.md#live-codex-comparison)
 exercise local draft records only. No CRM credentials, connected chat sources,
 media, designated writers or remote readbacks enter that comparison.
 A pending message draft provides no evidence of a successful CRM write.
@@ -29,7 +29,7 @@ installing this connector or its writer.
 | [Observed text](#ephemeral-observed-text-summaries) | Screened summary, evidence IDs and coverage limits | Prepare an explicitly incomplete addition for separate review. |
 | [Confirmed day](#confirmed-complete-day-summaries-and-writer-handoff) | Summary and coverage evidence after two matching traversals | Fill the exact pending summary in an existing plan. A separate designated writer owns application. |
 
-The [authenticated local API](LOCAL-DESK.md#connect-without-a-ui) wraps each
+The [authenticated local API](LOCAL.md#connect-without-a-ui) wraps each
 [CRM command](../apps/local/src/crm.rs) inside `{"op":"crm","command":{"op":"context"}}`.
 Replace the inner object for other operations. A model tool name and a
 host command have different authority. Review all [host settings](#host-configuration)
@@ -37,12 +37,12 @@ before connecting an account.
 
 ## Private context
 
-Import selected procedures, historical memory and source exports into a dedicated desk.
+Import selected procedures, historical memory and source exports into a dedicated server.
 Existing sources and memories remain private to the member.
 Historical memory does not override the selected current procedure or grant write authority.
 Do not import an entire private archive into shared organizational memory.
 
-Start the ordinary desk once to initialize its state directory, then stop it.
+Start the ordinary server once to initialize its state directory, then stop it.
 Create a local manifest outside Git:
 
 ```json
@@ -58,12 +58,12 @@ Create a local manifest outside Git:
 ```
 
 ```sh
-target/debug/org-harness-local crm-import /path/to/desk owner /path/to/manifest.json
+target/debug/org-harness-local crm-import /path/to/state owner /path/to/manifest.json
 ```
 
 Import makes no network calls and publishes nothing to shared memory.
 It preserves memory text verbatim with dated-reference provenance.
-A repeated identical import is idempotent; conflicting IDs require explicit review in the desk.
+A repeated identical import is idempotent; conflicting IDs require explicit review in the server.
 An interrupted import can be partial. Reuse the same manifest to reconcile it.
 
 The selected procedure should contain the actual applicable account, scope and workflow restrictions.
@@ -113,7 +113,7 @@ HTTPS is mandatory; redirects and embedded credentials are rejected.
 export CRM_CONFIG=/private/path/crm.json
 export CRM_AUTHORIZE=selected-workspace-data-to-reviewed-crm-adapter
 # Supply CRM_TOKEN through the approved host credential mechanism, never this file.
-scripts/desk /path/to/desk
+scripts/desk /path/to/state
 ```
 
 Read/prepare access does not enable writes.
@@ -127,7 +127,7 @@ Every write still requires an authenticated human command approving the exact sa
 Connection settings stay pinned within the running host. Restart after revocation or policy changes; expiry applies at each request boundary.
 Do not change the writer route while an outcome remains uncertain.
 
-## Desk workflow
+## Local workflow
 
 1. Read the selected procedure and memory through the optional CRM API.
 2. Supply the canonical company ID, exact source excerpt, proposed addition and uncertainty.
@@ -163,7 +163,7 @@ Do not claim conflict-free updates against independent writers.
 
 ## Verification
 
-`scripts/check` includes credential-free Rust checks and the real local desk's existing checks.
+`scripts/check` includes credential-free Rust checks and the real local server's existing checks.
 `scripts/check-crm-parity` compares identical Rust preparation, review, request shaping and readback commands natively and in WASM.
 The CRM checks cover real loopback HTTP and a scripted provider inside nanocode's native Rust inference loop.
 They include incomplete pagination, duplicate membership, stale evidence, changed memory, lost acknowledgment and blocked replay. Source checks additionally exercise the real Unix socket protocol, session-generation changes, admission denial, discarded message bodies, metadata-to-reviewed-write flow, page limits and native/WASM collection parity.
@@ -182,7 +182,7 @@ The local host can attach an **already-running authenticated Tellatio front sock
 It never opens another Telegram client, unlocks credentials, changes the launcher's integrity baseline,
 starts/restarts the daemon, bypasses its application-owner admission check, or falls back to another reader.
 The existing daemon owns session serialization and the shared lock. A denied or changed session stops collection.
-Use the desk from the same approved application run as that reader.
+Use the server from the same approved application run as that reader.
 
 The first collection mode deliberately retains **message metadata only**: message ID, UTC timestamp and inbound/outbound direction.
 Message text, sender names, phones and other response fields are discarded before tools return or any receipt is stored.
@@ -217,7 +217,7 @@ Add an optional `sources` object to the private CRM host configuration:
 
 This is the value of `sources`, not a standalone replacement CRM configuration.
 Use the existing reviewed reader's status for `pid` → `daemon_pid`, `since` and `owner`.
-Replace the zero placeholders and expiry before starting the desk. Review the reader's account independently:
+Replace the zero placeholders and expiry before starting the server. Review the reader's account independently:
 the socket protocol identifies its owning application/session generation, not the Telegram account itself.
 The account label and connection revision record the host's reviewed binding, not independently discovered identity.
 The socket and immediate parent must be owner-only and not symlinks.
@@ -261,7 +261,7 @@ Reader-side admission revocation is checked on each request. There is no new per
 5. Use the existing exact human review, designated-writer dispatch and readback workflow. Collection grants no write authority.
 
 The model gets `crm_source_targets`, `crm_collect`, `crm_source_list` and `crm_source` only when this attachment is configured.
-These run through the existing nanocode Rust function-tool API. No TypeScript loop or SDK fork extension is needed.
+These use the nanocode Rust function-tool API.
 The collection request carries the current `crm_context` digest. Changed procedures, canonical memories, mapping or attachment invalidate evidence.
 Receipts expire under `max_age_ms`; reusing an ID retrieves the original receipt and never refreshes its collection time.
 After a lost response, inspect the receipt list or reuse the same ID. A failed/incomplete scan saves no receipt and advances no cursor.
@@ -370,7 +370,7 @@ fails closed; there is no truncation, fallback or automatic retry.
   policy and context digest are stored privately. No raw-body hashes, source
   imports, learning candidates or shared organizational memory are created.
 
-Inspect receipts after restart via the desk or `semantic_source`. The combined
+Inspect receipts after restart via the server or `semantic_source`. The combined
 source list uses its returned opaque `next` cursor and distinguishes `metadata`
 from `semantic` receipts. Metadata and semantic requests have separate ID spaces.
 A repeated semantic ID returns its original receipt, not a refresh or model rerun.
@@ -383,7 +383,7 @@ A user may deliberately start another collection, which is a new disclosure, not
 an automatic retry.
 
 The model receives `crm_collect_semantic` and `crm_semantic_source` in addition to
-the metadata tools. Desk API commands are `collect_semantic` with the existing
+the metadata tools. Team API commands are `collect_semantic` with the existing
 collection request and `semantic_source` with its ID. Cite `semantic:<id>`, revision
 1, with the **exact summary text** as excerpt and the returned **addition** as notes.
 The addition prefixes the UTC day and incomplete-coverage label, so that limitation
@@ -402,7 +402,7 @@ memory publication are enabled. The Worker has no semantic transport. For a comp
 
 The complete-day collection API uses the same Rust backend, current
 procedure, canonical memory, private receipts and explicit disclosure grant as
-observed-only collection. It does not grant the helper or desk new write authority.
+observed-only collection. It does not grant the helper or server new write authority.
 
 ### Reader requirement
 
@@ -435,7 +435,7 @@ The portable Rust collector:
 4. Sends the confirmed selected text to the existing ephemeral helper. Only the
    screened paraphrase, supporting IDs and body-free coverage proof persist;
    neither source bodies nor their hashes are saved. Receipts without media extraction are format three
-   with a body-free message-ID/content-kind manifest, visible in the desk. Old
+   with a body-free message-ID/content-kind manifest, visible in the server. Old
    format-two text-only receipts retain their old coverage contract; format-one
    observed summaries remain readable but cannot fill a plan. Current policy and
    context checks still block stale handoffs.
@@ -515,7 +515,7 @@ Authorize both boundaries explicitly:
 ```sh
 # In the reviewed existing Tellatio daemon's environment:
 export TELLATIO_EPHEMERAL_MEDIA_AUTHORIZE=selected-day-media-in-memory-no-files
-# In the desk's environment, in addition to the existing grants:
+# Add to the local server environment alongside the existing grants.
 export CRM_MEDIA_AUTHORIZE=selected-day-media-to-configured-model-ephemeral
 ```
 
@@ -585,7 +585,7 @@ writes denied. The new flag does not admit commands outside the served read list
    Validation and export grant no apply authority. Stop on apply errors;
    reconcile previous effects before retrying, and verify intended fields.
 
-Desk API operations are `collect_day`, `semantic_source`, `summary_plan_digest`
+Team API operations are `collect_day`, `semantic_source`, `summary_plan_digest`
 and `fill_summary_plan`. The last accepts `{id,plan,digest}` and returns the
 summary-enriched plan, digests, coverage, external ID and remaining summary count.
 The model gets `crm_collect_day`, but no plan-export approval or apply tool.

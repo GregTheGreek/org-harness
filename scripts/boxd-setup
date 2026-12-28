@@ -7,7 +7,7 @@
 #                      [--no-warm] (--dry-run | --authorize provision-this-machine)
 #
 # The machine holds no GitHub credential. The host pushes for the agent with
-# the GitHub account of the member who asked; see docs/CLOUDFLARE.md.
+# the GitHub account of the member who asked; see docs/MACHINES.md.
 #
 # It never touches the boxd API: egress, auto-hibernate and the idle clock are
 # set from outside the machine with scripts/boxd-machine configure, because boxd

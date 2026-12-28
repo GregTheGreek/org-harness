@@ -9,10 +9,10 @@ cannot create an account grant, approve an action or publish memory.
 
 | Question | Read | Check before proceeding |
 | --- | --- | --- |
-| What did the host install? | [Host health](#host-diagnostics), `catalog_read` and the actual [tool manifest](CLOUDFLARE.md#behavioral-endpoints) | Compare account configuration, tool definitions and provider/model with the binding. A recorded account may be unavailable. |
+| What did the host install? | [Host health](#host-diagnostics), `catalog_read` and the actual [tool manifest](ADAPTERS.md#behavioral-endpoints) | Compare account configuration, tool definitions and provider/model with the binding. A recorded account may be unavailable. |
 | What guidance is active? | [Selected procedures](#compose-and-refresh), [server guidance](#server-guidance) and [reviewed guides](#reviewed-connection-guides) | Inspect the exact revision in the model request. Discovery can return unselected metadata. |
 | Is a fact current? | [Source detail](#compact-source-results) on the exact account | Verify identity, observation time, omissions and coverage. A catalog listing cannot answer this. |
-| Did the account change? | [Recovery](#account-recovery) and [session review](LOCAL-DESK.md#session-identity-and-recovery) | Preserve prior work, replace the catalog against its revision and review a new binding. Never migrate credentials or approvals. |
+| Did the account change? | [Recovery](#account-recovery) and [session review](LOCAL.md#session-identity-and-recovery) | Preserve prior work, replace the catalog against its revision and review a new binding. Never migrate credentials or approvals. |
 
 ## Admit a catalog
 
@@ -79,7 +79,7 @@ path. Guidance cannot authorize actions or substitute for live evidence.
 
 ## Reviewed connection guides
 
-The [connection review](CLOUDFLARE.md#connection-learning) can propose one
+The [connection review](REVIEW.md#connection-learning) can propose one
 procedure per account. Inspect the cited issues, uncertainty and previous
 procedure before editing a complete replacement. The reviewer chooses
 whether to select it. Saving without selection leaves it discoverable
@@ -100,7 +100,7 @@ current facts using the authorized source.
 
 ## Learn from a private conversation
 
-The hosted desk exposes `procedure_learning` on the authenticated API.
+The Worker exposes `procedure_learning` on the authenticated API.
 The [Rust review](../crates/core/harness/src/conversation/procedure.rs)
 keeps one versioned draft per private session in SQL. The host uses the
 session's provider and model for two separate tool-free passes. Each pass
@@ -332,7 +332,7 @@ when a catalog or preference changes.
    Optional `from` selects a specific old pin. Optional `exclude` omits the
    initiating session from the review list. These filters never exempt a
    stale session from the existing execution guards.
-2. Inspect `review` and `expected_tools`. The authenticated desk selects
+2. Inspect `review` and `expected_tools`. The authenticated server selects
    active-list operator sessions on this member, project and read account
    whose catalog differs. The full catalog is the unit of review. The
    response contains no account labels, prompts, tool descriptions or
@@ -343,7 +343,7 @@ when a catalog or preference changes.
    private foreground turn constructs its host tools again. A changed
    runtime connection can affect that turn without granting new permission.
 4. Read `{"op":"conversation_receipt","session":"<session>","request":"<id>"}`
-   from the hosted desk. Compare `inputs.catalog` to the selected pin, then
+   from the Worker. Compare `inputs.catalog` to the selected pin, then
    compare `expected_tools` to `inputs.declared`. A configured name in
    `unconfirmed` lacks a matching declaration. Recheck host health and the
    installed tool shape before relying on a change.
@@ -368,7 +368,7 @@ their own receipts.
 
 ## Invoking a procedure
 
-Start a private desk message with `/procedure-id` and optional arguments.
+Start a private workspace message with `/procedure-id` and optional arguments.
 For example, `/weekly-review Check this week's handoffs` uses the reviewed
 `weekly-review` procedure for this turn. The ID must be the whole leading
 token. Matching ignores ASCII case. A collision requires a catalog correction.
@@ -430,8 +430,8 @@ Actual installation checks and current connector authorization still apply.
 Free-form failure text, labels, self identities and schemas stay out of this
 response. A report that exceeds the host byte policy fails explicitly.
 
-`hand.status` describes the local desk transport. The host Worker reports
-`unsupported` here. Use its separate [development hand controls](CLOUDFLARE.md#development-machine)
+`hand.status` describes the local server transport. The host Worker reports
+`unsupported` here. Use its separate [development hand controls](MACHINES.md#development-machine)
 for eligible task sessions. `detached` means no local attachment. `attachment` includes its ID, session, read account,
 catalog pin if any, limits, expiry and connection phase. A stopped transport
 reports a fixed recovery hint without exposing the endpoint, bearer or full
@@ -507,8 +507,8 @@ The [Worker GitHub Issues source](CLOUDFLARE.md#github-issues) installs this
 contract for a reviewed account. The [Rust adapter](../crates/runtime/harness/src/evidence/github.rs)
 compares the scope, account, configuration, viewer, repository and both tool
 contracts with the session's pinned catalog. It checks response identity
-on every page and detail read. The desk's `local-imports` catalog namespace
-is separate from the source account in each result. [Scheduled attention](CLOUDFLARE.md#scheduled-attention)
+on every page and detail read. The server's `local-imports` catalog namespace
+is separate from the source account in each result. [Scheduled attention](ATTENTION.md#scheduled-attention)
 uses the same Rust query and decoder. It requires the full page chain before
 advancing a checkpoint. The separate `task_reads` host choice is visible in
 the reviewed account label and changes the pin.
@@ -600,7 +600,7 @@ selected procedure never bypasses installation, drift or approval checks.
 - `scripts/check-catalog`: identical native/WASM SQL contract results, including
   explicit personal writing references, stale pins, CAS, bounded discovery,
   current model/schema checks and scope/root isolation.
-- `scripts/check`: local desk review/replacement, task context inheritance,
+- `scripts/check`: local server review/replacement, task context inheritance,
   actual native backend requests and existing memory/approval regressions.
 - `scripts/check-cloudflare`: all four supported native loops in local workerd,
   procedure/account discovery, effective replacement and restart, hostile recalled

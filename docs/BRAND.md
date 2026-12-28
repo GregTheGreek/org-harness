@@ -2,7 +2,6 @@
 
 **ReMORSE** expands to **Reviewed Memory, Organizational Recall & Scoped Execution**.
 Use lowercase **remorse** in the wordmark and ordinary prose. Use **ReMORSE** when explaining the acronym.
-The repository is `odyslam/remorse`. The technical package family remains `org-harness`.
 
 **Memory for people and agents.** is the product description.
 **Your approval is required. Your enthusiasm is optional.** is the signature line.
@@ -80,15 +79,6 @@ Use paper on ink or ink on paper; oxide is reserved for paper backgrounds.
 
 Keep body text at least 16 pixels. Labels can be smaller when they are supplementary, not essential instructions.
 Use sentence case. Leave space. One joke per thought; the rest is useful information.
-
-## Repository identity
-
-The GitHub name is `remorse`. Update clone URLs to `https://github.com/odyslam/remorse.git`.
-Existing local folders can retain their names. Use the checkout's actual remote name when changing its URL.
-
-Crates, imports, executable names, environment variables, SDK pins, state paths, Cloudflare resource names and deployment identifiers are unchanged.
-The repository rename is not an API, persisted-format or infrastructure migration.
-The product client remains hosted by the Cloudflare Worker. The local desk is for development and credential-free checks.
 
 ## Font provenance
 
