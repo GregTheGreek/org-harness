@@ -225,7 +225,7 @@ impl ScopedMemory {
             && mutation.expected.is_none()
             && matches!(&mutation.replacement, NoteState::Active { note } if match &note.provenance {
                 Provenance::MemberReview { .. } => true,
-                Provenance::Inference { sources, .. } => sources.iter().any(|s| s.reference.starts_with("message:")),
+                Provenance::Inference { sources, .. } => sources.iter().any(|s| s.reference.starts_with("message:") || s.reference.starts_with("connection:")),
                 _ => false,
             }) {
             if dialect == SqlDialect::Postgres {

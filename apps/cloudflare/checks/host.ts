@@ -719,6 +719,22 @@ async function verify() {
       })).answer, 'Two started, one saved.')
       console.log('PASS ' + scope + ' tasks execute concurrently as their sender before the parent reply, one retry and one deferred item')
     }
+    const reminder = await api({ op: 'session_new', role: 'executive' })
+    await api({ op: 'session_create', session: reminder.session, role: 'executive', digest: reminder.digest })
+    await api({ op: 'conversation_send', session: reminder.session, request: 'supplier', prompt: 'REMINDER_WAKE check supplier status in four seconds' })
+    const supplier = async () => (await api({ op: 'activity' })).places.find((place: any) => place.kind === 'private').tasks.find((task: any) => task.details.title === 'Supplier reminder')
+    const armed = await until(supplier)
+    Assert.equal(armed.state.status, 'waiting_for_followup')
+    Assert.ok(!armed.attempt)
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, armed.state.run_at_ms - Date.now()) + 1500))
+    const done = await until(async () => {
+      const task = await supplier()
+      Assert.notEqual(task.attempt?.state.status, 'failed', JSON.stringify(task))
+      return task.attempt?.state.status === 'finished' ? task : undefined
+    })
+    Assert.equal(done.state.summary, 'Supplier check ran once.')
+    Assert.equal(done.revision, 3)
+    console.log('PASS a timed reminder fires once with no open conversation')
     await api({ op: 'model_roles', roles })
     // Delete: only the chat's member and the space's owner. Rust removes the records, the Worker erases the session
     // objects, a repeat succeeds so a failed erase can finish, and a deleted chat's ID is never bound again.
@@ -1275,6 +1291,14 @@ async function verify() {
     Assert.equal(catalog.accounts[0].id, 'release')
     await api({ op: 'catalog_replace', expected: null, catalog })
     const health = await api(diagnostic)
+    const learned = { op: 'memory_search', audience: 'personal', query: 'coordination' }
+    const untilSampled = Date.now() + 30000
+    while (!(await api(learned)).entries.length && Date.now() < untilSampled) await new Promise(resolve => setTimeout(resolve, 50))
+    const inferred = (await api(learned)).entries
+    Assert.equal(inferred.length, 1)
+    Assert.equal(inferred[0].provenance.kind, 'inference')
+    Assert.deepEqual((await api(learned, member)).entries, [])
+    console.log('PASS connection saves a scoped observation before opening Memories')
     Assert.equal(health.catalog.pin.revision, 1)
     Assert.equal(health.catalog.accounts[0].configuration, catalog.accounts[0].configuration)
     Assert.equal(health.catalog.accounts[0].status, 'available')
@@ -1443,7 +1467,6 @@ async function verify() {
     const pin = (await api(diagnostic)).catalog.pin
     const start = { op: 'start', revision: 0, pin, account: 'release', configuration: 'v1',
       policy: { items: 2, request_bytes: 500000, timeout_ms: 30000 } }
-    // The first read would start the default sample; any other control first replaces the default.
     await learn({ op: 'page' }, 409)
     Assert.equal((await learn({ op: 'read' })).status, 'idle')
     await learn({ ...start, account: 'other' }, 409)
@@ -1463,7 +1486,7 @@ async function verify() {
     base = await listen()
     Assert.deepEqual(await learn({ op: 'read' }), pending)
     const draft = pending.review.proposal
-    const copy = { ...draft.observation, kind: 'observation', audience: 'personal', target: null,
+    const copy = { ...draft.observation, title: 'Edited release brief', kind: 'observation', audience: 'personal', target: null,
       evidence: 'untrusted', uncertainty: draft.uncertainty }
     await learn({ op: 'approve_memory', revision: pending.revision }, 409)
     await learn({ op: 'approve_guide', revision: pending.revision }, 409)

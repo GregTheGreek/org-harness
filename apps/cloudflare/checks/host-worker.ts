@@ -294,6 +294,18 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       if (!body.includes('[image]')) throw new Error('Expected placeholders for earlier images')
       return Provider.response(null, 'claude', 'SPACE_SUMMARY')
     }
+    if (body.includes('followup_due') && body.includes('Supplier reminder')) {
+      if (toolResultIn(body)) return Provider.response(null, 'claude', 'Done.')
+      return Provider.response({ name: 'current_task_outcome', input: { revision: 2, summary: 'Supplier check ran once.' } }, 'claude')
+    }
+    if (body.includes('REMINDER_WAKE')) {
+      if (toolResultIn(body)) {
+        if (!body.includes('waiting_for_followup')) throw new Error('Reminder has no durable wake')
+        return Provider.response(null, 'claude', 'Scheduled.')
+      }
+      return Provider.response({ name: 'create_task', input: { request_id: 'supplier', start: false, run_at_ms: Date.now() + 4000,
+        details: { title: 'Supplier reminder', rationale: 'Requested by member', description: 'Supplier reminder for the launch.' } } }, 'claude')
+    }
     if (body.includes('<task_start>')) {
       const title = body.match(/(?:Space|Private) (?:launch checklist|budget review)/)?.[0]
       if (!title) throw new Error('Unexpected task dispatch')

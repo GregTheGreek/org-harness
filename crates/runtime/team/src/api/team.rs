@@ -538,7 +538,8 @@ impl Team {
             tasks::ScopedTasks::open(self.sql.clone(), scope.clone(), self.policy.workspace_bytes)
                 .await?;
         let mut sender = None;
-        let mut revision = tasks.read(binding.context().task()).await?.revision();
+        let task = tasks.read(binding.context().task()).await?;
+        let mut revision = task.revision();
         while sender.is_none() && revision > 0 {
             sender = match tasks.event_at(binding, revision).await {
                 Ok(event) => match event.cause {
@@ -552,7 +553,9 @@ impl Team {
             };
             revision -= 1;
         }
-        let sender = sender.ok_or("No member started this space task")?;
+        let sender = sender
+            .or_else(|| task.reminder().map(|(member, _)| member.clone()))
+            .ok_or("No member started this space task")?;
         let turns = SpaceTurns::open(self.sql.clone()).await?;
         // A turn a restart left open in this task's session belongs to an earlier, settled attempt.
         if let Some(open) = turns.open_turn(binding.session()).await?
@@ -1504,13 +1507,13 @@ impl Team {
                 let snapshot = matches!(op, Operation::Snapshot { .. });
                 let tasks = if snapshot {
                     Some(
-                        crate::task::apply(
+                        Box::pin(crate::task::apply(
                             &self.policy,
                             self.sql.clone(),
                             principal,
                             crate::task::Command::List {},
                             super::now()?,
-                        )
+                        ))
                         .await?,
                     )
                 } else {

@@ -120,6 +120,10 @@ async fn missing_range(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     Ok(())
 }
 
+fn boxed<F: std::future::Future>(build: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(build())
+}
+
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     for (provider, block, expected) in [
         (
@@ -163,7 +167,7 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     let who = json!({"scope":scope,"session":"source"});
     let policy = json!({"interval_ms":60000,"timeout_ms":60000,"attempts":4,"requests":4,"requests_per_attempt":2,"request_bytes":4096,"page_gates":100,"page_bytes":500000,"proposals":4});
     missing_range(sql.clone()).await?;
-    let recall = Box::pin(recall::verify(sql.clone())).await?;
+    let recall = boxed(|| recall::verify(sql.clone())).await?;
     let source: remorse::SessionBinding = serde_json::from_value(binding.clone())?;
     remorse::SessionRegistry::open(sql.clone())
         .await?
@@ -548,18 +552,12 @@ pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
     assert_eq!(paused["state"]["pending"], previous["pending"]);
     let dismissed=command(&sql,json!({"op":"control","identity":who,"command":{"op":"dismiss","revision":paused["state"]["revision"],"id":finished["state"]["pending"][0]["id"]}})).await?;
     assert!(dismissed["state"]["pending"].as_array().unwrap().is_empty());
-    let provenance = Box::pin(intent::verify(
-        &sql,
-        &log,
-        &who,
-        &policy,
-        &dismissed["state"],
-    ))
-    .await?;
-    copy_freshness(&sql, &log, &who).await?;
-    Box::pin(questions::verify(sql.clone())).await?;
-    Box::pin(queued::verify(sql.clone())).await?;
-    Box::pin(intent::patterns(&sql, binding, &policy)).await?;
+    let provenance =
+        boxed(|| intent::verify(&sql, &log, &who, &policy, &dismissed["state"])).await?;
+    boxed(|| copy_freshness(&sql, &log, &who)).await?;
+    boxed(|| questions::verify(sql.clone())).await?;
+    boxed(|| queued::verify(sql.clone())).await?;
+    boxed(|| intent::patterns(&sql, binding, &policy)).await?;
     Ok(
         json!({"tool_questions":true,"input_provenance":provenance,"copy_freshness":true,"private_recall":recall,"roles_and_provenance":true,"native_provider_privacy":true,"plain_and_framed_chunk_bounds":true,"missing_retained_gate_refused":true,"unsupported_context_not_empty":true,"reasoning_and_tools_excluded":true,"private_scope":true,"unfinished_window_visible":true,"explicit_opt_in":true,"no_duplicate_dispatch":true,"guards_and_source_required":true,"human_grounded_proposals":true,"read_memory_first":true,"typed_correction_rechecked":true,"joint_comparison":true,"additional_peers":true,"completion_receipt":true,"durable_request_budget":true,"pause_and_review_cas":true,"explicit_audience_copy":true,"correction_conflict_rereview":true,"publication_receipt_recovery":true,"private_proposal_retry":true,"distinct_reviewed_additions":true,"idempotent_explicit_retry":true,"shared_index_readback":true,"legacy_review_migration":true}),
     )

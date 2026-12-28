@@ -91,7 +91,7 @@
   function close() { settle(); page = null; overview.hidden = true; chatPane.hidden = false; }
 
   // A task is a chat in the chat app: session `task:<id>`, under the chat that started it. It reads its transcript from
-  // the host's `task_conversation`, and what is typed in it is a follow-up, or the answer when the task asked something.
+  // the host's `task_conversation`, and only an explicit answer addresses a pending question.
   const sessionOf = id => `task:${id}`;
   const found = chat => act.find(chat.session.slice(5));
   function ensure(id) {
@@ -255,9 +255,11 @@
   async function send(chat, job) {
     const hit = found(chat);
     if (!hit) throw new Error('This thread is not available.');
-    const {place, task} = hit, asked = task.state.status === 'waiting_for_input';
+    const {place, task} = hit;
+    if (job.answerTo && (task.state.status !== 'waiting_for_input' || task.state.request !== job.answerTo.request || task.revision !== job.answerTo.revision))
+      throw new Error('The question changed. Check it before answering.');
     // With images and no words, the host writes "Sent an image." as the person's text.
-    await change(place, task, asked ? {command: 'answer', request: task.state.request, answer: job.prompt} : {command: 'followup', message: job.prompt}, app.sentImages(job));
+    await change(place, task, job.answerTo ? {command: 'answer', request: job.answerTo.request, answer: job.prompt} : {command: 'followup', message: job.prompt}, app.sentImages(job));
   }
   // Threads a chat started that its reply names by title, as cards that open each thread. Only the tasks this reader lists for the chat count.
   const plainTitle = text => String(text || '').toLowerCase().replace(/[*_"'\u201c\u201d]/g, '').replace(/\s+/g, ' ').trim();
@@ -275,6 +277,10 @@
   window.threads = {
     named: (chat, answer) => namedIn(chat, answer),
     open, ensure: id => ensure(id), load, send, fold, actions, archive, blocker,
+    pending(chat) {
+      const task = chat?.kind === 'task' ? found(chat)?.task : null;
+      return task?.state.status === 'waiting_for_input' ? {request: task.state.request, revision: task.revision} : null;
+    },
     asks: chat => found(chat)?.task.state.status === 'waiting_for_input',
     overview: space => go({kind: 'overview', space}),
     // Rows for the tasks under a sidebar chat, and whether any runs.

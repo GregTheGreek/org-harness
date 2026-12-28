@@ -488,8 +488,10 @@ try {
      const correction = saved ? {target:{space:personal,id:saved.id,revision:saved.revision,kind:saved.kind},conflict:text,forget:request==='remove'} : null
      const change = {name:'org_learning_propose',input:{seq:entry.seq,entry:entry.entry,excerpt:text,title:'Weekly plan',summary:text,document:text,uncertainty:'One statement',correction}}
      await reviewFixture(automatic,'script',{steps:[noSignal[0],memory,change,{name:'org_review_finish',input:{result:'proposals'}},null]})
-     await review({op:'enable',revision:state.revision,policy},automatic)
-     await reviewed(v=>v.cursor===window.through && !v.pending.length,automatic)
+     if (!previous) await review({op:'enable',revision:state.revision,policy:{...policy,attempts:1,requests:5,interval_ms:1500}},automatic)
+     const settled = await reviewed(v=>v.cursor===window.through && !v.pending.length,automatic)
+     Assert.equal(settled.attempts,state.attempts+1)
+     Assert.equal(settled.requests,state.requests+5)
      const search = {op:'search',audience:'personal',query:'Weekly plan',after:null}
      const matches = await review(search,automatic)
      Assert.deepEqual((await review(search,peer,'fixture-engineer')).entries,[])
@@ -512,6 +514,7 @@ try {
    await fixture(source,'setup',{binding:binding(source),provider})
    const check=(command:unknown)=>review(command,source)  
    await reviewFixture(source,'automatic')
+   await reviewFixture(source,'related','01a29970-b4fd-7569-bbcb-214eb1e7e5c0')
    const space={visibility:'personal',organization:'org',principal:'owner'}
    const text='Use Thursday for launch reviews.', excerpt='Thursday for launch reviews'
    const summaries=async()=> (await check({op:'search',audience:'personal',query:'launch',after:null})).entries.map((e:any)=>({summary:e.summary,id:e.id,revision:e.revision}))
@@ -530,6 +533,9 @@ try {
    await check({op:'enable',revision:(await check({op:'read'})).revision,policy})
    const res=await reviewed(v=>v.cursor===page.through && v.pending.length===0||v.phase.status==='incomplete',source)
    Assert.equal(res.cursor,page.through)
+   const calls=JSON.stringify(await reviewFixture(source,'requests'))
+   Assert.match(calls,/Cancel planning/)
+   Assert.doesNotMatch(calls,/PEER_REVIEW_PRIVATE|PRIVATE_REVIEW_PREFERENCE/)
    Assert.deepEqual(await summaries(),[])
    console.log('PASS private review cannot revive forgotten evidence with a longer excerpt')
  }

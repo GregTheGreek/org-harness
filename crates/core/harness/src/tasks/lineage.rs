@@ -23,6 +23,32 @@ impl ScopedTasks {
         self.record(binding, details, origin, Guard::Task(0)).await
     }
 
+    pub async fn reminder_from(
+        &self,
+        binding: SessionBinding,
+        details: TaskDetails,
+        origin: &SessionBinding,
+        member: PrincipalId,
+        run_at_ms: i64,
+        now_ms: i64,
+    ) -> Result<Task, Error> {
+        origin.authorize(&self.scope)?;
+        binding.authorize(&self.scope)?;
+        time(now_ms)?;
+        if run_at_ms <= now_ms {
+            return Err(Error::InvalidInput("a reminder needs a future time".into()));
+        }
+        let mut task = Task::recorded(binding, details);
+        task.reminder = Some((member, run_at_ms));
+        task.state = TaskState::WaitingForFollowup {
+            id: RequestId::new(task.binding.context().task().as_str())?,
+            run_at_ms,
+            instruction: task.details.description.clone(),
+        };
+        self.save(Guard::Task(0), task, None, Some(origin.session()))
+            .await
+    }
+
     pub async fn propose_from(
         &self,
         binding: SessionBinding,

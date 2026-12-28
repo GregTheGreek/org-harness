@@ -59,6 +59,11 @@ pub enum Control {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    Sample {
+        account: AccountId,
+        configuration: Revision,
+        command: Box<Command>,
+    },
     Control {
         control: Control,
     },
@@ -505,7 +510,37 @@ impl Team {
         }
         let org = self.directory.load().await?;
         let scope = org.access(principal)?.scope().clone();
-        let key = ("connection_learning", &scope);
+        #[derive(Serialize)]
+        #[serde(untagged)]
+        enum Key<'a> {
+            Manual(&'static str, &'a Scope),
+            Sample(&'static str, &'a Scope, AccountId, Revision),
+        }
+        let (key, command) = match command {
+            Command::Sample {
+                account,
+                configuration,
+                command,
+            } => {
+                if let Command::Control {
+                    control:
+                        Control::Start {
+                            account: id,
+                            configuration: version,
+                            ..
+                        },
+                } = command.as_ref()
+                    && (id != &account || version != &configuration)
+                {
+                    return Err(Error::AccessDenied.into());
+                }
+                (
+                    Key::Sample("connection_sample", &scope, account, configuration),
+                    *command,
+                )
+            }
+            command => (Key::Manual("connection_learning", &scope), command),
+        };
         let mut state: State = source::load(self, &key).await?;
         let mut work = None;
         if let Phase::Running { run, .. } = &state.phase
@@ -633,6 +668,11 @@ impl Team {
             }
         }
         state.revision = state.revision.checked_add(1).ok_or(Error::InvalidRecord)?;
+        if matches!(key, Key::Sample(..))
+            && let Phase::Review { review } = &mut state.phase
+        {
+            Box::pin(review.maintain(self, &scope)).await?;
+        }
         source::save(self, &key, state.revision, &state).await?;
         state.reply(work)
     }

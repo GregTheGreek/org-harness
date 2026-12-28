@@ -35,7 +35,7 @@ export async function arm(storage: DurableObjectStorage, key: 'attention' | 'sta
   }
 }
 
-export function bind(env: Host.Env, kind: 'attention' | 'connection_learning', principal: string) {
+export function bind(env: Host.Env, kind: 'attention' | 'connection_learning', principal: string, sample?: { account: string; configuration: string }) {
   return async function command<T = Reply>(command: { op: string; control?: unknown; [key: string]: unknown }): Promise<T> {
     const control = (command.control as { op?: string } | null)?.op
     const needsSource = kind === 'attention' ? (control === undefined || control === 'enable') : control !== 'discard'
@@ -44,7 +44,7 @@ export function bind(env: Host.Env, kind: 'attention' | 'connection_learning', p
     const host = { source: source ?? null, reader, execution: { provider: env.MODEL_PROVIDER, model: env.MODEL }, timeout_ms: Host.chatPolicy.timeout_ms }
     const reply = await Host.organization(env).team({
       policy: Host.teamPolicy(env), principal, automatic: Host.taskMember,
-      request: { kind, host, command },
+      request: { kind, host, command: sample ? { op: 'sample', ...sample, command } : command },
     })
     if (!('ok' in reply)) throw new Error('Source turn refused')
     return reply.ok as T

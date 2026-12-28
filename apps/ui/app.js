@@ -321,7 +321,7 @@ function dismiss(offer) { dismissed = [...dismissed, offer.key].slice(-200); sto
 // `answering` names the turn it answers, for hosts that refuse a pick once a newer agent exchange exists.
 function choose(offer, option) {
   if (current !== offer.session || offerOf(false)?.key !== offer.key) { render(); return; }
-  post({session: current, blank, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${option.label}`, choice: true, answering: offer.request, after: lastTurn()?.request || null, acknowledge: null, at: Date.now()});
+  post({session: current, blank, space: currentSpace()?.id, thread: !!chatOf(current)?.parent, request: crypto.randomUUID(), prompt: `${addressed() ? '@Agent ' : ''}${option.label}`, choice: true, answerTo: window.threads.pending(chatOf(current)), answering: offer.request, after: lastTurn()?.request || null, acknowledge: null, at: Date.now()});
 }
 // Replies the agent suggested for its latest message, sent as the reader's own message. A space's main chat adds @Agent.
 function suggest(text) {
@@ -1259,7 +1259,14 @@ function render(jump = false) {
   $('#format').hidden = !typed || !!listing || !!missing;
   if (offer) $('#message').placeholder = addressed() ? 'Type your own answer, with @Agent' : 'Type your own answer';
   if (typesAnswer && !blocked) $('#message').placeholder = 'Type your answer';
-  if (chat?.kind === 'task' && !offer && window.threads.asks(chat)) $('#message').placeholder = 'Type your answer';
+  const pending = chat?.kind === 'task' && window.threads.pending(chat);
+  const answer = $('#answer-thread');
+  answer.hidden = !pending || blocked;
+  answer.disabled = answer.hidden || !$('#message').value.trim();
+  if (pending) {
+    $('#message').placeholder = 'Add context or type an answer';
+    send.title = 'Add context'; send.setAttribute('aria-label', send.title);
+  }
   renderMentions(); drawInk();
   if (follow) scroll.scrollTop = scroll.scrollHeight;
 }
@@ -1360,7 +1367,9 @@ $('#composer').addEventListener('submit', e => {
   const live = chatOf(current)?.turns.find(t => t.state.status === 'running'), asking = questionOf(chatOf(current));
   if (asking && !asking.ticket.prompt.choices.length && answersQuestion(chatOf(current), asking) && message.value.trim()) { answerQuestion(asking, message.value.trim()); message.value = ''; grow(); return; }
   if (live && chatOf(current)?.kind !== 'task' && !(currentSpace() && (message.value.trim() || attached.length))) { stop(live); return; }
-  const job = {session: current, blank, space: currentSpace()?.id, request: crypto.randomUUID(), prompt: message.value.trim(), images: attached, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null, at: Date.now()};
+  const answerTo = e.submitter?.id === 'answer-thread' && window.threads.pending(chatOf(current));
+  if (e.submitter?.id === 'answer-thread' && !answerTo) return;
+  const job = {session: current, blank, space: currentSpace()?.id, answerTo, request: crypto.randomUUID(), prompt: message.value.trim(), images: attached, after: last?.request || null, acknowledge: last?.state.status === 'interrupted' ? last.request : null, at: Date.now()};
   message.value = ''; attached = []; attachError = null; grow(); post(job);
 });
 $('#new-chat').addEventListener('click', () => openChat(null));

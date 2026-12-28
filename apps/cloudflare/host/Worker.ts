@@ -395,9 +395,15 @@ async function teamApi(request: Request, options: teamApi.Options): Promise<Resp
     snapshot.models = { available: Model.available(env), roles }
     snapshot.member.email = who.email
     await waitingTeammates(snapshot, { env, organization, policy })
-    // The owner's visit starts or renews default attention once a source is configured; a failure never blocks the page.
-    if (who.principal === Host.taskMember && (GitHub.source(env) || env.ATTENTION_READER))
-      await Host.attention(env).attentionByDefault().catch(error => console.error('default attention not armed:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
+  }
+  if ((op === 'snapshot' || op === 'catalog_replace' || op === 'workflow_set' || op === 'team_set') && (GitHub.source(env) || env.ATTENTION_READER)) {
+    const changed = op !== 'snapshot'
+    background((async () => {
+      if (who.principal === Host.taskMember) await Host.attention(env).attentionByDefault(changed)
+        .catch(() => console.error('Default monitoring unavailable'))
+      await Host.learning(env, who).learnConnected(who.principal, changed)
+        .catch(() => console.error('Connection sample unavailable'))
+    })())
   }
   return json(200, reply.ok)
 }

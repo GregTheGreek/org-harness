@@ -42,6 +42,12 @@ export class ReviewObject extends ChatObject {
       if (failure === 'after') { (result as Partial<Disposable> | null)?.[Symbol.dispose]?.(); throw new Error('Injected lost publication receipt') }
       return result
     } }, binding: input.binding,
+      related: async () => {
+        const target = await this.ctx.storage.get<string>('related')
+        if (!target) return null
+        return (this.env.CHATS.get(this.env.CHATS.idFromName(target)) as unknown as ReviewObject)
+          .prior({ scope: input.binding.context.scope, session: target })
+      },
       evidence: read => (this.env.CHATS.get(this.env.CHATS.idFromName(read.session)) as unknown as ReviewObject).reviewEvidence(read),
       limits: { page_items: 10, request_bytes: 2097152, result_bytes: 2097152, state_bytes: 2097152, tool_output_tokens: 4096 }, sqlValueBytes: 2097152,
       configuration: { scope: input.binding.session, session_id: input.binding.session, provider: input.provider,
@@ -77,6 +83,8 @@ export class ReviewObject extends ChatObject {
     }
     return reviewer.evidence(read)
   }
+  async linkReview(session: string) { await this.ctx.storage.put('related', session); return true }
+  async prior(who: Chat.Identity): Promise<unknown> { return (await this.reviewer()).related(who) }
   async reviewControl(who: Chat.Identity, command: Review.Command) { return (await this.reviewer()).control(who, command) }
   async reviewExport(who: Chat.Identity, after: number, gates: number) { return (await this.reviewer()).export(who, after, gates) }
   async reviewScript(value: Script) { await this.ctx.storage.put('reviewScript', value); return true }
@@ -104,7 +112,7 @@ export default { async fetch(request: Request, env: Env) {
   if (path === '/review-fixture') {
     const input = await request.json() as { session: string; op: string; value: Script }
     const stub = env.CHATS.get(env.CHATS.idFromName(input.session)) as unknown as ReviewObject
-    return Response.json({ value: input.op === 'automatic' ? await stub.automatic() : input.op === 'script' ? await stub.reviewScript(input.value) : input.op === 'alarm' ? await stub.fixtureAlarm() : input.op === 'pause-confirm' ? await stub.pauseOnConfirm() : input.op === 'hold' ? await stub.holdEvidence() : input.op === 'fail-alarm' ? await stub.fixtureFailAlarm() : input.op === 'fail-before' ? await stub.fixturePublicationFailure('before') : input.op === 'fail-after' ? await stub.fixturePublicationFailure('after') : await stub.reviewRequests() })
+    return Response.json({ value: input.op === 'related' ? await stub.linkReview(String(input.value)) : input.op === 'automatic' ? await stub.automatic() : input.op === 'script' ? await stub.reviewScript(input.value) : input.op === 'alarm' ? await stub.fixtureAlarm() : input.op === 'pause-confirm' ? await stub.pauseOnConfirm() : input.op === 'hold' ? await stub.holdEvidence() : input.op === 'fail-alarm' ? await stub.fixtureFailAlarm() : input.op === 'fail-before' ? await stub.fixturePublicationFailure('before') : input.op === 'fail-after' ? await stub.fixturePublicationFailure('after') : await stub.reviewRequests() })
   }
   return chat.fetch(request, env)
 } }

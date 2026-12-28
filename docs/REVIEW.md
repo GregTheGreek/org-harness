@@ -10,13 +10,18 @@ Every private thread is reviewed by default. A member's first message in a
 private foreground session enables review with the host's
 [`reviewPolicy`](../apps/cloudflare/host/Host.ts): a pass at most every 15
 minutes, only after new human messages and once the reply has finished, up to
-6 model requests a pass and 20 passes (120 requests) over the thread's life.
+6 model requests a pass and 20 passes (120 requests) per five-hour window.
 Each default pass can stage up to 10 changes. After a successful pass the
 host applies supported additions, corrections and withdrawals to personal
 memory. A read or the next alarm can finish outstanding changes. Edited
 copies, joint review and publication to another audience remain separate.
-An incomplete pass resumes at the member's next message while the budget
-lasts. The budget never renews. An explicit `enable`, `retry` or `pause`
+The next message can resume an incomplete review. After budget exhaustion
+an alarm waits for the next window. Attempt IDs and cursors never reset.
+The reviewer may compare the last verified window from other active private
+chats on default review for the same member, project and account. It looks
+through one page of chats and allocates one share of the pass request
+budget to whole excerpts. Missing coverage is marked. These statements can
+show a pattern. Only current human evidence can support a change. An explicit `enable`, `retry` or `pause`
 replaces the default for that thread. Explicit review produces suggestions
 for the member to inspect and publish.
 
@@ -500,19 +505,22 @@ enter the note. This approval grants no task, connector or messaging authority.
 
 ## Connection learning
 
-The connected member can request **one sample**. The default reader uses
-recent open assignments in the reviewed repository. A generic
-[account reader](ATTENTION.md#connected-account-reader) can instead supply a page of
-summaries. The automatic first `read` applies to the assignment source only.
-It can populate the owner's catalog if unconfigured, then attempts one
-sample per member on the first available account.
-The default allows up to 10 items and one model request. A refused start is not
-retried. Any other control replaces the default.
-Change `configuration` on rebind and review the new catalog.
+The Worker checks each available account on a catalog or grant change.
+A snapshot can recover an existing connection. It verifies the member’s own
+catalog, configuration and learning switch. A denied start does not consume
+an attempt or block other accounts. A completed sample runs once per
+member, account and configuration. Change the configuration on rebind.
 
-**Check authorization before the first read.** Opening Memories or requesting
-`connection_learning` status can trigger the default above. Use
-[local fixtures](CLOUDFLARE.md#build-and-verify) for inspection without live access.
+The default uses up to ten recent assignments and one model request. A
+generic [account reader](ATTENTION.md#connected-account-reader) also needs
+consent to retain its private session. The member can send
+`connection_learning` with control
+`{"op":"sample","account":"one","configuration":"v1","command":{"op":"retain"}}`.
+Use the same account and configuration with `command.op=read` to inspect
+that sample. Supported observations save as personal inferences. Workflow
+drafts still need a separate decision. Ambiguous outcomes stay stopped.
+
+Reading manual sample status never starts a sample.
 For an authorized manual sample, follow these steps.
 
 1. Check `host_health.catalog.pin`, the account, configuration and

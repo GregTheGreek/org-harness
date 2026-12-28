@@ -244,10 +244,7 @@ impl ScopedTasks {
         by: PrincipalId,
         now_ms: i64,
     ) -> Result<Task, Error> {
-        if !matches!(
-            change,
-            TaskChange::Followup { .. } | TaskChange::Answer { .. }
-        ) {
+        if !matches!(change, TaskChange::Followup { .. }) {
             return Err(Error::AccessDenied);
         }
         binding.authorize(&self.scope)?;

@@ -371,8 +371,46 @@ export class SessionObject extends DurableObject<Env> {
   #reviewer() {
     return this.#review ??= this.#setup().then(setup => Review.create({
       ...this.#options(setup), dispatch: Model.dispatch(this.env), schedule: this.#schedule,
+      related: () => this.#related(setup.binding),
       evidence: read => Host.session(this.env, read.session).reviewEvidence(read),
     })).catch(error => { this.#review = undefined; throw error })
+  }
+  async reviewContext(source: Setup['binding']): Promise<unknown> {
+    if (await this.ctx.storage.get('reviewDefault') !== 'on') return null
+    const { binding } = await this.#setup()
+    const { scope } = binding.context
+    const account = (b: Setup['binding']) => (b.context as { read_account?: string }).read_account
+    const from = source.context.scope
+    if (scope.organization !== from.organization || scope.project !== from.project ||
+        scope.principal !== from.principal || scope.principal.startsWith('space:') ||
+        !account(binding) || account(binding) !== account(source) || binding.session === source.session) return null
+    return (await this.#reviewer()).related({ scope, session: binding.session })
+  }
+  async #related(binding: Setup['binding']) {
+    const samples: unknown[] = []
+    let bytes = 0, incomplete = false
+    try {
+      const listed = await Host.teamReply(Host.organization(this.env).team({ policy: Host.teamPolicy(this.env),
+        principal: binding.context.scope.principal, request: { kind: 'operation', operation: { op: 'sessions' } } }))
+      if (!('ok' in listed)) return { samples, incomplete: true }
+      const chats = (listed.ok as { entries: { session: string; archived: boolean }[] }).entries
+        .filter(e => e.session !== binding.session && !e.archived).reverse()
+      incomplete = chats.length > Host.limits.page_items
+      for (const { session } of chats.slice(0, Host.limits.page_items)) {
+        try {
+          const sample = await Host.session(this.env, session).reviewContext(binding)
+          if (!sample) continue
+          const size = new TextEncoder().encode(JSON.stringify(sample)).byteLength
+          if (bytes + size > Host.reviewPolicy.request_bytes / Host.reviewPolicy.requests_per_attempt) {
+            incomplete = true
+            continue
+          }
+          samples.push(sample)
+          bytes += size
+        } catch { incomplete = true }
+      }
+    } catch { incomplete = true }
+    return { samples, incomplete }
   }
   async reviewEvidence(read: Review.EvidenceRequest): Promise<unknown> {
     return (await this.#reviewer()).evidence(read)
@@ -425,7 +463,7 @@ export class SessionObject extends DurableObject<Env> {
     return result
   }
   /** Every private chat is reviewed with Host.reviewPolicy unless someone set its review explicitly. A review left incomplete
-   * resumes at the member's next message while the chat's lifetime budget lasts; the budget itself never renews. */
+   * resumes at the next message. Automatic windows renew without resetting the cursor or attempt IDs. */
   async #reviewByDefault(identity: Chat.Identity) {
     const { binding } = await this.#setup()
     // A space's agent shares this method; task turns never send through it, and the review refuses task sessions anyway.
@@ -437,8 +475,7 @@ export class SessionObject extends DurableObject<Env> {
     if (state.phase.status === 'paused' && mode === undefined) {
       await reviewer.control(identity, { op: 'enable', revision: state.revision, policy })
       await this.ctx.storage.put('reviewDefault', 'on')
-    } else if (state.phase.status === 'incomplete' && mode === 'on' && state.phase.attempt && state.attempts < policy.attempts
-      && state.requests < policy.requests && state.pending.length < policy.proposals)
+    } else if (state.phase.status === 'incomplete' && mode === 'on' && state.phase.attempt && state.pending.length < policy.proposals)
       await reviewer.control(identity, { op: 'retry', revision: state.revision, acknowledge: state.phase.attempt, policy })
   }
   // Images members attached to the chat's messages (see Images.store). `seq` is a space message's place in the space,

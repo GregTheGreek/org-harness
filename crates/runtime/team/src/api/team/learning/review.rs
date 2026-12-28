@@ -188,6 +188,7 @@ pub(super) fn decide(text: &str, titles: &[String], sample: &Coverage) -> Result
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum MemoryReview {
+    Unchanged,
     Editing {
         copy: Option<ReviewedCopy>,
         conflict: bool,
@@ -304,6 +305,86 @@ impl Review {
             memory,
             guide,
         })
+    }
+
+    pub(super) async fn maintain(&mut self, team: &Team, scope: &Scope) -> Result<()> {
+        let memory = team.memory.scoped(MemoryAccess::personal(scope.clone()));
+        let mut notes = vec![];
+        match &self.proposal {
+            Proposal::Single(single) => {
+                if let (Some(note), Some(state)) = (&single.observation, &mut self.memory) {
+                    notes.push((
+                        state,
+                        &single.sources,
+                        &single.uncertainty,
+                        &note.title,
+                        &note.summary,
+                        &note.document,
+                    ));
+                }
+            }
+            Proposal::Feed { observations, .. } => {
+                for (note, state) in observations.iter().zip(&mut self.observations) {
+                    notes.push((
+                        &mut state.memory,
+                        &note.sources,
+                        &note.uncertainty,
+                        &note.title,
+                        &note.summary,
+                        &note.document,
+                    ));
+                }
+            }
+        }
+        for (state, ids, uncertainty, title, summary, document) in notes {
+            if !matches!(
+                state,
+                MemoryReview::Editing {
+                    copy: None,
+                    conflict: false
+                }
+            ) {
+                continue;
+            }
+            let key = digest(&(&self.sample.account, &self.sample.configuration, ids, title))?;
+            let references = self.sample.references.entries();
+            let sources = ids
+                .iter()
+                .map(|id| -> Result<_> {
+                    let source = references.get(id).ok_or(Error::InvalidRecord)?;
+                    Ok(SourceReference {
+                        account: self.sample.account.clone(),
+                        reference: format!("connection:{}", source.join(" ")),
+                        observed_at_ms: Some(self.sample.at_ms),
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let mutation = MemoryMutation {
+                space: MemorySpace::personal(scope),
+                request: RequestId::new(format!("sample-{key}"))?,
+                id: MemoryId::new(format!("sample-{key}"))?,
+                expected: None,
+                at_ms: self.sample.at_ms,
+                replacement: NoteState::Active {
+                    note: Note {
+                        kind: MemoryKind::Observation,
+                        title: title.clone(),
+                        summary: summary.clone(),
+                        document: document.clone(),
+                        provenance: Provenance::Inference {
+                            sources,
+                            uncertainty: uncertainty.clone(),
+                        },
+                    },
+                },
+            };
+            match memory.commit(&mutation).await {
+                Ok(receipt) => *state = MemoryReview::Saved { receipt },
+                Err(Error::RevisionConflict) => *state = MemoryReview::Unchanged,
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
     }
 
     pub(super) async fn control(

@@ -73,6 +73,11 @@ fn task_questions_followups_and_review_have_exact_lifecycles() -> Result {
         assert_eq!(tasks.pending_events(&binding).await?.len(), 1);
         let request = RequestId::new("question")?;
         task = tasks.change(&binding, task.revision(), TaskChange::RequestInput { request: request.clone(), message: "Which scope?".into() }, 2).await?;
+        let prior = tasks.pending_events(&binding).await?.len();
+        task = tasks.change_by(&binding, task.revision(), TaskChange::Followup { message: "Also include coverage".into() }, Some(PrincipalId::new("colleague")?), 2).await?;
+        assert!(matches!(task.state(), TaskState::WaitingForInput { request: q, .. } if *q == request));
+        assert!(task.details().description.contains("Also include coverage"));
+        assert_eq!(tasks.pending_events(&binding).await?.len(), prior);
         let stale = task.revision();
         task = tasks.change(&binding, stale, TaskChange::RequestInput { request: request.clone(), message: "Which release and scope?".into() }, 3).await?;
         assert!(matches!(tasks.change(&binding, stale, TaskChange::Answer { request: request.clone(), answer: "old answer".into() }, 4).await, Err(Error::RevisionConflict)));

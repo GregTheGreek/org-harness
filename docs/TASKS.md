@@ -261,7 +261,7 @@ another way have no origin.
 
 | Request on first creation | Result |
 | --- | --- |
-| Omit `start` or set it to `false` | Record a task for later. Use this when timing is unclear. |
+| Omit `start` or set it to `false` | Record a task for later. With a future `run_at_ms` in Unix milliseconds the same transaction arms a one-time reminder and binds its requester. Verify `waiting_for_followup` and the returned time before announcing a reminder. |
 | Set `start` to `true` | Request immediate execution. The host must be able to bind the requester. |
 | Scheduled suggestion | Leave the suggestion unstarted. This path has no start switch. |
 
@@ -789,7 +789,9 @@ to start it. The person need not say “start now”.
   `request_id` and `start: true`. Keep dependent steps in one thread.
 - Send related work to an already started, open thread with `follow_up_task`.
   A follow-up can resume work, so never use it just to save a note for later.
-- For tracking only, later work or unclear timing, set `start: false`.
+- For a timed reminder use `start: false` and a future `run_at_ms`.
+  Check the returned time. An alarm wakes the Thread once.
+- For tracking only, omit the time and set `start: false`.
   An already recorded task still needs the member's Start action.
 
 Dispatch every requested job before replying. Read each returned state and
@@ -798,8 +800,9 @@ idle. A running state admits work to the queue. The [scheduler](SCHEDULING.md#ho
 decides when a worker can take it.
 
 `follow_up_task` acts like a person steering the task. A running, waiting or
-reviewable task gets a `followup` change. A task waiting on a question gets
-the message as its answer. The tool refuses unstarted, completed and cancelled
+reviewable task gets a `followup` change. When a question is pending the message adds context
+to the brief without answering it. Use **Answer** or choose a numbered
+option to answer the exact pending question. The tool refuses unstarted, completed and cancelled
 tasks. The change records the member who asked in `followed_by`, and the
 task's next turn runs as that member. In a space, any contributor can follow
 up a task another contributor started, through the agent or by commenting in

@@ -27,7 +27,9 @@ the source catalog if missing and grant a series pinned to it. The limits
 are one check every 4 hours, 6 checks
 a grant, up to 4 pages of 25 items and one model request a check. An
 account reader's series includes the [owner briefing](#owner-briefing). When a
-series ends, the owner's next visit grants a new one, at most once an hour. An
+default series finishes successfully, the next alarm continues at the same
+cadence under the same pin and limits. The alarm rechecks authorization.
+A changed grant or an uncertain outcome can stop monitoring. An
 explicit `enable` or `pause` replaces the default. Each grant pins
 the recorded catalog, host model and source route. It permits bounded
 reads and a summary for the selected model. Reply drafting requires

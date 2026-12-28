@@ -1065,7 +1065,10 @@ pub async fn execute(
                         let task: TaskSummary = serde_json::from_str(
                             reply["output"].as_str().ok_or(Error::InvalidRecord)?,
                         )?;
-                        if matches!(task.state, TaskState::Running { .. }) {
+                        if matches!(
+                            task.state,
+                            TaskState::Running { .. } | TaskState::WaitingForFollowup { .. }
+                        ) {
                             reply["task_ready"] = json!(true);
                         }
                     }

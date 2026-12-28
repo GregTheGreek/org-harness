@@ -126,7 +126,27 @@ async fn fixture(
     ))
 }
 
+async fn renewal(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    let (f, _, _, _) = fixture(sql, "default-monitor").await?;
+    let mut status = f.run(1, json!({"op":"control","control":{"op":"enable","revision":0,"pin":f.pin,
+        "policy":{"attempts":2,"pages":1,"interval_ms":2000,"timeout_ms":5000,"page_items":1,"request_bytes":4200}}})).await?;
+    for count in 1..=5 {
+        let due = status["alarm_ms"].as_i64().unwrap();
+        let work = f.run(due, json!({"op":"poll_default"})).await?;
+        status = f.run(due + 1, page(&work["work"], vec![], 0, None)).await?;
+        assert_eq!(status["attempts"], count);
+        assert_eq!(status["status"], "scheduled");
+        assert_eq!(status["alarm_ms"], due+2001);
+    }
+    let at = status["alarm_ms"].as_i64().unwrap();
+    let paused = f.run(at-1, json!({"op":"control","control":{"op":"pause","revision":status["revision"]}})).await?;
+    assert!(paused["alarm_ms"].is_null());
+    assert_eq!(f.run(at,json!({"op":"poll_default"})).await?["status"], "paused");
+    Ok(())
+}
+
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
+    Box::pin(renewal(sql.clone())).await?;
     Box::pin(captures::verify(sql.clone())).await?;
     Box::pin(clock::verify(sql.clone())).await?;
     Box::pin(priority::verify(sql.clone())).await?;

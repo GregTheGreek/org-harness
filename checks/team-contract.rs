@@ -901,12 +901,15 @@ async fn task_decision_contract(
     assert!(call(team,peer,followup.clone()).await.is_err());
     let steered=call(team,owner,followup).await?;
     assert_eq!(steered["task"]["state"]["cause"]["followed_by"],owner.as_str());
-    // A follow-up to a task waiting on its question is the answer, from any control.
     let steering=tasks.read(binding.context().task()).await?;
     let asking=tasks.change(&binding,steering.revision(),TaskChange::RequestInput{
         request:RequestId::new("time")?,message:"Which time?".into()
     },3).await?;
-    let replied=call(team,owner,action(asking.revision(),json!({"command":"followup","message":"option 2"}))).await?;
+    let more=call(team,owner,action(asking.revision(),json!({"command":"followup","message":"Include coverage."}))).await?;
+    assert_eq!(more["task"]["state"]["status"], "waiting_for_input");
+    assert_eq!(more["task"]["state"]["request"], "time");
+    assert!(more["task"]["details"]["description"].as_str().unwrap().contains("Include coverage."));
+    let replied=call(team,owner,action(asking.revision()+1,json!({"command":"answer","request":"time","answer":"option 2"}))).await?;
     assert_eq!(replied["task"]["state"]["cause"]["kind"],"input_answered");
     assert_eq!(replied["task"]["state"]["cause"]["request"],"time");
     assert_eq!(replied["task"]["state"]["cause"]["answer"],"option 2");
@@ -1120,29 +1123,33 @@ async fn health_contract(team: &mut Team, owner: &PrincipalId, peer: &PrincipalI
     Ok(())
 }
 
+fn boxed<F: std::future::Future>(build: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(build())
+}
+
 pub async fn verify(sql: Arc<dyn Sql + Send + Sync>) -> Result<Value> {
-    deferred::verify(sql.clone()).await?;
-    Box::pin(transfer::verify(sql.clone())).await?;
-    Box::pin(organization_work::verify(sql.clone())).await?;
-    let guidance = Box::pin(guidance_contract::verify(sql.clone())).await?;
-    let writer = writer_contract(sql.clone()).await?;
-    let alarms = session_alarm_contract(sql.clone()).await?;
-    let attempts = task_attempts_contract::verify(sql.clone()).await?;
-    Box::pin(learning_contract::verify(sql.clone())).await?;
-    Box::pin(correction_contract::verify(sql.clone())).await?;
-    Box::pin(action_wait_contract::verify(sql.clone())).await?;
-    Box::pin(branch::verify(sql.clone())).await?;
-    Box::pin(recovery::verify(sql.clone())).await?;
-    Box::pin(attention_contract::verify(sql.clone())).await?;
-    Box::pin(standing_contract::verify(sql.clone())).await?;
-    let multi = Box::pin(attention_contract::multi::verify(sql.clone())).await?;
-    let recent = Box::pin(attention_contract::recent::verify(sql.clone())).await?;
-    Box::pin(import_coverage(sql.clone())).await?;
-    Box::pin(task_quota_contract(sql.clone())).await?;
-    Box::pin(missed_schedule_contract(sql.clone())).await?;
-    Box::pin(parallel_task_contract(sql.clone())).await?;
-    let inputs = Box::pin(external_event_contract(sql.clone())).await?;
-    let hosted_tasks = task_host_contract(sql.clone()).await?;
+    boxed(|| deferred::verify(sql.clone())).await?;
+    boxed(|| transfer::verify(sql.clone())).await?;
+    boxed(|| organization_work::verify(sql.clone())).await?;
+    let guidance = boxed(|| guidance_contract::verify(sql.clone())).await?;
+    let writer = boxed(|| writer_contract(sql.clone())).await?;
+    let alarms = boxed(|| session_alarm_contract(sql.clone())).await?;
+    let attempts = boxed(|| task_attempts_contract::verify(sql.clone())).await?;
+    boxed(|| learning_contract::verify(sql.clone())).await?;
+    boxed(|| correction_contract::verify(sql.clone())).await?;
+    boxed(|| action_wait_contract::verify(sql.clone())).await?;
+    boxed(|| branch::verify(sql.clone())).await?;
+    boxed(|| recovery::verify(sql.clone())).await?;
+    boxed(|| attention_contract::verify(sql.clone())).await?;
+    boxed(|| standing_contract::verify(sql.clone())).await?;
+    let multi = boxed(|| attention_contract::multi::verify(sql.clone())).await?;
+    let recent = boxed(|| attention_contract::recent::verify(sql.clone())).await?;
+    boxed(|| import_coverage(sql.clone())).await?;
+    boxed(|| task_quota_contract(sql.clone())).await?;
+    boxed(|| missed_schedule_contract(sql.clone())).await?;
+    boxed(|| parallel_task_contract(sql.clone())).await?;
+    let inputs = boxed(|| external_event_contract(sql.clone())).await?;
+    let hosted_tasks = boxed(|| task_host_contract(sql.clone())).await?;
     let mut policy = Policy::local()?;
     policy.scope = Scope::new(
         OrganizationId::new("portable-records")?,

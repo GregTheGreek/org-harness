@@ -238,6 +238,7 @@ console.log('pass every private chat is reviewed by default with the host policy
 {
   // Default attention and connection sample once a source is configured.
   const catalog={status:'recorded',pin:{revision:1,digest:'d'},accounts:[{id:'release',configuration:'v1',status:'available'}]}
+  const sampled=[]
   let installed=null, attention={status:'paused',revision:3}, enabled=null, learning={status:'idle',revision:0}, started=null
   const calls=[]
   const env={...envBase,GITHUB_ISSUES:JSON.stringify({account:'release'}),GITHUB_ISSUES_TOKEN:'token',ORGANIZATIONS:{idFromName:x=>x,get:()=>({
@@ -248,7 +249,7 @@ console.log('pass every private chat is reviewed by default with the host policy
         if(op.op==='host_health')return{ok:{catalog:installed?catalog:{status:'unconfigured'},hand:{status:'unsupported'}}}
         if(op.op==='catalog_replace'){assert.equal(op.expected,null);installed=op.catalog;return{ok:{}}}
       }
-      const control=request.command.control
+      const control=(request.command.command ?? request.command).control
       if(request.kind==='attention'){
         calls.push('attention:'+control.op)
         if(control.op==='enable'){enabled=control;attention={status:'scheduled',revision:control.revision+1}}
@@ -256,7 +257,11 @@ console.log('pass every private chat is reviewed by default with the host policy
         return{ok:{...attention,alarm_ms:null}}
       }
       if(request.kind==='connection_learning'){
-        if(control.op==='start'){started={principal,...control};learning={status:'quiet',revision:1}}
+        if(control.op==='start'){
+          sampled.push(control.account)
+          if(control.account==='denied')return{error:'account unavailable',denied:true}
+          started={principal,...control};learning={status:'quiet',revision:1}
+        }
         return{ok:learning}
       }
       return{error:'unexpected',denied:false}
@@ -277,15 +282,21 @@ console.log('pass every private chat is reviewed by default with the host policy
   await directory.attentionByDefault()
   assert.equal(enabled,null,'an explicit pause sticks')
   const learner=new DirectoryObject(context(),env)
-  assert.equal((await learner.learn('owner',{op:'read'})).status,'quiet')
+  catalog.accounts.unshift({id:'denied',configuration:'v1',status:'available'})
+  await learner.learnConnected('owner')
+  assert.deepEqual(sampled,['denied','release'])
   assert.deepEqual(started,{principal:'owner',op:'start',revision:0,pin:catalog.pin,account:'release',configuration:'v1',policy:Host.learningPolicy})
-  learning={status:'idle',revision:2};started=null
-  assert.equal((await learner.learn('owner',{op:'read'})).status,'idle')
-  assert.equal(started,null,'the default sample runs once')
-  const explicit=new DirectoryObject(context(),env)
-  await explicit.learn('owner',{op:'discard',revision:2})
-  await explicit.learn('owner',{op:'read'})
-  assert.equal(started,null,'an explicit control replaces the default')
+  learning={status:'idle',revision:0};started=null
+  catalog.accounts.shift()
+  await learner.learnConnected('owner',true)
+  assert.equal(started,null)
+  catalog.accounts.push({id:'project',configuration:'v2',status:'available'})
+  await learner.learnConnected('owner',true)
+  assert.deepEqual(sampled,['denied','release','project'])
+  assert.equal(started.configuration,'v2')
+  await learner.learn('owner',{op:'read'})
+  assert.equal(sampled.length,3)
+  started=null
   const unconfigured=new DirectoryObject(context(),{...env,GITHUB_ISSUES:undefined})
   calls.length=0
   await unconfigured.attentionByDefault()

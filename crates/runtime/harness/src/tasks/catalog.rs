@@ -109,8 +109,8 @@ impl TaskCatalog {
             ),
             (
                 "create_task",
-                "Create one self-contained task per independent job. Choose start for each task. A request to do the work means start:true. For a reminder, a backlog item or unclear timing use start:false. Only a new task on a host with a bound requester can start this way. Retrying cannot start a recorded task. Check the returned state before reporting that work began. First list tasks to avoid duplicates. Supply a stable request_id for this intent; reuse it after an uncertain response. The host chooses scope, account, department policy and attached session. No delegation, send or approval occurs. Member task titles are visible to the whole organization. Keep private material out of titles. Include underlying job, evidence, constraints and success criteria in details.",
-                json!({"request_id":{"type":"string"},"details":details.clone(),"start":{"type":"boolean","description":"True for work the person wants done now, false for tracking only or later. Omission records without starting."}}),
+                "Create one self-contained task per independent job. Choose start for each task. A request to do the work means start:true. For a one-time reminder set run_at_ms to the future Unix millisecond deadline and start:false. Only confirm scheduling if the result is waiting_for_followup at that exact time. Resolve genuinely ambiguous timing before scheduling. For an unscheduled backlog item omit run_at_ms and use start:false. Only a new task on a host with a bound requester can start this way. Retrying cannot start a recorded task. Check the returned state before reporting that work began. First list tasks to avoid duplicates. Supply a stable request_id for this intent; reuse it after an uncertain response. The host chooses scope, account, department policy and attached session. No delegation, send or approval occurs. Member task titles are visible to the whole organization. Keep private material out of titles. Include underlying job, evidence, constraints and success criteria in details.",
+                json!({"request_id":{"type":"string"},"details":details.clone(),"run_at_ms":{"type":"integer","minimum":1},"start":{"type":"boolean","description":"True for work the person wants done now, false for tracking only or later. Omission records without starting."}}),
                 vec!["request_id", "details"],
             ),
             (
@@ -129,7 +129,7 @@ impl TaskCatalog {
         if this.turns.is_some() {
             definitions.push((
                 "follow_up_task",
-                "Send a message into an open task's own thread, as the member who asked, the way a person steers it. Use it when new work belongs to that task: the same piece of work that ships with it. The task's next turn reads the message and runs as that member; a running turn stops and the task resumes with the message. A task waiting on a question takes the message as its answer. A finished or cancelled task takes no follow-up: create a new task instead. Read the task first.",
+                "Send a message into an open task's own thread, as the member who asked, the way a person steers it. Use it when new work belongs to that task: the same piece of work that ships with it. The task's next turn reads the message and runs as that member; a running turn stops and the task resumes with the message. If a question is pending, the message adds context and leaves the question open. Only the member can answer the exact question. A finished or cancelled task takes no follow-up: create a new task instead. Read the task first.",
                 json!({"id":{"type":"string"},"message":{"type":"string","minLength":1}}),
                 vec!["id", "message"],
             ));
@@ -239,6 +239,11 @@ impl TaskCatalog {
             "propose_followup" => self.propose(serde_json::from_value(input)?).await,
             "create_task" => {
                 let args: Create = serde_json::from_value(input)?;
+                if args.start && args.run_at_ms.is_some() {
+                    return Err(Error::InvalidInput(
+                        "choose start now or a future time".into(),
+                    ));
+                }
                 let digest = nanocode_digest::blake3(&serde_json::to_vec(&(
                     &self.binding,
                     args.request_id,
@@ -269,11 +274,25 @@ impl TaskCatalog {
                 let mut created = false;
                 let current = match self.tasks.read(&id).await {
                     Ok(current) => current,
-                    Err(Error::NotFound) => match self
-                        .tasks
-                        .create_from(binding.clone(), args.details.clone(), &self.binding)
-                        .await
-                    {
+                    Err(Error::NotFound) => match if let Some(due) = args.run_at_ms {
+                        let member = self.asker().await?.ok_or(Error::AccessDenied)?;
+                        let now = i64::try_from(nanocode_platform::unix_millis())
+                            .map_err(|_| Error::InvalidRecord)?;
+                        self.tasks
+                            .reminder_from(
+                                binding.clone(),
+                                args.details.clone(),
+                                &self.binding,
+                                member,
+                                due,
+                                now,
+                            )
+                            .await
+                    } else {
+                        self.tasks
+                            .create_from(binding.clone(), args.details.clone(), &self.binding)
+                            .await
+                    } {
                         Ok(current) => {
                             created = true;
                             current
@@ -285,7 +304,9 @@ impl TaskCatalog {
                 };
                 let current_binding = self.factory.bind(id, current.binding().session().clone())?;
                 current.authorize(&current_binding)?;
-                if current.details() != &args.details {
+                if current.details() != &args.details
+                    || current.reminder().map(|(_, at)| *at) != args.run_at_ms
+                {
                     return Err(Error::RevisionConflict);
                 }
                 // Only the call that records the task starts it; a retry returns it as it is.
@@ -429,7 +450,6 @@ impl TaskCatalog {
         Ok(receipt)
     }
 
-    /// Steers an open task with a member's message: a follow-up, or the answer to its pending question.
     async fn follow_up(&self, args: FollowUp) -> Result<Value, Error> {
         let member = self.asker().await?.ok_or(Error::AccessDenied)?;
         let current = self.tasks.read(&args.id).await?;
@@ -438,10 +458,6 @@ impl TaskCatalog {
             .bind(args.id, current.binding().session().clone())?;
         current.authorize(&binding)?;
         let change = match current.state() {
-            TaskState::WaitingForInput { request, .. } => TaskChange::Answer {
-                request: request.clone(),
-                answer: args.message,
-            },
             TaskState::Recorded {} => {
                 return Err(Error::InvalidInput(
                     "this task has not started; revise it with update_task".into(),
@@ -548,6 +564,7 @@ struct Create {
     details: TaskDetails,
     #[serde(default)]
     start: bool,
+    run_at_ms: Option<i64>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

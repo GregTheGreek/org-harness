@@ -191,6 +191,10 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 #attach:hover:not(:disabled) { background: var(--selected); }
 #attach svg { width: 16px; height: 16px; }
 .field { grid-column: 2; grid-row: 2; position: relative; min-width: 0; display: flex; border-radius: 18px; background: var(--bg); box-shadow: var(--ring); }
+#composer:has(#answer-thread:not([hidden])) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+#answer-thread { grid-column: 3; grid-row: 2; }
+#answer-thread:not([hidden]) ~ #send { grid-column: 4; }
+#composer:has(#answer-thread:not([hidden])) #mic { grid-column: 4; }
 #mic, #send { grid-column: 3; grid-row: 2; width: 34px; height: 34px; border-radius: 50%; }
 #mic { border: 0; background: var(--bg); box-shadow: var(--ring); color: var(--text); display: grid; place-items: center; }
 #format { grid-column: 2; grid-row: 3; display: flex; gap: 2px; padding: 0 4px; } #format[hidden], #mic[hidden], #send[hidden] { display: none; } #format svg { width: 15px; height: 15px; }

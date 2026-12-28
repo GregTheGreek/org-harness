@@ -100,6 +100,7 @@ pub enum Command {
         control: Control,
     },
     Poll,
+    PollDefault,
     Check {
         attempt: SessionId,
         target: Option<recent::Target>,
@@ -147,6 +148,8 @@ struct Timing {
 
 #[derive(Serialize, Deserialize)]
 struct Grant {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    renewable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     timing: Option<Timing>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -400,6 +403,9 @@ impl State {
         self.last_completed_ms = Some(now);
         self.completed_digest = self.coverage.as_ref().map(|c| c.digest.clone());
         self.last = Some(json!({"at_ms":now,"outcome":outcome,"task":task}));
+        if grant.renewable && grant.remaining == 0 {
+            grant.remaining = grant.policy.attempts.get();
+        }
         self.phase = if grant.remaining == 0 {
             Phase::Exhausted
         } else {
@@ -701,6 +707,7 @@ impl Team {
                 }
                 state.phase = Phase::Waiting {
                     grant: Grant {
+                        renewable: false,
                         timing: None,
                         retry_of: None,
                         pin,
@@ -712,7 +719,7 @@ impl Team {
                     due: now,
                 };
             }
-            Command::Poll => match std::mem::take(&mut state.phase) {
+            Command::Poll | Command::PollDefault => match std::mem::take(&mut state.phase) {
                 Phase::Waiting { mut grant, due } if now >= due => {
                     if let Ok(authority) =
                         self.attention_authority(&scope, &host, &grant.policy).await
@@ -740,6 +747,7 @@ impl Team {
                             .checked_add(i64::from(grant.policy.timeout_ms.get()))
                             .ok_or(Error::InvalidRecord)?;
                         let sweep = Cursor::start(&grant.policy);
+                        grant.renewable = matches!(command, Command::PollDefault);
                         grant.remaining =
                             grant.remaining.checked_sub(1).ok_or(Error::InvalidRecord)?;
                         state.attempts =

@@ -133,36 +133,60 @@ export class DirectoryObject extends DurableObject<Env> {
     return Decision.run(this.ctx.storage, this.env, pass)
   }
   async learn(principal: string, control: unknown) {
+    const input = control as { op: string; account?: string; configuration?: string; command?: unknown }
+    if (input?.op === 'sample') {
+      const { account, configuration } = input
+      if (!account || !configuration) throw new Error('Choose the exact account and configuration')
+      const sample = { account, configuration }
+      const command = SourceTurn.bind(this.env, 'connection_learning', principal, sample)
+      if ((input.command as { op?: string })?.op === 'retain') {
+        const catalog = await Attention.catalog(this.env, principal, false)
+        if (!this.env.ATTENTION_READER || !catalog?.accounts?.some(a => a.id === account && a.configuration === configuration && a.status === 'available'))
+          throw new Error('Account not available')
+        await this.ctx.storage.put('retain:' + JSON.stringify(sample), true)
+        await this.learnConnected(principal, true)
+        return command({ op: 'control', control: { op: 'read' } })
+      }
+      if (!['read', 'edit_guide', 'approve_guide', 'discard'].includes((input.command as { op: string }).op)) throw new Error('Invalid sample command')
+      return command({ op: 'control', control: input.command })
+    }
     const command = SourceTurn.bind(this.env, 'connection_learning', principal)
-    const op = (control as { op?: unknown } | null)?.op
-    if (op !== 'read') await this.ctx.storage.put('learningDefault', 'explicit')
-    const reply = await command({ op: 'control', control })
-    const result = await SourceTurn.run(this.ctx.storage, this.env, command, reply)
-    if (op === 'read') return await this.#learnByDefault(principal, result) ?? result
-    return result
+    return SourceTurn.run(this.ctx.storage, this.env, command, await command({ op: 'control', control }))
   }
-  /** Each member's one connection sample starts by default at their first read once a source is configured, on the first
-   * available account of the owner's catalog. It runs once; a refused start, such as an account the member cannot read,
-   * is not retried. Any other control through the API replaces the default. */
-  async #learnByDefault(principal: string, current: SourceTurn.Reply) {
-    if (await this.ctx.storage.get('learningDefault') || (current as { status?: unknown }).status !== 'idle') return null
-    const recorded = await Attention.catalog(this.env).catch(() => null)
-    const account = recorded?.status === 'recorded' && recorded.accounts?.find(entry => entry.status === 'available')
-    if (!account) return null
-    await this.ctx.storage.put('learningDefault', 'on')
-    try {
-      const command = SourceTurn.bind(this.env, 'connection_learning', principal)
-      const reply = await command({ op: 'control', control: { op: 'start', revision: (current as { revision: number }).revision, pin: recorded.pin,
-        account: account.id, configuration: account.configuration, policy: Host.learningPolicy } })
-      return await SourceTurn.run(this.ctx.storage, this.env, command, reply)
-    } catch { return null }
+  async learnConnected(principal: string, changed = false) {
+    const storage = this.ctx.storage
+    const last = await storage.get<number>('learningChecked')
+    if (!changed && last !== undefined && Date.now() - last < Host.attentionRecheckMs) return
+    const catalog = await Attention.catalog(this.env, principal, false)
+    if (catalog?.status !== 'recorded') return
+    await storage.put('learningChecked', Date.now())
+    for (const entry of catalog.accounts ?? []) {
+      if (entry.status !== 'available') continue
+      const sample = { account: entry.id, configuration: entry.configuration }
+      const key = JSON.stringify(sample)
+      if (await storage.get('learned:' + key)) continue
+      const consented = this.env.ATTENTION_READER && await storage.get('retain:' + key)
+      if (!consented && !this.env.GITHUB_ISSUES) continue
+      const policy = consented ? { ...Host.learningPolicy, provider: 'feed', retain_private_session: true } : Host.learningPolicy
+      const command = SourceTurn.bind(this.env, 'connection_learning', principal, sample)
+      try {
+        const state = await command({ op: 'control', control: { op: 'read' } })
+        if (state.status !== 'idle' && state.status !== 'quiet' && state.status !== 'review') continue
+        const reply = state.status === 'idle'
+          ? await SourceTurn.run(storage, this.env, command, await command({ op: 'control', control: {
+            op: 'start', revision: state.revision, pin: catalog.pin, ...sample, policy } }))
+          : state
+        if (reply.status === 'quiet' || reply.status === 'review') await storage.put('learned:' + key, true)
+      } catch { console.warn('Connection sample unavailable for this grant') }
+    }
   }
   async standing(identity: Standing.Identity, control: unknown) {
     return Standing.control(this.ctx.storage, this.env, identity, control)
   }
   async attention(control: unknown) {
+    const result = await Attention.control(this.ctx.storage, this.env, control)
     await Attention.remember(this.ctx.storage, control)
-    return Attention.control(this.ctx.storage, this.env, control)
+    return result
   }
   // The development machines. Only the `machine/<organization>` object holds their state: each one is a copy restored from the
   // template snapshot for one task's session, stored under `machine:<id>` and listed in `machineForks` with that session.
@@ -458,8 +482,8 @@ export class DirectoryObject extends DurableObject<Env> {
       await storage.delete(key)
     }
   }
-  async attentionByDefault() {
-    return Attention.byDefault(this.ctx.storage, this.env)
+  async attentionByDefault(changed = false) {
+    return Attention.byDefault(this.ctx.storage, this.env, changed)
   }
   override async alarm(): Promise<void> {
     // Only the `machine/<organization>` object stores machineIdle, and it runs no attention or tasks.

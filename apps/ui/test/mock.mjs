@@ -444,7 +444,9 @@ function changeTask(p, task, revision, change, urls) {
   const at = (prompt, s) => turns.push({ request: `t-${task.id}-${turns.length + 1}`, prompt, sender: p, at_ms: Date.now(), state: s, ...withImages(ids) })
   const running = { status: 'running', process: 'p', stage: 'thinking', partial: '', steps: [] }
   if (change?.command === 'start') { if (status !== 'recorded') refuse('invalid input: only recorded tasks start'); task.state = { status: 'running', cause: { kind: 'start', started_by: p } }; at('', running) }
-  else if (change?.command === 'followup') {
+  else if (change?.command === 'followup' && status === 'waiting_for_input') {
+    task.details.description += '\n\nAdditional context from ' + p + ' (question still open)\n' + change.message
+  } else if (change?.command === 'followup') {
     if (!['running', 'reviewable', 'completed', 'waiting_for_action'].includes(status)) refuse('invalid input: this task takes no follow-up')
     task.state = { status: 'running', cause: { kind: 'user_followup', message: change.message, followed_by: p } }; at(change.message, running)
   } else if (change?.command === 'answer') {

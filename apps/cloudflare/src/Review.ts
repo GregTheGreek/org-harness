@@ -14,7 +14,7 @@ type Collection = { attempt: string; requests: EvidenceRequest[] }
 export type Command = { op: 'link'; revision: number; coordinator: string | null; patterns?: boolean } | { op: 'consolidate'; revision: number; sources: string[]; patterns?: boolean } | { op: 'inspect'; audience: Audience; id: string } | { op: 'search'; audience: Audience; query: string; after: string | null } | { op: 'edit'; revision: number; id: string; copy: Copy } | { op: 'approve' | 'reconcile' | 'retry_publication'; revision: number; id: string } | { op: 'read' } | { op: 'enable'; revision: number; policy: Policy } | { op: 'pause'; revision: number } | { op: 'retry'; revision: number; acknowledge: string; policy: Policy } | { op: 'dismiss'; revision: number; id: string }
 type State = { revision: number; cursor: number; attempts: number; requests: number; phase: { status: string; attempt?: string }; pending: unknown[]; last_review: { skipped: string | null; question: string | null } | null; group: unknown; comparison?: unknown; alarm_ms: number | null }
 type ControlResult<C extends Command> = C extends { op: 'inspect' | 'search' } ? unknown : State
-type Dispatch = { attempt: string; session: string; deadline_ms: number; instructions: string; prompt: string; tools: Contracts.HostTool[] }
+type Dispatch = { automatic: boolean; attempt: string; session: string; deadline_ms: number; instructions: string; prompt: string; tools: Contracts.HostTool[] }
 type Reply = { maintenance?: { id: string; request: unknown } | null; confirm_patterns?: EvidenceRequest[]; state: State; collection?: Collection; comparison?: unknown; dispatch: Dispatch | null; memory_request?: unknown; publication_done?: { id: string; request: string } | null }
 type Active = { abort: AbortController; done: Promise<void> }
 
@@ -128,6 +128,7 @@ export function create(options: create.Options) {
     const timer = setTimeout(() => job.abort.abort(), input.deadline_ms - Date.now())
     try {
       await check()
+      const related = input.automatic && options.related
       report = await Native.run({
         module: options.agentModule, sql,
         session: input.session, request: input.attempt, metadata: {}, recover: null,
@@ -142,7 +143,10 @@ export function create(options: create.Options) {
             if (result.index_request) {
               const index = await organization(result.index_request)
               await check()
-              return command('source_done', { index })
+              const prior = related && await related()
+              await check()
+              const source = command('source_done', { index })
+              return prior ? { ...source as object, untrusted_prior: prior } : source
             }
             if (result.memory_request) {
               const response = await organization(result.memory_request) as { success: boolean; output: unknown }
@@ -210,6 +214,12 @@ export function create(options: create.Options) {
       }
       return (reply.comparison ? { ...reply.state, comparison: reply.comparison } : reply.state) as ControlResult<C>
     },
+    async related(who: Chat.Identity) {
+      await authorize(who)
+      const value = execute({ op: 'related', identity: who })
+      await authorize(who)
+      return value as unknown
+    },
     async export(who: Chat.Identity, after: number, gates: number) {
       await authorize(who)
       const value = execute({ op: 'export', identity: who, after, gates })
@@ -242,5 +252,5 @@ export function create(options: create.Options) {
 export declare namespace create {
   type Options = Engine.bind.Options & Pick<Chat.create.Options,
     'agentModule' | 'organization' | 'binding' | 'configuration' | 'dispatch'
-  > & { schedule?: ReturnType<typeof Alarm.create>; evidence?(read: EvidenceRequest): Promise<unknown> }
+  > & { schedule?: ReturnType<typeof Alarm.create>; evidence?(read: EvidenceRequest): Promise<unknown>; related?(): Promise<unknown> }
 }

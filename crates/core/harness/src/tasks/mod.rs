@@ -308,6 +308,8 @@ pub struct Task {
     listing: Option<Listing>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     member_input_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reminder: Option<(PrincipalId, i64)>,
     binding: SessionBinding,
     details: TaskDetails,
     revision: u64,
@@ -336,6 +338,7 @@ impl Task {
             format: 1,
             listing: (!space).then_some(Listing::Organization),
             member_input_ms: None,
+            reminder: None,
             binding,
             details,
             revision: 1,
@@ -356,6 +359,10 @@ impl Task {
     pub fn state(&self) -> &TaskState {
         &self.state
     }
+    pub fn reminder(&self) -> Option<&(PrincipalId, i64)> {
+        self.reminder.as_ref()
+    }
+
     pub fn member_input(&self, event: &TaskEvent) -> Option<(&str, i64)> {
         if self.revision != event.revision {
             return None;
@@ -407,6 +414,17 @@ impl Task {
         )
         .then_some(now_ms);
         match change {
+            TaskChange::Followup { message }
+                if matches!(self.state, TaskState::WaitingForInput { .. }) =>
+            {
+                time(now_ms)?;
+                text(&message)?;
+                next.member_input_ms = None;
+                let author = by.as_ref().map_or("Member", |p| p.as_str());
+                next.details.description.push_str(&format!(
+                    "\n\nAdditional context from {author} (question still open)\n{message}"
+                ));
+            }
             TaskChange::Edit { details } => {
                 time(now_ms)?;
                 if !matches!(self.state, TaskState::Recorded {}) {
@@ -669,23 +687,6 @@ fn transition(state: &TaskState, change: TaskChange, now_ms: i64) -> Result<Task
             cause: ResumeCause::UserFollowup {
                 message,
                 followed_by: None,
-            },
-        },
-        // A message to a task waiting on its question is the answer, whichever control sent it.
-        (
-            TaskState::WaitingForInput {
-                input_kind: TaskInputKind::Question,
-                request,
-                question,
-            },
-            TaskChange::Followup { message },
-        ) => TaskState::Running {
-            cause: ResumeCause::InputAnswered {
-                input_kind: TaskInputKind::Question,
-                request: request.clone(),
-                question: question.clone(),
-                answer: message,
-                answered_by: None,
             },
         },
         (TaskState::WaitingForReply { summary, .. }, TaskChange::CancelReply {}) => {
