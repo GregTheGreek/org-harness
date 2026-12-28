@@ -117,6 +117,10 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .msg .md p, .msg .md ul, .msg .md ol, .msg .md .code, .msg .md blockquote, .msg .md .table { margin-bottom: 6px; } .msg .md :is(h1, h2, h3, h4, h5, h6) { margin: 10px 0 4px; }
 .msg .md > :first-child { margin-top: 0; } .msg .md > :last-child { margin-bottom: 0; }
 .msg .status { margin: 2px 0 0; }
+.correction { margin-top: 6px; padding: 4px 10px; border-left: 2px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+.correction .receipt { font-size: 12px; color: var(--muted); }
+.correction.confirmed { border-color: var(--accent); }
+.correction.confirmed .receipt { color: #065da9; }
 .msg.own { flex-direction: row-reverse; text-align: right; } .msg.own .msg-body { flex: 0 1 auto; max-width: 80%; } .msg.own .msg-head { justify-content: flex-end; }
 .msg.own .msg-text { display: inline-block; text-align: left; background: var(--mine); border: 1px solid #0B0D0B17; border-radius: 10px; padding: 7px 11px; }
 .msg.own .msg-gutter { text-align: left; } .msg.own .picked { justify-content: flex-end; } .msg.own .copy { right: auto; left: 6px; }
@@ -191,10 +195,12 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 #attach:hover:not(:disabled) { background: var(--selected); }
 #attach svg { width: 16px; height: 16px; }
 .field { grid-column: 2; grid-row: 2; position: relative; min-width: 0; display: flex; border-radius: 18px; background: var(--bg); box-shadow: var(--ring); }
-#composer:has(#answer-thread:not([hidden])) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-#answer-thread { grid-column: 3; grid-row: 2; }
-#answer-thread:not([hidden]) ~ #send { grid-column: 4; }
-#composer:has(#answer-thread:not([hidden])) #mic { grid-column: 4; }
+#composer:has(.primary:not([hidden])) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+#composer .primary { grid-column: 3; grid-row: 2; align-self: center; }
+#composer:has(.primary:not([hidden])) :is(#mic, #send) { grid-column: 4; align-self: center; }
+#composer:has(.primary:not([hidden])) #format { grid-column: 2 / -1; }
+#composer:has(#correct-reply:not([hidden])) #attach { display: none; }
+#composer:has(#correct-reply:not([hidden])) .field { grid-column: 1 / 3; }
 #mic, #send { grid-column: 3; grid-row: 2; width: 34px; height: 34px; border-radius: 50%; }
 #mic { border: 0; background: var(--bg); box-shadow: var(--ring); color: var(--text); display: grid; place-items: center; }
 #format { grid-column: 2; grid-row: 3; display: flex; gap: 2px; padding: 0 4px; } #format[hidden], #mic[hidden], #send[hidden] { display: none; } #format svg { width: 15px; height: 15px; }

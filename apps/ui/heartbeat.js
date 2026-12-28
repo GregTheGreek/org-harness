@@ -720,8 +720,9 @@
     if (!privateRoot(chat) || discussion(chat) || isArchived(chat) || isRunning(chat)) return;
     const turn = chat.turns.at(-1);
     if (turn?.state.status !== 'completed' || !turn.prompt.trim() || !turn.state.answer || perfunctory(turn.state.answer)) return;
-    if (turn.images?.length || turn.corrections?.length) return;
-    return [`Thread · ${titleOf(chat)} · ${new Date(turn.at_ms).toISOString()}`, `Me · ${turn.prompt}`, `Agent · ${turn.state.answer}`].join('\n');
+    if (turn.images?.length || generatedTurn(turn)) return;
+    const corrections = (turn.corrections || []).filter(c => c.status === 'model_input').map(c => `My correction · ${c.prompt}`);
+    return [`Thread · ${titleOf(chat)} · ${new Date(turn.at_ms).toISOString()}`, `Me · ${turn.prompt}`, ...corrections, `Agent · ${turn.state.answer}`].join('\n');
   }
 
   function chooseThreads(reminder) {
@@ -740,7 +741,7 @@
     }
     const items = checklist(rows);
     if (reminder) items.querySelector('input').checked = true;
-    const hint = node('p', 'hint', 'This one-time review includes each selected title and latest text exchange. Your schedule and sources stay the same.');
+    const hint = node('p', 'hint', 'This one-time review includes each selected title and latest text exchange. Only corrections confirmed in model input are included. Your schedule and sources stay the same.');
     const question = node('textarea', 'hb-question');
     question.rows = 4;
     question.setAttribute('aria-label', 'Review request');

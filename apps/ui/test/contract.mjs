@@ -56,6 +56,7 @@ const WORKER_OPS = {
   github: { required: [], optional: [] },
   github_disconnect: { required: [], optional: [] },
   conversation_question: { required: ['session', 'command'], optional: [] },
+  conversation_steer: { required: ['session', 'request', 'after', 'prompt'], optional: [] },
   space_question: { required: ['space', 'request', 'command'], optional: [] },
   task_conversation: { required: ['session'], optional: [] },
 }

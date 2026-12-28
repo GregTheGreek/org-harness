@@ -253,6 +253,21 @@ const handlers = {
     later(() => { if (m.reply.status === 'running') m.reply = { status: 'completed', answer: `Using ${command.answer}.` } })
     return { ...q, state: { status: 'answered', answer: command.answer } }
   },
+  conversation_steer: (p, { session, request, after, prompt }) => {
+    const {turns} = chatOf(p, session), turn = turns.at(-1)
+    const prior = turns.find(t => t.corrections?.some(c => c.request === request))
+    if (prior) {
+      const saved = prior.corrections.find(c => c.request === request)
+      if (prior.request !== after || saved.prompt !== prompt) refuse('Correction changed.')
+      return { request, after, status: saved.status }
+    }
+    if (!prompt.trim() || turn?.request !== after || turn.state.status !== 'running' ||
+      turn.corrections?.some(c => ['accepted', 'uncertain'].includes(c.status))) refuse('This reply cannot take a correction.')
+    const correction = { request, prompt, status: 'accepted', token: randomUUID() }
+    turn.corrections = [...(turn.corrections || []), correction]
+    later(() => { if (turn.state.status === 'running') correction.status = 'model_input' })
+    return { request, after, status: correction.status }
+  },
   conversation_stop: (p, { session, request }) => {
     const t = chatOf(p, session).turns.find(t => t.request === request && t.state.status === 'running') || refuse('This reply is no longer running.')
     t.state = { status: 'interrupted', reason: 'cancelled', partial: '' }

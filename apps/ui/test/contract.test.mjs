@@ -94,7 +94,7 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
   for (const op of learning) assert.ok(connection.includes("op === '" + op + "'"))
   const unknown = [...sent].filter(op => !ops[op] && !nested[op] && !learning.includes(op))
   assert.deepEqual(unknown, [], `ops the server would refuse: ${unknown.join(', ')}`)
-  for (const op of ['standing', 'standing_list', 'teammate_sign_ins', 'attention', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
+  for (const op of ['standing', 'standing_list', 'teammate_sign_ins', 'attention', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'conversation_steer', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
 })
 
 test('fields only the hosted Worker adds or takes are still in its source', () => {

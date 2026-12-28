@@ -239,6 +239,18 @@ async function deliver(job) {
   const generation = authGeneration;
   let sent = false;
   try {
+    if (job.correction) {
+      const {session, request, after, prompt} = job;
+      if (!job.offered) {
+        job.offered = true;
+        const receipt = await api({op: 'conversation_steer', session, request, after, prompt});
+        if (receipt.request !== request || receipt.after !== after) throw new Error('The correction receipt did not match this reply.');
+      }
+      await loadChat(session);
+      sent = hasCorrection(job);
+      if (!sent) job.problem = 'No matching correction receipt yet. Check the reply before sending anything else.';
+      return;
+    }
     if (job.session?.startsWith('task:')) await window.threads.send(chatOf(job.session), job);
     else if (job.space) {
       if (job.choice && !job.sequence) throw new Error('This reply is missing its original message. Refresh the Space.');
@@ -282,11 +294,32 @@ async function discard(job) {
     if (job.session) await loadChat(job.session, job.space);
     outbox = outbox.filter(j => j !== job);
     // A picked choice is not put back: its card returns. A draft in the box stays after the returned text, and its images join the returned ones.
-    if (!job.choice && !job.task && !chatOf(job.session)?.turns.some(t => t.request === job.request)) restoreMessage(job);
+    if (!job.choice && !job.task && !job.correction && !chatOf(job.session)?.turns.some(t => t.request === job.request)) restoreMessage(job);
     else release(job.images);
   } catch (error) { job.problem = error.message; }
   finally { job.editing = false; }
   render(true);
+}
+const correctionStatus = {
+  retained: 'Saved privately · This reply could not take it',
+  uncertain: 'Delivery unknown · Check before continuing',
+  accepted: 'Accepted · Model delivery unconfirmed',
+  model_input: 'Included in model input',
+};
+function correctionNote(prompt, status) {
+  const note = node('div', status === 'model_input' ? 'correction confirmed' : 'correction');
+  note.append(node('div', 'receipt', 'Correction · ' + (correctionStatus[status] || 'Delivery unknown')), document.createTextNode(prompt));
+  return note;
+}
+function hasCorrection(job) {
+  return !!chatOf(job.session)?.turns.find(t => t.request === job.after)?.corrections?.some(c => c.request === job.request && c.prompt === job.prompt);
+}
+const generatedTurn = turn => /^(org-(research|action|machine|task)-|subagent-completion:)/.test(turn.request);
+function canCorrect(chat, turn) {
+  return !!models && !!chat && !chat.space && !chat.parent && chat.kind !== 'task' && !isArchived(chat) &&
+    turn?.state.status === 'running' && !generatedTurn(turn) &&
+    !questionOf(chat) && !turn.corrections?.some(c => c.status === 'accepted' || c.status === 'uncertain') &&
+    !outgoing().length && !draft.images.length && !draft.pending && !problem;
 }
 async function stop(turn) {
   const session = current, space = isSpaceChat(chatOf(session)) && chatOf(session).space;
@@ -1204,6 +1237,7 @@ function renderPlan() {
 function render(jump = false) {
   const scroll = $('#scroll'), follow = jump || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
   const chat = chatOf(current), last = lastTurn(), running = isRunning(chat), space = currentSpace();
+  outbox = outbox.filter(job => !job.correction || job.sending || !hasCorrection(job));
   markSeen(); renderSidebar(); window.activity?.sync();
 
   const parent = chat?.parent && rootOf(chat), crumb = $('#crumb'), inSpaces = !!space || !!missing?.startsWith('space:');
@@ -1262,7 +1296,8 @@ function render(jump = false) {
     // A thread's turn that no person started, such as a scheduled check-in, shows only the agent's side.
     if (turn.prompt.trim() || turn.images?.length || chat.kind !== 'task') {
       const parts = discussion && turn === chat.turns[0] ? window.heartbeatView.message(turn.prompt) : said(turn.prompt, picked);
-      row(turn.sender || me, turn.at_ms, [...parts, ...pictures(imageUrls(chat, turn.images))], picked || !turn.prompt.trim() ? null : turn.prompt);
+      const corrections = (turn.corrections || []).map(c => correctionNote(c.prompt, c.status));
+      row(turn.sender || me, turn.at_ms, [...parts, ...pictures(imageUrls(chat, turn.images)), ...corrections], picked || !turn.prompt.trim() ? null : turn.prompt);
     }
     // In a space, a small robot marks every message the agent has read: waiting its turn, weighing it, passed over, answering or answered.
     if (isSpaceChat(chat) && (SEEN.includes(status) || turn.state.considered || (status === 'completed' && (turn.mention || answer)))) {
@@ -1342,7 +1377,8 @@ function render(jump = false) {
   const asking = questionOf(chat), typesAnswer = !!asking && !asking.ticket.prompt.choices.length && answersQuestion(chat, asking);
   selectDraft(chat, typesAnswer ? asking : null);
   const unsent = outgoing().find(j => !j.sending), sendingHere = outgoing().some(j => j.sending);
-  if (unsent) tell(unsent.problem || 'Not confirmed.', ['Retry', () => post(unsent)], [unsent.task || unsent.choice ? 'Dismiss' : 'Edit', () => discard(unsent)]);
+  if (unsent?.correction) tell(unsent.problem || 'Correction unconfirmed.', ['Check delivery', () => post(unsent)], ['Dismiss', () => discard(unsent)]);
+  else if (unsent) tell(unsent.problem || 'Not confirmed.', ['Retry', () => post(unsent)], [unsent.task || unsent.choice ? 'Dismiss' : 'Edit', () => discard(unsent)]);
   else if (problem) tell(problem, ...(token ? [['Reload', () => loadChats()]] : []));
   else if (missing || listing) { /* the thread says it is opening or unavailable, or lists chats; nothing can be sent */ }
   else if (space?.role === 'viewer') tell('You can read this space, but not write in it.');
@@ -1381,17 +1417,22 @@ function render(jump = false) {
   const micShows = !!(window.SpeechRecognition || window.webkitSpeechRecognition) && !stops && !typed;
   send.hidden = micShows;
   $('#mic').hidden = !micShows || !!listing || !!missing;
-  $('#format').hidden = !typed || !!listing || !!missing;
+  $('#format').hidden = !typed || blocked || !!listing || !!missing;
   if (offer) $('#message').placeholder = addressed() ? 'Type your own answer, with @Agent' : 'Type your own answer';
   if (typesAnswer && !blocked) $('#message').placeholder = 'Type your answer';
+  const correct = $('#correct-reply'), correcting = canCorrect(chat, last);
+  const answer = $('#answer-thread'), hadAction = !correct.hidden || !answer.hidden;
+  if (correcting) $('#message').placeholder = 'Correct this reply…';
+  correct.hidden = correct.disabled = !correcting || !typed;
+  correct.dataset.request = correcting ? last.request : '';
   const pending = chat?.kind === 'task' && window.threads.pending(chat);
-  const answer = $('#answer-thread');
   answer.hidden = !pending || blocked;
   answer.disabled = answer.hidden || !$('#message').value.trim() || !!draft.pending;
   if (pending) {
     $('#message').placeholder = 'Add context or type an answer';
     send.title = 'Add context'; send.setAttribute('aria-label', send.title);
   }
+  if (hadAction !== (!correct.hidden || !answer.hidden)) grow();
   renderMentions(); drawInk();
   if (follow) scroll.scrollTop = scroll.scrollHeight;
 }
@@ -1471,7 +1512,12 @@ message.addEventListener('keydown', e => {
   else return;
   e.preventDefault(); e.stopImmediatePropagation();
 });
-message.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (message.value.trim() || draft.images.length) $('#composer').requestSubmit(); } });
+message.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  if (!$('#correct-reply').disabled) $('#composer').requestSubmit($('#correct-reply'));
+  else if (message.value.trim() || draft.images.length) $('#composer').requestSubmit();
+});
 // Choices take keys only when focus is on the card, or from an empty box with arrow keys, so typing never picks one.
 const choiceButtons = () => [...$('#choices').querySelectorAll('.choice')];
 message.addEventListener('keydown', e => {
@@ -1490,6 +1536,13 @@ $('#composer').addEventListener('submit', e => {
   const last = lastTurn();
   if ($('#send').disabled) return;
   const live = chatOf(current)?.turns.find(t => t.state.status === 'running'), asking = questionOf(chatOf(current));
+  if (e.submitter === $('#correct-reply')) {
+    const prompt = message.value.trim();
+    if (!prompt || !canCorrect(chatOf(current), last) || last.request !== e.submitter.dataset.request) return;
+    message.value = ''; grow();
+    post({session: current, request: crypto.randomUUID(), after: last.request, correction: true, prompt, at: Date.now()});
+    return;
+  }
   if (asking && !asking.ticket.prompt.choices.length && answersQuestion(chatOf(current), asking) && message.value.trim()) {
     const text = message.value.trim();
     message.value = ''; grow(); answerQuestion(asking, text); return;

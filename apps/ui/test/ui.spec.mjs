@@ -296,6 +296,82 @@ test('editing an unconfirmed send cannot restore private text into a Space', asy
   await expect(box).toHaveValue('Board message')
 })
 
+const runningReply = (state, request = 'o1-2') => {
+  const turn = state.chats.owner.find(c => c.session === reviewChat).turns.at(-1)
+  turn.request = request
+  turn.state = { status: 'running', process: 'mock', stage: 'thinking', partial: '' }
+}
+
+test('correct a running reply on the same turn and read the receipt after reload @touch', async ({ page, open, isMobile }) => {
+  const writes = []
+  page.on('request', r => {
+    if (!r.url().endsWith('/api')) return
+    const body = r.postDataJSON()
+    if (['conversation_stop', 'conversation_send', 'conversation_steer'].includes(body.op)) writes.push(body)
+  })
+  await open('/?chat=' + reviewChat, 'owner', () => control.edit(runningReply))
+  const box = page.locator('#message'), correct = page.getByRole('button', { name: 'Correct reply' })
+  await expect(box).toHaveAttribute('placeholder', 'Correct this reply…')
+  const prompt = 'Use the revised deadline for the March invoice'
+  await box.fill(prompt)
+  await expect(correct).toBeEnabled()
+  expect(await box.evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled()
+  await shot(page, isMobile ? 'correct-reply-phone' : 'correct-reply')
+  if (isMobile) await correct.click()
+  else await box.press('Enter')
+  const note = thread(page).locator('.correction').filter({ hasText: prompt })
+  await expect(note).toHaveCount(1)
+  expect(writes).toEqual([{ op: 'conversation_steer', session: reviewChat, request: expect.any(String), after: 'o1-2', prompt }])
+  await expect(box).toHaveValue('')
+  await expect(note).toContainText('Included in model input')
+  await page.reload()
+  await expect(note).toContainText('Included in model input')
+  await expect(thread(page)).toContainText('Model delivery unconfirmed')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(thread(page)).toContainText('You stopped this reply.')
+  expect(writes.map(w => w.op)).toEqual(['conversation_steer', 'conversation_stop'])
+})
+
+test('checking a lost correction response only reads the original conversation', async ({ page, open }) => {
+  await open('/?chat=' + reviewChat, 'owner', () => control.edit(runningReply))
+  let posts = 0
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (!['conversation_stop', 'conversation_send', 'conversation_steer'].includes(body.op)) return route.continue()
+    posts++
+    return route.abort()
+  })
+  await page.locator('#message').fill('Use the signed copy')
+  await page.click('#correct-reply')
+  await page.locator('#notice').getByText('Check delivery').click()
+  await expect(page.locator('#notice')).toContainText('No matching correction receipt')
+  await expect(thread(page)).toContainText('Use the signed copy')
+  expect(posts).toBe(1)
+  await page.locator('#notice').getByText('Dismiss').click()
+  await expect(page.locator('#notice')).toBeEmpty()
+  expect(posts).toBe(1)
+})
+
+test('Enter cannot cancel a generated reply or offer a second unresolved correction', async ({ page, open }) => {
+  const writes = []
+  page.on('request', r => { if (r.url().endsWith('/api') && /conversation_(stop|steer|send)/.test(r.postDataJSON().op)) writes.push(r.postDataJSON()) })
+  for (const generated of [true, false]) {
+    await open('/?chat=' + reviewChat, 'owner', () => control.edit(state => {
+      runningReply(state, generated ? 'org-task-done' : 'ordinary')
+      const last = state.chats.owner.find(c => c.session === reviewChat).turns.at(-1)
+      if (!generated) last.corrections = [{ request: 'change', prompt: 'Use June', token: 'unused', status: 'uncertain' }]
+    }))
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled()
+    await page.locator('#message').fill('Keep this draft')
+    await page.locator('#message').press('Enter')
+    await expect(page.locator('#correct-reply')).toBeHidden()
+    await expect(page.locator('#message')).toHaveValue('Keep this draft')
+    if (!generated) await expect(thread(page)).toContainText('Delivery unknown')
+    expect(writes).toEqual([])
+  }
+})
+
 test("the agent's question mid-reply takes a choice button or a typed answer", async ({ page, open }) => {
   await open('/?chat=01900000-0000-7000-8000-000000000001')
   const choices = thread(page).locator('.suggestions button.secondary'), question = 'conversation_question'
@@ -1946,6 +2022,30 @@ test('heartbeat in progress explains the deadline and never implies there is a r
   await expect(page.locator('#dialog')).toContainText('Current deadline')
   await expect(page.locator('#dialog')).toContainText('first review is in progress')
   await expect(page.locator('#dialog')).not.toContainText('Next check')
+})
+
+test('heartbeat includes confirmed corrections only and excludes generated wakes', async ({ page, open }) => {
+  await open('/?view=heartbeat', 'owner', () => control.edit(state => {
+    noChecks(state)
+    const last = state.chats.owner.find(c => c.session === reviewChat).turns.at(-1)
+    last.corrections = [
+      { request: 'ok', token: 'token-1', status: 'model_input', prompt: 'Use the confirmed date' },
+      { request: 'saved', token: 'token-2', status: 'retained', prompt: 'Private unsent wording' },
+      { request: 'pending', token: 'token-3', status: 'accepted', prompt: 'Pending wording' },
+    ]
+    state.chats.owner.find(c => c.turns[0].request === 'o2-1').turns[0].request = 'org-task-wake'
+  }))
+  await page.getByRole('button', { name: 'Review recent Threads' }).click()
+  const dialog = page.locator('#dialog')
+  await expect(dialog.getByLabel(/Which launch date/)).toHaveCount(0)
+  await dialog.getByLabel(/March invoice/).check()
+  await dialog.getByText('Preview context').click()
+  const context = await dialog.locator('.hb-preview').innerText()
+  expect(context).toContain('My correction · Use the confirmed date')
+  expect(context).not.toMatch(/unsent wording|Pending wording|token-|sign-off/)
+  const send = page.waitForRequest(r => r.url().endsWith('/api') && r.postDataJSON().op === 'conversation_send')
+  await dialog.getByRole('button', { name: 'Start private review' }).click()
+  expect((await send).postDataJSON().prompt.endsWith(context)).toBe(true)
 })
 
 test('heartbeat reviews only the private exchanges I choose with the exact preview @touch', async ({ page, open, isMobile }) => {

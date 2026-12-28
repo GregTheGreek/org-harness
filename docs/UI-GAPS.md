@@ -10,7 +10,6 @@ backend contracts separately. See [Thread and Space](../README.md#terminology).
 
 | ID | Surface | Limit in the shipped client |
 | --- | --- | --- |
-| 2 | [Steering](CLOUDFLARE.md#correct-a-running-conversation) | Stop is available. A member cannot correct a running reply in place. |
 | 3 | [Message queue](LOCAL.md#queued-private-messages) | No control for adding, editing, removing or reordering queued input. |
 | 6 | [Cancellation](TASKS.md#a-tasks-thread) | Cancel records a fixed reason. The Thread menu also supports Accept. |
 | 7 | [Delegation](SCHEDULING.md#atomic-quick-delegation) | Members can ask the agent to create work. There is no manual creation form. |

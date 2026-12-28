@@ -43,6 +43,22 @@ exchange before replying. An ordinary post still goes to everyone.
 Thread has changed, check what it received before sending more.
 **Dismiss** closes the unconfirmed entry. It cannot undo a send.
 
+### Correct a live reply
+
+While the agent is replying in a hosted private chat, type a correction.
+When **Correct reply** appears, select it or press Enter to update that
+reply. **Stop** cancels the reply. If the agent is asking you a question,
+answer it first. A Space post, a background task and an automatic update
+have their own handling. Images require a separate message.
+
+The correction appears with your original message. **Accepted** means the
+harness took it. **Included in model input** confirms it reached the model.
+Check the answer to see how the agent used it. A correction saved privately
+missed this reply. If the connection drops before confirmation, use
+**Check delivery** to read the conversation again without sending
+another instruction.
+See [correction receipts](CLOUDFLARE.md#correct-a-running-conversation).
+
 ## Drafts and schedules
 
 Select **Review draft** in the originating chat or Thread. Inspect the exact
@@ -80,9 +96,10 @@ older client offers a link back to Heartbeat.
 **Review recent Threads** starts a one-time private discussion. Choose the
 Threads to include, edit the question, inspect **Preview context** and select
 **Start private review**. This includes each title and the last message and
-reply. The picker requires a completed text exchange without images or
-corrections. It excludes Spaces, archived Threads, background tasks and
-Heartbeat discussions. This uses an ordinary private turn and leaves the
+reply, including corrections confirmed in model input. The picker requires
+a completed text exchange without images. It excludes automatic updates,
+Spaces, archived Threads, background tasks and Heartbeat discussions.
+This uses an ordinary private turn and leaves the
 scheduled checks and their sources alone.
 
 ### Schedule checks
