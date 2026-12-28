@@ -13,22 +13,30 @@ export function configuration(configuration: Contracts.AgentConfiguration, sessi
 export function dispatch(options: dispatch.Options): Contracts.RuntimeOptions['dispatch'] {
   return async (request, signal, timing) => {
     await options.check()
-    if (options.history && !request.subagent && request.length > options.history.limit &&
-        (request.provider === 'claude' || request.provider === 'codex')) {
-      const original = request.body instanceof Uint8Array ? request.body : new Uint8Array(await new Response(request.body).arrayBuffer())
-      request = { ...request, body: original, length: original.length }
-      const wire = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(original))
+    const history = !request.subagent && (request.provider === 'claude' || request.provider === 'codex') ? options.history : undefined
+    if (history && !(request.body instanceof Uint8Array)) {
+      const body = new Uint8Array(await new Response(request.body).arrayBuffer())
+      request = { ...request, body, length: body.length }
+    }
+    let serverSummary = false
+    const fit = (rejected?: number) => {
+      if (!history || !(request.body instanceof Uint8Array)) return
+      const wire = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(request.body))
       const claude = request.provider === 'claude'
       const field = claude ? 'messages' : 'input'
       const items: WireItem[] = wire[field]
       if (Array.isArray(items)) {
+        // Only an explicit summary request is safe to retry here. Ordinary model
+        // calls (including tool selection) belong to the native loop.
+        serverSummary = claude && wire.compaction?.type === 'summarize'
+        if (rejected !== undefined && !serverSummary && (claude || !items.some(item => item.type === 'compaction_trigger'))) return
         const text = 'Earlier conversation omitted to fit this request. Check receipts before acting. Do not repeat uncertain work.'
         const notice = claude ? { role: 'user', content: [{ type: 'text', text }] }
           : { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
         const encoder = new TextEncoder()
         const size = (value: unknown) => encoder.encode(JSON.stringify(value)).length + 1 // include the array separator
         const shortened = new Map<number, WireItem>()
-        const prompt = options.history.prompt
+        const prompt = history.prompt
         const output = '[Older tool result omitted for space. Check receipts before acting.]'
         const layout = items.map((item, index) => {
           const parts = Array.isArray(item.content) ? item.content : []
@@ -51,22 +59,44 @@ export function dispatch(options: dispatch.Options): Contracts.RuntimeOptions['d
           }
           return { kind, bytes, saving }
         })
-        const plan = options.history.fit({ bytes: original.length, notice: size(notice), items: layout })
-        if (plan) {
+        const plan = history.fit({ bytes: request.length, rejected, notice: size(notice), items: layout })
+        if (plan && (plan.omit.length || plan.shorten.length)) {
           const omit = new Set(plan.omit)
           for (const i of plan.shorten) items[i] = shortened.get(i)!
           wire[field] = items.filter((_, i) => !omit.has(i))
           if (plan.omit.length) wire[field].splice(plan.omit[0], 0, notice)
           const body = encoder.encode(JSON.stringify(wire))
-          request = { ...request, body, length: body.length }
+          return { ...request, body, length: body.length }
         }
       }
     }
-    const refusal = await options.charge(request.length)
-    if (refusal instanceof Response) return refusal
-    const response = await options.send(request, AbortSignal.any([signal, options.signal]), timing, options.check)
-    try { await options.check(); return response }
-    catch (error) { await response.body?.cancel(); throw error }
+    const send = async (outgoing: typeof request) => {
+      const refusal = await options.charge(outgoing.length)
+      if (refusal instanceof Response) return { refusal }
+      const response = await options.send(outgoing, AbortSignal.any([signal, options.signal]), timing, options.check)
+      try { await options.check(); return { response } }
+      catch (error) { await response.body?.cancel(); throw error }
+    }
+    const first = history && request.length > history.limit ? fit() ?? request : request
+    let result = await send(first)
+    if (result.refusal) return result.refusal
+    if (history && (result.response.status === 400 || result.response.status === 413)) {
+      const smaller = fit(first.length)
+      if (smaller && smaller.length < first.length) {
+        await result.response.body?.cancel()
+        console.warn('Retrying rejected summary:', request.provider, result.response.status, first.length, smaller.length)
+        result = await send(smaller)
+        if (result.refusal) return result.refusal
+      }
+      // A bare refusal lacks the error type Claude uses to switch from the
+      // summarize API to its tool-free text summary. Preserve the HTTP status.
+      if (serverSummary && (result.response.status === 400 || result.response.status === 413)) {
+        await result.response.body?.cancel()
+        return Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'Server summary request refused.' } }, { status: result.response.status })
+      }
+    }
+    if (options.history && !request.subagent && result.response.status === 413) return options.history.refused(result.response)
+    return result.response
   }
 }
 
@@ -80,6 +110,7 @@ export declare namespace dispatch {
     history?: {
       limit: number
       prompt: string
+      refused(response: Response): Promise<Response>
       fit(layout: object): { omit: number[]; shorten: number[] } | null
     }
     /** A refusal response goes back to the native loop without sending the request. */

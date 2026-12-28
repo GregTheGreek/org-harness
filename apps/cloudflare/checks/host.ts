@@ -781,6 +781,16 @@ async function verify() {
       })
       Assert.equal(answer, 'Saw four ' + batch)
     }
+    // The summary API refuses even the reduced history. Claude's text summary
+    // and the next reply must still run in this Space, with both posts saved.
+    await api({ op: 'space_send', space: photos, request: 'after-photos', text: '@agent AFTER_PHOTOS' })
+    const continued = await until(async () => {
+      const { messages } = await api({ op: 'space_messages', space: photos })
+      const reply = messages.at(-1)?.reply
+      Assert.notEqual(reply?.status, 'interrupted', JSON.stringify(reply))
+      return reply?.answer ? messages : undefined
+    })
+    Assert.deepEqual(continued.map((m: { reply: { answer: string } }) => m.reply.answer), ['Saw four A', 'Saw four B', 'Continued after photos'])
     const notesRoom = (await api({ op: 'space_create', name: 'Review days', goal: 'Keep review decisions' })).id
     await api({ op: 'space_send', space: notesRoom, request: 'friday', text: 'PROACTIVE_REMEMBER Reviews move to Friday.' })
     await until(async () => {

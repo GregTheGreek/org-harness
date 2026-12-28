@@ -90,14 +90,11 @@ export async function create(options: create.Options) {
     }
     const send: Turn.ProviderDispatch = async (request, signal, timing, before) => {
       const observeInitial = (input.event || resolutions || input.research) && !inputRecorded
-      if ((!inputs && !observeInitial && !procedure && !job.observeCorrection) || request.subagent) {
-        const response = await options.dispatch(request, signal, timing, before)
-        if (!request.subagent && response.status === 413) return refused(response)
-        return response
-      }
+      if ((!inputs && !observeInitial && !procedure && !job.observeCorrection) || request.subagent)
+        return options.dispatch(request, signal, timing, before)
       const bytes = request.body instanceof Uint8Array ? request.body : new Uint8Array(await new Response(request.body).arrayBuffer())
       const response = await options.dispatch({ ...request, body: bytes }, signal, timing, before)
-      if (response.status === 413) return refused(response)
+      if (response.status === 413 || response.status === 400) return response
       try {
         const body = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
         if (inputs && response.status >= 200 && response.status < 300) {
@@ -221,7 +218,10 @@ export async function create(options: create.Options) {
         ...(settings ? { settings } : {}),
         published(events) {
           if (job.abort.signal.aborted) return
-          try { command('events', { events }) }
+          try {
+            const { compaction } = command('events', { events }) as { compaction?: string }
+            if (compaction) console.log('chat compaction:', input.request, base.provider, compaction)
+          }
           catch { job.abort.abort() }
         },
         configuration: {
@@ -251,7 +251,7 @@ export async function create(options: create.Options) {
             return result
           } },
           dispatch: Turn.dispatch({ send, signal: job.abort.signal, check,
-            history: { limit: options.policy.request_bytes, prompt: input.prompt,
+            history: { limit: options.policy.request_bytes, prompt: input.prompt, refused,
               fit: layout => command('fit_history', layout) as { omit: number[]; shorten: number[] } | null },
             charge(bytes) {
               const result = command('dispatch', { bytes, terminal: true }) as { authorized: true } | { authorized: false; reason: string; recover?: boolean }
@@ -283,6 +283,7 @@ export async function create(options: create.Options) {
       let limit: TaskLimit | undefined
       try {
         const receipt = command('finish', { report }) as { completed: boolean; limit?: TaskLimit }
+        if (!receipt.completed && report) console.warn('chat turn incomplete:', input.request, report.status, receipt.limit ?? '')
         if (!receipt.completed) report = null
         limit = receipt.limit
       }

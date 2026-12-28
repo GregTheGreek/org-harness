@@ -247,26 +247,40 @@ try {
    // A long conversation compacts before a model request reaches the byte budget, and one provider 413 compacts and retries.
    const session='01a29970-b4fd-7569-bbcb-214eb1e7e5c0', request_bytes=160_000
    await admin({op:'register',scope:owner,binding:binding(session)})
-   await fixture(session,'setup',{binding:binding(session),provider,policy:{request_bytes,requests_per_turn:200}})
+   await fixture(session,'setup',{binding:binding(session),provider,managed:true,policy:{request_bytes,requests_per_turn:200}})
    let after:string|null=null
-   const turn=async (request:string,script:object)=>{
+   const turn=async (request:string,script:{steps:unknown[];summaryLimit?:number|'hold';tooLarge?:number})=>{
      await fixture(session,'script',{measured:true,...script})
      await api(send(request,request.toUpperCase()+' '+'x'.repeat(12_000),after),session)
      after=request
+     if(script.summaryLimit==='hold'){
+       const deadline=Date.now()+30000
+       while(!(await fixture(session,'requests')).some((r:Measurement)=>r.compact && r.results.length)){
+         if(Date.now()>deadline) throw new Error('No summary of tool results')
+         await new Promise(r=>setTimeout(r,20))
+       }
+       await until(v=>v.conversation.turns.at(-1)?.state.stage==='compacting',session)
+       await running.restart()
+     }
      return (await until(v=>v.conversation.turns.at(-1)?.request===request && v.conversation.turns.at(-1).state.status!=='running',session)).conversation.turns.at(-1).state
    }
-   for(let n=1;n<=10;n++) Assert.equal((await turn('long-'+n,{steps:[null]})).status,'completed')
-   type Measurement = { bytes:number; compact:boolean; summary:boolean; result:boolean }
+   for(let n=1;n<=10;n++) Assert.equal((await turn('long-'+n,{steps:[null],summaryLimit:70_000})).status,'completed')
+   type Measurement = { bytes:number; compact:boolean; summary:boolean; results:string[]; omitted:boolean }
    const long:Measurement[]=await fixture(session,'requests')
-   Assert.ok(long.some(r=>r.compact) && long.at(-1)?.summary,'long conversation used a summary')
+   const rejected=long.findIndex(r=>r.compact && r.bytes>70_000)
+   const retry=long[rejected+1]!
+   Assert.ok(rejected>=0 && retry.compact && retry.omitted && retry.bytes<=70_000 && long[rejected+2]?.summary)
+   Assert.equal((await api({op:'read'},session)).conversation.turns[0].request,'long-1')
    const document={title:'Report',summary:'Test data',kind:'markdown',body:'LARGE_TOOL_RESULT'.padEnd(5000,'x'),evidence:'Synthetic',uncertainty:'Fixture'}
    Assert.ok((await admin(tool('artifacts_write',{id:'report',expected:null,document},session))).success)
    const reads=Array.from({length:40},()=>({name:'artifacts_read',input:{id:'report',revision:1}}))
-   Assert.equal((await turn('many-tools',{steps:[...reads,null]})).status,'completed')
+   Assert.equal((await turn('many-tools',{steps:[...reads,null],summaryLimit:'hold'})).status,'completed')
    const all:Measurement[]=await fixture(session,'requests')
    const calls=all.slice(long.length)
    Assert.equal(calls.filter(r=>!r.compact).length,reads.length+1)
-   Assert.ok(calls.some(r=>r.compact && r.result),'summarized tool results within the reply')
+   const interrupted=calls.findIndex(r=>r.compact && r.results.length)
+   Assert.ok(interrupted>=0)
+   Assert.deepEqual(calls[interrupted+1]?.results,calls[interrupted]!.results,'restart kept the results being summarized')
    Assert.ok(calls.at(-1)?.summary)
    for(const r of all) Assert.ok(r.bytes<=request_bytes,'request within byte budget')
    Assert.equal((await turn('provider-413',{steps:[null,null],tooLarge:1})).status,'completed')

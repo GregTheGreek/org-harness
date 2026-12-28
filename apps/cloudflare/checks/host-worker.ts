@@ -316,13 +316,16 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (JSON.parse(body).messages?.some((m: { content?: unknown }) => Array.isArray(m.content) && m.content.some((p: { type: string; text?: string }) => p.type === 'text' && p.text === '')))
       throw new Error('Empty text block')
     if (body.includes(passMarker)) return firstPass(body, JSON.parse(body), 'claude')
+    if (body.includes('TEXT_PHOTO_SUMMARY') && body.includes('AFTER_PHOTOS')) return Provider.response(null, 'claude', 'Continued after photos')
     if (body.includes('PHOTO_BATCH_')) {
       const batch = body.includes('PHOTO_BATCH_B') ? 'B' : 'A'
       const images: ReturnType<typeof imagesOf> = JSON.parse(body).messages.flatMap(imagesOf)
       if (images.length !== 4 || images.some(image => !image.data?.endsWith(batch.repeat(260_000))) ||
           (batch === 'B' && !body.includes('Earlier conversation omitted')) || new TextEncoder().encode(body).length > 2_000_000)
         throw new Error('Expected only the current four full images within the request limit')
-      return Provider.response(null, 'claude', 'Saw four ' + batch)
+      if (JSON.parse(body).compaction?.type === 'summarize') return new Response('Summary unavailable', { status: 413 })
+      if (body.includes('Respond with TEXT ONLY')) return Provider.response(null, 'claude', 'TEXT_PHOTO_SUMMARY')
+      return Provider.response(null, 'claude', 'Saw four ' + batch, undefined, batch === 'B' ? 250_000 : 8)
     }
     if (body.includes('PROACTIVE_REMEMBER Reviews move to Friday.')) {
       const tools = JSON.parse(body).tools.map((tool: { name: string }) => tool.name).sort()

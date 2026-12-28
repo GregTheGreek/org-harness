@@ -451,10 +451,19 @@ This changes only the outgoing request. The current prompt, new attachments,
 instructions and saved conversation stay intact. The model may need a reminder
 of an older decision. The host never resubmits an earlier tool call to recover it.
 
+An automatic summary can itself hit a provider limit before the next message
+reaches the model. On HTTP 400 or 413 for an explicit Claude or Codex summary,
+the Worker tries once with less history. It aims for half the rejected bytes
+and sends only a strictly smaller request. A refusal of Claude's server summary
+can still use nanocode's tool-free text summary. Neither path reruns the turn.
+The Worker logs summary start, completion or failure without message content.
+An interrupted summary in a resumable chat follows the same saved turn as other
+model calls. A lost task execution still requires settlement before new work.
+
 On a host size refusal or provider HTTP 413, Claude can summarize once with
 media placeholders and continue. The host skips this fallback for turns with
 new images. Summary and follow-up calls use the original budget and deadline.
-If the summary request itself cannot fit, the turn stops.
+If no summary fits, the turn stops.
 
 | Interrupted reason | What to do |
 | --- | --- |

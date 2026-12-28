@@ -20,8 +20,17 @@ enum Kind {
     Other,
 }
 
-pub(super) fn fit(items: &[Item], bytes: u64, notice: u32, limit: u32) -> Value {
-    let mut need = bytes.saturating_sub(u64::from(limit));
+pub(super) fn fit(
+    items: &[Item],
+    bytes: u64,
+    notice: u32,
+    limit: u32,
+    rejected: Option<u32>,
+) -> Value {
+    // A provider can reject a summary below the host limit. Aim for half
+    // the rejected size, keeping the newest exchange even if it needs more.
+    let target = rejected.map_or(limit, |n| limit.min(n / 2));
+    let mut need = bytes.saturating_sub(u64::from(target));
     if need == 0 {
         return Value::Null;
     }
@@ -63,7 +72,7 @@ pub(super) fn fit(items: &[Item], bytes: u64, notice: u32, limit: u32) -> Value 
             }
         }
     }
-    if saved < need {
+    if saved < need && rejected.is_none() {
         return Value::Null;
     }
     json!({"omit":omit,"shorten":shorten})

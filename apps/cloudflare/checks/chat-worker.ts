@@ -12,7 +12,7 @@ export { OrganizationObject, SmallObject } from './worker.ts'
 type Env = { COMPARISON?: string; ORGANIZATIONS: DurableObjectNamespace; SMALL: DurableObjectNamespace; CHATS: DurableObjectNamespace }
 type Setup = { managed?: boolean; binding: Chat.create.Options['binding']; provider: Chat.create.Options['configuration']['provider']; model?: string; routing?: Chat.create.Options['routing']; policy?: Partial<Chat.Policy> }
 /** `measured` reports input tokens as request bytes / 4 and answers Claude compaction requests. `tooLarge` answers that many requests with 413. */
-type Script = { measured?: boolean; tooLarge?: number; refuse?: boolean; failConnect?: boolean; answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
+type Script = { measured?: boolean; summaryLimit?: number | 'hold'; tooLarge?: number; refuse?: boolean; failConnect?: boolean; answer?: string; verdict?: string; steps: ({ name: string; input: unknown } | null)[]; slow?: boolean; revoke?: { scope: Session.Scope; revision: number; principal: string } }
 function compared(organization: Session.Organization): Session.Organization {
   return { async execute(input) {
     const result = await organization.execute(input)
@@ -84,8 +84,9 @@ export class ChatObject extends DurableObject<Env> {
           const text = await new Response(request.body as BodyInit).text()
           const wire = JSON.parse(text)
           // A long run's full requests together exceed a single storage value.
-          requests.push(plan?.measured ? { bytes: request.length, compact: wire.compaction?.type === 'summarize',
-            summary: text.includes('SCRIPTED_SUMMARY'), result: text.includes('LARGE_TOOL_RESULT') } : wire)
+          requests.push(plan?.measured ? { bytes: request.length, compact: wire.compaction?.type === 'summarize', omitted: text.includes('Earlier conversation omitted'),
+            summary: text.includes('SCRIPTED_SUMMARY'), results: wire.messages?.flatMap((m: { content: unknown }) => Array.isArray(m.content)
+              ? m.content.filter(p => p.type === 'tool_result' && JSON.stringify(p.content).includes('LARGE_TOOL_RESULT')).map(p => p.tool_use_id) : []) } : wire)
           await this.ctx.storage.put('fixtureRequests', requests)
           if (live) {
             if (this.pending) throw new Error('Overlapping requests')
@@ -107,7 +108,16 @@ export class ChatObject extends DurableObject<Env> {
           }
           if (!plan) throw new Error('Missing script')
           const tokens = plan.measured ? Math.ceil(request.length / 4) : 8
-          if (plan.measured && wire.compaction?.type === 'summarize') return Provider.compaction('SCRIPTED_SUMMARY ' + requests.length, 100)
+          if (plan.measured && wire.compaction?.type === 'summarize') {
+            if (plan.summaryLimit === 'hold') {
+              if (text.includes('LARGE_TOOL_RESULT')) {
+                delete plan.summaryLimit
+                await this.ctx.storage.put('fixtureScript', plan)
+                await new Promise<void>(resolve => { this.release = resolve })
+              }
+            } else if (plan.summaryLimit !== undefined && request.length > plan.summaryLimit) return new Response('Summary refused', { status: 413 })
+            return Provider.compaction('SCRIPTED_SUMMARY ' + requests.length, 100)
+          }
           if (plan.tooLarge) {
             plan.tooLarge--
             await this.ctx.storage.put('fixtureScript', plan)

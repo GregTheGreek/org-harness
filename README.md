@@ -69,7 +69,9 @@ spins off gets a virtual filesystem or a [hand](docs/MACHINES.md#development-mac
 Hosted Spaces, private chats and Threads [summarize older context](docs/ADAPTERS.md#api-admission-and-recovery)
 between replies and during long runs of tool calls. If saved history already
 exceeds the request limit, the Worker can omit older exchanges from the model's
-request without deleting them from the conversation. The Worker maintains
+request without deleting them from the conversation. If the provider rejects
+the summary request, the Worker can retry it with less history without repeating
+tool actions. The Worker maintains
 [Space notes](docs/SPACES.md#the-agent-in-a-space) silently using only memory tools.
 
 If a turn hits its time or request limit during a build, the hosted Thread

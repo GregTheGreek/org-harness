@@ -184,6 +184,7 @@ pub enum Command {
         process: String,
         request: RequestId,
         bytes: u64,
+        rejected: Option<u32>,
         notice: u32,
         items: Vec<inputs::Item>,
     },
@@ -682,11 +683,18 @@ pub async fn execute(
             process,
             request,
             bytes,
+            rejected,
             notice,
             items,
         } => {
             let run = active(&state, &log, &process, &request, true).await?;
-            Ok(inputs::fit(&items, bytes, notice, run.request_bytes))
+            Ok(inputs::fit(
+                &items,
+                bytes,
+                notice,
+                run.request_bytes,
+                rejected,
+            ))
         }
         Command::PayloadRefused { process, request } => {
             active(&state, &log, &process, &request, true).await?;
@@ -1324,6 +1332,7 @@ pub async fn execute(
                 return Err(Error::AccessDenied);
             }
             let native = run.native().as_str().to_owned();
+            let mut receipt = json!({"recorded":true});
             for row in events {
                 if row["event"]["source"] != "agent" {
                     continue;
@@ -1375,12 +1384,20 @@ pub async fn execute(
                         log.step(&request, tool).await?;
                         continue;
                     }
-                    Some("model.compaction.started") => (Stage::Compacting, ""),
+                    Some("model.compaction.started") => {
+                        receipt["compaction"] = json!("started");
+                        (Stage::Compacting, "")
+                    }
+                    Some("model.compaction.failed") => {
+                        receipt["compaction"] = json!("failed");
+                        continue;
+                    }
                     Some("model.compaction.completed") => {
+                        receipt["compaction"] = json!("completed");
                         if matches!(run.size_recovery, SizeRecovery::Pending) {
                             run.size_recovery = SizeRecovery::Unavailable;
                         }
-                        continue;
+                        (Stage::Thinking, "")
                     }
                     Some("model.call.started") => (Stage::Thinking, ""),
                     _ => continue,
@@ -1388,7 +1405,7 @@ pub async fn execute(
                 log.progress(&request, stage, text).await?;
             }
             save(&*sql, limits, &state).await?;
-            Ok(json!({"recorded":true}))
+            Ok(receipt)
         }
         Command::Finish {
             process,
