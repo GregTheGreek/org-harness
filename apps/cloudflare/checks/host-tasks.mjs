@@ -310,4 +310,33 @@ console.log('pass every private chat is reviewed by default with the host policy
 }
 console.log('pass attention and the connection sample start by default once a source is configured, renew within limits and respect explicit controls')
 
+{
+  // The organization queued the continuation, but the session lost its reply before waking the directory.
+  const queued = []
+  const pending = fixture(async ({request}) => {
+    if (request.kind === 'task_finish') return {ok:{finished:true}}
+    queued.push(request)
+    if (queued.length === 1) throw new Error('lost continuation response')
+    return {ok:{continued:false}}
+  })
+  let wakes = 0
+  pending.env.DIRECTORY.get = () => ({taskDone:async()=>{}, wake:async()=>{wakes++}})
+  globalThis.createChat = async options => ({
+    control:async (_, command) => options.finished(command.request, null, 'deadline'), dispose:async()=>{},
+  })
+  await setup(pending)
+  await pending.session.startTask(run)
+  await pending.session.alarm()
+  const executions = globalThis.chatCount
+  assert.equal(wakes, 0)
+  assert.ok(pending.ctx.storage.alarm > now)
+  now = pending.ctx.storage.alarm
+  await new SessionObject(pending.ctx, pending.env).alarm()
+  const retry = {kind:'task_continue', binding:run.binding, revision:run.event.revision, limit:'deadline'}
+  assert.deepEqual(queued, [retry, retry])
+  assert.equal(wakes, 1)
+  assert.equal(globalThis.chatCount, executions)
+  assert.equal(pending.ctx.storage.alarm, null)
+}
+
 console.log('PASS host task transport with mocked native adapter: settlement-only retry, exact handoff, sent restart, lost acknowledgment and withdrawn egress; not actual native task inference')

@@ -406,18 +406,31 @@ export class DirectoryObject extends DurableObject<Env> {
   /**
    * Whether a machine is in use, so neither idle sleep nor making room may stop it: it is attaching, a turn runs in its session,
    * or a process the agent started, such as a build left running after the turn, still runs there. Stopping the hand would kill
-   * that process. A check that fails counts as idle, so a broken machine still goes to sleep.
+   * that process. A check that fails counts as idle, so a broken machine still goes to sleep; an asleep one is not woken to ask.
    */
   async #inUse(entry: Pooled, record: Machine.Record): Promise<boolean> {
     if (attaching(record)) return true
     if (record.state !== 'Attached' || !record.session) return false
     if (await Host.session(this.env, record.session).handBusy()) return true
-    const where = this.#where()
-    const found = await MachineBoxd.create({ ...where, id: entry.id, wakeMs: where.timeoutMs }).runDetached(['pgrep', '-u', 'agent']).catch(error => {
+    return this.#agentBusy(entry).catch(error => {
       console.error('machine process check failed:', error instanceof Error ? error.message.slice(0, 200) : 'error')
-      return null
+      return false
     })
-    return found?.exitCode === 0
+  }
+  /** A pending continuation waits for the same attachment only. Never wake a machine to check it. */
+  async machineBusy(session: string): Promise<boolean> {
+    const held = (await this.#records()).find(({ record }) => record.session === session && record.state === 'Attached')
+    return !!held && (held.record.expires_at_ms ?? 0) > Date.now() && await this.#agentBusy(held.entry)
+  }
+  async #agentBusy(entry: Pooled): Promise<boolean> {
+    const where = this.#where()
+    const machine = MachineBoxd.create({ ...where, id: entry.id, wakeMs: where.timeoutMs })
+    const status = await machine.status()
+    if (status === 'asleep') return false
+    if (status !== 'awake') throw new Error('Unknown machine state')
+    const { exitCode } = await machine.runDetached(['pgrep', '-u', 'agent'])
+    if (exitCode !== 0 && exitCode !== 1) throw new Error(`Process check failed (exit ${exitCode})`)
+    return exitCode === 0
   }
   /** Puts idle automatic attachments to sleep, then deletes machines of ended tasks. A failed release is retried after another idle period; it never resends a lost call. */
   async #idleAlarm(idle: Record<string, number>) {

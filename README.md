@@ -68,6 +68,9 @@ exceeds the request limit, the Worker can omit older exchanges from the model's
 request without deleting them from the conversation. The Worker maintains
 [Space notes](docs/SPACES.md#the-agent-in-a-space) silently using only memory tools.
 
+If a turn hits its time or request limit during a build, the hosted Thread
+[waits for the build and resumes](docs/SCHEDULING.md#hosted-execution) without a new message.
+
 In the hosted app, ask the agent for two independent jobs in a private
 Thread or a Space. It can [start both](docs/TASKS.md#follow-ups-from-chat) without a click,
 subject to [worker capacity](docs/SCHEDULING.md#hosted-execution).

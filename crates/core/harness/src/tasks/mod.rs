@@ -111,9 +111,34 @@ impl TaskInputKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnLimit {
+    Deadline,
+    Requests,
+}
+
+impl TurnLimit {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Deadline => {
+                "Task turn reached its deadline. Check earlier effects before continuing."
+            }
+            Self::Requests => {
+                "Task turn reached its model request limit. Check earlier effects before continuing."
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ResumeCause {
+    HostContinuation {
+        previous: RequestId,
+        limit: TurnLimit,
+        number: u8,
+    },
     ReplyReceived {
         wait: ReplyWait,
         reply_digest: String,
@@ -202,7 +227,7 @@ impl TaskState {
             self,
             Self::WaitingForFollowup { .. }
                 | Self::Running {
-                    cause: ResumeCause::FollowupDue { .. }
+                    cause: ResumeCause::FollowupDue { .. } | ResumeCause::HostContinuation { .. }
                 }
         )
     }

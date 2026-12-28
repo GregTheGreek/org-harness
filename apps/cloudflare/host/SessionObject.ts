@@ -25,7 +25,8 @@ import * as GitHubPush from './GitHubPush.ts'
 import * as Model from './Model.ts'
 
 type Active = { request: string; abort: AbortController; chat?: Awaited<ReturnType<typeof Chat.create>> }
-type TaskRun = Admitted & ({ state: 'due' | 'sent' } | { state: 'settling'; error: string | null })
+type TaskRun = Admitted & ({ state: 'due' | 'sent' } | { state: 'settling'; error: string | null; limit?: Chat.TaskLimit })
+type Continuation = { binding: Admitted['binding']; revision: number; limit: Chat.TaskLimit }
 /** What a running chat turn holds only in memory, stored so a new instance of the object can resume the turn after a restart. */
 type TurnHost = { turn?: Chat.TurnHandoff; until_ms: number; origin?: string; sender?: string }
 /** The tail of a machine command's output the agent sees; the omitted head is counted. */
@@ -599,6 +600,7 @@ export class SessionObject extends DurableObject<Env> {
       // A follow-up's turn can be admitted while the previous turn of this task still settles here; it runs next.
       const slot = await transaction.get('taskRun') ? 'taskNext' : 'taskRun'
       if (slot === 'taskNext' && await transaction.get('taskNext')) throw new Error('Previous task execution or settlement is still pending')
+      await transaction.delete('taskContinue')
       await transaction.put(`taskIdentity:${run.request}`, run)
       await transaction.put<TaskRun>(slot, { ...run, state: 'due' })
       if (origin) await transaction.put('taskOrigin', origin)
@@ -643,7 +645,7 @@ export class SessionObject extends DurableObject<Env> {
     if (task.error && !this.#active) this.#storedChat().execute({ op: 'recover_task', request: task.request })
     const organization = Host.organization(this.env)
     const reply = await organization.team({ policy: Host.teamPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
-      request: { kind: 'task_finish', binding: task.binding, attempt: task.attempt, error: task.error } })
+      request: { kind: 'task_finish', binding: task.binding, attempt: task.attempt, error: task.error, limit: task.limit } })
     if (!('ok' in reply) || (reply.ok as { finished?: boolean } | null)?.finished !== true) throw new Error('Task settlement was not confirmed')
     await this.ctx.storage.transaction(async transaction => {
       const current = await transaction.get<TaskRun>('taskRun')
@@ -655,6 +657,8 @@ export class SessionObject extends DurableObject<Env> {
         await transaction.put<TaskRun>('taskRun', next)
         await transaction.delete('taskNext')
         await this.#schedule(transaction, { op: 'task_ready' })
+      } else if (task.limit) {
+        await transaction.put<Continuation>('taskContinue', { binding: task.binding, revision: (task.event as { revision: number }).revision, limit: task.limit })
       }
     })
     await this.#notifyTask(task)
@@ -664,7 +668,7 @@ export class SessionObject extends DurableObject<Env> {
   }
   async #runTask(task: TaskRun): Promise<void> {
     if (task.state === 'settling') { await this.#finishTask(task); return }
-    const outcome: { report: { status?: string } | null } = { report: null }
+    const outcome: { report: { status?: string } | null; limit?: Chat.TaskLimit } = { report: null }
     if (task.state === 'due') {
       const admitted = await this.ctx.storage.transaction(async transaction => {
         const current = await transaction.get<TaskRun>('taskRun')
@@ -711,7 +715,7 @@ export class SessionObject extends DurableObject<Env> {
         const chat = await Chat.create({ ...this.#options(setup), routing: 'configured', dispatch: taskDispatch, event: task.event,
           ...this.#handOptions(space ? {} : { ...GitHub.connection(this.env, this.ctx.storage),
             readback: this.env.TASK_WRITER_READBACK ? JSON.parse(this.env.TASK_WRITER_READBACK) : undefined }, true),
-          finished: (_request, report) => { outcome.report = report as { status?: string } | null },
+          finished: (_request, report, limit) => { outcome.report = report; if (limit) outcome.limit = limit },
           waitUntil: pending => { work.push(pending); this.ctx.waitUntil(pending) } })
         active.chat = chat
         await checkTaskDispatch()
@@ -733,11 +737,22 @@ export class SessionObject extends DurableObject<Env> {
       const current = await transaction.get<TaskRun>('taskRun')
       if (!current || taskIdentity(current) !== taskIdentity(task)) return undefined
       if (current.state === 'settling') return current
-      const next: TaskRun & { state: 'settling' } = { ...task, state: 'settling', error: outcome.report?.status === 'completed' ? null : Host.taskUnconfirmed }
+      const next: TaskRun & { state: 'settling' } = { ...task, state: 'settling', error: outcome.report?.status === 'completed' ? null : Host.taskUnconfirmed,
+        ...(outcome.limit ? { limit: outcome.limit } : {}) }
       await transaction.put<TaskRun>('taskRun', next)
       return next
     })
     if (settling) await this.#finishTask(settling)
+  }
+  /** The session alarm retries a busy machine or lost response without reserving another turn. */
+  async #continueTask(pending: Continuation) {
+    if (Host.devMachine(this.env) && await Host.machine(this.env).machineBusy(pending.binding.session)) return
+    const reply = await Host.organization(this.env).team({ policy: Host.teamPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
+      request: { kind: 'task_continue', ...pending } })
+    // Wake even after a duplicate: the earlier event may have committed before the response was lost.
+    if ('ok' in reply) await Host.directory(this.env).wake()
+    else console.error('task continuation refused:', reply.error.slice(0, 200))
+    await this.ctx.storage.delete('taskContinue')
   }
   async conversationWatch(step: { op: 'member'; command: unknown } | { op: 'observe'; observation: unknown } | { op: 'poll' }): Promise<Host.TeamReply> {
     const { binding } = await this.#setup()
@@ -803,7 +818,7 @@ export class SessionObject extends DurableObject<Env> {
     })
   }
   async #taskPending(transaction: DurableObjectTransaction) {
-    return !!await transaction.get('chatPending') || !!await transaction.get('chatTurn') || !!await transaction.get('taskRun') || !!await transaction.get('taskNext') || (await transaction.list({ prefix: 'taskAck:', limit: 1 })).size > 0
+    return !!await transaction.get('chatPending') || !!await transaction.get('chatTurn') || !!await transaction.get('taskRun') || !!await transaction.get('taskNext') || !!await transaction.get('taskContinue') || (await transaction.list({ prefix: 'taskAck:', limit: 1 })).size > 0
   }
   override async alarm() {
     const source = await this.ctx.storage.transaction(async transaction => this.#schedule(transaction, {
@@ -827,7 +842,9 @@ export class SessionObject extends DurableObject<Env> {
       }
       const task = await this.ctx.storage.get<TaskRun>('taskRun')
       if (task) await this.#runTask(task)
-      else {
+      const pending = await this.ctx.storage.get<Continuation>('taskContinue')
+      if (pending) await this.#continueTask(pending)
+      else if (!task) {
         await this.#resumeTurn()
         await this.#drainConversation()
       }

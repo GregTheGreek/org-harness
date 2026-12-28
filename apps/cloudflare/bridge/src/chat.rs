@@ -6,7 +6,7 @@ mod steering;
 use crate::Limits;
 use nanocode::gates::log::{GateStore, Session, SqlGates};
 use nanocode_durability_core::{Sql, SqlAccess, SqlStatement};
-use remorse::tasks::{ResumeCause, TaskEvent, task_event_turn};
+use remorse::tasks::{ResumeCause, TaskEvent, TurnLimit, task_event_turn};
 use remorse::{
     Error, RequestId, Scope, SessionBinding, SessionId, SessionRegistry, SessionStart,
     conversation::{
@@ -953,14 +953,25 @@ pub async fn execute(
                         }
                         if let Some(last) = conversation.turns.last() {
                             after = Some(last.request.clone());
-                            if matches!(last.state, TurnState::Interrupted { .. })
-                                && matches!(
-                                    event.cause,
+                            if let TurnState::Interrupted { reason, .. } = &last.state {
+                                let allowed = match &event.cause {
                                     ResumeCause::UserFollowup { .. }
-                                        | ResumeCause::InputAnswered { .. }
-                                )
-                            {
-                                acknowledge = after.clone();
+                                    | ResumeCause::InputAnswered { .. } => true,
+                                    ResumeCause::HostContinuation {
+                                        previous, limit, ..
+                                    } => {
+                                        previous == &last.request
+                                            && matches!(
+                                                (limit, reason),
+                                                (TurnLimit::Requests, StopReason::BudgetExhausted)
+                                                    | (TurnLimit::Deadline, StopReason::Failed)
+                                            )
+                                    }
+                                    _ => false,
+                                };
+                                if allowed {
+                                    acknowledge = after.clone();
+                                }
                             }
                         }
                     } else if started_at_ms.is_some() {
@@ -1385,15 +1396,21 @@ pub async fn execute(
             report,
         } => {
             let run = active(&state, &log, &process, &request, false).await?;
+            let mut limit = None;
             let answer = if run.stopping {
                 Err(StopReason::Cancelled)
             } else if let Some(refusal) = run.refusal {
+                if matches!(refusal, Refusal::Requests) {
+                    limit = Some(TurnLimit::Requests);
+                }
                 Err(refusal.reason())
             } else if run.recovering && !run.native_started && run.requests == 0 {
                 Err(StopReason::RecoveryRequired)
             } else if nanocode_platform::unix_millis() >= run.deadline_ms {
                 if run.event.is_none() {
                     let _ = log.observe_deadline(&request).await;
+                } else if run.requests > 0 {
+                    limit = Some(TurnLimit::Deadline);
                 }
                 Err(StopReason::Failed)
             } else if let Some(report) = report.filter(|r| {
@@ -1415,6 +1432,13 @@ pub async fn execute(
             let completed = answer
                 .as_ref()
                 .is_ok_and(|text| remorse::conversation::has_foreground_answer(text));
+            let mut receipt = json!({"finished":true,"completed":completed});
+            if run.event.is_some()
+                && !matches!(run.size_recovery, SizeRecovery::Pending)
+                && let Some(limit) = limit
+            {
+                receipt["limit"] = json!(limit);
+            }
             if shared {
                 log.finish(&request, answer).await?;
             } else {
@@ -1423,7 +1447,7 @@ pub async fn execute(
             state.finish_children(&request, completed);
             state.execution = None;
             save(&*sql, limits, &state).await?;
-            Ok(json!({"finished":true,"completed":completed}))
+            Ok(receipt)
         }
     }
 }

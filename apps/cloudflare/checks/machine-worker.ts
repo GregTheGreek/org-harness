@@ -18,7 +18,7 @@ export class SessionObject extends HostSession {
 
 type FixtureEnv = Env & { FIXTURE_JWKS: string; FIXTURE_BOXD: string; FIXTURE_GIT: string }
 // A string step is a plain text answer, such as the decision model's YES or NO.
-type Step = { name: string; input: unknown } | { hang: true } | string | null
+type Step = { name: string; input: unknown; tokens?: number } | { hang: true } | { delay: number } | string | null
 
 // A signed-in synthetic Claude plan. The fixture's fetch answers for Anthropic.
 export class MockPlans extends DurableObject<FixtureEnv> {
@@ -71,13 +71,18 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     // The default memory review of a private chat runs in the background; it gets a plain answer and leaves the script to the turns.
     if (body.includes('"org_review_finish"')) return Provider.response(null, 'claude', 'No proposals.')
     requests.push(body)
+    if (JSON.parse(body).compaction?.type === 'summarize') return Provider.compaction('BUILD_SUMMARY', 100)
     if (!steps.length) throw new Error('Scripted provider exhausted')
     const step = steps.shift()!
     if (step && typeof step === 'object' && 'hang' in step) {
       await scheduler.wait(Host.chatPolicy.timeout_ms)
       throw new Error('Expected a session reset')
     }
-    return typeof step === 'string' ? Provider.response(null, 'claude', step) : Provider.response(step, 'claude', 'Machine answer')
+    if (step && typeof step === 'object' && 'delay' in step) {
+      await scheduler.wait(step.delay)
+      return Provider.response(null, 'claude', 'Late answer')
+    }
+    return typeof step === 'string' ? Provider.response(null, 'claude', step) : Provider.response(step, 'claude', 'Machine answer', undefined, step?.tokens)
   }
   blocked++
   throw new Error('Outbound fetch is forbidden in this fixture: ' + url)
@@ -89,6 +94,11 @@ export default {
     boxd = env.FIXTURE_BOXD
     git = env.FIXTURE_GIT
     const url = new URL(request.url)
+    if (url.pathname === '/__fixture/short-turns' && request.method === 'POST') {
+      Host.chatPolicy.requests_per_turn = 6
+      Host.chatPolicy.timeout_ms = 5000
+      return Response.json(Host.chatPolicy)
+    }
     if (url.pathname === '/__fixture/script' && request.method === 'POST') {
       steps = await request.json() as Step[]
       requests.length = 0

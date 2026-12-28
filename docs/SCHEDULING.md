@@ -47,12 +47,23 @@ case a notification was lost. Both wakes use the same reservation checks.
 3. At the guard, tool and provider boundaries, Rust checks current membership,
    binding, nonterminal state, latest event and the exact reserved revision.
    The execution timeout starts at reservation. Reopening a session cannot
-   grant another full timeout. Only a human follow-up or an answer can continue
-   after an interrupted task conversation. Timers cannot acknowledge it.
+   grant another full timeout. A follow-up or an answer can acknowledge an
+   interruption. A timer alone cannot.
 4. `Team::task_finish` accepts an identical retry of the original reservation
    and outcome. The private session retains its settlement until confirmed and
    then acknowledges the exact request. A cancelled or late turn cannot count
    as successful. Human acceptance remains separate from a reviewable result.
+5. If a running Thread reaches 10 minutes or 200 model requests, the
+   [session](../apps/cloudflare/host/SessionObject.ts) saves a pending continuation
+   after settlement. While its machine lease holds, it checks for processes
+   running as `agent` about once a minute without spending model calls. Once
+   clear, or with no attached machine, Rust checks the same revision and limit
+   and queues a `host_continuation` event for the interrupted request. It asks
+   the agent to verify earlier results before continuing. It adds no message
+   from a person. Each new turn rechecks the sender and quota. A newer message,
+   saved outcome, question, cancellation or archive supersedes the pending event.
+   After six consecutive continuations the Thread needs a new instruction.
+   Other failures, including oversized requests, do not trigger a continuation.
 
 If the directory loses the admission reply, the next pass sees the existing
 reservation. It returns `waiting` until the saved deadline, then `settle` with

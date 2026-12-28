@@ -7,6 +7,7 @@ import * as Session from './Session.ts'
 import * as ToolQuestions from './ToolQuestions.ts'
 
 export type TurnHandoff = { request: string; process: string; deadline_ms: number }
+export type TaskLimit = 'deadline' | 'requests'
 export type Identity = { scope: Session.Scope; session: string }
 export type Policy = { max_turns: number; requests_per_turn: number; timeout_ms: number; request_bytes: number }
 /** `event` marks a task turn: the task event that the organization admitted. The organization then checks the session with the task permit rule. */
@@ -279,9 +280,14 @@ export async function create(options: create.Options) {
       job.abort.abort()
     } finally {
       clearTimeout(timer)
-      try { if (!(command('finish', { report }) as { completed: boolean }).completed) report = null }
+      let limit: TaskLimit | undefined
+      try {
+        const receipt = command('finish', { report }) as { completed: boolean; limit?: TaskLimit }
+        if (!receipt.completed) report = null
+        limit = receipt.limit
+      }
       catch { report = null; command('finish', { report: null }) }
-      options.finished?.(input.request, report)
+      options.finished?.(input.request, report, limit)
     }
   }
   return {
@@ -378,7 +384,7 @@ export declare namespace create {
     beforeTurn?(request: string, resumed: boolean): Promise<void>
     /** The admitted task event, for a session that is attached to a task. */
     event?: unknown
-    /** Called one time when a turn ends. `report` is null when the turn did not confirm cleanly. */
-    finished?(request: string, report: Contracts.TurnReport | null): void
+    /** Called one time when a turn ends. `report` is null when the turn did not confirm cleanly; `limit` then names the host limit that stopped it, if one did. */
+    finished?(request: string, report: Contracts.TurnReport | null, limit?: TaskLimit): void
   }
 }

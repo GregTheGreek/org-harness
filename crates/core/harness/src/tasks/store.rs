@@ -285,6 +285,50 @@ impl ScopedTasks {
         let task = task.preview_by(expected, change, by, now_ms)?;
         self.commit_transition(expected, task, resumes).await
     }
+    /// Only the scheduler can resume a settled limit. A newer instruction or a
+    /// durable stop condition wins, even if the original wake arrives twice.
+    pub async fn continue_after_limit(
+        &self,
+        binding: &SessionBinding,
+        revision: u64,
+        limit: TurnLimit,
+    ) -> Result<bool, Error> {
+        binding.authorize(&self.scope)?;
+        let mut task = self.read(binding.context().task()).await?;
+        task.authorize(binding)?;
+        let TaskState::Running { cause } = &task.state else {
+            return Ok(false);
+        };
+        if task.revision != revision || self.archived().await?.contains(binding.context().task()) {
+            return Ok(false);
+        }
+        let number = match cause {
+            ResumeCause::HostContinuation { number, .. } if *number >= 6 => return Ok(false),
+            ResumeCause::HostContinuation { number, .. } => number + 1,
+            _ => 1,
+        };
+        let attempts =
+            TaskAttempts::open(self.sql.clone(), self.scope.clone(), self.max_bytes).await?;
+        if !matches!(attempts.at(binding, revision).await?, Some(TaskAttempt {
+            state: AttemptState::Failed { reason, .. }, ..
+        }) if reason == limit.reason())
+        {
+            return Ok(false);
+        }
+        let event = self.event_at(binding, revision).await?;
+        let (previous, _) = task_event_turn(&self.scope, &event)?;
+        task.member_input_ms = None;
+        task.state = TaskState::Running {
+            cause: ResumeCause::HostContinuation {
+                previous,
+                limit,
+                number,
+            },
+        };
+        self.commit_transition(revision, task.advance()?, true)
+            .await?;
+        Ok(true)
+    }
     async fn commit_transition(
         &self,
         expected: u64,

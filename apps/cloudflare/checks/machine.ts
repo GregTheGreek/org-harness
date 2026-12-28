@@ -402,7 +402,7 @@ const newSession = async () => {
 type Task = { id: string; session: string; revision: number; details: { title: string }; state: { status: string; cause?: Record<string, unknown> }; attempt?: { revision: number; state: { status: string } }; archived: boolean }
 /** The task titled `title` once a turn for a revision after `revision` settled, as `identity` reads it in Activity. */
 async function task(title: string, revision = 0, identity = owner): Promise<Task> {
-  const deadline = Date.now() + 60_000
+  const deadline = Date.now() + 90_000
   for (;;) {
     const found = ((await api({ op: 'activity' }, 200, identity)).places as { tasks: Task[] }[]).flatMap(place => place.tasks).find(t => t.details.title === title)
     if (found && found.attempt && found.attempt.revision > revision && ['finished', 'failed'].includes(found.attempt.state.status)) return found
@@ -835,6 +835,53 @@ try {
   // Every copy was locked down before its first attach.
   Assert.deepEqual([...stub.forks.keys()].map(id => stub.locked.get(id)), [...stub.forks.keys()].map(() => ({ auth: 'on', ssh: false, hibernate: 600 })))
   console.log('PASS a task pushes through a one-use grant for its own branch as the member who asked; GitHub signs each commit as the App bot with the member as co-author, and the member moves master; the machine and the model never see a token; accepting the task deletes its machine')
+
+  // Shorten the limits only in this fixture. The host should wait for the build without asking the model to poll it.
+  Assert.ok((await fetch(base + '/__fixture/short-turns', { method: 'POST' })).ok)
+  const long = 'Run the long build'
+  const busyChat = await newSession()
+  calls()
+  forkCalls()
+  stub.agentBusy = true
+  // Leave enough history to summarize a prefix and preserve the most recent tools.
+  await turn(busyChat, 'long', [create(long, 'long'), 'Started.', 'YES', forkShell, forkShell, shell,
+    { ...shell, tokens: 250_000 }, shell, done(3), null])
+  const paused = await task(long)
+  Assert.equal(paused.attempt!.state.status, 'failed', JSON.stringify(paused))
+  Assert.equal(paused.attempt!.revision, 2)
+  const until = Date.now() + 10_000
+  while (![...stub.calls, ...stub.forkCalls].includes('Exec pgrep')) {
+    Assert.ok(Date.now() < until, 'the host never checked for the running build')
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  await new Promise(resolve => setTimeout(resolve, 500))
+  const waiting = await requests()
+  Assert.equal(JSON.parse(waiting.requests[7]!).compaction?.type, 'summarize')
+  Assert.equal(waiting.unused, 2)
+  const machine = (await held()).find(([, session]) => session === paused.session)![0]
+  stub.agentBusy = false
+  const continued = await task(long, 2)
+  Assert.equal(continued.attempt!.state.status, 'finished', JSON.stringify(continued))
+  Assert.equal(continued.state.status, 'reviewable', JSON.stringify(continued))
+  Assert.equal((await held()).find(([, session]) => session === continued.session)![0], machine)
+  const longRun = await requests()
+  Assert.equal(longRun.unused, 0)
+  Assert.match(longRun.requests[4]!, /fork-9/)
+  const resumedRequest = longRun.requests[9]!
+  Assert.match(resumedRequest, /host_continuation.*requests/)
+  Assert.match(resumedRequest, /BUILD_SUMMARY/)
+  Assert.doesNotMatch(resumedRequest, /fork-9/)
+  Assert.match(resumedRequest, /auto-16/)
+  console.log('PASS a Thread waits for the build after its request limit, then resumes on the same machine')
+
+  const slow = 'Check the last result'
+  await said(room, 'slow', [create(slow, 'slow'), 'Started.', 'NO', { delay: 6000 }, 'NO', done(3, false), null], member)
+  const recovered = await task(slow, 2, member)
+  Assert.equal(recovered.state.status, 'reviewable', JSON.stringify(recovered))
+  Assert.ok(await seen(/host_continuation.*deadline/))
+  const resumed = await api({ op: 'task_conversation', session: recovered.session }, 200, member)
+  Assert.deepEqual(resumed.turns.map((turn: { prompt: string }) => turn.prompt), ['', ''])
+  console.log('PASS a Space Thread without a machine resumes after its deadline without posting as the member')
 } catch (error) {
   console.error(Buffer.concat(logs).toString().slice(-4000))
   console.error(Buffer.concat(stub.logs).toString().slice(-2000))

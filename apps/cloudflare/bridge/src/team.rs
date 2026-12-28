@@ -115,6 +115,12 @@ pub enum Request {
         binding: Box<remorse::SessionBinding>,
         attempt: Box<remorse::tasks::TaskAttempt>,
         error: Option<String>,
+        limit: Option<remorse::tasks::TurnLimit>,
+    },
+    TaskContinue {
+        binding: Box<remorse::SessionBinding>,
+        revision: u64,
+        limit: remorse::tasks::TurnLimit,
     },
 }
 
@@ -308,10 +314,20 @@ pub async fn execute(sql: Arc<dyn Sql + Send + Sync>, command: Command) -> Resul
             binding,
             attempt,
             error,
+            limit,
         } => {
+            let error = limit.map(|limit| limit.reason().to_owned()).or(error);
             team.task_finish(&command.principal, &binding, &attempt, error)
                 .await
         }
+        Request::TaskContinue {
+            binding,
+            revision,
+            limit,
+        } => team
+            .task_continue(&command.principal, &binding, revision, limit)
+            .await
+            .map(|continued| json!({"continued":continued})),
     };
     TEAM.with_borrow_mut(|slot| *slot = Some((key, team)));
     Ok(match result {

@@ -748,6 +748,21 @@ impl Team {
         Ok(())
     }
 
+    /// Queue a fresh event under the same binding. Admission rechecks the sender and quota.
+    pub async fn task_continue(
+        &self,
+        principal: &PrincipalId,
+        binding: &SessionBinding,
+        revision: u64,
+        limit: tasks::TurnLimit,
+    ) -> Result<bool> {
+        let scope = self.task_scope(principal, binding).await?;
+        self.catalog_for(binding).await?.check(binding).await?;
+        let tasks =
+            tasks::ScopedTasks::open(self.sql.clone(), scope, self.policy.state_bytes).await?;
+        Ok(tasks.continue_after_limit(binding, revision, limit).await?)
+    }
+
     /// Records how an admitted task turn ended. `error` is the reason when the turn did not confirm cleanly.
     pub async fn task_finish(
         &self,

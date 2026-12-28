@@ -12,6 +12,9 @@ pub fn task_event_turn(
     ))?;
     let mut payload = serde_json::to_string(event)?;
     let instruction = match &event.cause {
+        ResumeCause::HostContinuation { .. } => {
+            " The host interrupted the last turn at a limit. Inspect prior results and any build logs or shell sessions before continuing. A stopped process does not prove success. Never repeat an uncertain action."
+        }
         ResumeCause::InputAnswered {
             input_kind: TaskInputKind::BrowserAction,
             answer,

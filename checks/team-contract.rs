@@ -430,6 +430,26 @@ async fn parallel_task_contract(sql: Arc<dyn Sql + Send + Sync>) -> Result<()> {
     assert_eq!(followed["task"]["event"]["cause"]["kind"], "user_followup");
     assert_eq!(followed["task"]["event"]["cause"]["followed_by"], "owner");
     assert_eq!(followed["task"]["sender"], "owner");
+
+    use remorse::tasks::TurnLimit;
+    let mut current = followed;
+    for number in 1..=7 {
+        let (binding, attempt) = finish(&current["task"])?;
+        let revision = attempt.revision;
+        assert!(!team.task_continue(&owner, &binding, revision, TurnLimit::Deadline).await?);
+        team.task_finish(&owner, &binding, &attempt, Some(TurnLimit::Deadline.reason().into())).await?;
+        assert!(!team.task_continue(&owner, &binding, revision, TurnLimit::Requests).await?);
+        let queued = team.task_continue(&owner, &binding, revision, TurnLimit::Deadline).await?;
+        assert_eq!(queued, number <= 6);
+        assert!(!team.task_continue(&owner, &binding, revision, TurnLimit::Deadline).await?);
+        if !queued { break; }
+        let next = pass!();
+        assert_eq!(next["task"]["binding"], current["task"]["binding"]);
+        assert_eq!(next["task"]["sender"], "owner");
+        assert_eq!(next["task"]["event"]["cause"], json!({"kind":"host_continuation",
+            "previous":current["task"]["request"],"number":number,"limit":"deadline"}));
+        current = next;
+    }
     Ok(())
 }
 

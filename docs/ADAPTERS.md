@@ -448,7 +448,7 @@ If the summary request itself cannot fit, the turn stops.
 
 | Interrupted reason | What to do |
 | --- | --- |
-| `budget_exhausted` | The next model request exceeded `requests_per_turn`. Inspect existing work. Submit a fresh, scoped message with the interrupted ID in both `after` and `acknowledge` if more work is needed. |
+| `budget_exhausted` | The next model request exceeded `requests_per_turn`. Hosted task Threads [can resume automatically](SCHEDULING.md#hosted-execution) after this limit or the turn deadline. For a direct chat or Space reply, inspect existing work and submit a fresh, scoped message with the interrupted ID in both `after` and `acknowledge` if more work is needed. |
 | `request_too_large` | The host or provider rejected the request size and automatic recovery was unavailable or failed. Inspect earlier effects and [review a clean continuation](LOCAL.md#clean-continuation-after-an-oversized-request). The session and organization objects check the source snapshot and current permissions. Concurrent work can advance the original session. |
 | `recovery_required` | A continuation stopped before the host observed native admission or a model request. Inspect native pending state and receipts. Preserve the session for review. |
 
