@@ -226,7 +226,11 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       const places = 'ok' in listed ? (listed.ok as { places: { tasks: { session: string }[] }[] }).places : []
       if (!places.some(place => place.tasks.some(task => task.session === session))) return json(404, { error: 'Task not found' })
       const stub = Host.session(env, session)
-      return json(200, await stub.provisioned() ? await stub.transcript() : { turns: [] })
+      if (!await stub.provisioned()) return json(200, { turns: [] })
+      // Images attached to a follow-up or answer, by ID; GET /images/thread/<session>/<id> serves each.
+      const transcript = await stub.transcript() as { turns: { request: string; images?: string[] }[] }
+      Images.label(transcript.turns, await stub.attachedImages())
+      return json(200, transcript)
     }
     if (op === 'model_roles') {
       if (who.principal !== 'owner') return json(403, { error: 'Only the owner picks models.' })
@@ -286,6 +290,34 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     delete (operation as { attached?: unknown }).attached
     if (images.length) (operation as { attached?: number }).attached = images.length
   }
+  // A thread's follow-up or answer may carry images, as a chat message does. They are stored with the thread's session for the
+  // revision the change makes, before the change, so its turn always finds them; a refused change drops them.
+  let threadImages: { session: string; revision: number } | undefined
+  if ((op === 'space_task_change' || op === 'tasks') && (operation as { images?: unknown }).images !== undefined) {
+    type ThreadChange = { id?: unknown; revision?: unknown; change?: { command?: unknown; message?: unknown; answer?: unknown } }
+    const change = (op === 'space_task_change' ? operation : operation.command?.command === 'change' ? operation.command : undefined) as ThreadChange | undefined
+    const kind = change?.change?.command
+    if (!change || (kind !== 'followup' && kind !== 'answer') || typeof change.id !== 'string' || !Number.isSafeInteger(change.revision))
+      return json(400, { error: 'Only a follow-up or an answer carries images.' })
+    const read = await Images.read((operation as { images?: unknown }).images)
+    if ('error' in read) return json(400, { error: read.error })
+    delete (operation as { images?: unknown }).images
+    if (read.length) {
+      // A thread message needs text, so an images-only one says what it sent.
+      const field = kind === 'followup' ? 'message' : 'answer'
+      if (typeof change.change![field] !== 'string' || !(change.change![field] as string).trim())
+        change.change![field] = `Sent ${read.length === 1 ? 'an image' : `${read.length} images`}.`
+      const listed = await desk({ kind: 'operation', operation: { op: 'activity' } })
+      const places = 'ok' in listed ? (listed.ok as { places: { kind: string; space?: string; tasks: { id: string; session: string }[] }[] }).places : []
+      const place = places.find(place => op === 'space_task_change' ? place.kind === 'space' && place.space === (operation as { space?: unknown }).space : place.kind === 'private')
+      const found = place?.tasks.find(task => task.id === change.id)
+      if (!found) return json(404, { error: 'Thread not found' })
+      threadImages = { session: found.session, revision: (change.revision as number) + 1 }
+      await Host.session(env, found.session).taskImagesPut(threadImages.revision, read)
+    }
+  }
+  const dropThreadImages = () => threadImages ? Host.session(env, threadImages.session).taskImagesDrop(threadImages.revision)
+    .catch(error => console.error('thread images not dropped:', error instanceof Error ? error.message.slice(0, 300) : 'error')) : undefined
   const control = { kind: 'operation', operation, space_writers: op === 'space_writer' ? env.SPACE_WRITERS : undefined }
   const space = (operation as { space?: unknown }).space
   // The space's running reply lives in its session object: settle a finished one before reading, and show progress.
@@ -308,6 +340,7 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
       .catch(error => console.error('machine sweep failed:', error instanceof Error ? error.message.slice(0, 300) : 'error'))
   }
   catch (error) {
+    await dropThreadImages()
     console.error('desk operation failed:', op, error instanceof Error ? error.message.slice(0, 300) : 'error')
     return json(409, { error: 'The desk refused this operation.' })
   }
@@ -318,7 +351,10 @@ async function deskApi(request: Request, options: deskApi.Options): Promise<Resp
     const target = teammates(env).find(([, member]) => member.principal === (operation as { principal: string }).principal)?.[1]
     if (target && await admit(target, { organization, policy })) reply = await desk(control)
   }
-  if (!('ok' in reply)) return json(reply.denied ? 401 : 409, { error: reply.error })
+  if (!('ok' in reply)) {
+    await dropThreadImages()
+    return json(reply.denied ? 401 : 409, { error: reply.error })
+  }
   // The organization deleted the records first; each session object still holds that chat's transcript and review.
   // Repeating the delete returns the same sessions, so a failed erase can finish later.
   if (op === 'delete_session' || op === 'delete_space') {
@@ -519,17 +555,20 @@ declare namespace deskChat {
 }
 
 /**
- * `GET /images/chat/<session>/<id>` or `/images/space/<space>/<id>`: one attached image, for a member who can read that
+ * `GET /images/chat/<session>/<id>`, `/images/space/<space>/<id>` or `/images/thread/<task session>/<id>`: one attached image, for a member who can read that
  * chat. Every refusal looks the same, so a link reveals nothing about a chat the reader cannot open.
  */
 async function image(env: Env, who: SignedIn, url: URL): Promise<Response> {
   const [, , kind, chat, id, ...rest] = url.pathname.split('/')
-  if (url.search || rest.length || (kind !== 'chat' && kind !== 'space') || !identifier.test(chat ?? '') || !/^[0-9a-f]{64}$/.test(id ?? ''))
+  if (url.search || rest.length || (kind !== 'chat' && kind !== 'space' && kind !== 'thread') || !identifier.test(chat ?? '') || !/^[0-9a-f]{64}$/.test(id ?? ''))
     return plain(404, 'Not found')
   const desk = (request: unknown) => Host.organization(env).desk({ policy: Host.deskPolicy(env), principal: who.principal, automatic: Host.taskMember, request })
+  // A thread's images go to a member whose activity lists the thread, as its transcript does.
   const readable = kind === 'chat' ? await desk({ kind: 'binding', session: chat })
+    : kind === 'thread' ? await desk({ kind: 'operation', operation: { op: 'activity' } }).then(listed => 'ok' in listed &&
+        (listed.ok as { places: { tasks: { session: string }[] }[] }).places.some(place => place.tasks.some(task => task.session === chat)) ? listed : { error: 'not listed', denied: false })
     : await desk({ kind: 'operation', operation: { op: 'space_messages', space: chat, after: Number.MAX_SAFE_INTEGER } })
-  const found = 'ok' in readable ? await Images.store(env, kind === 'chat' ? { session: chat! } : { space: chat! }).image(id!) : null
+  const found = 'ok' in readable ? await Images.store(env, kind === 'space' ? { space: chat! } : { session: chat! }).image(id!) : null
   if (!found) return plain(404, 'Not found')
   // An image never changes under its ID, so the reader's browser may keep it for a day.
   return new Response(found.bytes, { headers: { 'content-type': found.type, 'cache-control': 'private, max-age=86400', 'x-content-type-options': 'nosniff',

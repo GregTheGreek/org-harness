@@ -822,6 +822,25 @@ thread's box sends a `followup` change, or the answer to the task's pending
 question. A `followup` change to a task waiting on its question becomes that
 answer, from any control, so a message from a stale view still answers.
 
+A follow-up or answer can carry images, as a chat message can: add `images`,
+data URLs within the same limits as `conversation_send`, next to the change.
+
+```json
+{"op":"space_task_change","space":"<space>","id":"<task>","revision":7,"change":{"command":"followup","message":"Match this"},"images":["data:image/png;base64,<base64>"]}
+```
+
+```json
+{"op":"tasks","command":{"command":"change","id":"<task>","revision":7,"change":{"command":"answer","request":"<request>","answer":"option 2"}},"images":["data:image/jpeg;base64,<base64>"]}
+```
+
+The Worker stores them with the thread's session for the revision the change
+makes, before the change, and drops them when the change is refused. The
+thread's next turn reads them as image input. A message with images and no
+text is sent as `Sent an image.` or `Sent N images.`, because task text cannot
+be empty. `task_conversation` lists each turn's image IDs under `images`, and
+`GET /images/thread/<task session>/<id>` serves each one to a member whose
+`activity` lists the thread. Images on any other change get 400.
+
 The thread opens as a chat at `?thread=<task ID>`, under the chat or space that
 started it, and reads, answers, opens and closes as that chat does. The
 numbered options of a pending question show as choices. A turn nobody wrote

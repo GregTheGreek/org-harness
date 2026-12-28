@@ -476,6 +476,27 @@ export class SessionObject extends DurableObject<Env> {
       sql.exec('INSERT INTO chat_attached (request, ord, id, seq) VALUES (?, ?, ?, ?)', request, ord, image.id, seq ?? null)
     })
   }
+  /** Images for the task event at `revision`, from a person's follow-up or answer. The Worker stores them before the change, so
+   * they are here before the turn starts, and drops them when the change is refused. */
+  #taskImageTable() {
+    const sql = this.ctx.storage.sql
+    sql.exec('CREATE TABLE IF NOT EXISTS task_images (revision INTEGER NOT NULL, ord INTEGER NOT NULL, id TEXT NOT NULL, type TEXT NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (revision, ord))')
+    return sql
+  }
+  async taskImagesPut(revision: number, images: Images.Image[]): Promise<void> {
+    this.ctx.storage.transactionSync(() => {
+      const sql = this.#taskImageTable()
+      sql.exec('DELETE FROM task_images WHERE revision = ?', revision)
+      images.forEach((image, ord) => sql.exec('INSERT INTO task_images (revision, ord, id, type, bytes) VALUES (?, ?, ?, ?, ?)', revision, ord, image.id, image.type, image.bytes))
+    })
+  }
+  async taskImagesDrop(revision: number): Promise<void> {
+    this.#taskImageTable().exec('DELETE FROM task_images WHERE revision = ?', revision)
+  }
+  #taskImages(revision: number): Images.Image[] {
+    return this.#taskImageTable().exec<{ id: string; type: string; bytes: ArrayBuffer }>('SELECT id, type, bytes FROM task_images WHERE revision = ? ORDER BY ord', revision)
+      .toArray().map(row => ({ ...row, bytes: new Uint8Array(row.bytes) }))
+  }
   /** Image IDs by message, for the messages that have images. */
   async attachedImages(): Promise<Map<string, string[]>> {
     const attached = new Map<string, string[]>()
@@ -640,7 +661,10 @@ export class SessionObject extends DurableObject<Env> {
           waitUntil: pending => { work.push(pending); this.ctx.waitUntil(pending) } })
         active.chat = chat
         await checkTaskDispatch()
-        await chat.control(identity, { op: 'send', request: task.request, prompt: task.prompt, after: null, acknowledge: null, event: task.event })
+        // Images a person attached to the follow-up or answer behind this event reach the model as image input.
+        const images = this.#taskImages((task.event as { revision: number }).revision)
+        await chat.control(identity, { op: 'send', request: task.request, prompt: task.prompt, after: null, acknowledge: null, event: task.event,
+          ...(images.length ? { images: images.map(Images.dataUrl) } : {}) }, undefined, images.length ? fresh => this.#attachImages(task.request, images, fresh) : undefined)
         await Promise.all(work)
       } catch (error) { console.error('task turn failed:', error instanceof Error ? error.message.slice(0, 300) : 'error') }
       finally {

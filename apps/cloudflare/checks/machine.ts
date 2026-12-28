@@ -634,15 +634,27 @@ try {
   Assert.equal(((await api({ op: 'task_conversation', session: spaceTask.session }, 200, member)).turns as unknown[]).length, 2)
   // Someone other than the thread's starter comments in the thread itself and steers it; its next turn runs as them.
   await fetch(base + '/__fixture/script', { method: 'POST', body: JSON.stringify([shell, done(steeredTask.revision + 1), null]) })
-  const commented = await api({ op: 'space_task_change', space: room, id: steeredTask.id, revision: steeredTask.revision, change: { command: 'followup', message: 'Rename the route to /v2/projects.' } })
+  // The comment carries an image, as a chat message can; an image on a change that is not a follow-up or answer is refused.
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACAQMAAACnuvRZAAAAA1BMVEUiqmZsij9aAAAADElEQVQI12NgYGAAAAAEAAEnNCcKAAAAAElFTkSuQmCC'
+  const pngId = Crypto.createHash('sha256').update(Buffer.from(png.split(',')[1]!, 'base64')).digest('hex')
+  await api({ op: 'space_task_change', space: room, id: steeredTask.id, revision: steeredTask.revision, change: { command: 'accept' }, images: [png] }, 400)
+  const commented = await api({ op: 'space_task_change', space: room, id: steeredTask.id, revision: steeredTask.revision, change: { command: 'followup', message: 'Rename the route to /v2/projects.' }, images: [png] })
   Assert.equal(commented.task.state.cause.followed_by, 'owner', JSON.stringify(commented))
   const commentedTask = await task(routes, steeredTask.revision, member)
   Assert.equal(commentedTask.session, spaceTask.session)
   Assert.equal(commentedTask.attempt!.state.status, 'finished', JSON.stringify(commentedTask))
+  Assert.ok((await requests()).requests.some(request => request.includes('Rename the route') && request.includes('iVBORw0KGgoAAAANSUhEUgAAAAM')), 'the thread turn reads the image')
   // The thread shows what each person typed, never the host's wrapper for the model; its start turn has no message.
   const typed = ((await api({ op: 'task_conversation', session: spaceTask.session }, 200, member)).turns as { prompt: string }[]).map(turn => turn.prompt)
   Assert.deepEqual(typed, ['', 'Also change the parameters of the xyz route.', 'Rename the route to /v2/projects.'])
-  console.log('PASS in a space, a contributor\'s request starts a task on its own machine, another contributor\'s follow-up joins it on that machine, someone other than its starter steers it from the thread itself, and members read its thread')
+  Assert.deepEqual(((await api({ op: 'task_conversation', session: spaceTask.session }, 200, member)).turns as { images?: string[] }[]).map(turn => turn.images ?? []), [[], [], [pngId]])
+  const picture = async (id: string, identity = member) => {
+    const response = await fetch(`${base}/images/thread/${spaceTask.session}/${id}`, { headers: { 'cf-access-jwt-assertion': identity } })
+    return [response.status, Buffer.from(await response.arrayBuffer()).toString('base64')]
+  }
+  Assert.deepEqual(await picture(pngId), [200, png.split(',')[1]])
+  Assert.equal((await picture('0'.repeat(64)))[0], 404)
+  console.log('PASS in a space, a contributor\'s request starts a task on its own machine, another contributor\'s follow-up joins it on that machine, someone other than its starter steers it from the thread itself with an image, and members read its thread and image')
 
   // At most three machines are awake. Held ones are never put to sleep, so a fourth task runs without a machine.
   Assert.equal((await api(hand_('revoke'))).machine.state, 'Hibernated')
