@@ -790,7 +790,7 @@ tasks recorded by hand, delegated by a host or recorded before origins were kept
 The view nests a task under its origin chat, or under the task whose own session
 recorded it, and draws no other parent. It shows no transcripts or model reasoning.
 Open it from the rail, or from a chat or space header, which filters it to that
-chat or space. A space task's origin opens the space's chat.
+chat or space. A space task's origin opens the space's chat. The panel beside the chat stays open beside every chat and space, threads included: a thread shows the panel of its root chat or space, so its work is listed with the place it belongs to. A member can still hide it with the panel toggle, which remembers the choice; below 1100px it is not drawn and the rail and sidebar drawer apply as before.
 
 `archive_task` moves a task out of the lists, or back: one of the caller's own
 private tasks, or, with `space`, a task of an open space they contribute to.
