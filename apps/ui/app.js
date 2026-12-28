@@ -1180,6 +1180,8 @@ function render(jump = false) {
     if (status === 'unavailable') reply.push(node('div', 'status error', unavailable(reason)));
     const started = chat ? threadsOf(chat).filter(c => c.origin === turn.request) : [];
     if (started.length) { const cards = node('div', 'thread-cards'); cards.append(...started.map(threadCard)); reply.push(cards); }
+    const namedThreads = shown && chat && window.threads ? window.threads.named(chat, answer) : [];
+    if (namedThreads.length) { const links = node('div', 'thread-cards'); links.append(...namedThreads); reply.push(links); }
     if (reply.length) row('agent', null, reply, shown ? answer : null);
   }
   // Messages still sending show like sent ones, dimmed; one the server did not confirm says so.

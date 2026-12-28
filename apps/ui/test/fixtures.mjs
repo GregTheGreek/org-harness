@@ -129,6 +129,7 @@ export function scenario(now) {
       task('pricing-brief', 'Draft the pricing brief', '01900000-0000-7000-8000-0000000000a2', { status: 'reviewable', summary: 'Drafted a one-page brief with three tiers' }),
       task('vendor-list', 'Collect vendor contacts', '01900000-0000-7000-8000-0000000000a3', { status: 'completed', summary: 'Collected 12 contacts' }),
       task('faq', 'Write the launch FAQ', '01900000-0000-7000-8000-0000000000a4', { status: 'recorded' }),
+      task('board-review', 'Wait for the board review', '01900000-0000-7000-8000-0000000000c1', { status: 'recorded' }, { origin: '01900000-0000-7000-8000-000000000002' }),
       task('offsite-hotels', 'Compare offsite hotels', '01900000-0000-7000-8000-0000000000a5', { status: 'completed', summary: 'Picked the lake hotel' }, { archived: true }),
     ],
   }

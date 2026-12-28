@@ -259,7 +259,21 @@
     // With images and no words, the host writes "Sent an image." as the person's text.
     await change(place, task, asked ? {command: 'answer', request: task.state.request, answer: job.prompt} : {command: 'followup', message: job.prompt}, app.sentImages(job));
   }
+  // Threads a chat started that its reply names by title, as cards that open each thread. Only the tasks this reader lists for the chat count.
+  const plainTitle = text => String(text || '').toLowerCase().replace(/[*_"'\u201c\u201d]/g, '').replace(/\s+/g, ' ').trim();
+  function namedIn(chat, answer) {
+    const said = plainTitle(answer);
+    return tasksOf(chat).filter(task => plainTitle(task.details.title) && said.includes(plainTitle(task.details.title))).map(task => {
+      const card = node('button', 'thread-card'); card.type = 'button';
+      const text = node('span', 'row-text');
+      text.append(node('span', 'name', task.details.title), node('span', 'detail', act.statusOf(task)[1]));
+      card.append(text, node('span', 'state', 'Open'));
+      card.addEventListener('click', () => open(task.id));
+      return card;
+    });
+  }
   window.threads = {
+    named: (chat, answer) => namedIn(chat, answer),
     open, ensure: id => ensure(id), load, send, fold, actions, archive, blocker,
     asks: chat => found(chat)?.task.state.status === 'waiting_for_input',
     overview: space => go({kind: 'overview', space}),

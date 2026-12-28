@@ -55,6 +55,8 @@ can reopen it after a reload. Open **Heartbeat context** in the Thread to see th
 original attachment. The Thread uses [private conversation memory](ORGANIZATION-MEMORY.md#remember-requests).
 Suggestions leave the schedule and pinned rules unchanged.
 
+Agent replies name threads by title. When a reply names a thread its chat or space started, the reply shows a card that opens that thread. The card lists only the threads the reader can see in that chat or space, so a link never opens a thread the reader cannot read. The sessions list sends no parent or origin, so the chat cannot find its threads from that list alone.
+
 ## Test the UI without Rust
 
 `scripts/check-ui` checks `apps/ui` against a mock API,
