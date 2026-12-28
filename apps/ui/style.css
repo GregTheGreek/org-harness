@@ -168,6 +168,14 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 .foot { flex: none; width: 100%; max-width: 672px; margin: 0 auto; padding: 0 8px 8px; }
 .card { border: 0; border-radius: 16px; box-shadow: var(--ring); background: #FAFAF8; }
 .card:focus-within { box-shadow: 0 0 0 1px rgba(0,0,0,0.16), 0 1px 2px rgba(0,0,0,0.05); }
+#queued { max-height: 28dvh; overflow: auto; border-bottom: 1px solid var(--border); padding: 4px 14px; }
+#queued:empty { display: none; }
+.queued-item { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; padding: 7px 0; }
+.queued-item + .queued-item { border-top: 1px solid var(--border); }
+.queued-item > div:first-child { flex: 1 1 180px; min-width: 0; }
+.queued-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.queued-label { color: var(--muted); font-size: 12px; font-weight: 550; }
+.queued-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 #notice { padding: 14px 8px 8px; border-bottom: 1px solid var(--border); }
 #notice:empty { display: none; }
 .notice-text { padding: 0 10px 6px; font-weight: 550; } .notice-text.error { color: var(--error); }
@@ -195,12 +203,13 @@ svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColo
 #attach:hover:not(:disabled) { background: var(--selected); }
 #attach svg { width: 16px; height: 16px; }
 .field { grid-column: 2; grid-row: 2; position: relative; min-width: 0; display: flex; border-radius: 18px; background: var(--bg); box-shadow: var(--ring); }
-#composer:has(.primary:not([hidden])) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
-#composer .primary { grid-column: 3; grid-row: 2; align-self: center; }
-#composer:has(.primary:not([hidden])) :is(#mic, #send) { grid-column: 4; align-self: center; }
-#composer:has(.primary:not([hidden])) #format { grid-column: 2 / -1; }
-#composer:has(#correct-reply:not([hidden])) #attach { display: none; }
-#composer:has(#correct-reply:not([hidden])) .field { grid-column: 1 / 3; }
+#composer:has(> .primary:not([hidden])) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+#composer > .primary { grid-column: 3; grid-row: 2; align-self: center; }
+#composer:has(> .primary:not([hidden])) :is(#mic, #send) { grid-column: 4; align-self: center; }
+#composer:has(> .primary:not([hidden])) #format { grid-column: 2 / -1; }
+#follow-actions { grid-column: 1 / -1; grid-row: 3; display: flex; align-items: center; justify-content: end; flex-wrap: wrap; gap: 8px; padding: 3px; }
+#follow-actions button { padding: 0 10px; font-size: 12px; height: 32px; }
+#save-draft { margin-right: auto; }
 #mic, #send { grid-column: 3; grid-row: 2; width: 34px; height: 34px; border-radius: 50%; }
 #mic { border: 0; background: var(--bg); box-shadow: var(--ring); color: var(--text); display: grid; place-items: center; }
 #format { grid-column: 2; grid-row: 3; display: flex; gap: 2px; padding: 0 4px; } #format[hidden], #mic[hidden], #send[hidden] { display: none; } #format svg { width: 15px; height: 15px; }

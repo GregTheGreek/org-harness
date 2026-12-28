@@ -165,8 +165,7 @@ async function loadChats(quiet = false) {
     const loaded = await Promise.all(page.entries.map(async ({session, archived}) => {
       const result = await api({op: 'conversation', session}).catch(() => null);
       if (!result) return {session, kind: 'private', archived, turns: [], readError: true};
-      const {turns} = result.conversation;
-      return {session, kind: 'private', archived, turns, model: result.host?.model, ...await pendingQuestion(session, turns)};
+      return {session, kind: 'private', archived, ...await privateState(session, result)};
     }));
     // A space the member just lost drops out of the list instead of failing the others.
     const shared = await Promise.all((snapshot.spaces || []).map(s => spaceTurns(s.id, chatOf(spaceKey(s.id))?.turns).then(turns => ({session: spaceKey(s.id), space: s.id, kind: 'space', turns}), () => null)));
@@ -184,12 +183,22 @@ async function loadChat(session) {
   if (isSpaceChat(chatOf(session))) { const chat = chatOf(session); chat.turns = await spaceTurns(chat.space, chat.turns); sortChats(); return; }
   const result = await api({op: 'conversation', session});
   host = result.host;
-  const {turns} = result.conversation;
-  const update = {turns, model: host.model, readError: false, ...await pendingQuestion(session, turns)};
+  const update = await privateState(session, result);
   if (!token) return;
   const chat = chatOf(session);
   if (chat) Object.assign(chat, update); else chats.push({session, kind: 'private', ...update});
   sortChats();
+}
+async function privateState(session, {conversation: {turns}, host}) {
+  const checkQueue = !!turns.length && (session === current || session === missing || outbox.some(j => j.session === session && j.queue));
+  const [question, queue] = await Promise.all([
+    pendingQuestion(session, turns),
+    checkQueue ? api({op: 'conversation_queue', session, command: {op: 'list'}}).catch(() => null) : undefined,
+  ]);
+  const previous = chatOf(session)?.queue;
+  const queueError = checkQueue && (!Number.isSafeInteger(queue?.revision) || !Array.isArray(queue?.items));
+  return {turns, model: host?.model, readError: false, ...question, continuation: host?.continuation,
+    queue: queueError ? null : previous?.revision > queue?.revision ? previous : queue, queueError};
 }
 const answered = new Set();
 async function pendingQuestion(session, turns) {
@@ -285,11 +294,13 @@ async function deliver(job) {
   let sent = false;
   try {
     if (job.question) { sent = await deliverAnswer(job); return; }
+    if (job.queue) { sent = await deliverQueued(job); return; }
     if (job.correction) {
       const {session, request, after, prompt} = job;
       if (!job.offered) {
         job.offered = true;
-        const receipt = await api({op: 'conversation_steer', session, request, after, prompt});
+        const receipt = await api(job.revision === undefined ? {op: 'conversation_steer', session, request, after, prompt}
+          : {op: 'conversation_promote_now', session, request, after, revision: job.revision});
         if (receipt.request !== request || receipt.after !== after) throw new Error('The correction receipt did not match this reply.');
       }
       await loadChat(session);
@@ -337,10 +348,15 @@ async function discard(job) {
   if (job.sending || job.editing) return;
   job.editing = true;
   try {
-    if (job.session) await loadChat(job.session);
+    if (job.queue) await checkQueueChange(job);
+    else if (job.session) await loadChat(job.session);
+    const chat = chatOf(job.session);
+    if (job.queue && job.prompt !== undefined && !chat?.queue) throw new Error('Check the queue before editing this message.');
     outbox = outbox.filter(j => j !== job);
     // A picked choice is not put back: its card returns. A draft in the box stays after the returned text, and its images join the returned ones.
-    if (!job.question && !job.choice && !Object.hasOwn(job, 'task') && !job.correction && !chatOf(job.session)?.turns.some(t => t.request === job.request)) restoreMessage(job);
+    const editable = job.queue ? job.prompt !== undefined && !queuedReceipt(job)
+      : !job.question && !job.choice && !Object.hasOwn(job, 'task') && !job.correction && !chat?.turns.some(t => t.request === job.request);
+    if (editable) restoreMessage(job);
     else release(job.images);
   } catch (error) { job.problem = error.message; }
   finally { job.editing = false; }
@@ -360,12 +376,105 @@ function correctionNote(prompt, status) {
 function hasCorrection(job) {
   return !!chatOf(job.session)?.turns.find(t => t.request === job.after)?.corrections?.some(c => c.request === job.request && c.prompt === job.prompt);
 }
+function queuedReceipt({session, queue: command}) {
+  const chat = chatOf(session), {request, prompt, op} = command;
+  const item = chat?.queue?.items.find(m => m.request === request);
+  if (op === 'delete') return !!chat?.queue && !item;
+  if (op === 'promote') return chat?.turns.some(t => t.request === request);
+  return item?.prompt === prompt || chat?.turns.some(t => t.request === request && t.prompt === prompt ||
+    t.corrections?.some(c => c.request === request && c.prompt === prompt));
+}
+async function checkQueueChange(job) {
+  await loadChat(job.session);
+  if (queuedReceipt(job)) return true;
+  if (job.queue.op !== 'delete' && chatOf(job.session)?.queue?.revision > job.queue.revision) await loadChat(job.session);
+  return queuedReceipt(job);
+}
+async function deliverQueued(job) {
+  const {session, queue: command} = job;
+  if (!job.offered) {
+    if (command.op === 'send_next' || command.op === 'promote') await window.decisions?.clockReady();
+    job.offered = true;
+    await api({op: 'conversation_queue', session, command, ...sentImages(job)});
+  }
+  if (!await checkQueueChange(job)) throw new Error('No matching update yet. Check the queue and reply before continuing.');
+  release(job.images);
+  if (command.op === 'promote' && session === current) reviewed = null;
+  return true;
+}
 const generatedTurn = turn => /^(org-(research|action|machine|task)-|subagent-completion:)/.test(turn.request);
+function canFollow(chat, turn) {
+  return chat?.kind === 'private' && !isArchived(chat) && turn?.state.status === 'running' && !generatedTurn(turn) &&
+    !chat.questionError && !questionOf(chat) && !outgoing().length && !problem;
+}
 function canCorrect(chat, turn) {
-  return !!models && chat?.kind === 'private' && !isArchived(chat) &&
-    turn?.state.status === 'running' && !generatedTurn(turn) &&
-    !chat.questionError && !questionOf(chat) && !turn.corrections?.some(c => c.status === 'accepted' || c.status === 'uncertain') &&
-    !outgoing().length && !draft.images.length && !draft.pending && !problem;
+  return !!models && canFollow(chat, turn) && !turn.corrections?.some(c => c.status === 'accepted' || c.status === 'uncertain');
+}
+function canCorrectDraft(chat, turn) {
+  return canCorrect(chat, turn) && !draft.images.length && !draft.pending && (draft.reply === undefined || draft.reply === turn.request);
+}
+function queueDraft(op, session, after, revision) {
+  const prompt = message.value.trim(), images = draft.images, chat = chatOf(session);
+  if (session !== current || !canFollow(chat, lastTurn()) || after !== lastTurn().request || draft.reply !== after || revision !== chat.queue?.revision) return;
+  if (!models && (images.length || op === 'send_next')) return;
+  if (!prompt && !images.length || draft.pending || images.length > IMAGE_LIMIT) return;
+  const request = crypto.randomUUID();
+  stopDictation(); message.value = ''; draft.images = []; draft.error = null; grow();
+  post({session, request, prompt, images, queue: {op, request, after, revision, prompt}});
+  message.focus();
+}
+function renderQueue(chat, last, blocked) {
+  const panel = $('#queued'), {session, queue} = chat || {};
+  if (chat?.kind !== 'private' || !last || missing || listing) {
+    panel.replaceChildren(); delete panel.dataset.key; return;
+  }
+  const pending = outgoing().find(j => j.queue && j.prompt !== undefined);
+  const active = isRunning(chat), stopped = last.state.status === 'interrupted';
+  const next = queue?.items.filter(m => m.send_next && m.after === last.request) || [];
+  const writable = !isArchived(chat) && !outgoing().length && !problem;
+  const waiting = !active && !stopped && next.length > 0, steer = canCorrect(chat, last);
+  const key = JSON.stringify([session, last.request, last.state.status, queue?.revision, chat.queueError, chat.continuation,
+    isArchived(chat), writable, blocked, steer, pending?.request, pending?.sending, pending && queuedReceipt(pending)]);
+  if (panel.dataset.key === key) return waiting;
+  panel.dataset.key = key; panel.replaceChildren();
+  if (chat.queueError) {
+    const reload = button('Reload queue', () => openChat(session)); reload.className = 'secondary';
+    panel.append(node('span', 'status', 'Could not check queued messages.'), reload);
+  }
+  for (const item of queue?.items || []) {
+    const {prompt, request, after, images} = item, {revision} = queue;
+    const row = node('div', 'queued-item'), content = node('div'), actions = node('div', 'queued-actions');
+    const position = next.indexOf(item);
+    const label = !item.send_next ? 'Saved draft' : position < 0 || stopped || isArchived(chat) || chat.continuation === 'review_required'
+      ? 'On hold' : active && position === 0 ? 'Sends next' : 'Queued';
+    const order = next.length > 1 && position >= 0 ? ' · ' + (position + 1) + ' of ' + next.length : '';
+    const count = images?.length;
+    content.append(node('div', 'queued-label', label + order + (count ? ' · ' + count + (count === 1 ? ' image' : ' images') : '')));
+    if (prompt) content.append(node('div', 'queued-text', prompt));
+    row.append(content);
+    const action = (label, job) => {
+      const b = button(label, () => {
+        if (current !== session || outgoing().length || lastTurn()?.request !== last.request || chatOf(session)?.queue?.revision !== revision) return;
+        post({session, request, at: Date.now(), ...job});
+      });
+      b.className = 'secondary'; actions.append(b);
+    };
+    if (writable) {
+      if (after === last.request && !count && steer)
+        action('Use as correction', {correction: true, after, revision, prompt});
+      if (!active && !blocked && (!next.length || position === 0))
+        action(next.length > 1 ? 'Resume queue' : 'Send now', {queue: {op: 'promote', request, revision, after: last.request, acknowledge: stopped ? last.request : null}});
+      action('Remove', {queue: {op: 'delete', request, revision}});
+      row.append(actions);
+    }
+    panel.append(row);
+  }
+  if (pending && !queuedReceipt(pending)) {
+    const row = node('div', 'queued-item'), content = node('div');
+    content.append(node('div', 'queued-label', pending.sending ? 'Saving…' : 'Not confirmed'), node('div', 'queued-text', pending.prompt), ...pictures(pending.images.map(i => i.preview)));
+    row.append(content); panel.append(row);
+  }
+  return waiting;
 }
 async function stop(turn) {
   const session = current, space = isSpaceChat(chatOf(session)) && chatOf(session).space;
@@ -747,6 +856,7 @@ function restoreMessage(job) {
   const key = draftKey(job.session);
   const target = key === draft.key ? draft : drafts.get(key) || emptyDraft(key);
   const text = target === draft ? message.value : target.text;
+  if (job.queue) target.reply = job.queue.after;
   target.text = [job.prompt, text].filter(Boolean).join('\n');
   target.images = [...(job.images || []), ...target.images];
   if (target === draft) { message.value = target.text; grow(); }
@@ -1389,7 +1499,7 @@ function render(jump = false) {
   }
   if (chat?.runNotice) row('agent', null, [node('div', 'status', chat.runNotice)]);
   // Messages still sending show like sent ones, dimmed; one the server did not confirm says so.
-  for (const job of outgoing().filter(j => !j.question && !chat?.turns.some(t => t.request === j.request))) {
+  for (const job of outgoing().filter(j => !j.question && !j.queue && !chat?.turns.some(t => t.request === j.request))) {
     row(me, job.at, [...(job.choice ? [pickedLine(job.prompt, job.prompt.replace(/^@agent\s+/i, ''))] : said(job.prompt)), ...pictures(job.images?.map(i => i.preview)), ...(job.sending ? [] : [node('div', 'status', 'Not confirmed')])]);
     if (job.sending) thread.lastChild.classList.add('sending');
   }
@@ -1432,6 +1542,7 @@ function render(jump = false) {
   if (response?.sending) tell('Waiting for confirmation…');
   else if (response) tell('Question response unconfirmed. ' + response.problem, ['Check delivery', () => post(response)], ['Dismiss', () => discard(response)]);
   else if (unsent?.correction) tell(unsent.problem || 'Correction unconfirmed.', ['Check delivery', () => post(unsent)], ['Dismiss', () => discard(unsent)]);
+  else if (unsent?.queue) tell('Queue update unconfirmed. ' + unsent.problem, ['Check delivery', () => post(unsent)], [unsent.prompt === undefined ? 'Dismiss' : 'Edit', () => discard(unsent)]);
   else if (unsent) tell(unsent.problem || 'Not confirmed.', ['Retry', () => post(unsent)], [unsent.task || unsent.choice ? 'Dismiss' : 'Edit', () => discard(unsent)]);
   else if (problem) tell(problem, ...(token ? [['Reload', () => loadChats()]] : []));
   else if (missing || listing) { /* the thread says it is opening or unavailable, or lists chats; nothing can be sent */ }
@@ -1454,7 +1565,18 @@ function render(jump = false) {
   if (draft.images.length > IMAGE_LIMIT) notice.append(node('div', 'notice-text error', `Remove images to send up to ${IMAGE_LIMIT}.`));
   else if (draft.error) notice.append(node('div', 'notice-text error', draft.error));
   if (draft.pending) notice.append(node('div', 'notice-text', 'Preparing images…'));
-  renderAttached(!blocked && !listing && !missing && !asking);
+  if (renderQueue(chat, last, blocked)) blocked = true;
+  const reply = running ? last?.request : null;
+  if (!message.value.trim() && !draft.images.length && !draft.pending) draft.reply = undefined;
+  else if (chat?.kind === 'private' && !chat.readError && !typesAnswer && draft.reply === undefined && (running || !sendingHere)) draft.reply = reply;
+  const changed = draft.reply !== undefined && draft.reply !== reply;
+  if (changed && (!blocked || canFollow(chat, last))) {
+    tell('The reply changed while you were writing. Your draft is still here.',
+      [running ? 'Use with current reply' : 'Keep as new message', () => { draft.reply = reply; render(); message.focus(); }]);
+    blocked = true;
+  }
+  const following = !changed && canFollow(chat, last) && !!chat.queue;
+  renderAttached((!blocked || following && !!models) && !listing && !missing && !asking);
   const offer = offerOf(blocked); renderChoices(offer);
   // Whoever could answer the reply may pick a suggestion: the chat's owner, or a space's contributors.
   if (suggested && (blocked || outgoing().length || (space ? space.role === 'viewer' : last.sender && last.sender !== member))) suggested.remove();
@@ -1476,11 +1598,18 @@ function render(jump = false) {
   $('#format').hidden = !typed || blocked || !!listing || !!missing;
   if (offer) $('#message').placeholder = addressed() ? 'Type your own answer, with @Agent' : 'Type your own answer';
   if (typesAnswer && !blocked) $('#message').placeholder = 'Type your answer';
-  const correct = $('#correct-reply'), correcting = canCorrect(chat, last);
-  const answer = $('#answer-thread'), hadAction = !correct.hidden || !answer.hidden;
-  if (correcting) $('#message').placeholder = 'Correct this reply…';
+  const correct = $('#correct-reply'), correcting = canCorrectDraft(chat, last);
+  const answer = $('#answer-thread'), hadAction = !answer.hidden;
+  if (following) $('#message').placeholder = correcting ? 'Correct or queue a reply…' : models ? 'Queue a follow-up…' : 'Save a draft…';
+  else if (correcting) $('#message').placeholder = 'Correct this reply…';
   correct.hidden = correct.disabled = !correcting || !typed;
   correct.dataset.request = correcting ? last.request : '';
+  const save = $('#save-draft'), next = $('#send-next');
+  save.hidden = !following || !typed || !!draft.pending || draft.images.length > IMAGE_LIMIT || !models && !!draft.images.length;
+  next.hidden = save.hidden || !models;
+  $('#follow-actions').hidden = save.hidden && correct.hidden;
+  save.onclick = save.hidden ? null : () => queueDraft('enqueue', chat.session, last.request, chat.queue.revision);
+  next.onclick = next.hidden ? null : () => queueDraft('send_next', chat.session, last.request, chat.queue.revision);
   const pending = chat?.kind === 'task' && window.threads.pending(chat);
   answer.hidden = !pending || blocked;
   answer.disabled = answer.hidden || !$('#message').value.trim() || !!draft.pending;
@@ -1488,7 +1617,7 @@ function render(jump = false) {
     $('#message').placeholder = 'Add context or type an answer';
     send.title = 'Add context'; send.setAttribute('aria-label', send.title);
   }
-  if (hadAction !== (!correct.hidden || !answer.hidden)) grow();
+  if (hadAction !== !answer.hidden) grow();
   renderMentions(); drawInk();
   if (follow) scroll.scrollTop = scroll.scrollHeight;
 }
@@ -1594,7 +1723,7 @@ $('#composer').addEventListener('submit', e => {
   const live = chatOf(current)?.turns.find(t => t.state.status === 'running'), asking = questionOf(chatOf(current));
   if (e.submitter === $('#correct-reply')) {
     const prompt = message.value.trim();
-    if (!prompt || !canCorrect(chatOf(current), last) || last.request !== e.submitter.dataset.request) return;
+    if (!prompt || !canCorrectDraft(chatOf(current), last) || last.request !== e.submitter.dataset.request) return;
     message.value = ''; grow();
     post({session: current, request: crypto.randomUUID(), after: last.request, correction: true, prompt, at: Date.now()});
     return;

@@ -10,7 +10,7 @@ backend contracts separately. See [Thread and Space](../README.md#terminology).
 
 | ID | Surface | Limit in the shipped client |
 | --- | --- | --- |
-| 3 | [Message queue](LOCAL.md#queued-private-messages) | No control for adding, editing, removing or reordering queued input. |
+| 3 | [Message queue](CLIENT.md#queue-a-follow-up) | Saved messages cannot be edited in place or reordered. The queue shows image counts. |
 | 6 | [Cancellation](TASKS.md#a-tasks-thread) | Cancel records a fixed reason. The Thread menu also supports Accept. |
 | 7 | [Delegation](SCHEDULING.md#atomic-quick-delegation) | Members can ask the agent to create work. There is no manual creation form. |
 | 8 | [Task changes](TASKS.md#follow-ups-from-chat) | Members can start, answer and follow up in a Thread. A request in chat can schedule a check-in. No direct task editor or date picker. |

@@ -89,6 +89,7 @@
   <div class="scroll" id="scroll"><div class="thread" id="thread" role="log" aria-label="Messages"></div></div>
   <div class="foot">
     <div class="card">
+      <div id="queued" role="group" aria-label="Queued messages"></div>
       <div id="notice" role="status"></div>
       <div id="choices" role="group" hidden></div>
       <div id="mentions" role="listbox" aria-label="Mention" hidden></div>
@@ -101,7 +102,11 @@
         <div class="field"><div id="ink" aria-hidden="true"></div><textarea id="message" rows="1" placeholder="Type a message" aria-label="Message" role="combobox" aria-autocomplete="list" aria-controls="mentions" aria-expanded="false"></textarea></div>
         <button class="icon" type="button" id="mic" aria-label="Dictate" title="Dictate" aria-pressed="false"></button>
         <button type="submit" id="answer-thread" class="primary" hidden>Answer</button>
-        <button type="submit" id="correct-reply" class="primary" hidden>Correct reply</button>
+        <div id="follow-actions" hidden>
+          <button type="button" id="save-draft" class="plain" title="Save privately until you send it" hidden>Save draft</button>
+          <button type="button" id="send-next" class="secondary" title="Send after this reply finishes" hidden>Send next</button>
+          <button type="submit" id="correct-reply" class="primary" title="Correct the running reply (Enter)" hidden>Correct reply <span aria-hidden="true">↵</span></button>
+        </div>
         <button type="submit" id="send" aria-label="Send"></button>
       </form>
     </div>

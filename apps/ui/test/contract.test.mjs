@@ -13,6 +13,7 @@ const shapes = JSON.parse(readFileSync(new URL('recorded-shapes.json', import.me
 const ops = operations()
 // Nested commands the UI sends inside `change`, `memory_review`, `connection_learning`, `space_learning` and `conversation_question`.
 const nested = { ...rustOps(read('crates/core/harness/src/records/store/clock.rs'), 'Command'),
+  ...rustOps(read('crates/core/harness/src/conversation/queue.rs'), 'QueueCommand'),
   ...rustOps(read('crates/runtime/team/src/api/team/standing.rs'), 'Control'),
   ...rustOps(read('crates/runtime/team/src/api/backend.rs'), 'SpaceWriter'), ...rustOps(read('crates/core/harness/src/records/types.rs'), 'Command'), ...rustOps(read('crates/runtime/harness/src/memory/hosted.rs'), 'Control'),
   ...rustOps(read('crates/runtime/team/src/api/team/attention.rs'), 'Control'),
@@ -94,7 +95,7 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
   for (const op of learning) assert.ok(connection.includes("op === '" + op + "'"))
   const unknown = [...sent].filter(op => !ops[op] && !nested[op] && !learning.includes(op))
   assert.deepEqual(unknown, [], `ops the server would refuse: ${unknown.join(', ')}`)
-  for (const op of ['standing', 'standing_list', 'teammate_sign_ins', 'attention', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'conversation_steer', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
+  for (const op of ['standing', 'standing_list', 'teammate_sign_ins', 'attention', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'conversation_steer', 'conversation_promote_now', 'conversation_queue', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
 })
 
 test('fields only the hosted Worker adds or takes are still in its source', () => {

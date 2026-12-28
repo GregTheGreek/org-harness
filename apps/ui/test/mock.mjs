@@ -208,17 +208,51 @@ const handlers = {
   session_new: (p) => ({ session: randomUUID(), role: 'executive', previous: null, digest: 'd'.repeat(64), account: 'local-imports', attachments: [], catalog: null, preferences: [], prompt_revision: 'role2.1.executive',
     scope: { organization: 'personal', principal: p, project: MEMBERS[p].membership.project } }),
   session_create: (p, { session, digest }) => { if (!state.chats[p].some(c => c.session === session)) state.chats[p].unshift({ session, model: state.roles.chat, turns: [] }); return { created: true, digest, session } },
-  conversation_send: (p, { session, request, prompt, images }) => {
+  conversation_send: (p, { session, request, prompt, images }, queuedIds) => {
     const chat = chatOf(p, session)
     if (!chat.turns.some(t => t.request === request)) {
-      const ids = store(`chat/${session}`, images)
+      const ids = queuedIds || store(`chat/${session}`, images)
       const t = { request, prompt, ...withImages(ids), at_ms: Date.now(), state: { status: 'running', process: 'mock', stage: 'thinking', partial: '', steps: ['memory_search'] } }
       chat.turns.push(t)
       // "ask me …" makes the agent stop mid-reply with a question, as the hosted request_member_input tool does; "which" offers choices.
       if (/^ask me\b/i.test(prompt)) later(() => { if (t.state.status === 'running') state.questions.push({ session, ...question(request, prompt) }) })
-      else later(() => { if (t.state.status === 'running') t.state = { status: 'completed', answer: answerFor(prompt, ids) } })
+      else later(() => {
+        if (t.state.status !== 'running') return
+        t.state = { status: 'completed', answer: answerFor(prompt, ids) }
+        const next = chat.queue?.items.find(m => m.send_next && m.after === request)
+        if (next && !chat.archived) handlers.conversation_queue(p, { session, command: { op: 'promote', request: next.request, after: request, revision: chat.queue.revision } })
+      })
     }
     return { request, accepted: true, replayed: false }
+  },
+  conversation_queue: (p, { session, command, images }) => {
+    const chat = chatOf(p, session), turn = chat.turns.at(-1), queue = chat.queue ||= { revision: 0, items: [] }
+    const { op, after, prompt, request, revision, acknowledge } = command
+    if (op === 'list') return queue
+    if (queue.revision !== revision || chat.archived) refuse('Queue changed')
+    const item = queue.items.find(m => m.request === request)
+    if (['enqueue', 'send_next'].includes(op)) {
+      if (item || turn?.request !== after || turn.state.status !== 'running' || !prompt.trim() && !images?.length) refuse('Reply changed')
+      queue.items.push({ request, after, prompt, ...withImages(store(`chat/${session}`, images)), ...(op === 'send_next' ? { send_next: true } : {}) })
+    } else {
+      if (!item) refuse('Message missing')
+      if (op === 'promote') {
+        if (turn?.request !== after || turn.state.status === 'running' || turn.state.status === 'interrupted' && acknowledge !== after) refuse('Review the last reply')
+        if (item.send_next && item.after === after) for (const m of queue.items) if (m.send_next && m.after === after) m.after = request
+        handlers.conversation_send(p, { session, request, prompt: item.prompt }, item.images)
+      }
+      queue.items.splice(queue.items.indexOf(item), 1)
+    }
+    queue.revision++
+    return op === 'promote' ? handlers.conversation(p, { session }).conversation : queue
+  },
+  conversation_promote_now: (p, { session, request, after, revision }) => {
+    const queue = chatOf(p, session).queue, item = queue?.items.find(m => m.request === request)
+    if (!item || item.after !== after || item.images || queue.revision !== revision) refuse('Queue changed')
+    const receipt = handlers.conversation_steer(p, { session, request, after, prompt: item.prompt })
+    queue.items.splice(queue.items.indexOf(item), 1)
+    queue.revision++
+    return receipt
   },
   // The hosted Worker's private tool questions (conversation/questions.rs): a pending page, and an answer that resumes the reply.
   conversation_question: (p, { session, command }) => {

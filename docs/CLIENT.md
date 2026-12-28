@@ -32,7 +32,8 @@ Only the authenticated host can authorize an operation.
 Switch between Threads and Spaces without moving a
 draft. Text and image previews stay in the tab with the conversation where
 you started them. A typed answer to a live agent question has its own draft.
-Leaving the conversation ends dictation. Reloading clears unsent drafts.
+Leaving the conversation ends dictation. Reloading clears the text and
+images in the box. [Saved drafts](#queue-a-follow-up) survive a reload.
 
 Choosing a suggested reply sends it in the conversation that offered it.
 In a Space the choice mentions `@Agent` and identifies the original message.
@@ -71,6 +72,32 @@ missed this reply. If the connection drops before confirmation, use
 **Check delivery** to read the conversation again without sending
 another instruction.
 See [correction receipts](CLOUDFLARE.md#correct-a-running-conversation).
+
+### Queue a follow-up
+
+While an ordinary private Thread is replying, type in the message box.
+In a hosted Thread you can also attach images.
+
+| Action | What happens |
+| --- | --- |
+| **Correct reply** or Enter when that button is visible | Offers text to the running reply. |
+| **Send next** | Starts a separate turn when the reply finishes successfully. Follow-ups run in order. |
+| **Save draft** | Keeps the message in this Thread’s private queue until you use or remove it. The model cannot see the draft. |
+
+The queue sits above the message box. **Use as correction** offers the exact
+saved text to the original running reply. Images need their own turn. Once
+the reply finishes, use **Send now** to submit a draft. **Remove** deletes
+a pending message. If the reply changes while you type, review the draft
+before using it with the new reply or keeping it as a new message.
+
+**Stop** leaves follow-ups on hold. Review any work already done and choose
+**Continue**. **Resume queue** sends the first held message and lets the
+rest of that sequence follow in order. Remove any you no longer want first.
+Reopening an archived Thread also leaves pending messages in place.
+
+If a response goes missing, **Check delivery** rereads the queue and
+conversation without submitting the message again. The [local preview](LOCAL.md#queued-private-messages)
+supports saving text, removing it and sending it after the reply settles.
 
 ## Drafts and schedules
 

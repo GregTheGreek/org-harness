@@ -57,6 +57,7 @@ const WORKER_OPS = {
   github_disconnect: { required: [], optional: [] },
   conversation_question: { required: ['session', 'command'], optional: [] },
   conversation_steer: { required: ['session', 'request', 'after', 'prompt'], optional: [] },
+  conversation_promote_now: { required: ['session', 'request', 'after', 'revision'], optional: [] },
   space_question: { required: ['space', 'request', 'command'], optional: [] },
   task_conversation: { required: ['session'], optional: [] },
 }
@@ -64,6 +65,7 @@ const WORKER_OPS = {
 // Fields the hosted Worker takes off a team operation before the server reads it. The contract test checks each line in Worker.ts.
 export const WORKER_FIELDS = {
   conversation_send: [['images', "images = operation.op === 'conversation_send' || operation.op === 'conversation_queue' ? await Images.read(operation.images)"]],
+  conversation_queue: [['images', "images = operation.op === 'conversation_send' || operation.op === 'conversation_queue' ? await Images.read(operation.images)"]],
   space_send: [['images', "delete (operation as { images?: unknown }).images"]],
   space_task_change: [['images', "(op === 'space_task_change' || op === 'tasks') && (operation as { images?: unknown }).images !== undefined"]],
   tasks: [['images', "(op === 'space_task_change' || op === 'tasks') && (operation as { images?: unknown }).images !== undefined"]],
@@ -91,6 +93,7 @@ export function refusal(ops, request) {
   if (unknown.length) return `${request.op}: unknown field ${unknown.join(', ')}`
   if (missing.length) return `${request.op}: missing field ${missing.join(', ')}`
   if (request.op === 'member_clock') return refusal(clockCommands, request.command)
+  if (request.op === 'conversation_queue') return refusal(queueCommands, request.command)
   if (request.op === 'standing') return refusal(reportControls, request.control)
   if (request.op === 'space_writer') return refusal(writerCommands, request.command)
   if (request.op === 'attention') return refusal(controls, request.control)
@@ -98,6 +101,7 @@ export function refusal(ops, request) {
 }
 
 const clockCommands = rustOps(read('crates/core/harness/src/records/store/clock.rs'), 'Command')
+const queueCommands = rustOps(read('crates/core/harness/src/conversation/queue.rs'), 'QueueCommand')
 const reportControls = rustOps(read('crates/runtime/team/src/api/team/standing.rs'), 'Control')
 const writerCommands = rustOps(read(BACKEND), 'SpaceWriter')
 const controls = rustOps(read('crates/runtime/team/src/api/team/attention.rs'), 'Control')

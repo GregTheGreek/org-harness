@@ -302,6 +302,232 @@ const runningReply = (state, request = 'o1-2') => {
   turn.state = { status: 'running', process: 'mock', stage: 'thinking', partial: '' }
 }
 
+test('queue a follow-up, keep a saved draft out of the transcript and steer from it after reload @touch', async ({ page, open, isMobile }) => {
+  const writes = []
+  page.on('request', req => {
+    const op = req.url().endsWith('/api') && req.postDataJSON()
+    if (op.op === 'conversation_queue' && op.command.op !== 'list' || op.op === 'conversation_promote_now') writes.push(op)
+  })
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(runningReply))
+  const box = page.locator('#message'), queue = page.locator('#queued')
+  const prompt = 'Use the March close', follow = 'List the exceptions by region'
+  await box.fill(prompt)
+  await page.click('#save-draft')
+  await expect(queue).toContainText('Saved draft')
+  await box.fill(follow)
+  await page.click('#send-next')
+  await expect(queue).toContainText('Sends next')
+  await expect(thread(page)).not.toContainText(prompt)
+  await expect(thread(page)).not.toContainText(follow)
+  await page.reload()
+  await box.fill('Keep these notes for later')
+  await expect(queue.locator('.queued-text')).toHaveText([prompt, follow])
+  await shot(page, isMobile ? 'queued-phone' : 'queued')
+  const row = text => queue.locator('.queued-item').filter({ hasText: text })
+  await row(follow).getByText('Remove').click()
+  await expect(queue).not.toContainText(follow)
+  await row(prompt).getByText('Use as correction').click()
+  await expect(queue).toBeEmpty()
+  await expect(thread(page).locator('.correction').filter({ hasText: prompt })).toContainText('Included in model input')
+  await expect(box).toHaveValue('Keep these notes for later')
+  const { request } = writes[0].command, next = writes[1].command.request
+  expect(next).not.toBe(request)
+  expect(writes).toEqual([
+    { op: 'conversation_queue', session: reviewChat, command: { op: 'enqueue', request, after: 'o1-2', revision: 0, prompt } },
+    { op: 'conversation_queue', session: reviewChat, command: { op: 'send_next', request: next, after: 'o1-2', revision: 1, prompt: follow } },
+    { op: 'conversation_queue', session: reviewChat, command: { op: 'delete', request: next, revision: 2 } },
+    { op: 'conversation_promote_now', session: reviewChat, request, after: 'o1-2', revision: 3 },
+  ])
+})
+
+test('stopping holds the queue until review and resuming preserves the order and images @touch', async ({ page, open, isMobile }) => {
+  const writes = []
+  page.on('request', req => {
+    const op = req.url().endsWith('/api') && req.postDataJSON()
+    if (op.op === 'conversation_queue' && op.command.op !== 'list') writes.push(op)
+  })
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(runningReply))
+  const queue = page.locator('#queued'), box = page.locator('#message')
+  await expect(page.locator('#attach')).toBeEnabled()
+  await page.locator('#picker').setInputFiles({ name: 'invoice.png', mimeType: 'image/png', buffer: await page.screenshot() })
+  await page.click('#send-next')
+  await expect(queue).toContainText('1 image')
+  await expect(queue.getByText('Use as correction')).toHaveCount(0)
+  await box.fill('Compare the invoice to last month')
+  await page.click('#send-next')
+  await expect(queue.getByText('Remove')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(queue.getByText(/On hold/)).toHaveCount(2)
+  await page.reload()
+  await expect(queue.getByText(/On hold/)).toHaveCount(2)
+  await expect(queue.getByText('Resume queue')).toHaveCount(0)
+  await page.locator('#notice').getByText('Continue', { exact: true }).click()
+  await expect(queue.getByText('Send now')).toHaveCount(0)
+  await shot(page, isMobile ? 'queue-held-phone' : 'queue-held')
+  await queue.getByText('Resume queue').click()
+  await expect(thread(page).locator('.msg-image')).toHaveCount(1)
+  await expect(thread(page)).toContainText('Compare the invoice to last month')
+  await expect(queue).toBeEmpty()
+  expect(writes.map(w => w.command.op)).toEqual(['send_next', 'send_next', 'promote'])
+  expect(writes[0].images).toHaveLength(1)
+  expect(writes[2].command).toEqual({ op: 'promote', request: writes[0].command.request, revision: 2, after: 'o1-2', acknowledge: 'o1-2' })
+})
+
+test('a follow-up typed before the first send is acknowledged still belongs to that reply', async ({ page, open }) => {
+  let release
+  const held = new Promise(resolve => { release = resolve })
+  await open('/?thread=' + reviewChat)
+  await page.route('**/api', async route => {
+    const { op, request, prompt } = route.request().postDataJSON()
+    if (op !== 'conversation_send') return route.continue()
+    await held
+    control.edit(s => s.chats.owner.find(c => c.session === reviewChat).turns.push({
+      request, prompt, at_ms: Date.now(), state: { status: 'running', stage: 'thinking', steps: [] },
+    }))
+    return route.fulfill({ json: { request, accepted: true, replayed: false } })
+  })
+  const box = page.locator('#message')
+  await box.fill('Check the totals')
+  await box.press('Enter')
+  await expect(thread(page).locator('.sending')).toContainText('Check the totals')
+  await box.fill('List exceptions next')
+  release()
+  await page.click('#send-next')
+  await expect(page.locator('#queued .queued-text')).toHaveText('List exceptions next')
+  await expect(page.locator('#notice')).toBeEmpty()
+})
+
+test('a correction in progress does not follow the queue into a different reply', async ({ page, open }) => {
+  const writes = []
+  page.on('request', req => {
+    const op = req.url().endsWith('/api') && req.postDataJSON()
+    if (['conversation_send', 'conversation_stop', 'conversation_steer'].includes(op.op)) writes.push(op)
+  })
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(runningReply))
+  const box = page.locator('#message'), notice = page.locator('#notice')
+  await box.fill('Compare the two quotes')
+  await page.click('#send-next')
+  await expect(page.locator('#queued')).toContainText('Sends next')
+  await box.fill('Keep the original greeting')
+  control.edit(s => {
+    const chat = s.chats.owner.find(c => c.session === reviewChat)
+    chat.turns.at(-1).state = { status: 'completed', answer: 'Shortened.' }
+    const { request, prompt } = chat.queue.items.shift()
+    chat.queue.revision++
+    chat.turns.push({ request, prompt, at_ms: Date.now(), state: { status: 'running', stage: 'thinking', steps: [] } })
+  })
+  await expect(thread(page)).toContainText('Compare the two quotes')
+  await box.press('Enter')
+  await expect(box).toHaveValue('Keep the original greeting')
+  expect(writes).toEqual([])
+  await expect(page.locator('#follow-actions')).toBeHidden()
+  await notice.getByText('Use with current reply').click()
+  await expect(page.locator('#correct-reply')).toBeEnabled()
+  control.edit(s => { s.chats.owner.find(c => c.session === reviewChat).turns.at(-1).state = { status: 'completed', answer: 'Compared.' } })
+  await expect(thread(page)).toContainText('Compared.')
+  await box.press('Enter')
+  await expect(box).toHaveValue('Keep the original greeting')
+  await notice.getByText('Keep as new message').click()
+  expect(writes).toEqual([])
+  await box.press('Enter')
+  await expect(thread(page)).toContainText('Keep the original greeting')
+  await expect.poll(() => writes.map(w => w.op)).toEqual(['conversation_send'])
+})
+
+test('a lost queue response is checked against the original Thread without resubmission', async ({ page, open }) => {
+  const writes = []
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (body.op !== 'conversation_queue' || body.command.op === 'list') return route.continue()
+    writes.push(body)
+    await route.fetch()
+    return route.abort()
+  })
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(runningReply))
+  const box = page.locator('#message'), queue = page.locator('#queued')
+  await box.fill('Follow up after the reply')
+  await page.click('#send-next')
+  await expect(page.locator('#notice')).toContainText('Queue update unconfirmed')
+  await page.click('#new-chat')
+  await expect(queue).toBeEmpty()
+  await expect(page.locator('#notice')).toBeEmpty()
+  await page.goBack()
+  await page.locator('#notice').getByText('Check delivery').click()
+  await expect(page.locator('#notice')).toBeEmpty()
+  await expect(queue.locator('.queued-text')).toHaveText(['Follow up after the reply'])
+  await expect(box).toHaveValue('')
+  expect(writes).toHaveLength(1)
+})
+
+test('a follow-up admitted between the transcript and queue reads never comes back as an editable draft', async ({ page, open }) => {
+  let committed = false
+  await page.route('**/api', async route => {
+    const body = route.request().postDataJSON()
+    if (body.op === 'conversation_queue' && body.command.op === 'send_next') {
+      await route.fetch()
+      committed = true
+      return route.abort()
+    }
+    if (committed && body.op === 'conversation_queue' && body.command.op === 'list') {
+      committed = false
+      control.edit(s => {
+        const chat = s.chats.owner.find(c => c.session === reviewChat)
+        chat.turns.at(-1).state = { status: 'completed', answer: 'Shortened.' }
+        const { request, prompt } = chat.queue.items.shift()
+        chat.queue.revision++
+        chat.turns.push({ request, prompt, at_ms: Date.now(), state: { status: 'completed', answer: 'Checked.' } })
+      })
+    }
+    return route.continue()
+  })
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(runningReply))
+  await page.locator('#message').fill('Check for duplicates')
+  await page.click('#send-next')
+  await page.locator('#notice').getByText('Edit').click()
+  await expect(page.locator('#notice')).toBeEmpty()
+  await expect(page.locator('#message')).toHaveValue('')
+  await expect(thread(page).getByText('Check for duplicates')).toHaveCount(1)
+})
+
+test('an archived queue stays visible and reopening never submits its held item', async ({ page, open }) => {
+  const writes = []
+  page.on('request', r => {
+    const body = r.url().endsWith('/api') && r.postDataJSON()
+    if (body.op === 'conversation_queue' && body.command.op !== 'list' || body.op === 'conversation_send') writes.push(body)
+  })
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(s => {
+    const chat = s.chats.owner.find(c => c.session === reviewChat)
+    chat.archived = true
+    chat.queue = { revision: 4, items: [{ request: 'held', after: chat.turns.at(-1).request, prompt: 'Send the figures', send_next: true }] }
+  }))
+  const queue = page.locator('#queued')
+  await expect(queue).toContainText('On hold')
+  await expect(queue.locator('button')).toHaveCount(0)
+  await page.locator('#notice').getByText('Unarchive').click()
+  await expect(queue.getByText('Send now')).toBeVisible()
+  await expect(thread(page)).not.toContainText('Send the figures')
+  expect(writes).toEqual([])
+})
+
+test('a conflicting queue revision preserves both the saved item and the newer composer text', async ({ page, open }) => {
+  await open('/?thread=' + reviewChat, 'owner', () => control.edit(runningReply))
+  const box = page.locator('#message')
+  await page.route('**/api', async route => {
+    if (route.request().postDataJSON().command?.op === 'enqueue') control.edit(s => {
+      s.chats.owner.find(c => c.session === reviewChat).queue = { revision: 1, items: [{ request: 'other', after: 'o1-2', prompt: 'Saved in another tab' }] }
+    })
+    return route.continue()
+  })
+  await box.fill('My unsaved instruction')
+  await page.click('#save-draft')
+  await expect(page.locator('#notice')).toContainText('Queue changed')
+  await box.fill('A newer idea')
+  await page.locator('#notice').getByText('Edit').click()
+  await expect(box).toHaveValue('My unsaved instruction\nA newer idea')
+  await expect(page.locator('#queued .queued-text')).toHaveText(['Saved in another tab'])
+  await expect(thread(page)).not.toContainText('My unsaved instruction')
+})
+
 test('correct a running reply on the same turn and read the receipt after reload @touch', async ({ page, open, isMobile }) => {
   const writes = []
   page.on('request', r => {
@@ -311,7 +537,7 @@ test('correct a running reply on the same turn and read the receipt after reload
   })
   await open('/?thread=' + reviewChat, 'owner', () => control.edit(runningReply))
   const box = page.locator('#message'), correct = page.getByRole('button', { name: 'Correct reply' })
-  await expect(box).toHaveAttribute('placeholder', 'Correct this reply…')
+  await expect(box).toHaveAttribute('placeholder', 'Correct or queue a reply…')
   const prompt = 'Use the revised deadline for the March invoice'
   await box.fill(prompt)
   await expect(correct).toBeEnabled()
@@ -366,6 +592,7 @@ test('Enter cannot cancel a generated reply or offer a second unresolved correct
     await page.locator('#message').fill('Keep this draft')
     await page.locator('#message').press('Enter')
     await expect(page.locator('#correct-reply')).toBeHidden()
+    if (generated) await expect(page.locator('#follow-actions')).toBeHidden()
     await expect(page.locator('#message')).toHaveValue('Keep this draft')
     if (!generated) await expect(thread(page)).toContainText('Delivery unknown')
     expect(writes).toEqual([])
@@ -402,6 +629,7 @@ test('Heartbeat and Need you reopen the waiting discussion even with a newer run
   await expect(page.locator('#message')).toHaveAttribute('placeholder', 'Type your answer')
   await page.locator('#message').fill('Western Europe')
   await expect(page.locator('#correct-reply')).toBeHidden()
+  await expect(page.locator('#follow-actions')).toBeHidden()
 })
 
 test('unreadable private history and missing question data never turn an answer into a new instruction', async ({ page, open }) => {
