@@ -59,6 +59,8 @@ between replies and during long runs of tool calls.
 In the hosted app, ask the agent for two independent jobs in a private
 Thread or a Space. It can [start both](docs/TASKS.md#follow-ups-from-chat) without a click,
 subject to [worker capacity](docs/SCHEDULING.md#hosted-execution).
+If a release interrupts a [Thread](docs/TASKS.md#a-tasks-thread), check what
+ran before sending a follow-up. The host does not replay uncertain work.
 Asking to track work for later leaves it idle. New reviewed notes default
 to the organization. Personal preferences stay private. See [audiences](docs/ACCESS.md#memory-audiences).
 

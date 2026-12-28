@@ -26,11 +26,21 @@
   let open = false, data = null, problem = null, loading = false, loadedAt = 0; // loading: the read under way, if any
   let filter = 'all', focus = null, selected = null; // filter: 'all' | 'private' | space ID; focus: a chat session, or null
 
+  // A terminal receipt wins. Until it arrives the matching transcript may already have started or ended.
+  function runOf(task) {
+    const receipt = task.attempt?.revision === task.revision && task.attempt.state.status;
+    if (task.state.status !== 'running' || receipt === 'finished' || receipt === 'failed') return receipt;
+    const chat = app.chats().find(c => c.taskSession === task.session && c.turnRevision === task.revision);
+    const status = chat?.turns.at(-1)?.state.status;
+    if (status === 'interrupted') return 'failed';
+    if (status === 'completed') return 'finished';
+    return status === 'running' ? 'reserved' : receipt;
+  }
   // What a person needs to know about each lifecycle state, in their words.
   function statusOf(task) {
-    const {state, attempt} = task, status = state.status;
+    const {state} = task, status = state.status;
     // The worker runs each revision once: a run that ended without a new state waits for a person.
-    const run = attempt?.revision === task.revision && attempt.state.status;
+    const run = runOf(task);
     if (status === 'running') return run === 'reserved' ? ['run', 'Running'] : run === 'failed' ? ['needs', 'Run failed'] : run === 'finished' ? ['wait', 'Run ended'] : ['run', 'Queued'];
     if (status === 'waiting_for_input') return ['needs', 'Needs your answer'];
     if (status === 'waiting_for_followup') return ['wait', `Check-in ${when(state.run_at_ms)}`];
@@ -41,7 +51,7 @@
   }
   const ORDER = {needs: 0, review: 1, run: 2, wait: 3, idle: 4, done: 5, off: 6};
   const rank = task => ORDER[statusOf(task)[0]] + (failed(task) ? -0.5 : 0);
-  const failed = task => task.attempt?.state.status === 'failed';
+  const failed = task => runOf(task) === 'failed';
   function when(ms) {
     const d = new Date(ms), today = new Date().toDateString() === d.toDateString();
     return today ? `at ${d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}` : `on ${d.toLocaleDateString([], {month: 'short', day: 'numeric'})}`;
@@ -132,7 +142,8 @@
     if (JSON.stringify([data, problem]) === before) return;
     if (selected && !find(selected)) selected = null; // access ended or the task was removed
     if (filter !== 'all' && !(data?.places || []).some(p => placeKey(p) === filter)) { filter = 'all'; focus = null; }
-    render(); app.renderSidebar();
+    render();
+    if (app.current()?.startsWith('task:')) app.render(); else app.renderSidebar();
   }
 
   // The view sits in place of the chat; the sidebar stays, so choosing a chat there leaves this view.
@@ -358,7 +369,7 @@
       if (cause.kind === 'user_followup') block('Resumed with a follow-up', cause.message);
       if (cause.kind === 'followup_due') block('Resumed for a scheduled check-in', cause.instruction);
     }
-    if (failed(task)) block('Last run failed', task.attempt.state.reason, 'failed');
+    if (task.attempt?.state.status === 'failed') block('Last run failed', task.attempt.state.reason, 'failed');
     block('Why', task.details.rationale);
     block('Instructions', task.details.description);
     const kids = tree.children.get(task.id) || [];

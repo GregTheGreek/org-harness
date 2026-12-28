@@ -1,11 +1,24 @@
 import { DurableObject } from 'cloudflare:workers'
+import organizationModule from './organization.wasm'
+import * as Host from '../host/Host.ts'
+import * as Alarm from '../src/Alarm.ts'
 import * as Provider from './Provider.ts'
-import Worker, { type Env } from '../host/Worker.ts'
-export { DirectoryObject, OrganizationObject, SessionObject } from '../host/Worker.ts'
+import Worker, { type Env, SessionObject as HostSession } from '../host/Worker.ts'
+export { DirectoryObject, OrganizationObject } from '../host/Worker.ts'
+
+export class SessionObject extends HostSession {
+  async fixtureReset() {
+    // Make the retry due now rather than waiting a minute for the alarm after a release.
+    const storage = this.ctx.storage
+    const schedule = Alarm.create({ storage, module: organizationModule, limits: Host.limits, sqlValueBytes: Host.sqlValueBytes })
+    await storage.transaction(tx => schedule(tx, { op: 'task_ready' }))
+    this.ctx.abort('Durable Object reset because its code was updated.')
+  }
+}
 
 type FixtureEnv = Env & { FIXTURE_JWKS: string; FIXTURE_BOXD: string; FIXTURE_GIT: string }
 // A string step is a plain text answer, such as the decision model's YES or NO.
-type Step = { name: string; input: unknown } | string | null
+type Step = { name: string; input: unknown } | { hang: true } | string | null
 
 // A signed-in synthetic Claude plan. The fixture's fetch answers for Anthropic.
 export class MockPlans extends DurableObject<FixtureEnv> {
@@ -60,6 +73,10 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push(body)
     if (!steps.length) throw new Error('Scripted provider exhausted')
     const step = steps.shift()!
+    if (step && typeof step === 'object' && 'hang' in step) {
+      await scheduler.wait(Host.chatPolicy.timeout_ms)
+      throw new Error('Expected a session reset')
+    }
     return typeof step === 'string' ? Provider.response(null, 'claude', step) : Provider.response(step, 'claude', 'Machine answer')
   }
   blocked++
@@ -79,6 +96,11 @@ export default {
     }
     if (url.pathname === '/__fixture/requests') return Response.json({ requests, unused: steps.length, blocked })
     if (url.pathname === '/__fixture/github') return Response.json(github)
+    if (url.pathname.startsWith('/__fixture/reset/')) {
+      const session = env.SESSIONS.get(env.SESSIONS.idFromName(`${env.ORGANIZATION}/${url.pathname.slice('/__fixture/reset/'.length)}`)) as unknown as SessionObject
+      await session.fixtureReset().catch(error => { if (!error.durableObjectReset) throw error })
+      return Response.json({ reset: true })
+    }
     // The same host without the vendor key: everything about the hand must stay off.
     if (url.pathname.startsWith('/__fixture/inert/'))
       return Worker.fetch(new Request(new URL(url.pathname.slice('/__fixture/inert'.length), url), request), { ...env, BOXD_API_KEY: '' })

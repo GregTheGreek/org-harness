@@ -119,6 +119,9 @@ pub enum Command {
     QuestionTools {},
     /// The stored turns with the tools each called, read without a process, so a running turn keeps running.
     Transcript {},
+    RecoverTask {
+        request: RequestId,
+    },
     QuestionTool {
         process: String,
         request: RequestId,
@@ -461,7 +464,14 @@ pub async fn execute(
             None => json!({"bound":true}),
         });
     }
-    let mut state = load(&*sql).await?.ok_or(Error::NotFound)?;
+    let Some(mut state) = load(&*sql).await? else {
+        // A task can fail during setup, before the session has its first turn.
+        return match command {
+            Command::RecoverTask { .. } => Ok(Value::Null),
+            Command::Transcript {} => Ok(json!({"turns":[]})),
+            _ => Err(Error::NotFound),
+        };
+    };
     let log = ConversationLog::open(sql.clone(), state.binding.clone(), limits.state_bytes).await?;
     match command {
         Command::InstallBranch { .. } | Command::Bind { .. } | Command::AttentionPrompt { .. } => {
@@ -469,6 +479,18 @@ pub async fn execute(
         }
         Command::QuestionTools {} => Ok(questions::tools(&state.binding)),
         Command::Transcript {} => log.transcript().await,
+        Command::RecoverTask { request } => {
+            if let Some(run) = &state.execution
+                && run.event.is_some()
+                && run.request == request
+            {
+                log.finish(&request, Err(StopReason::HostRestarted)).await?;
+                state.finish_children(&request, false);
+                state.execution = None;
+                save(&*sql, limits, &state).await?;
+            }
+            Ok(Value::Null)
+        }
         Command::QuestionTool {
             process,
             request,

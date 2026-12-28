@@ -235,10 +235,20 @@ export class SessionObject extends DurableObject<Env> {
     await check()
     return result.conversation
   }
-  /** The stored turns of this session, read without a process: a running task turn keeps running. */
+  /** A task turn has a local owner from before admission until disposal. Repair orphans left by older hosts. */
   async transcript() {
     await this.#setup()
-    return this.#storedChat().execute({ op: 'transcript' }) as { turns: unknown[] }
+    const { execute } = this.#storedChat()
+    const read = () => execute({ op: 'transcript' }) as { turns: { request: string; state: { status: string } }[] }
+    let transcript = read()
+    const last = transcript.turns.at(-1)
+    if (!last) return transcript
+    if (last.state.status === 'running' && !this.#active) {
+      execute({ op: 'recover_task', request: last.request })
+      transcript = read()
+    }
+    const run = await this.ctx.storage.get<Admitted>(`taskIdentity:${last.request}`)
+    return { ...transcript, revision: (run?.event as { revision: number } | undefined)?.revision }
   }
   async learnProcedure(binding: Setup['binding'], command: unknown) {
     const setup = await this.#setup()
@@ -630,6 +640,8 @@ export class SessionObject extends DurableObject<Env> {
     await this.ctx.storage.delete(`taskAck:${run.request}`)
   }
   async #finishTask(task: TaskRun & { state: 'settling' }): Promise<void> {
+    // Close only this lost execution before publishing its failure. Never replay a sent turn.
+    if (task.error && !this.#active) this.#storedChat().execute({ op: 'recover_task', request: task.request })
     const organization = Host.organization(this.env)
     const reply = await organization.team({ policy: Host.teamPolicy(this.env), principal: Host.taskMember, automatic: Host.taskMember,
       request: { kind: 'task_finish', binding: task.binding, attempt: task.attempt, error: task.error } })

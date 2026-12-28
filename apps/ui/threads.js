@@ -31,8 +31,8 @@
   const ring = task => { const r = node('span', `ring ${toneOf(task)}`); r.setAttribute('aria-hidden', 'true'); return r; };
   const lineOf = task => {
     const s = task.state;
-    if (act.failed(task)) return 'Run failed';
-    return (s.question || s.summary || s.instruction || s.reason || (s.cause?.kind === 'user_followup' ? s.cause.message : '') || act.statusOf(task)[1]).split('\n')[0];
+    if (s.status === 'running') return act.statusOf(task)[1];
+    return (s.question || s.summary || s.instruction || s.reason || act.statusOf(task)[1]).split('\n')[0];
   };
   const needsYou = task => !task.archived && ['needs', 'review'].includes(act.statusOf(task)[0]);
   const placeOf = space => act.data()?.places.find(p => (space ? p.space === space : p.kind === 'private'));
@@ -101,6 +101,20 @@
     const chat = app.addChat({session: sessionOf(id), kind: 'task', turns: []});
     chat.title = task.details.title; chat.archived = task.archived; chat.taskSession = task.session; // its images live under the task's own session
     chat.parent = app.chats().some(c => c.session === origin) ? origin : undefined;
+    // Activity can settle before the next transcript arrives. Stop both spinners, but never end a newer rerun.
+    const live = chat.turns.find(turn => turn.state.status === 'running'), attempt = task.attempt;
+    if (live && attempt && attempt.revision >= chat.turnRevision &&
+        (attempt.revision > chat.turnRevision || attempt.state.status !== 'reserved')) {
+      live.state = {...live.state, status: 'ended'};
+      delete fetchedAt[chat.session];
+    }
+    // Setup can fail before a turn starts; the host can also lose confirmation after saving an answer.
+    chat.runNotice = null;
+    if (task.state.status === 'running' && chat.turnRevision <= task.revision) {
+      const status = chat.turnRevision === task.revision && chat.turns.at(-1)?.state.status;
+      if (act.failed(task) && status !== 'interrupted') chat.runNotice = 'Run failed. Check what ran before trying again.';
+      else if (!status || status === 'ended') chat.runNotice = act.statusOf(task)[1];
+    }
     return chat;
   }
   function open(id) {
@@ -125,7 +139,14 @@
   async function load(chat) {
     const hit = chat && found(chat);
     if (!hit) return;
-    const {task} = hit, result = await app.api({op: 'task_conversation', session: task.session});
+    const result = await app.api({op: 'task_conversation', session: hit.task.session});
+    if (result.revision > hit.task.revision) await act.load(true);
+    const task = found(chat)?.task;
+    if (!task || task.session !== hit.task.session) return;
+    const revision = result.revision ?? (result.turns.length ? hit.task.revision : 0);
+    if (revision < chat.turnRevision || (revision === chat.turnRevision && result.turns.at(-1)?.state.status === 'running' &&
+        chat.turns.at(-1)?.state.status !== 'running')) return;
+    chat.turnRevision = revision;
     fetchedAt[chat.session] = Date.now();
     // An image-only message is stored with the host's stand-in text, which no one typed; it shows as just its images.
     const turns = result.turns.map(turn => ({...turn, prompt: turn.images?.length && /^Sent (an image|\d+ images)\.$/.test(turn.prompt) ? '' : said(turn.prompt)}));

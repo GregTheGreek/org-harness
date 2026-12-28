@@ -1188,6 +1188,7 @@ function render(jump = false) {
     if (namedThreads.length) { const links = node('div', 'thread-cards'); links.append(...namedThreads); reply.push(links); }
     if (reply.length) row('agent', null, reply, shown ? answer : null);
   }
+  if (chat?.runNotice) row('agent', null, [node('div', 'status', chat.runNotice)]);
   // Messages still sending show like sent ones, dimmed; one the server did not confirm says so.
   for (const job of outgoing().filter(j => !chat?.turns.some(t => t.request === j.request))) {
     row(me, job.at, [...(job.choice ? [pickedLine(job.prompt, job.prompt.replace(/^@agent\s+/i, ''))] : said(job.prompt)), ...pictures(job.images?.map(i => i.preview)), ...(job.sending ? [] : [node('div', 'status', 'Not confirmed')])]);

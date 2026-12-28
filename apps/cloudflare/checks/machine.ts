@@ -673,6 +673,32 @@ try {
   }
   Assert.deepEqual(await picture(pngId), [200, png.split(',')[1]])
   Assert.equal((await picture('0'.repeat(64)))[0], 404)
+
+  // A release resets the session mid-turn: the attempt fails, the thread shows that turn ended, and a rerun runs.
+  const transcript = () => api({ op: 'task_conversation', session: spaceTask.session }, 200, member)
+  await fetch(base + '/__fixture/script', { method: 'POST', body: JSON.stringify([shell, { hang: true }]) })
+  await api({ op: 'space_task_change', space: room, id: commentedTask.id, revision: commentedTask.revision, change: { command: 'followup', message: 'Rename it again.' } })
+  for (const deadline = Date.now() + 30_000; (await requests()).unused; ) {
+    Assert.ok(Date.now() < deadline, 'the turn did not reach its hanging request')
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  const runningTurn = (await transcript()).turns.at(-1)
+  Assert.equal(runningTurn.state.status, 'running')
+  Assert.ok(runningTurn.state.steps.includes('exec'))
+  Assert.ok((await fetch(base + '/__fixture/reset/' + spaceTask.session, { method: 'POST' })).ok)
+  const lost = await task(routes, commentedTask.revision, member)
+  Assert.equal(lost.attempt!.state.status, 'failed', JSON.stringify(lost))
+  const history = await transcript(), lostTurn = history.turns.at(-1)
+  Assert.equal(history.revision, lost.attempt!.revision)
+  Assert.equal(lostTurn.request, runningTurn.request)
+  Assert.deepEqual(lostTurn.steps, runningTurn.state.steps)
+  Assert.deepEqual([lostTurn.state.status, lostTurn.state.reason], ['interrupted', 'host_restarted'])
+  Assert.equal((await requests()).requests.length, 2, 'no model replay after reset')
+  await fetch(base + '/__fixture/script', { method: 'POST', body: JSON.stringify([shell, done(lost.revision + 1), null]) })
+  await api({ op: 'space_task_change', space: room, id: lost.id, revision: lost.revision, change: { command: 'followup', message: 'rerun' } })
+  const rerun = await task(routes, lost.revision, member)
+  Assert.equal(rerun.attempt!.state.status, 'finished', JSON.stringify(rerun))
+  Assert.equal((await transcript()).turns.at(-1).state.status, 'completed')
   console.log('PASS in a space, a contributor\'s request starts a task on its own machine, another contributor\'s follow-up joins it on that machine, someone other than its starter steers it from the thread itself with an image, and members read its thread and image')
 
   // At most three machines are awake. Held ones are never put to sleep, so a fourth task runs without a machine.

@@ -826,8 +826,19 @@ The chat app opens each task as a thread. The hosted Worker's
 ```
 
 Each settled turn carries `steps`, the names of the tools it called, oldest
-first and at most the last 32. A running turn has them in its state. The read
-takes no process, so it never settles a running turn. Each turn's `prompt` is
+first and at most the last 32. A running turn has them in its state. This
+count is separate from the model request budget. The response's `revision`
+identifies the event behind the last turn when its handoff is available.
+The sidebar and open Thread match turns to attempts by revision. A finished
+or failed attempt stops the tool indicators even if the transcript poll is
+late. A new follow-up leaves the old failure in history.
+
+When a release interrupts an executing task, the session saves `host_restarted`
+with the partial reply and tool names before reporting failure. Reading the
+Thread also repairs turns left running by older hosts. Neither path starts
+another model call or repeats a tool. A live owner keeps its turn.
+
+Each turn's `prompt` is
 what a person typed for it: the follow-up's message or the question's answer.
 It is empty for a turn nobody wrote, such as the start or a scheduled
 check-in. The host's event wrapper that the model reads never appears. The

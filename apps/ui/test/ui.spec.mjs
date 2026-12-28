@@ -1369,6 +1369,58 @@ test('a space overview lists threads by state, and a thread opens as a chat with
   await expect(overview).toBeHidden()
 })
 
+for (const place of ['private', 'space']) test(`a ${place} thread stops showing tools on settlement and follows the new run`, async ({ page, open }) => {
+  const taskOf = s => place === 'space' ? s.spaceTasks['launch-7f3a21'][0] : s.tasks.owner[1]
+  const id = place === 'space' ? 'support-macros' : 'pricing-brief'
+  await open('/?thread=' + id, 'owner', () => control.edit(s => {
+    const task = taskOf(s)
+    if (place === 'private') task.origin = '01900000-0000-7000-8000-000000000001'
+    task.state = { status: 'running', cause: { kind: 'start' } }
+    task.attempt = { revision: 3, state: { status: 'reserved', started_at_ms: Date.now() } }
+    s.taskTurns[task.session] = [{ request: 'first', revision: 3, at_ms: Date.now(), prompt: task.details.title,
+      state: { status: 'running', stage: 'tool', steps: ['read_file', 'bash'] } }]
+  }))
+  const nav = page.locator('#chats .task-row.on .detail').first()
+  await expect(thread(page)).toContainText('Running 2 tools')
+  await page.getByRole('button', { name: place === 'space' ? 'Show threads for Launch' : /Show threads for Draft a reply/ }).press('Enter')
+  await expect(nav).toHaveText('Running')
+  // The receipt arrives first. The next poll still has the old live transcript.
+  control.edit(s => { taskOf(s).attempt.state = { status: 'failed', finished_at_ms: Date.now(), reason: 'Interrupted' } })
+  await page.evaluate(() => window.activity.load(true))
+  await expect(nav).toContainText('Run failed')
+  await expect(thread(page)).toContainText('Ran 2 tools')
+  await expect(thread(page).locator('.spin')).toHaveCount(0)
+  control.edit(s => {
+    const turn = s.taskTurns[taskOf(s).session][0]
+    turn.steps = turn.state.steps
+    turn.state = { status: 'interrupted', reason: 'host_restarted', partial: '' }
+  })
+  await expect(thread(page)).toContainText('restarted before this reply finished')
+  await shot(page, `${place}-interrupted`)
+  await page.locator('#message').fill('rerun')
+  await page.keyboard.press('Enter')
+  await expect(thread(page)).toContainText('Thinking…')
+  await expect(nav).toHaveText('Running')
+  await shot(page, `${place}-rerun`)
+  control.edit(s => { taskOf(s).attempt = { revision: 4, state: { status: 'finished', finished_at_ms: Date.now() } } })
+  await page.evaluate(() => window.activity.load(true))
+  await expect(nav).toHaveText('Run ended')
+  await expect(thread(page).locator('.spin')).toHaveCount(0)
+  // A later follow-up fails during setup. Its receipt must not disappear behind the previous reply.
+  control.edit(s => {
+    const task = taskOf(s)
+    s.taskTurns[task.session].at(-1).state = { status: 'completed', answer: 'I checked the draft.' }
+    task.revision++
+    task.attempt = { revision: task.revision, state: { status: 'failed', finished_at_ms: Date.now(), reason: 'Setup failed' } }
+  })
+  await page.reload()
+  await expect(thread(page)).toContainText('I checked the draft.')
+  await expect(thread(page)).toContainText('Run failed. Check what ran before trying again.')
+  await expect(nav).toContainText('Run failed')
+  await expect(thread(page).locator('.spin')).toHaveCount(0)
+  await shot(page, `${place}-setup-failed`)
+})
+
 test('a thread that asked takes the answer, and its menu archives it', async ({ page, open }) => {
   await open('/?space=launch-7f3a21')
   await page.locator('#details').getByText('Check the press list with Maya').click()

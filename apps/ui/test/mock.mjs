@@ -383,7 +383,8 @@ const handlers = {
   task_conversation: (p, { session }) => {
     const visible = [...(state.tasks[p] || []), ...state.spaces.filter(s => s.members.some(m => m.principal === p)).flatMap(s => state.spaceTasks[s.id] || [])]
     if (!visible.some(t => t.session === session)) refuse('Task not found', 404)
-    return { turns: (state.taskTurns[session] || []).map(t => state.taskSteps[t.request] ? { ...t, steps: state.taskSteps[t.request] } : t) }
+    const turns = state.taskTurns[session] || []
+    return { revision: turns.at(-1)?.revision, turns: turns.map(t => state.taskSteps[t.request] ? { ...t, steps: state.taskSteps[t.request] } : t) }
   },
   activity: (p) => ({ places: [{ kind: 'private', tasks: state.tasks[p] || [] },
     ...state.spaces.filter(s => s.members.some(m => m.principal === p)).map(s => ({ kind: 'space', name: s.name, role: roleIn(s, p), space: s.id, state: s.state, tasks: state.spaceTasks[s.id] || [] }))] }),
@@ -532,7 +533,7 @@ function changeTask(p, task, revision, change, urls) {
   if (ids.length && change.command === 'answer' && !change.answer?.trim()) change = { ...change, answer: filled }
   const status = task.state.status, turns = state.taskTurns[task.session] ||= []
   // As the host's transcript: the person's own words and who said them, and no words for a start.
-  const at = (prompt, s) => turns.push({ request: `t-${task.id}-${turns.length + 1}`, prompt, sender: p, at_ms: Date.now(), state: s, ...withImages(ids) })
+  const at = (prompt, s) => turns.push({ request: `t-${task.id}-${turns.length + 1}`, revision: revision + 1, prompt, sender: p, at_ms: Date.now(), state: s, ...withImages(ids) })
   const running = { status: 'running', process: 'p', stage: 'thinking', partial: '', steps: [] }
   if (change?.command === 'start') { if (status !== 'recorded') refuse('invalid input: only recorded tasks start'); task.state = { status: 'running', cause: { kind: 'start', started_by: p } }; at('', running) }
   else if (change?.command === 'followup' && status === 'waiting_for_input') {
