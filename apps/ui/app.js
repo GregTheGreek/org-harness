@@ -79,6 +79,7 @@ const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem
 const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* display state only */ } };
 let folded = stored('chat-folded', []), unfolded = stored('chat-unfolded', []), closedSections = stored('sections-closed', []);
 let pins = stored('chat-pins', []), seen = stored('chat-seen', null);
+let archivedOpen = stored('archived-open', false) === true; // a list page's Archived section; closed until a member opens it
 // Which side the signed-in member's own messages sit on, per member in this browser: left like everyone else's (default) or right.
 let sides = stored('chat-own-side', {});
 
@@ -902,6 +903,17 @@ function showSpace(space) {
   openDialog(sharing ? `Share ${space.name}` : space.name, ...content);
 }
 
+// The Archived heading opens and closes its list, with a chevron and how many it holds. Closed by default; the choice is kept per browser.
+function archivedHead(count, list) {
+  const head = node('h3', 'list-head'), toggle = button('', () => {
+    archivedOpen = !archivedOpen; store('archived-open', archivedOpen);
+    toggle.setAttribute('aria-expanded', String(archivedOpen)); list.hidden = !archivedOpen; head.classList.toggle('closed', !archivedOpen);
+  });
+  toggle.className = 'archived-toggle'; toggle.setAttribute('aria-controls', 'archived-list'); toggle.setAttribute('aria-expanded', String(archivedOpen));
+  const chev = node('span', 'chev'); chev.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2.5 8 6l-4 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  toggle.append(chev, node('span', undefined, 'Archived'), node('span', 'archived-count', String(count)));
+  head.classList.toggle('closed', !archivedOpen); head.append(toggle); return head;
+}
 // Archive and delete: a member's own private chat, or a space its owner or the organization owner manages.
 // Archiving is undone from the same menu or the chat's notice; delete asks first.
 const manageable = chat => !!chat && !chat.parent && (isSpaceChat(chat) ? !!spaceOf(chat.space)?.can_manage : !spaceOf(chat.space));
@@ -1169,7 +1181,7 @@ function render(jump = false) {
     const active = items.filter(c => !isArchived(c)), archived = items.filter(isArchived);
     const cards = node('div', 'thread-cards'); cards.append(...active.map(threadCard));
     if (ready) thread.append(top, active.length ? cards : node('div', 'none', spaced ? (spacesEnabled ? 'No spaces yet' : 'This desk has no spaces.') : 'No private chats yet'));
-    if (ready && archived.length) { const old = node('div', 'thread-cards'); old.append(...archived.map(threadCard)); thread.append(node('h3', 'list-head', 'Archived'), old); }
+    if (ready && archived.length) { const old = node('div', 'thread-cards'); old.id = 'archived-list'; old.hidden = !archivedOpen; old.append(...archived.map(threadCard)); thread.append(archivedHead(archived.length, old), old); }
   } else if (missing && ready) {
     // One message whether the chat was deleted or is someone else's, so a link reveals nothing about it.
     const kind = missing.startsWith('space:') ? 'space' : 'chat', lost = node('div', 'welcome', `This ${kind} is not available`);

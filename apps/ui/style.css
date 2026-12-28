@@ -318,3 +318,7 @@ body:has(#update:not([hidden])):has(#sidebar[hidden]) .foot { padding-bottom: ca
 .steps { list-style: none; margin: 2px 0 4px; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; font: 12px/1.4 ui-monospace, monospace; color: var(--muted, #666); }
 .steps li { padding: 1px 6px; border-radius: 4px; background: rgba(127,127,127,.12); }
 .steps li:last-child { color: inherit; }
+
+.archived-toggle { display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; color: inherit; font: inherit; } .archived-toggle:hover { color: var(--text); }
+.archived-toggle .chev svg { display: block; width: 12px; height: 12px; transform: rotate(90deg); transition: transform 0.15s; } .list-head.closed .chev svg { transform: none; }
+.archived-count { color: var(--muted); font-variant-numeric: tabular-nums; } .thread-cards[hidden] { display: none; }

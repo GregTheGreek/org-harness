@@ -359,8 +359,7 @@ opens a new tab.
 
 The header's More menu archives or deletes the open private chat, and the open
 space for its owner or the organization owner. Archive acts at once; archived
-items leave the sidebar and list under Archived on their list page, where they
-open read-only with an Unarchive option. Hovering or focusing a private chat in the sidebar also shows an archive button at the row's top right; spaces and threads do not get one. Delete asks first in a dialog with a
+items leave the sidebar and list under an Archived heading on their list page. That heading is closed by default; click it to open the list, and the choice is kept in this browser. Archived items open read-only with an Unarchive option. Hovering or focusing a private chat in the sidebar also shows an archive button at the row's top right; spaces and threads do not get one. Delete asks first in a dialog with a
 red Delete button. See [archive and delete a chat](#archive-and-delete-a-chat)
 and [archive and reopen](#archive-and-reopen).
 
