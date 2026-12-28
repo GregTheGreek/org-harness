@@ -21,6 +21,21 @@ export async function alarm(storage: DurableObjectStorage, env: Host.Env) {
 
 type Health = { catalog: { status: string; pin?: unknown; accounts?: { id: string; configuration: string; status: string }[] } }
 
+function source(env: Host.Env) {
+  try {
+    const issues = GitHub.source(env) as { account?: string; repository?: string } | undefined
+    if (env.ATTENTION_READER) return { kind: Feeds.reader(env) ? 'reader' : 'invalid' }
+    if (issues && typeof issues.account === 'string' && typeof issues.repository === 'string')
+      return { kind: 'github', account: issues.account, repository: issues.repository }
+    return { kind: env.GITHUB_ISSUES ? 'invalid' : 'missing' }
+  } catch { return { kind: 'invalid' } }
+}
+
+export async function setup(storage: DurableObjectStorage, env: Host.Env) {
+  const mode = await storage.get<'on' | 'explicit' | 'paused'>('attentionDefault')
+  return { source: source(env), automatic: mode !== 'paused' && mode !== 'explicit', model: env.MODEL, defaults: Host.attentionPolicy }
+}
+
 /** The owner's catalog, installed from the configured source when none is recorded yet. A recorded catalog is never replaced. */
 export async function catalog(env: Host.Env, principal = Host.taskMember, install = true): Promise<Health['catalog'] | null> {
   const github = GitHub.source(env)

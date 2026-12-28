@@ -201,6 +201,8 @@ export function scenario(now) {
   const review = items.map(([, , reference, kind], i) => ({ source: lines[i].sources[0], kind, reference, revision: 'v1', ref: i + 1,
     ...(kind === 'attention' ? { reason: 'decision' } : kind === 'revisit' ? { at_ms: due } : {}) }))
   const heartbeat = {
+    setup: { source: { kind: 'reader' }, automatic: true, model: MODEL,
+      defaults: { interval_ms: 4 * HOUR, attempts: 6, timeout_ms: 60000, pages: 4, page_items: 25, request_bytes: 500000 } },
     status: 'scheduled', revision: checks[0].revision, attempts: 8, requests: 6, alarm_ms: due, current: null,
     last_completed_ms: at, coverage: { at_ms: at, records: 28, pages: 2, digest: 'a'.repeat(64) },
     last: { outcome: checks[0].outcome, at_ms: at, review, briefing: { lines, markdown: lines.map(l => l.text).join('\n') } },

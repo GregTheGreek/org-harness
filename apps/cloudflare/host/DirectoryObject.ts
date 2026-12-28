@@ -186,7 +186,7 @@ export class DirectoryObject extends DurableObject<Env> {
   async attention(control: unknown) {
     const result = await Attention.control(this.ctx.storage, this.env, control)
     await Attention.remember(this.ctx.storage, control)
-    return result
+    return { ...result, setup: await Attention.setup(this.ctx.storage, this.env) }
   }
   // The development machines. Only the `machine/<organization>` object holds their state: each one is a copy restored from the
   // template snapshot for one task's session, stored under `machine:<id>` and listed in `machineForks` with that session.

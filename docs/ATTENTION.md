@@ -36,6 +36,12 @@ reads and a summary for the selected model. Reply drafting requires
 per-account opt-in. The series grants no task starts, memory writes,
 business actions or recurring delegation.
 
+Use [Heartbeat setup](CLIENT.md#schedule-checks) to start a single check or
+an interval series from a recorded connection. The hosted owner’s `attention`
+responses include `setup` with the configured source kind, model, automatic
+renewal flag and default limits. Reading this field makes no connection
+test. For the full API, follow these steps.
+
 1. Install and review the source for the owner. Check `host_health.catalog.pin`
    and the independent `source-attention` switch in [workflows](CLIENT.md#workflows).
    Turning the switch back on does not restore a previous series.

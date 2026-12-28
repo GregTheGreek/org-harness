@@ -130,7 +130,12 @@ test('heartbeat history and owner state use the Rust receipt fields', async () =
   assert.equal(code, 200)
   const source = read('crates/runtime/team/src/api/team/attention.rs')
   const body = source.slice(source.indexOf('fn status(&self)'), source.indexOf('fn dismiss_findings('))
-  for (const field of Object.keys(state)) assert.ok(body.includes(`"${field}":`), field)
+  const { setup, ...receipt } = state
+  for (const field of Object.keys(receipt)) assert.ok(body.includes(`"${field}":`), field)
+  assert.ok(read('apps/cloudflare/host/DirectoryObject.ts').includes('setup: await Attention.setup('))
+  assert.deepEqual(Object.keys(setup).sort(), ['automatic', 'defaults', 'model', 'source'])
+  const policy = read('apps/cloudflare/host/Host.ts').match(/export const attentionPolicy = (.*)/)[1]
+  for (const key of Object.keys(setup.defaults)) assert.ok(policy.includes(`${key}:`), key)
   assert.equal(state.last.at_ms, page.attention[0].at_ms)
   assert.equal(state.last.outcome, page.attention[0].outcome)
 })

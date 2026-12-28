@@ -270,6 +270,9 @@ console.log('pass every private chat is reviewed by default with the host policy
   await directory.attentionByDefault()
   assert.deepEqual(installed,{accounts:[{id:'release'}]})
   assert.deepEqual(enabled,{op:'enable',revision:3,pin:catalog.pin,policy:Host.attentionPolicy})
+  const options=async settings=>(await new DirectoryObject(context(),{...env,...settings}).attention({op:'read'})).setup
+  assert.deepEqual((await options({GITHUB_ISSUES:JSON.stringify({account:'release',repository:'example/product',viewer_id:'private'})})).source,{kind:'github',account:'release',repository:'example/product'})
+  assert.equal((await options({ATTENTION_READER:'https://unavailable.invalid',ATTENTION_READER_TOKEN:undefined})).source.kind,'invalid')
   calls.length=0;attention={status:'exhausted',revision:9}
   await directory.attentionByDefault()
   assert.deepEqual(calls,[],'checked again within the hour')

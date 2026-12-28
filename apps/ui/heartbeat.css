@@ -58,6 +58,22 @@
 #hb-prompts { flex-wrap: wrap; margin: 0 0 10px; gap: 6px; }
 .hb-prompt { padding: 4px 10px; background: var(--side); border: 1px solid var(--border); border-radius: 14px; font-size: 12px; }
 .hb-prompt:hover { background: var(--selected); }
+.hb-now { margin: 12px 0 4px; font-weight: 500; color: var(--pine); }
+.hb-choices { max-height: 30dvh; overflow: auto; }
+.hb-choices label { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; font-size: 13px; padding: 10px 2px; cursor: pointer; overflow-wrap: anywhere; }
+.hb-choices label + label { border-top: 1px solid var(--border); }
+.hb-choices input { accent-color: #276049; }
+.hb-question { display: block; margin-top: 12px; padding: 10px; width: 100%; resize: vertical; font-size: 14px; line-height: 20px; border: 1px solid var(--border); border-radius: 8px; }
+.hb-choices ~ .primary { margin-top: 14px; height: 36px; }
+.hb-choices ~ .status:empty { display: none; }
+.hb-settings + .status:empty { display: none; }
+.hb-settings { font-size: 13px; overflow-wrap: anywhere; }
+.hb-settings .primary { min-height: 36px; }
+.hb-frequency { display: flex; gap: 12px; margin: 14px 0; }
+.hb-frequency label { display: flex; gap: 8px; flex-direction: column; flex: 1; }
+.hb-frequency input, .hb-settings select { width: 100%; padding: 7px; border: 1px solid var(--border); border-radius: 6px; background: white; font-size: 14px; }
+.hb-frequency input:disabled { color: var(--muted); background: var(--side); }
+.hb-settings select { margin-top: 8px; }
 .hb-input { border-radius: 14px; background: white; box-shadow: var(--menu-shadow); padding: 12px; }
 .hb-input:focus-within { outline: 1px solid var(--pine); }
 #hb-message { display: block; width: 100%; padding: 0; border: 0; outline: none; resize: none; font-size: 14px; line-height: 21px; }
@@ -92,7 +108,7 @@
   .hb-pet svg { width: 36px; height: 36px; }
   .hb-label h2 { font-size: 17px; line-height: 22px; }
   .hb-next { font-size: 11px; line-height: 16px; }
-  #hb-message { font-size: 16px; }
+  #hb-message, .hb-question, .hb-frequency input, .hb-settings select { font-size: 16px; }
   .hb-prompt { font-size: 11px; padding: 4px 8px; }
 }
 @media (max-width: 640px) {

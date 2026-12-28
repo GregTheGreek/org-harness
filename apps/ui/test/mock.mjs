@@ -259,12 +259,20 @@ const handlers = {
     const attention = all.slice(0, 5)
     return { entries: [], next: null, attention, next_before: all.length > attention.length ? attention.at(-1).revision : null }
   },
+  host_health: () => ({ catalog: { status: 'recorded', pin: { revision: 3, digest: 'a'.repeat(64) },
+    accounts: ['operations', 'calendar', 'unavailable'].map(id => ({ id, configuration: 'v1', status: id === 'unavailable' ? 'unavailable' : 'available' })) } }),
   attention: (p, { control }) => {
     if (!MEMBERS[p].owner) refuse('Owner required', 403)
     const data = state.heartbeat, { op, id, revision } = control
     if (op === 'read') return data
-    if (data.revision !== revision || data.status === 'running') refuse('The check changed. Refresh first.')
-    if (op === 'mute' && data.inbox[id]) { delete data.inbox[id]; data.muted.push(id) }
+    if (data.revision !== revision || (data.status === 'running' && op !== 'pause')) refuse('The check changed. Refresh first.')
+    if (op === 'pause') {
+      Object.assign(data, { status: 'paused', grant: null, current: null, alarm_ms: null })
+      data.setup.automatic = false
+    } else if (op === 'enable' && !data.grant && control.pin.revision === 3) {
+      Object.assign(data, { status: 'scheduled', grant: { remaining: control.policy.attempts, policy: control.policy }, alarm_ms: Date.now() })
+      data.setup.automatic = false
+    } else if (op === 'mute' && data.inbox[id]) { delete data.inbox[id]; data.muted.push(id) }
     else if (op === 'restore' && data.muted.includes(id)) data.muted = data.muted.filter(key => key !== id)
     else if (op === 'dismiss_finding' && data.findings[id]) delete data.findings[id]
     else refuse('No matching item.')

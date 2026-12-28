@@ -87,7 +87,7 @@ Use `remorse` for Rust integrations and `remorse-local` for the command line.
 | Runtime or dependency | [System map](docs/ARCHITECTURE.md), [engineering principles](docs/FOUNDATION.md#engineering-principles), [SDK subtrees and updates](docs/SDK.md#updating-upstream) |
 | Agent turn | [Brain](docs/BRAIN.md), [prompts, hooks and stop conditions](docs/PROMPTS.md), [procedures and tools](docs/CATALOG.md) |
 | Sharing and learning | [Access](docs/ACCESS.md), [spaces](docs/SPACES.md), [automatic memory in chats, Threads and Spaces](docs/ORGANIZATION-MEMORY.md#remember-requests), [hosted review](docs/REVIEW.md) |
-| Background work | [Threads](docs/TASKS.md#follow-ups-from-chat), [timed reminders](docs/TASKS.md#tracking-work-from-an-operator-turn), [scheduler and quotas](docs/SCHEDULING.md), [attention](docs/ATTENTION.md) and [Heartbeat review](docs/CLIENT.md#heartbeat) |
+| Background work | [Threads](docs/TASKS.md#follow-ups-from-chat), [timed reminders](docs/TASKS.md#tracking-work-from-an-operator-turn), [scheduler and quotas](docs/SCHEDULING.md), [attention](docs/ATTENTION.md) and [Heartbeat setup, checks and discussion](docs/CLIENT.md#heartbeat) |
 | Results and effects | [Artifacts](docs/DELIVERABLES.md), [drafts and approvals](docs/ACTIONS.md), [optional local CRM](docs/CRM.md) |
 | Computation | [Virtual workspaces](docs/WORKBENCH.md), [development machines and pushes](docs/MACHINES.md) |
 | Behavior and evidence | [Capability ledger](docs/IDEAS.md), [evaluation protocol](docs/EVALUATION.md), [brand assets](docs/BRAND.md) |

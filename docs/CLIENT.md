@@ -34,6 +34,46 @@ groups checks by day. A check number is its recorded revision. Every member can
 read outcomes, draft counts and waiting follow-ups. The client pages backward
 through `organization_work` with `next_before`.
 
+Before the first result, the composer offers questions about setup and
+priorities. Each includes the visible Heartbeat status. If a check arrives
+while you are writing, **Latest check** opens it and **General draft** in
+History returns to your question. A discussion started without context in an
+older client offers a link back to Heartbeat.
+
+**Review recent Threads** starts a one-time private discussion. Choose the
+Threads to include, edit the question, inspect **Preview context** and select
+**Start private review**. This includes each title and the last message and
+reply. The picker requires a completed text exchange without images or
+corrections. It excludes Spaces, archived Threads, background tasks and
+Heartbeat discussions. This uses an ordinary private turn and leaves the
+scheduled checks and their sources alone.
+
+### Schedule checks
+
+The hosted owner can open **Schedule and sources** to see the configured
+connection, review model, renewal mode and coverage. A missing source needs
+an [account reader](ATTENTION.md#connected-account-reader) or
+[GitHub Issues](CLOUDFLARE.md#github-issues) installed on the host.
+
+1. With no active series, open **Set up checks**. Select available accounts
+   from the saved catalog. The server checks the catalog revision and source
+   when it processes the request. A saved account does not prove live access.
+2. Choose **Run one check** or set the number of checks and minutes after each
+   completion. The client limits a series to the host’s default check count.
+   The first check is due immediately.
+3. For an account reader, **Include private Threads** optionally grants access
+   to [recent excerpts and new replies](ATTENTION.md#selected-private-sessions)
+   during this series. Each Thread requires selection. **Use a reviewed rule**
+   shows the document and limits of a reviewed project or organization note.
+   The check uses that exact revision.
+4. Review the scope before starting. An explicit schedule or **Pause checks**
+   replaces [automatic renewal](CLOUDFLARE.md#reads-that-can-start-work).
+   Pausing ends the current series. Starting again requires a new selection.
+   Changing sources can reset findings. Refresh reads status and never
+   resubmits a schedule.
+
+### Discuss a result
+
 The hosted owner also sees the [latest briefing](ATTENTION.md#owner-briefing),
 source decisions, outstanding items, schedule and coverage through the Worker's
 `attention` read. A running check shows a deadline. **Last proposed work** links
@@ -44,6 +84,11 @@ future checks until **Restore**.
 the current revision. Refresh after an unconfirmed change. The Worker's existing
 [default schedule](CLOUDFLARE.md#reads-that-can-start-work) still applies.
 
+**Explain this check** requires a briefing. **Explain the outcome** uses the
+available result when the briefing is absent. Both name the check.
+For private reminders raised by the current check, the summary includes
+the reasons only. **Review Thread** on a reminder previews that Thread’s
+latest exchange before you decide whether to include it.
 Use **Discuss** to select one item or **Preview context** to inspect the check
 summary before sending. A full briefing includes decision counts and read
 coverage. Selecting an item limits the briefing and reasons to that item.

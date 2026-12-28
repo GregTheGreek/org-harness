@@ -138,6 +138,11 @@ async function verify() {
   // the catalog and drive attention themselves, so the owner pauses it first, which the default respects.
   if (codex) await api({ op: 'attention', control: { op: 'pause', revision: (await api({ op: 'attention', control: { op: 'read' } })).revision } })
   const signedOut = await api({ op: 'settings' })
+  const setup = (await api({ op: 'attention', control: { op: 'read' } })).setup
+  Assert.equal(setup.source.kind, codex ? 'reader' : 'missing')
+  Assert.equal(setup.automatic, !codex)
+  Assert.equal(setup.defaults.interval_ms, 4 * 3_600_000)
+  Assert.doesNotMatch(JSON.stringify(setup), /PRIVATE_|reader\.invalid|operator|viewer_id/)
   Assert.equal(signedOut.account.state, 'signed_out')
   Assert.equal(signedOut.account.signed_in, false)
   Assert.equal(signedOut.chat_waiting, true)
@@ -160,6 +165,7 @@ async function verify() {
   await api({ op: 'settings' }, token('stranger@example.test'), 403)
   await api({ op: 'teammate_sign_ins', email: 'member@example.test' }, owner, 400)
   const memberSnapshot = await api({ op: 'snapshot', format: 'records' }, member)
+  await api({ op: 'attention', control: { op: 'read' } }, member, 403)
   await signIns(today)
   await api({ op: 'teammate_sign_ins' }, member, 403)
   Assert.ok(!JSON.stringify(await api({ op: 'teammate_sign_ins' })).includes('stranger'))
