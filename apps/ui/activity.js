@@ -149,14 +149,14 @@
   // states only and opens a task in Activity. Hidden below 1100px and whenever another page replaces the chat.
   const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch (_) { return fallback; } };
   const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* display state only */ } };
-  let detailsOpen = stored('details-open', true), closedGroups = stored('details-closed', ['Archived']);
+  let detailsOpen = stored('details-open', true), closedGroups = stored('details-closed', ['Cancelled', 'Archived']);
   let archivedPlaces = stored('activity-archived-open', []); // places whose Archived group is open on the Activity page; closed by default
   const details = node('aside', 'details'); details.id = 'details'; details.setAttribute('aria-label', 'Work here');
   view.after(details);
   const toggle = button('icon details-toggle', () => { detailsOpen = !detailsOpen; store('details-open', detailsOpen); renderHere(); }, icon('panel', ''));
   toggle.id = 'details-toggle';
   $('#pin').after(toggle);
-  const GROUPS = [['Running', ['run']], ['Waiting', ['needs', 'review', 'wait', 'idle']], ['Done', ['done', 'off']]];
+  const GROUPS = [['Running', ['run']], ['Waiting', ['needs', 'review', 'wait', 'idle']], ['Done', ['done']], ['Cancelled', ['off']]];
   function workHere(where) {
     if (where.space) { const place = data?.places.find(p => p.space === where.space); return place ? {place, tasks: shown(place), archived: treeOf(place).archived} : null; }
     const place = data?.places.find(p => p.kind === 'private');

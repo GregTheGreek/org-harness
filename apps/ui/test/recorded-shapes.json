@@ -21,6 +21,7 @@
  "activity.places[].tasks[].session": "string",
  "activity.places[].tasks[].state": "object",
  "activity.places[].tasks[].state.question": "string?",
+ "activity.places[].tasks[].state.reason": "string?",
  "activity.places[].tasks[].state.request": "string?",
  "activity.places[].tasks[].state.status": "string",
  "activity.places[].tasks[].state.summary": "string?",

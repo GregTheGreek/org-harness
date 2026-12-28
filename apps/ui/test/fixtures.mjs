@@ -139,6 +139,7 @@ export function scenario(now) {
       task('support-macros', 'Draft the support macros', '01900000-0000-7000-8000-0000000000b1', { status: 'reviewable', summary: 'Drafted six macros for the launch week' }),
       task('press-list', 'Check the press list with Maya', '01900000-0000-7000-8000-0000000000b2', { status: 'waiting_for_input', request: 'q2', question: 'Should trade press get the embargoed copy?' }),
       task('venue', 'Book the launch venue', '01900000-0000-7000-8000-0000000000b3', { status: 'completed', summary: 'Booked the loft for April 14' }),
+      task('press-kit', 'Draft the press kit outline', '01900000-0000-7000-8000-0000000000b4', { status: 'cancelled', reason: 'Folded into the press list' }),
     ],
   }
 

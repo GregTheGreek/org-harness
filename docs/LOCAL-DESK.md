@@ -797,7 +797,9 @@ tasks recorded by hand, delegated by a host or recorded before origins were kept
 The view nests a task under its origin chat, or under the task whose own session
 recorded it, and draws no other parent. It shows no transcripts or model reasoning.
 Open it from the rail, or from a chat or space header, which filters it to that
-chat or space. A space task's origin opens the space's chat.
+chat or space. The panel beside a chat groups its work as Running, Waiting, Done,
+Cancelled and Archived; a cancelled task (its reason shown in the detail view) is
+listed only under Cancelled, never Done. Cancelled and Archived start collapsed. A space task's origin opens the space's chat.
 
 The client refreshes Activity when a chat reply settles and checks more often
 while chats or tasks are active. Queued work already has a start event and
@@ -813,7 +815,7 @@ private tasks, or, with `space`, a task of an open space they contribute to.
 Viewers and archived spaces are refused. Each `activity` entry reports
 `archived`. The mark changes nothing else: the task keeps its lifecycle, runs
 and sub-tasks, and an agent can still advance it. The client drops an archived
-task and everything under it from Running, Waiting, Done and the counts, and
+task and everything under it from Running, Waiting, Done, Cancelled and the counts, and
 lists it under Archived in Activity and the panel beside the chat, where it
 unarchives. In Activity, each place's Archived group is a heading that opens and closes it; it starts closed, and the choice is kept in this browser. Tasks have no delete: their events, runs and sub-task links have no
 erasure path, and a space's tasks go only when the space is deleted.
