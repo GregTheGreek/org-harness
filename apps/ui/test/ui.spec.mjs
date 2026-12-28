@@ -17,6 +17,125 @@ const test = base.extend({
 })
 const shot = (page, name) => page.screenshot({ path: `${shots}${name}.png` })
 const thread = page => page.locator('#thread')
+const reviewChat = '01900000-0000-7000-8000-000000000001'
+const newDraft = () => ({ id: 'launch', origin: reviewChat, revision: 1, state: { status: 'pending_review' },
+  message: { account: 'briefings', destination: { kind: 'new_message', recipient: 'team@example.test' }, body: 'Ready for <launch> on Friday?' } })
+const clickDecision = (page, name) => page.locator('#dialog').getByRole('button', { name, exact: true }).click()
+const reviewSettings = async page => {
+  await page.click('#me')
+  await clickDecision(page, 'Drafts and schedules')
+}
+
+test('account retention binds the selected configuration and leaves other accounts alone', async ({ page, open }) => {
+  await open('/', 'maya', () => control.edit(s => { s.grants = { maya: [{ account: 'one', configuration: 'r1' }, { account: 'two', configuration: 'r2' }] } }))
+  await page.click('#me')
+  await clickDecision(page, 'Account access')
+  await expect(page.locator('#dialog')).toContainText('retains a private session')
+  const grant = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().control?.op === 'sample')
+  await clickDecision(page, 'Allow and retain · two')
+  expect((await grant).postDataJSON().control).toEqual({ op: 'sample', account: 'two', configuration: 'r2', command: { op: 'retain' } })
+  await clickDecision(page, 'Done')
+  await page.click('#me')
+  await clickDecision(page, 'Account access')
+  await expect(page.getByRole('button', { name: /Allow and retain/ })).toHaveText(['Allow and retain · one'])
+})
+
+test('private draft approval is for the exact wording and a revision needs a fresh review', async ({ page, open }) => {
+  await open('/?chat=' + reviewChat, 'owner', () => control.edit(s => { s.drafts = { owner: [newDraft()] } }))
+  const review = thread(page).getByRole('button', { name: /Review draft/ })
+  const dialog = page.locator('#dialog')
+  await review.click()
+  await expect(dialog).toContainText('team@example.test')
+  await expect(dialog).toContainText('Ready for <launch> on Friday?')
+  await expect(dialog).toContainText('Nothing will be sent')
+  await shot(page, 'private-draft-review')
+  await clickDecision(page, 'Approve wording')
+  await expect(dialog).toContainText('Nothing was sent')
+  await clickDecision(page, 'Done')
+  await expect(review).toHaveCount(0)
+  await reviewSettings(page)
+  await dialog.getByText(/Wording approved/).click()
+  await clickDecision(page, 'Edit')
+  await dialog.getByLabel('Message').fill('Launch is on Tuesday.')
+  await dialog.getByLabel('To', { exact: true }).fill('editors@example.test')
+  await clickDecision(page, 'Save revision')
+  await clickDecision(page, 'Done')
+  await review.click()
+  await expect(dialog).toContainText('editors@example.test')
+  await expect(dialog).toContainText('Launch is on Tuesday.')
+  await expect(dialog.getByRole('button', { name: 'Approve wording' })).toBeVisible()
+  await clickDecision(page, 'Dismiss draft')
+  await clickDecision(page, 'Done')
+  await expect(review).toHaveCount(0)
+})
+
+test('Space contributors authorize the displayed revision without dispatch @touch', async ({ page, open }, info) => {
+  await open('/?space=launch-7f3a21', 'maya', () => control.edit(s => {
+    s.spaceDrafts = { 'launch-7f3a21': [newDraft()] }
+    s.writerExpiry = Date.now() + 60000
+  }))
+  const review = thread(page).getByRole('button', { name: /Review draft/ })
+  await review.click()
+  const dialog = page.locator('#dialog')
+  await expect(dialog).toContainText('Valid until')
+  await expect(dialog).toContainText('briefings')
+  await expect(dialog).toContainText('team@example.test')
+  await shot(page, 'space-draft-' + info.project.name)
+  await clickDecision(page, 'Authorize message')
+  await expect(dialog).toContainText('No message was dispatched')
+  await clickDecision(page, 'Done')
+  await expect(review).toHaveCount(0)
+})
+
+test('viewers never request Space drafts and private decisions stay out of Spaces', async ({ page, open }) => {
+  const calls = []
+  page.on('request', r => { if (r.method() === 'POST' && r.postDataJSON().op === 'space_writer') calls.push(r.url()) })
+  await open('/?space=launch-7f3a21', 'sam', () => control.edit(s => {
+    s.spaceDrafts = { 'launch-7f3a21': [newDraft()] }
+    s.plans = { sam: { report: { status: 'preview' } } }
+  }))
+  await expect(thread(page)).toContainText('still open for launch')
+  await expect(page.locator('#review-links')).toBeEmpty()
+  expect(calls).toEqual([])
+})
+
+test('a new member can approve a recurring report and manage it from Settings', async ({ page, open }) => {
+  const confirmed = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().op === 'member_clock' && r.postDataJSON().command.op === 'confirm')
+  await open('/?chat=' + reviewChat, 'owner', () => control.edit(s => {
+    s.plans = { owner: { brief: { revision: 1, status: 'preview', runs: 0, review: {
+      assignment: { procedure: 'brief', expected: 'v1', instruction: 'Compare the approved reporting periods.', accounts: ['inbox'], memory: [],
+        schedule: { revision: 1, zone: 'UTC', cron: '0 9 * * 1', gap: 'skip', fold: 'earlier' },
+        budget: { runs: 3, timeout_ms: 30000, request_bytes: 120000, max_tokens: 1024, pages: 1, page_items: 5 } },
+      execution: { provider: 'claude', model: 'claude-sonnet-4-5' }, proof: 'exact-dates',
+      local: ['2027-01-04 09:00', '2027-01-11 09:00', '2027-01-18 09:00']
+    } } } }
+  }))
+  expect((await confirmed).postDataJSON().command).toEqual({ op: 'confirm', revision: 0, zone: await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone) })
+  const dialog = page.locator('#dialog')
+  await thread(page).getByRole('button', { name: /Review schedule/ }).click()
+  for (const value of ['2027-01-04 09:00', '2027-01-18 09:00', 'UTC', '1024 output tokens', '30 seconds', 'inbox']) await expect(dialog).toContainText(value)
+  await shot(page, 'schedule-preview')
+  await clickDecision(page, 'Approve schedule')
+  await clickDecision(page, 'Done')
+  await expect(thread(page).getByRole('button', { name: /Review schedule/ })).toHaveCount(0)
+  await reviewSettings(page)
+  await dialog.getByText('scheduled', { exact: true }).click()
+  await clickDecision(page, 'Pause schedule')
+  await clickDecision(page, 'Done')
+  await page.click('#me')
+  await clickDecision(page, 'Time zone')
+  await dialog.getByLabel('Time zone').fill('Europe/Athens')
+  await clickDecision(page, 'Save time zone')
+  await clickDecision(page, 'Done')
+  await page.reload()
+  await reviewSettings(page)
+  await dialog.getByText('paused', { exact: true }).click()
+  await clickDecision(page, 'Refresh preview')
+  await expect(dialog).toContainText('Europe/Athens')
+  await clickDecision(page, 'Decline')
+  await clickDecision(page, 'Done')
+  await expect(thread(page).getByRole('button', { name: /Review schedule/ })).toHaveCount(0)
+})
 
 test('owner reads a private chat and gets a reply', async ({ page, open }) => {
   await open('/?chat=01900000-0000-7000-8000-000000000001')

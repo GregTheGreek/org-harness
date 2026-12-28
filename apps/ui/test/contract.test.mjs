@@ -12,7 +12,9 @@ const root = new URL('../../../', import.meta.url), read = path => readFileSync(
 const shapes = JSON.parse(readFileSync(new URL('recorded-shapes.json', import.meta.url), 'utf8'))
 const ops = operations()
 // Nested commands the UI sends inside `change`, `memory_review`, `connection_learning`, `space_learning` and `conversation_question`.
-const nested = { ...rustOps(read('crates/core/harness/src/records/types.rs'), 'Command'), ...rustOps(read('crates/runtime/harness/src/memory/hosted.rs'), 'Control'),
+const nested = { ...rustOps(read('crates/core/harness/src/records/store/clock.rs'), 'Command'),
+  ...rustOps(read('crates/runtime/team/src/api/team/standing.rs'), 'Control'),
+  ...rustOps(read('crates/runtime/team/src/api/backend.rs'), 'SpaceWriter'), ...rustOps(read('crates/core/harness/src/records/types.rs'), 'Command'), ...rustOps(read('crates/runtime/harness/src/memory/hosted.rs'), 'Control'),
   ...rustOps(read('crates/runtime/team/src/api/team/attention.rs'), 'Control'),
   ...rustOps(read('crates/runtime/team/src/api/team/learning.rs'), 'Control'), ...rustOps(read('crates/runtime/team/src/api/backend.rs'), 'SpaceLearning'),
   ...rustOps(read('crates/core/harness/src/conversation/questions.rs'), 'Command') }
@@ -85,9 +87,12 @@ test('every op and nested command the UI sends exists in the Rust enums', () => 
   const sent = new Set()
   for (const file of readdirSync(new URL('../', import.meta.url)).filter(f => f.endsWith('.js')))
     for (const [, op] of read(`apps/ui/${file}`).matchAll(/\{\s*op:\s*'(\w+)'/g)) sent.add(op)
-  const unknown = [...sent].filter(op => !ops[op] && !nested[op])
+  const connection = read('apps/cloudflare/host/DirectoryObject.ts')
+  const learning = ['sample', 'permissions', 'retain']
+  for (const op of learning) assert.ok(connection.includes("op === '" + op + "'"))
+  const unknown = [...sent].filter(op => !ops[op] && !nested[op] && !learning.includes(op))
   assert.deepEqual(unknown, [], `ops the server would refuse: ${unknown.join(', ')}`)
-  for (const op of ['teammate_sign_ins', 'attention', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
+  for (const op of ['standing', 'standing_list', 'teammate_sign_ins', 'attention', 'connection_learning', 'memory_review', 'model_roles', 'github', 'github_disconnect', 'conversation_question', 'space_question']) assert.match(workerSource(), new RegExp(`op === '${op}'`), `${op} left Worker.ts`)
 })
 
 test('fields only the hosted Worker adds or takes are still in its source', () => {

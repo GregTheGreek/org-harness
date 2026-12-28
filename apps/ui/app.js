@@ -88,6 +88,7 @@ function lock() {
   release(attached); attached = []; attachError = null; chats = []; spaces = []; names = {}; email = ''; current = null; missing = null; listing = null; outbox.forEach(j => release(j.images)); outbox = []; $('#dialog').close?.(); $('#dialog').replaceChildren(); ready = false; spacesEnabled = false; reviewed = null; host = {enabled: false}; member = ''; query = '';
   owner = false; plan = null; planLink = null; planProblem = null; planBusy = false; planConfirm = null; planCode = ''; clearTimeout(planTimer);
   window.heartbeatView?.reset();
+  window.decisions?.reset();
   $('#message').value = ''; $('#search').value = ''; problem = 'Access expired. Open a fresh private sign-in link.';
   render();
 }
@@ -154,6 +155,7 @@ async function loadChats(quiet = false) {
     host = snapshot.foreground || {enabled: false}; member = snapshot.member?.principal || ''; owner = snapshot.member?.owner === true;
     names = snapshot.people || {}; email = snapshot.member?.email || ''; models = snapshot.models || null;
     window.heartbeatView?.identify(snapshot);
+    window.decisions?.identify(snapshot);
     // Only the owner may read or change the model plan; other members never send `settings`.
     if (owner && !plan) await loadPlan();
     // One unreadable chat must not hide the others.
@@ -241,6 +243,7 @@ async function deliver(job) {
         if (!current && !listing && !missing && job.blank === blank) { current = session; showLink(true); }
         job.session = session;
       }
+      await window.decisions?.clockReady();
       await api({op: 'conversation_send', session: job.session, request: job.request, prompt: job.prompt, after: job.after, acknowledge: job.acknowledge, ...sentImages(job)});
     }
     sent = true; release(job.images);
@@ -851,6 +854,7 @@ function showSettings() {
     choice.setAttribute('aria-pressed', String((sides[member] || 'left') === value)); choices.append(choice);
   }
   side.append(node('span', undefined, 'Your messages'), choices); form.append(side);
+  window.decisions?.settings(form);
   // The member's own GitHub account, which the agent pushes with. Hidden when the host has no GitHub App.
   const github = node('div', 'side-setting github-setting'); github.hidden = true; form.append(github);
   const showGithub = ({available, login}) => {
@@ -1210,6 +1214,7 @@ function render(jump = false) {
     if (space) welcome.append(node('p', 'hint', space.goal)); thread.append(welcome);
   }
 
+  if (!listing && !missing && token && ready) window.decisions?.attach(thread, chat, space);
   const needsReview = last?.state.status === 'interrupted' && reviewed !== last.request;
   const notice = $('#notice'); notice.replaceChildren();
   const tell = (text, ...options) => {

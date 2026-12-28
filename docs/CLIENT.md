@@ -16,6 +16,7 @@ Keep the printed URL private. Stop both processes when done.
 | Surface | Implementation | Authoritative state |
 | --- | --- | --- |
 | Private Threads and Spaces | [app.js](../apps/ui/app.js) | [Conversations](LOCAL.md#foreground-conversation-api), [space messages](SPACES.md#spaces) |
+| [Drafts and schedules](#drafts-and-schedules) | [decisions.js](../apps/ui/decisions.js) | [Approval](ACTIONS.md#review-the-right-object) and [recurring work](SCHEDULING.md#standing-assignments) |
 | Tracked Threads | [threads.js](../apps/ui/threads.js) | [Thread reads, answers and follow-ups](TASKS.md#a-tasks-thread) |
 | Activity and side panel | [activity.js](../apps/ui/activity.js) | [Task origin and state](#activity) |
 | [Heartbeat](#heartbeat) | [heartbeat.js](../apps/ui/heartbeat.js) | [Organization results](TASKS.md#organization-work) and [owner briefing](ATTENTION.md#owner-briefing) |
@@ -25,6 +26,26 @@ Keep the printed URL private. Stop both processes when done.
 Use the [module index](../crates/README.md#module-index) for supporting files.
 Check owner, member and viewer states when changing visible actions.
 Only the authenticated host can authorize an operation.
+
+## Drafts and schedules
+
+Select **Review draft** in the originating chat or Thread. Inspect the exact
+account, recipients, body and revision. **Edit** saves a fresh revision.
+**Approve wording** records a private endorsement and leaves sending off.
+**Dismiss draft** ends review. Settings → **Drafts and schedules** includes
+pending private drafts even when the original chat is unavailable.
+
+Contributors to an open Space can review its drafts in that Space. Only a
+current writer grant offers **Authorize message**. Check the connection and
+expiry. This records permission for one payload. Delivery is separate.
+
+In a hosted private chat ask for a recurring report. **Review schedule**
+shows the procedure, accounts, model, time zone, upcoming dates and limits.
+**Approve schedule** grants those runs. Decline to retire a preview. In
+Settings → **Drafts and schedules**, pause active schedules or retire them.
+Refresh a paused or stale preview and check the new dates before approving.
+The browser supplies its zone on first use. Settings → **Time zone** changes
+it. Existing choices and deliberate clears survive a new sign-in.
 
 ## Heartbeat
 
@@ -169,8 +190,10 @@ off invalidates the series. Enabling it again leaves the previous grant
 invalid. The hosted [one-time sample](REVIEW.md#connection-learning)
 uses `source-learning` as a stop switch. Pausing invalidates outstanding
 samples and proposals. Enabling the switch cannot authorize a generic
-account sample. An eligible [assignment read](REVIEW.md#connection-learning)
-can start the one-time default.
+account sample. An eligible connection starts [its own sample](REVIEW.md#connection-learning).
+When a reader requires permission to retain its private session, use
+**Settings → Account access** and choose the specific account. Each
+configuration needs separate permission.
 The local server has no connected-source alarm or sampling transport.
 
 ## Memories
@@ -200,11 +223,11 @@ page works unchanged behind Cloudflare Access.
 | Procedure upgrades, owner only | `guidance_preview` for each [starter procedure](ORGANIZATION-MEMORY.md#starter-procedures); Save sends `guidance_approve` with the owner's evidence and uncertainty. Not now hides that offer on this device |
 | Follow-ups from imported documents | `snapshot`: `visible_attention` items from a source; Done and Dismiss send `change` with `attention` `resolve` or `dismiss` |
 
-Hosted private thread review starts on the first message. Loading Memories
-also requests [connection learning](REVIEW.md#connection-learning).
-That read can trigger the first assignment sample. An owner snapshot can
-arm [attention](CLOUDFLARE.md#reads-that-can-start-work). The page sends
-no explicit enable or pause.
+Hosted private review starts on the first message. Ordinary changes apply
+automatically within the same audience. [Connection learning](REVIEW.md#connection-learning)
+starts on eligible account changes. The page can inspect a separate manual
+sample. An owner snapshot can arm [attention](CLOUDFLARE.md#reads-that-can-start-work).
+The page sends no explicit enable or pause.
 
 For a new note the form selects **Organization** and **Reference** when
 the member can publish there. Otherwise it starts on **Only me**.

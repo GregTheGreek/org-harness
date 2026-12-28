@@ -134,6 +134,19 @@ export class DirectoryObject extends DurableObject<Env> {
   }
   async learn(principal: string, control: unknown) {
     const input = control as { op: string; account?: string; configuration?: string; command?: unknown }
+    if (input?.op === 'permissions') {
+      const accounts: { account: string; configuration: string }[] = []
+      if (this.env.ATTENTION_READER && this.env.ATTENTION_READER_TOKEN) {
+        const catalog = await Attention.catalog(this.env, principal, false)
+        for (const entry of catalog?.accounts ?? []) {
+          if (entry.status !== 'available') continue
+          const sample = { account: entry.id, configuration: entry.configuration }
+          const key = JSON.stringify(sample)
+          if (!await this.ctx.storage.get('learned:' + key) && !await this.ctx.storage.get('retain:' + key)) accounts.push(sample)
+        }
+      }
+      return { accounts, items: Host.learningPolicy.items }
+    }
     if (input?.op === 'sample') {
       const { account, configuration } = input
       if (!account || !configuration) throw new Error('Choose the exact account and configuration')
@@ -141,7 +154,7 @@ export class DirectoryObject extends DurableObject<Env> {
       const command = SourceTurn.bind(this.env, 'connection_learning', principal, sample)
       if ((input.command as { op?: string })?.op === 'retain') {
         const catalog = await Attention.catalog(this.env, principal, false)
-        if (!this.env.ATTENTION_READER || !catalog?.accounts?.some(a => a.id === account && a.configuration === configuration && a.status === 'available'))
+        if (!this.env.ATTENTION_READER || !this.env.ATTENTION_READER_TOKEN || !catalog?.accounts?.some(a => a.id === account && a.configuration === configuration && a.status === 'available'))
           throw new Error('Account not available')
         await this.ctx.storage.put('retain:' + JSON.stringify(sample), true)
         await this.learnConnected(principal, true)

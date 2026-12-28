@@ -326,3 +326,22 @@ body:has(#update:not([hidden])):has(#sidebar[hidden]) .foot { padding-bottom: ca
 .archived-toggle { display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; color: inherit; font: inherit; } .archived-toggle:hover { color: var(--text); }
 .archived-toggle .chev svg { display: block; width: 12px; height: 12px; transform: rotate(90deg); transition: transform 0.15s; } .list-head.closed .chev svg { transform: none; }
 .archived-count { color: var(--muted); font-variant-numeric: tabular-nums; } .thread-cards[hidden] { display: none; }
+
+.review-links { display: flex; gap: 8px; flex-wrap: wrap; padding: 8px 0 16px 32px; }
+.review-links:empty, .review-error:empty { display: none; }
+.review-sheet { display: flex; flex-direction: column; gap: 14px; margin-top: 15px; overflow-wrap: anywhere; }
+.review-sheet .review-line { display: grid; grid-template-columns: 6.2rem minmax(0, 1fr); gap: 10px; font-size: 13px; }
+.review-sheet .review-line > :first-child { color: var(--muted); }
+.review-sheet .review-line > :last-child { white-space: pre-wrap; }
+.review-sheet .review-body { border: 1px solid var(--border); background: var(--side); padding: 12px; border-radius: 8px; white-space: pre-wrap; user-select: text; max-height: 34vh; overflow: auto; }
+.review-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; }
+.review-sheet .review-item { text-align: left; border: 1px solid var(--border); border-radius: 8px; padding: 12px; color: inherit; background: transparent; }
+.review-sheet .review-item:hover { background: var(--side); }
+.review-sheet .review-item small { display: block; margin-top: 5px; color: var(--muted); }
+.review-sheet summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.review-sheet details .review-line { margin-top: 8px; }
+.review-sheet h3 { font-size: 14px; margin: 0; }
+.review-sheet textarea, .review-sheet input { padding: 10px; font: inherit; border-radius: 7px; background: white; color: inherit; border: 1px solid var(--border); width: 100%; }
+.review-sheet textarea { resize: vertical; }
+.review-error { color: var(--error); font-size: 13px; }
+@media (max-width: 600px) { .review-sheet textarea, .review-sheet input { font-size: 16px; } .review-links { padding-left: 0; } }

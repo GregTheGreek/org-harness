@@ -45,6 +45,8 @@ export function rustOps(source, name) {
 // Ops the hosted Worker answers itself before the server (see Worker.ts teamApi), with the fields it accepts there.
 // The contract test checks each name still appears in Worker.ts.
 const WORKER_OPS = {
+  standing_list: { required: ['page'], optional: [] },
+  standing: { required: ['assignment', 'control'], optional: [] },
   teammate_sign_ins: { required: [], optional: [] },
   attention: { required: ['control'], optional: [] },
   connection_learning: { required: ['control'], optional: [] },
@@ -83,8 +85,14 @@ export function refusal(ops, request) {
   const missing = spec.required.filter(k => !(k in request))
   if (unknown.length) return `${request.op}: unknown field ${unknown.join(', ')}`
   if (missing.length) return `${request.op}: missing field ${missing.join(', ')}`
+  if (request.op === 'member_clock') return refusal(clockCommands, request.command)
+  if (request.op === 'standing') return refusal(reportControls, request.control)
+  if (request.op === 'space_writer') return refusal(writerCommands, request.command)
   if (request.op === 'attention') return refusal(controls, request.control)
   return null
 }
 
+const clockCommands = rustOps(read('crates/core/harness/src/records/store/clock.rs'), 'Command')
+const reportControls = rustOps(read('crates/runtime/team/src/api/team/standing.rs'), 'Control')
+const writerCommands = rustOps(read(BACKEND), 'SpaceWriter')
 const controls = rustOps(read('crates/runtime/team/src/api/team/attention.rs'), 'Control')

@@ -701,6 +701,7 @@ async function verify() {
       Assert.equal(batch.length, 3, 'a retry must reuse its task')
       Assert.equal(new Set(batch.map(task => task.session)).size, 3)
       for (const task of batch) {
+        if (!shared) Assert.equal((task as Work & { origin: string }).origin, privateChat.session)
         if (task.details.title === scope + ' venue search') {
           Assert.equal(task.state.status, 'recorded')
           Assert.ok(!task.attempt)
@@ -1569,6 +1570,12 @@ async function verify() {
       Assert.deepEqual(feeds.accounts.map((a: { id: string }) => a.id), ['one', 'two'])
       Assert.deepEqual(feeds.capabilities, [])
       await api({ op: 'catalog_replace', expected: installed.review.guide.pin.revision, catalog: feeds })
+      const permissions = () => learn({ op: 'permissions' })
+      Assert.deepEqual((await permissions()).accounts.map((row: { account: string }) => row.account), ['one', 'two'])
+      const sampleOne = { op: 'sample', account: 'one', configuration: 'r1', command: { op: 'retain' } }
+      await learn({ ...sampleOne, configuration: 'r0' }, 409)
+      Assert.equal((await learn(sampleOne)).status, 'quiet')
+      Assert.deepEqual((await permissions()).accounts.map((row: { account: string }) => row.account), ['two'])
       const grant = { ...enable, revision: (await attention(readAttention)).revision, pin: (await api(diagnostic)).catalog.pin,
         policy: { ...enable.policy, attempts: 1, feeds: { accounts: [{ account: 'one', drafts: true }, { account: 'two' }] } } }
       const links = [{ primary: { account: 'one', thread: 'alpha', id: 'msg3' }, other: { account: 'two', id: 'msg3' } }]

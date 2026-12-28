@@ -137,8 +137,10 @@ changes the model prompt, blocks a turn or confers approval.
 
 Use the authenticated server's `member_clock` operation to read, confirm or
 clear a zone for your current organization, member and project. The client
-supplies no identity. An unset clock starts at revision zero. Only confirm
-a zone the member chose. No model tool can change this setting.
+supplies no identity. At revision zero the hosted client initializes an unset
+clock from the browser's IANA zone. Members can change it in
+[Settings](CLIENT.md#drafts-and-schedules). The client preserves an existing
+choice or an explicit clear. No model tool can change this setting.
 
 ```json
 {"op":"member_clock","command":{"op":"read"}}

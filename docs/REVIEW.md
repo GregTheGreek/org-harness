@@ -513,7 +513,7 @@ member, account and configuration. Change the configuration on rebind.
 
 The default uses up to ten recent assignments and one model request. A
 generic [account reader](ATTENTION.md#connected-account-reader) also needs
-consent to retain its private session. The member can send
+consent to retain its private session. Use [Settings → Account access](CLIENT.md#drafts-and-schedules) for that configuration. An API client can send
 `connection_learning` with control
 `{"op":"sample","account":"one","configuration":"v1","command":{"op":"retain"}}`.
 Use the same account and configuration with `command.op=read` to inspect

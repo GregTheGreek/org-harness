@@ -82,7 +82,7 @@ function snapshot(principal) {
     last_sweep: { attention_ran: true, learning_ran: true, completed_at_ms: Date.now() - 7200000, coverage: {}, imported_sources: 1, new_attention: 0, new_candidates: 1, source_revisions: {} },
     scope: { organization: 'personal', principal, project: member.membership.project },
   }
-  return { actions: [], background_error: null, delivery: 'disconnected', records, hand: null, hand_host: null, max_bytes: 16777216, mode: 'local_rules', now_ms: Date.now(),
+  return { actions: state.drafts?.[principal] || [], background_error: null, delivery: 'disconnected', records, hand: null, hand_host: null, max_bytes: 16777216, mode: 'local_rules', now_ms: Date.now(),
     // The hosted Worker adds `email`; see Worker.ts teamApi.
     member: { directory_revision: 6, membership: member.membership, owner: member.owner, principal, name: state.names[principal] ?? null, email: member.email },
     people: { ...state.names },
@@ -90,7 +90,7 @@ function snapshot(principal) {
     foreground: { enabled: true, backend: 'claude', model: state.roles.chat },
     // The hosted Worker adds the models its plan serves and the one each role uses.
     models: { available: MODELS, roles: { ...state.roles } },
-    model_review: { enabled: false }, reviewed_copies: [], spaces, task_attempts: [], task_worker: { enabled: false }, tasks: [],
+    model_review: { enabled: false }, reviewed_copies: state.endorsed?.[principal] || [], spaces, task_attempts: [], task_worker: { enabled: false }, tasks: [],
     visible_attention: member.owner ? Object.values(state.attention).filter(a => a.state.status === 'open').map(a => a.id) : [] }
 
 }
@@ -107,7 +107,82 @@ const binding = (principal, session) => ({ session, context: { operating_policy:
   scope: { organization: 'personal', principal, project: MEMBERS[principal].membership.project }, task: session } })
 const chatOf = (principal, session) => state.chats[principal].find(c => c.session === session) || refuse('record not found in the authorized scope')
 
+const draftOf = (rows, { id, revision }) => rows?.find(a => a.id === id && a.revision === revision && a.state.status === 'pending_review') || refuse('Draft changed')
+function revise(row, { body, recipient, destination }) {
+  row.message.body = body
+  if (destination) row.message.destination = destination
+  else if (recipient) row.message.destination.recipient = recipient
+  return { id: row.id, revision: ++row.revision }
+}
 const handlers = {
+  member_clock(p, { command }) {
+    const clocks = state.clocks ||= {}
+    const clock = clocks[p] ||= { revision: 0, zone: null }
+    if (command.op === 'read') return clock
+    if (command.op !== 'confirm' || clock.revision !== command.revision) refuse('Clock changed')
+    return clocks[p] = { revision: clock.revision + 1, zone: command.zone }
+  },
+  standing_list(p, { page }) {
+    const rows = Object.entries(state.plans?.[p] || {}).map(([assignment, { status, revision }]) => ({ assignment, status, revision }))
+    return { items: rows.slice(0, page.limit), next: null }
+  },
+  standing(p, { assignment, control }) {
+    const row = state.plans?.[p]?.[assignment] || refuse('No report')
+    if (control.op === 'read') return row
+    if (row.revision !== control.revision) refuse('Report changed')
+    if (control.op === 'approve' && row.status === 'preview' && control.proof === row.review.proof) {
+      row.status = 'scheduled'
+      row.grant = { review: row.review, remaining: row.review.assignment.budget.runs }
+      delete row.review
+    } else if (control.op === 'pause' && row.status === 'scheduled') {
+      row.status = 'paused'
+      row.review = row.grant.review
+      delete row.grant
+    } else if (control.op === 'preview') {
+      row.review.assignment = control.assignment
+      row.review.proof += '-fresh'
+      row.status = 'preview'
+    } else if (control.op === 'revoke') row.status = 'revoked'
+    else refuse('Invalid schedule change')
+    row.revision++
+    return row
+  },
+  copy_preview(p, change) {
+    const { id, revision, message } = draftOf(state.drafts?.[p], change)
+    return { preview: { id, revision, message, route: { status: 'disconnected' }, payload_digest: 'fixture-digest' }, send_authorized: false }
+  },
+  endorse(p, change) {
+    const row = draftOf(state.drafts?.[p], change)
+    const endorsements = state.endorsed ||= {}
+    ;(endorsements[p] ||= []).push(row.id)
+    return { ok: true, send_authorized: false }
+  },
+  revise(p, change) {
+    const row = draftOf(state.drafts?.[p], change)
+    if (state.endorsed?.[p]) state.endorsed[p] = state.endorsed[p].filter(id => row.id !== id)
+    return revise(row, change)
+  },
+  revise_reply(p, change) { return handlers.revise(p, change) },
+  dismiss_action(p, change) {
+    draftOf(state.drafts?.[p], change).state.status = 'dismissed'
+    return { ok: true }
+  },
+  space_writer(p, { space, command }) {
+    const s = spaceOf(space, p)
+    if (roleIn(s, p) !== 'contributor' || s.state !== 'open') refuse('Access denied')
+    const actions = state.spaceDrafts?.[space] || []
+    if (command.op === 'list') return { actions }
+    const row = draftOf(actions, command.preview || command)
+    if (command.op === 'revise') return revise(row, command)
+    if (command.op === 'dismiss') { row.state.status = 'dismissed'; return { ok: true } }
+    if (!state.writerExpiry) refuse('Writer unavailable')
+    const preview = { id: row.id, revision: row.revision, schema: 'message.v1', route: { status: 'connected', connection_revision: 'r1' },
+      message: row.message, scope: { space }, payload_digest: 'fixture-digest' }
+    if (command.op === 'preview') return { preview, grant_expires_at_ms: state.writerExpiry }
+    if (command.op !== 'approve' || JSON.stringify(preview) !== JSON.stringify(command.preview) || command.expires_at_ms !== state.writerExpiry) refuse('Wrong preview')
+    row.state.status = 'approved'
+    return { dispatched: false }
+  },
   snapshot: (p) => snapshot(p),
   sessions: (p) => ({ profile: 'p1', preferences: [], entries: state.chats[p].map(c => ({ session: c.session, role: 'executive', digest: 'd'.repeat(64), prompt_revision: 'role2.1.executive', start: 'started', archived: !!c.archived, preference_count: 0, preference_drift: false, catalog_drift: false })) }),
   archive_session: (p, { session, archived }) => { chatOf(p, session).archived = archived; return { session, archived } },
@@ -413,6 +488,14 @@ const handlers = {
   },
   // Worker only (Worker.ts teamApi): the owner's connection sample; other members have none.
   connection_learning: (p, { control }) => {
+    if (control.op === 'permissions') return { accounts: state.grants?.[p] || [], items: 10 }
+    if (control.op === 'sample' && control.command.op === 'retain') {
+      const accounts = state.grants?.[p] || []
+      const index = accounts.findIndex(a => a.account === control.account && a.configuration === control.configuration)
+      if (index < 0) refuse('Unknown account')
+      accounts.splice(index, 1)
+      return { status: 'quiet' }
+    }
     const learning = MEMBERS[p].owner ? state.learning : { status: 'idle', revision: 0 }
     if (control.op === 'read') return learning
     if (control.revision !== learning.revision || learning.status !== 'review') refuse('Connection learning refused. Check the reviewed account, source learning switch, policy and revision.')

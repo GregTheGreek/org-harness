@@ -78,14 +78,12 @@ export const chatPolicy: Chat.Policy = { max_turns: 500, requests_per_turn: 200,
 export const imagePolicy = { images: 4, bytes: 256 * 1024 }
 // The default review of each private chat: a pass at most every 15 minutes, only after new human messages and once the
 // reply has finished, with at most 6 model requests a pass and 20 passes (120 requests) per five-hour window.
-// Review stops while 10 proposals wait for the member.
 export const reviewPolicy: Review.Policy = { interval_ms: 15 * 60_000, timeout_ms: 120_000, attempts: 20, requests: 120, requests_per_attempt: 6,
   request_bytes: 500_000, page_gates: 1000, page_bytes: 1_000_000, proposals: 10 }
 // Default attention once a source is configured: a check every 4 hours, 6 checks a grant, up to 4 pages of 25 items each.
 // A check whose items are unchanged makes no model call. After a successful series, alarms renew the same bounded grant.
 export const attentionPolicy = { interval_ms: 4 * 3_600_000, attempts: 6, timeout_ms: 60_000, pages: 4, page_items: 25, request_bytes: 500_000 }
 export const attentionRecheckMs = 3_600_000
-// Default connection sample: one page of up to 10 assigned items and one model request, once per member.
 export const learningPolicy = { items: 10, timeout_ms: 60_000, request_bytes: 500_000 }
 
 // The development hand: one lease per attachment, at most a day (the hand and every command it started stop when it ends), and the frame size and call timeout the hand runs with.

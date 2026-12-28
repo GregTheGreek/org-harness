@@ -7,6 +7,10 @@ The optional [CRM writer](CRM.md#recovery) has its own plan and receipt.
 
 ## Review the right object
 
+Use [Review draft](CLIENT.md#drafts-and-schedules) in the conversation.
+Private endorsements and Space authorizations are separate decisions. The
+client submits the revision it displayed and never dispatches the message.
+
 | Decision | What to inspect | What changes |
 | --- | --- | --- |
 | Approve wording in Team | `{"op":"copy_preview","id":"draft","revision":1}` returns the exact account, destination, text, origin and task. | `endorse` records a copy endorsement. `send_authorized` remains false. A revision requires new review. |

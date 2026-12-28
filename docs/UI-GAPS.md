@@ -14,8 +14,7 @@ backend contracts separately. See [Thread and Space](../README.md#terminology).
 | 3 | [Message queue](LOCAL.md#queued-private-messages) | No control for adding, editing, removing or reordering queued input. |
 | 6 | [Cancellation](TASKS.md#a-tasks-thread) | Cancel records a fixed reason. The Thread menu also supports Accept. |
 | 7 | [Delegation](SCHEDULING.md#atomic-quick-delegation) | Members can ask the agent to create work. There is no manual creation form. |
-| 8 | [Task changes](TASKS.md#follow-ups-from-chat) | Members can start, answer and follow up in a Thread. Editing task details and scheduling check-ins require other controls. |
-| 9 | [Drafts](ACTIONS.md) | No draft review or approval view. |
+| 8 | [Task changes](TASKS.md#follow-ups-from-chat) | Members can start, answer and follow up in a Thread. A request in chat can schedule a check-in. No direct task editor or date picker. |
 | 10 | [Morning plan](LOCAL.md#planning-and-durable-delegation) | No planning view. |
 | 11 | [Deliverables](DELIVERABLES.md) | No document library or revision editor. |
 | 12 | [Space documents](DELIVERABLES.md#space-documents) | No shared document controls. |
@@ -23,8 +22,6 @@ backend contracts separately. See [Thread and Space](../README.md#terminology).
 | 14 | [Recovery](LOCAL.md#clean-continuation-after-an-oversized-request) | Continue can resume the same Thread. It cannot create a reviewed replacement. |
 | 15 | [Follow-ups](LOCAL.md#quiet-unchanged-work) | Imported follow-ups have Done and Dismiss. No snooze, reopen or reminder view. |
 | 16 | [Procedure capture](CATALOG.md#learn-from-a-private-conversation) | No direct procedure editor for a Thread. |
-| 17 | [Standing assignments](SCHEDULING.md#standing-assignments) | No recurring schedule management. |
-| 18 | [Time zone](PROMPTS.md) | No manual clock confirmation. |
 | 19 | [Roles](LOCAL.md#roles) | New private Threads use `executive`. No role picker. |
 | 20 | [Attention](ATTENTION.md) | [Heartbeat](CLIENT.md#schedule-checks) supports installed sources, interval schedules, private Thread selection, reviewed rules and pause. Source installation, calendar schedules, advanced grants and creating a tracked Thread from a finding still need the API. |
 | 21 | [Reply watches](ACTIONS.md#private-conversation-reply-watches) | No owner controls for watching a sent draft. |
@@ -34,8 +31,7 @@ backend contracts separately. See [Thread and Space](../README.md#terminology).
 | 25 | [Space learning](SPACES.md#space-learning) | A contributor can ask `@agent` to remember something. No direct message-to-note control. |
 | 26 | [Recall](ORGANIZATION-MEMORY.md) | Memories lists notes without a search box. |
 | 27 | [Source corrections](REVIEW.md#source-corrections) | No dedicated review of changes from GitHub. |
-| 28 | [Space drafts](SPACES.md#space-writers) | No Space draft approval view. |
-| 29 | [Connection learning](REVIEW.md#connection-learning) | Opening Memories can start a sample. No manual start, sample discard or guide editor. |
+| 29 | [Connection learning](REVIEW.md#connection-learning) | Eligible connections start automatically. No manual start, sample discard or guide editor. |
 | 30 | [Starter procedures](ORGANIZATION-MEMORY.md#starter-procedures) | Only the newest offer appears. No older version picker. |
 | 31 | [Machine controls](MACHINES.md) | No owner control for attaching a machine to a task. |
 | 32 | [Private review](REVIEW.md#private-scheduled-memory-review) | Runs by default. The client intentionally omits pause and retry controls. |
